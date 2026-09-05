@@ -132,11 +132,11 @@ export default {
     text-decoration: none;
     display: flex;
     align-items: center;
-    min-height: 38px;
+    min-height: 2.375rem;
     border-radius: var(--radius-row);
     transition: background-color 0.12s ease;
     width: 100%;
-    padding: 4px 10px;
+    padding: 0.25rem 0.625rem;
     &.disabled {
         opacity: 0.3;
     }
@@ -151,7 +151,7 @@ export default {
         margin-top: -4px;
 
         span {
-            font-size: 13.5px;
+            font-size: 0.84375rem;
             color: var(--color-ink);
         }
     }

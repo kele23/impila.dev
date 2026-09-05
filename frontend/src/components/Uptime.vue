@@ -45,8 +45,8 @@ export default {
 <style scoped>
 /* Status reads as a quiet chip, not a saturated badge (VS Code problem-style colors) */
 .badge {
-    min-width: 62px;
-    font-size: 11px;
+    min-width: 3.875rem;
+    font-size: 0.6875rem;
     font-weight: 500;
     letter-spacing: 0.2px;
     padding: 0.32em 0.75em;
@@ -73,7 +73,7 @@ export default {
 }
 
 .fixed-width {
-    width: 62px;
+    width: 3.875rem;
     overflow: hidden;
     text-overflow: ellipsis;
 }

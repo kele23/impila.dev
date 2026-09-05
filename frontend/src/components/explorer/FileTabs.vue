@@ -5,7 +5,7 @@
                 <div
                     v-for="tab in tabs"
                     :key="tab.relPath"
-                    class="flex h-[35px] shrink-0 cursor-pointer items-center gap-2 border-r border-line py-2 pl-3 pr-2 text-xs"
+                    class="flex h-[2.1875rem] shrink-0 cursor-pointer items-center gap-2 border-r border-line py-2 pl-3 pr-2 text-xs"
                     :class="tab.relPath === activeRelPath ? 'border-b-2 border-b-accent bg-canvas text-ink' : 'border-b-2 border-b-line bg-surface text-ink-muted hover:bg-raised hover:text-ink'"
                     :title="tab.relPath"
                     @click="activate(tab.relPath)"

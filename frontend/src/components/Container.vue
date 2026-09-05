@@ -390,7 +390,7 @@ export default defineComponent({
         background-color: var(--color-surface);
         border: 1px solid var(--color-line);
         border-radius: var(--radius-card);
-        padding: 12px 14px;
+        padding: 0.75rem 0.875rem;
         margin-bottom: 0;
     }
 
@@ -398,14 +398,14 @@ export default defineComponent({
         display: flex;
         align-items: flex-start;
         justify-content: space-between;
-        gap: 12px;
+        gap: 0.75rem;
     }
 
     .svc-name {
-        font-size: 15px;
+        font-size: 0.9375rem;
         font-weight: 600;
         color: var(--color-ink);
-        margin: 0 0 2px;
+        margin: 0 0 0.125em;
         word-break: break-word;
     }
 
@@ -413,8 +413,8 @@ export default defineComponent({
         display: flex;
         align-items: center;
         flex-wrap: wrap;
-        gap: 4px;
-        margin-top: 6px;
+        gap: 0.25rem;
+        margin-top: 0.375rem;
     }
 
     .svc-actions {
@@ -422,7 +422,7 @@ export default defineComponent({
     }
 
     .image {
-        font-size: 12px;
+        font-size: 0.75rem;
         font-family: var(--font-mono);
         color: var(--color-ink-muted);
 
@@ -432,7 +432,7 @@ export default defineComponent({
     }
 
     .badge {
-        font-size: 11px;
+        font-size: 0.6875rem;
         font-weight: 500;
         letter-spacing: 0.2px;
     }
@@ -459,7 +459,7 @@ export default defineComponent({
     }
 
     .stats {
-        font-size: 12px;
+        font-size: 0.75rem;
         font-family: var(--font-mono);
         color: var(--color-ink-muted);
     }

@@ -203,7 +203,7 @@ footer {
         border-radius: var(--radius-row);
         margin: 0.25em 0.5em;
         padding: 0.45em 0.9em;
-        font-size: 14px;
+        font-size: 0.875rem;
         color: var(--color-muted);
         cursor: pointer;
         border-left-width: 0;
@@ -233,8 +233,8 @@ footer {
         border-radius: 0 10px 0 0;
         margin-top: -20px;
         margin-right: -20px;
-        padding: 11px 1em;
-        font-size: 19px;
+        padding: 0.6875rem 1em;
+        font-size: 1.1875rem;
         font-weight: 600;
 
         .dark & {

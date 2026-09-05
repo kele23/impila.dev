@@ -36,12 +36,12 @@ export default {
 .dash {
     display: flex;
     align-items: flex-start;
-    gap: 16px;
-    padding: 0 12px;
+    gap: 1rem;
+    padding: 0 0.75rem;
 }
 
 .dash-side {
-    width: 250px;
+    width: 15.625rem;
     flex-shrink: 0;
 }
 
@@ -61,9 +61,9 @@ export default {
 .new-stack {
     display: flex;
     align-items: center;
-    height: 32px;
-    padding: 0 12px;
-    font-size: 13px;
+    height: 2rem;
+    padding: 0 0.75rem;
+    font-size: 0.8125rem;
     color: var(--color-ink-muted);
     background: transparent;
     border: 1px dashed var(--color-line);

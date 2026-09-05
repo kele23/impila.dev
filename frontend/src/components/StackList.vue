@@ -117,7 +117,7 @@ export default {
          */
         boxStyle() {
             return {
-                height: "calc(100vh - 96px)",
+                height: "calc(100vh - 6rem)",
             };
         },
 
@@ -366,7 +366,7 @@ export default {
 
 .stack-panel {
     position: sticky;
-    top: 64px;
+    top: 4rem;
     background-color: var(--color-surface);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-card);
@@ -430,7 +430,7 @@ export default {
     background-color: var(--color-field);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-row);
-    font-size: 13px;
+    font-size: 0.8125rem;
     color: var(--color-ink);
 
     &:focus {
@@ -467,7 +467,7 @@ export default {
 
 .agent-select {
     cursor: pointer;
-    font-size: 12px;
+    font-size: 0.75rem;
     font-weight: 600;
     text-transform: uppercase;
     letter-spacing: 0.4px;

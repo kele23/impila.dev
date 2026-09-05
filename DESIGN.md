@@ -38,10 +38,14 @@ xterm palette (16 ANSI slots) maps to the same families; terminal background =
 - UI: system sans stack (`-apple-system, "Segoe UI", Roboto, sans-serif`).
 - Mono: JetBrains Mono (already bundled via `@fontsource/jetbrains-mono`).
 - Scale: 12 / 13 (body) / 14 (terminal default) / 16 / 20 / 28 px.
+- Units: rem for anything that scales (sizes, spacing, radii), em for font-relative
+  padding (chip/button), px only for hairline borders/focus rings and the pill
+  radius, with the reason stated at the declaration. Tailwind scale utilities
+  preferred; arbitrary values stay on the rem scale (`w-[20rem]`, not px).
 
 ## Spacing & radii
 - Spacing: Tailwind default 4px scale; page gutter 16px, card padding 20px, terminal padding 8px.
-- Radii: `--radius-card: 12px`, `--radius-control: 8px`, `--radius-pill: 999px`, `--radius-row: 6px` (list rows/nav pills), `--radius-menu: 10px` (dropdowns), `--radius-tab: 4px` (badges inside titles).
+- Radii: `--radius-card: 0.75rem`, `--radius-control: 0.5rem`, `--radius-pill: 999px` (intentional pill), `--radius-row: 0.375rem` (list rows/nav pills), `--radius-menu: 0.625rem` (dropdowns), `--radius-tab: 0.25rem` (badges inside titles).
 
 ## Bootstrap migration policy
 Tailwind v4 `@import "tailwindcss"` includes Preflight, which would reset every

@@ -164,7 +164,7 @@ header {
     border-bottom: 1px solid var(--color-line) !important;
 
     .title {
-        font-size: 15px;
+        font-size: 0.9375rem;
         font-weight: 600;
         color: var(--color-ink);
         letter-spacing: 0.2px;
@@ -174,7 +174,7 @@ header {
 .nav-pills .nav-link {
     border-radius: var(--radius-row);
     color: var(--color-muted);
-    font-size: 13.5px;
+    font-size: 0.84375rem;
     padding: 0.35rem 0.7rem;
     transition: background-color 0.12s ease, color 0.12s ease;
 
@@ -247,8 +247,8 @@ main {
 }
 
 .lost-connection {
-    padding: 5px 12px;
-    font-size: 13px;
+    padding: 0.3125rem 0.75rem;
+    font-size: 0.8125rem;
     background-color: var(--color-danger);
     color: #fff;
     position: fixed;
@@ -281,7 +281,7 @@ main {
         transition: all 0.2s;
         padding-left: 0;
         padding-bottom: 0;
-        margin-top: 6px !important;
+        margin-top: 0.375rem !important;
         border-radius: var(--radius-menu);
         border: 1px solid var(--color-line);
         overflow: hidden;
@@ -297,7 +297,7 @@ main {
         }
 
         .dropdown-item-text {
-            font-size: 12.5px;
+            font-size: 0.78125rem;
             color: var(--color-ink-muted);
             padding: 0.4rem 1rem 0.6rem;
         }
@@ -309,7 +309,7 @@ main {
             width: 100%;
             text-align: left;
             padding: 0.55rem 1rem;
-            font-size: 13.5px;
+            font-size: 0.84375rem;
             color: var(--color-ink);
             background-color: transparent;
             border: 0;

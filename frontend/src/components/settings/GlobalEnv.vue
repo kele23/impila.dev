@@ -60,10 +60,10 @@ export default {
 <style scoped lang="scss">
 .editor-box {
     font-family: 'JetBrains Mono', monospace;
-    font-size: 14px;
+    font-size: 0.875rem;
     /* Monaco mounts into an unsized div and the 480px rule in Compose.vue is
        scoped there, so this host gives the editor its own explicit height. */
-    height: 320px;
+    height: 20rem;
     overflow: hidden;
 
     &.edit-mode {

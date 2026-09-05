@@ -943,7 +943,7 @@ export default {
 
 /* Section headings read as panel titles, not marketing h4s */
 h4 {
-    font-size: 15px;
+    font-size: 0.9375rem;
     font-weight: 600;
     margin-bottom: 0.75rem;
 }
@@ -951,22 +951,22 @@ h4 {
 /* Services as compact cards; the terminal keeps the vertical space */
 .svc-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(26.875rem, 1fr));
+    gap: 0.75rem;
     margin-bottom: 1rem;
 }
 
 .stack-head {
     display: flex;
     align-items: center;
-    gap: 16px;
+    gap: 1rem;
     flex-wrap: wrap;
 }
 
 .stack-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
     flex-wrap: wrap;
 }
 

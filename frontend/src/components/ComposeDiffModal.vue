@@ -4,12 +4,12 @@
         style="background: rgb(0 0 0 / 0.65)"
         @keydown.esc="$emit('cancel')"
     >
-        <div class="flex max-h-[88vh] w-[min(1100px,94vw)] flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]">
+        <div class="flex max-h-[88vh] w-[min(68.75rem,94vw)] flex-col overflow-hidden rounded-[var(--radius-card)] border border-[var(--color-line)] bg-[var(--color-surface)]">
             <div class="flex items-baseline justify-between border-b border-[var(--color-line)] px-4 py-3">
-                <h5 class="m-0 text-[15px] font-semibold text-[var(--color-ink)]">
+                <h5 class="m-0 text-[0.9375rem] font-semibold text-[var(--color-ink)]">
                     {{ $t("composeDiff.title") }}
                 </h5>
-                <span class="text-[12px] text-[var(--color-ink-muted)]">
+                <span class="text-xs text-[var(--color-ink-muted)]">
                     {{ $t("composeDiff.hint") }}
                 </span>
             </div>

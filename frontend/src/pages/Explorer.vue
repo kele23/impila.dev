@@ -96,18 +96,18 @@ export default {
 .explorer-bar {
     display: flex;
     align-items: center;
-    gap: 12px;
-    height: 40px;
-    margin-bottom: 10px;
-    font-size: 13.5px;
+    gap: 0.75rem;
+    height: 2.5rem;
+    margin-bottom: 0.625rem;
+    font-size: 0.84375rem;
 }
 
 /* Fills the right column down to the same bottom line as the stack panel */
 .explorer-body {
     display: flex;
     overflow: hidden;
-    height: calc(100vh - 148px);
-    min-height: 420px;
+    height: calc(100vh - 9.25rem);
+    min-height: 26.25rem;
     border: 1px solid var(--color-line);
     border-radius: var(--radius-card);
     background-color: var(--color-surface);
