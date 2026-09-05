@@ -8,6 +8,7 @@ file is deleted once fully complete and summarized in SPRINTS.md.
 |---|---|---|
 | ~~P1 terminal~~ | P1: usable raw-PTY console | **done** — see SPRINTS.md Sprint 1; plan file deleted per policy |
 | [plan-dockge-completion.md](plan-dockge-completion.md) | P2: Dockge-aware completion (stacks/services/subcommands over agent socket) | not started |
+| [plan-console-permissions.md](plan-console-permissions.md) | Cross-cutting: console runtime kill-switch + audit trail + settings UI | implementation done, E2E pending |
 | [plan-compose-editor.md](plan-compose-editor.md) | P3: compose-spec completions, inline diagnostics, diff-before-deploy | not started |
 | [plan-ui-restyle.md](plan-ui-restyle.md) | P4: Tailwind migration of pages (Console first), Pinia, split Compose.vue, Ctrl+K palette | not started |
 | [plan-quality.md](plan-quality.md) | P5: Vitest + Playwright baseline (upstream ships zero tests) | not started |
