@@ -7,15 +7,15 @@
 - [x] `tsconfig` already strict+ESM and package.json already `"type": "module"` — no change needed.
 
 ## Sprint 1 — Terminal foundation (P1)
-- [ ] pnpm migration: drop `package-lock.json`, commit `pnpm-lock.yaml`.
-- [ ] Backend: spawn PTYs with `TERM=xterm-256color` instead of internal id.
-- [ ] Image: `bash-completion` package + system-wide bashrc (completion, PS1, `dc` alias).
-- [ ] Frontend: Console switches to raw key pass-through (delete client line-editing emulation).
-- [ ] Frontend: xterm theme from DESIGN tokens, scrollback 1000, ResizeObserver-driven fit.
-- [ ] Frontend: @xterm/addon-web-links (URLs in output) + @xterm/addon-search (Ctrl+F overlay, i18n).
-- [ ] Pin `@xterm/*` versions (were floating `beta` tags).
-- [ ] Checks: eslint, `tsc --noEmit`, vite build.
-- [ ] Verify: boot local backend; pty probe asserts docker completion inside image.
+- [x] pnpm migration: drop `package-lock.json`, commit `pnpm-lock.yaml`.
+- [x] Backend: spawn PTYs with `TERM=xterm-256color` instead of internal id.
+- [x] Image: `bash-completion` package + system-wide bashrc (completion, PS1, `dc` alias).
+- [x] Frontend: Console switches to raw key pass-through (delete client line-editing emulation).
+- [x] Frontend: xterm theme from DESIGN tokens, scrollback 1000, ResizeObserver-driven fit.
+- [x] Frontend: @xterm/addon-web-links (URLs in output) + @xterm/addon-search (Ctrl+F overlay, i18n).
+- [x] Pin `@xterm/*` versions (were floating `beta` tags).
+- [x] Checks: eslint, `tsc --noEmit`, vite build.
+- [ ] Verify: pty probe asserts docker completion inside image (`extra/console-smoke.ts`).
 - [ ] Verify: run fork image on :5051 (isolated data dir), manual console smoke by owner.
 
 ## Sprint 2 — Dockge-aware completion (P2)

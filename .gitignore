@@ -11,3 +11,4 @@ tmp
 frontend-dist
 
 .pnpm-store
+tmp-logs

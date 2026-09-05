@@ -16,3 +16,4 @@ frontend
 .gitignore
 README.md
 .pnpm-store
+tmp-logs
