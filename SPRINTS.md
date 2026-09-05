@@ -31,7 +31,8 @@ Steps in `plans/p2-dockge-completion.md` (untracked). Deferred by owner: P3 firs
 
 ## Sprint 3 — Compose editor assist (P3) — IN PROGRESS
 Working steps in `plans/p3-compose-editor.md` (untracked).
-- [x] Step 1: vendored compose-spec schema (pinned sha256) + pure completion module + CodeMirror bridge + vitest bootstrap — 11/11 specs, build/lint green, commit `a7a3fb2`. Not yet promoted to production.
+- [x] Step 1: vendored compose-spec schema (pinned sha256) + pure completion module + CodeMirror bridge + vitest bootstrap — 11/11 specs, build/lint green, commit `a7a3fb2`.
+- [x] Steps 2-3: reference validation (depends_on/volumes/networks) + live inline diagnostics via @codemirror/lint — pure module `compose/diagnostics.ts` + 13 specs (24/24 total), commit `52793ed`; promoted with the P3 diagnostics checkpoint.
 
 ## Deployment switch (2026-09-05)
 - Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
