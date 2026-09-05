@@ -92,11 +92,14 @@
             <router-view v-if="$root.loggedIn" />
             <Login v-if="! $root.loggedIn && $root.allowLoginDialog" />
         </main>
+
+        <CommandOverlay :open="paletteOpen" :items="paletteItems" :placeholder="$t('palette.placeholder')" @select="runPaletteItem" @close="paletteOpen = false" />
     </div>
 </template>
 
 <script>
 import Login from "../components/Login.vue";
+import CommandOverlay from "../components/CommandOverlay.vue";
 import { compareVersions } from "compare-versions";
 import { ALL_ENDPOINTS } from "../../../common/util-common";
 
@@ -104,11 +107,12 @@ export default {
 
     components: {
         Login,
+        CommandOverlay,
     },
 
     data() {
         return {
-
+            paletteOpen: false,
         };
     },
 
@@ -120,6 +124,26 @@ export default {
             classes[this.$root.theme] = true;
             classes["mobile"] = this.$root.isMobile;
             return classes;
+        },
+
+        /** Commands and navigation targets for Ctrl+K. */
+        paletteItems() {
+            if (!this.$root.loggedIn) {
+                return [];
+            }
+            const items = [
+                { id: "nav:/", label: this.$t("home"), meta: this.$t("palette.go") },
+                { id: "nav:/console", label: this.$t("console"), meta: this.$t("palette.go") },
+                { id: "nav:/settings/general", label: this.$t("Settings"), meta: this.$t("palette.go") },
+                { id: "cmd:scan", label: this.$t("scanFolder"), meta: this.$t("palette.action") },
+            ];
+            for (const stack of Object.values(this.$root.completeStackList)) {
+                items.push({ id: "nav:/compose/" + stack.name, label: stack.name, meta: this.$t("palette.stack") });
+                if (!stack.endpoint) {
+                    items.push({ id: "nav:/stack/" + stack.name + "/explorer", label: stack.name, meta: this.$t("palette.files") });
+                }
+            }
+            return items;
         },
 
         hasNewVersion() {
@@ -137,11 +161,11 @@ export default {
     },
 
     mounted() {
-
+        document.addEventListener("keydown", this.onGlobalKeydown);
     },
 
     beforeUnmount() {
-
+        document.removeEventListener("keydown", this.onGlobalKeydown);
     },
 
     methods: {
@@ -149,6 +173,23 @@ export default {
             this.$root.emitAgent(ALL_ENDPOINTS, "requestStackList", (res) => {
                 this.$root.toastRes(res);
             });
+        },
+        onGlobalKeydown(event) {
+            if ((event.ctrlKey || event.metaKey) && !event.altKey && String(event.key).toLowerCase() === "k") {
+                if (!this.$root.loggedIn) {
+                    return;
+                }
+                event.preventDefault();
+                this.paletteOpen = !this.paletteOpen;
+            }
+        },
+        runPaletteItem(item) {
+            this.paletteOpen = false;
+            if (item.id.startsWith("nav:")) {
+                this.$router.push(item.id.slice("nav:".length));
+            } else if (item.id === "cmd:scan") {
+                this.scanFolder();
+            }
         },
     },
 
