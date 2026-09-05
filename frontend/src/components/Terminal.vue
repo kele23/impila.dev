@@ -1,22 +1,45 @@
 <template>
-    <div class="shadow-box">
+    <div class="shadow-box terminal-container">
         <div v-pre ref="terminal" class="main-terminal"></div>
+
+        <div v-if="showSearch" class="terminal-search">
+            <input
+                ref="searchInput"
+                v-model="searchTerm"
+                type="text"
+                class="form-control form-control-sm"
+                :placeholder="$t('search.placeholder')"
+                @keydown.enter.prevent="findNext(true)"
+                @keydown.esc.prevent="closeSearch"
+            >
+            <div class="btn-group btn-group-sm" role="group">
+                <button type="button" class="btn btn-normal" :title="$t('search.previous')" @click="findNext(false)">
+                    <font-awesome-icon icon="chevron-up" />
+                </button>
+                <button type="button" class="btn btn-normal" :title="$t('search.next')" @click="findNext(true)">
+                    <font-awesome-icon icon="chevron-down" />
+                </button>
+                <button type="button" class="btn btn-normal" :title="$t('search.close')" @click="closeSearch">
+                    <font-awesome-icon icon="times" />
+                </button>
+            </div>
+        </div>
     </div>
 </template>
 
 <script>
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import { SearchAddon } from "@xterm/addon-search";
 import { TERMINAL_COLS, TERMINAL_ROWS } from "../../../common/util-common";
+import { terminalTheme } from "../terminal-theme";
 
 export default {
     /**
      * @type {Terminal}
      */
     terminal: null,
-    components: {
-
-    },
     props: {
         name: {
             type: String,
@@ -58,8 +81,8 @@ export default {
 
         // Mode
         // displayOnly: Only display terminal output
-        // mainTerminal: Allow input limited commands and output
-        // interactive: Free input and output
+        // mainTerminal: Interactive shell of the Dockge host, raw pass-through
+        // interactive: Interactive shell inside a container, raw pass-through
         mode: {
             type: String,
             default: "displayOnly",
@@ -69,35 +92,33 @@ export default {
     data() {
         return {
             first: true,
-            terminalInputBuffer: "",
-            cursorPosition: 0,
+            showSearch: false,
+            searchTerm: "",
+            lastRows: 0,
+            lastCols: 0,
         };
     },
-    created() {
-
-    },
     mounted() {
-        let cursorBlink = true;
-
-        if (this.mode === "displayOnly") {
-            cursorBlink = false;
-        }
-
         this.terminal = new Terminal({
             fontSize: 14,
             fontFamily: "'JetBrains Mono', monospace",
-            cursorBlink,
+            cursorBlink: this.mode !== "displayOnly",
             cols: this.cols,
             rows: this.rows,
+            scrollback: 1000,
+            theme: terminalTheme,
         });
 
-        if (this.mode === "mainTerminal") {
-            this.mainTerminalConfig();
-        } else if (this.mode === "interactive") {
-            this.interactiveTerminalConfig();
-        }
+        this.fitAddon = new FitAddon();
+        this.searchAddon = new SearchAddon();
 
-        //this.terminal.loadAddon(new WebLinksAddon());
+        this.terminal.loadAddon(this.fitAddon);
+        this.terminal.loadAddon(new WebLinksAddon());
+        this.terminal.loadAddon(this.searchAddon);
+
+        if (this.mode !== "displayOnly") {
+            this.rawPassThroughConfig();
+        }
 
         // Bind to a div
         this.terminal.open(this.$refs.terminal);
@@ -137,12 +158,19 @@ export default {
                 }
             });
         }
-        // Fit the terminal width to the div container size after terminal is created.
-        this.updateTerminalSize();
+
+        this.fitAndResize();
+
+        // Refit on any layout change (window resize, sidebar collapse, …),
+        // not just window resize events.
+        this.resizeObserver = new ResizeObserver(() => {
+            this.fitAndResize();
+        });
+        this.resizeObserver.observe(this.$refs.terminal);
     },
 
     unmounted() {
-        window.removeEventListener("resize", this.onResizeEvent); // Remove the resize event listener from the window object.
+        this.resizeObserver?.disconnect();
         this.$root.unbindTerminal(this.name);
         this.terminal.dispose();
         this.$refs.terminal?.removeEventListener("contextmenu", this.handleContextMenu);
@@ -164,102 +192,41 @@ export default {
             }
         },
 
-        removeInput() {
-            const textAfterCursorLength = this.terminalInputBuffer.length - this.cursorPosition;
-            const spaces = " ".repeat(textAfterCursorLength);
-            const backspaceCount = this.terminalInputBuffer.length;
-            const backspaces = "\b \b".repeat(backspaceCount);
-            this.cursorPosition = 0;
-            this.terminal.write(spaces + backspaces);
-            this.terminalInputBuffer = "";
-        },
-
-        clearCurrentLine() {
-            // Move cursor to the beginning of the input and clear it
-            const backspaces = "\b".repeat(this.cursorPosition);
-            const spaces = " ".repeat(this.terminalInputBuffer.length);
-            const moreBackspaces = "\b".repeat(this.terminalInputBuffer.length);
-            this.terminal.write(backspaces + spaces + moreBackspaces);
-        },
-
-        mainTerminalConfig() {
-            this.terminal.onKey(e => {
-                // Optional: keep for debugging
-                // console.debug("Encode: " + JSON.stringify(e.key));
-
-                if (e.key === "\r") {
-                    // Return if no input
-                    if (this.terminalInputBuffer.length === 0) {
-                        return;
-                    }
-
-                    const buffer = this.terminalInputBuffer;
-
-                    // Remove the input from the terminal
-                    this.removeInput();
-
-                    this.$root.emitAgent(this.endpoint, "terminalInput", this.name, buffer + e.key, (err) => {
-                        this.$root.toastError(err.msg);
-                    });
-                } else if (e.key === "\u007F") {      // Backspace
-                    if (this.cursorPosition > 0) {
-                        // Remove character to the left of cursor
-                        const beforeCursor = this.terminalInputBuffer.slice(0, this.cursorPosition - 1);
-                        const afterCursor = this.terminalInputBuffer.slice(this.cursorPosition);
-                        this.terminalInputBuffer = beforeCursor + afterCursor;
-                        this.cursorPosition--;
-
-                        // Redraw the line
-                        this.terminal.write("\b" + afterCursor + " \b".repeat(afterCursor.length + 1));
-                    }
-                } else if (e.key === "\u001B\u005B\u0033\u007E") { // Delete key
-                    if (this.cursorPosition < this.terminalInputBuffer.length) {
-                        // Remove character to the right of cursor
-                        const beforeCursor = this.terminalInputBuffer.slice(0, this.cursorPosition);
-                        const afterCursor = this.terminalInputBuffer.slice(this.cursorPosition + 1);
-                        this.terminalInputBuffer = beforeCursor + afterCursor;
-
-                        // Redraw the line from cursor position
-                        this.terminal.write(afterCursor + " \b".repeat(afterCursor.length + 1));
-                    }
-                } else if (e.key === "\u001B\u005B\u0041" || e.key === "\u001B\u005B\u0042") {      // UP OR DOWN
-                    // Do nothing
-                } else if (e.key === "\u001B\u005B\u0043") {      // RIGHT
-                    if (this.cursorPosition < this.terminalInputBuffer.length) {
-                        this.terminal.write(this.terminalInputBuffer[this.cursorPosition]);
-                        this.cursorPosition++;
-                    }
-                } else if (e.key === "\u001B\u005B\u0044") {      // LEFT
-                    if (this.cursorPosition > 0) {
-                        this.terminal.write("\b");
-                        this.cursorPosition--;
-                    }
-                } else if (e.key === "\u0003") {      // Ctrl + C
-                    console.debug("Ctrl + C");
-                    this.$root.emitAgent(this.endpoint, "terminalInput", this.name, e.key);
-                    this.removeInput();
-                } else if (e.key === "\u0016" || (e.domEvent?.ctrlKey && e.key.toLowerCase() === "v")) {      // Ctrl + V
-                    this.handlePaste();
-                } else if (e.key === "\u0009" || e.key.startsWith("\u001B")) {      // TAB or other special keys
-                    // Do nothing
-                } else {
-                    const textBeforeCursor = this.terminalInputBuffer.slice(0, this.cursorPosition);
-                    const textAfterCursor = this.terminalInputBuffer.slice(this.cursorPosition);
-                    this.terminalInputBuffer = textBeforeCursor + e.key + textAfterCursor;
-                    this.terminal.write(e.key + textAfterCursor + "\b".repeat(textAfterCursor.length));
-                    this.cursorPosition++;
+        /**
+         * Forward every keystroke to the server-side PTY untouched.
+         *
+         * The previous implementation emulated line editing in JavaScript
+         * (local buffer, manual backspace/redraw) and swallowed Tab and the
+         * arrow keys. That disabled bash's own readline: no completion, no
+         * history, no Ctrl-R. With raw pass-through plus a valid TERM
+         * (xterm-256color) and bash-completion installed in the image, the
+         * console behaves like a real terminal.
+         */
+        rawPassThroughConfig() {
+            this.terminal.attachCustomKeyEventHandler((e) => {
+                if (e.type !== "keydown") {
+                    return true;
                 }
+
+                // Ctrl/Cmd+F opens the output search overlay and must never
+                // reach the shell.
+                if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "f") {
+                    this.openSearch();
+                    return false;
+                }
+
+                // In a raw terminal Ctrl+V sends XOFF (pauses output); use it
+                // for clipboard paste instead. Ctrl+Shift+V is left to xterm
+                // as the conventional terminal-paste binding.
+                if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "v") {
+                    this.handlePaste();
+                    return false;
+                }
+
+                return true;
             });
-        },
 
-        interactiveTerminalConfig() {
             this.terminal.onKey(e => {
-                // Handle Ctrl+V for paste
-                if (e.key === "\u0016" || (e.domEvent?.ctrlKey && e.key.toLowerCase() === "v")) {
-                    this.handlePaste();
-                    return;
-                }
-
                 this.$root.emitAgent(this.endpoint, "terminalInput", this.name, e.key, (res) => {
                     if (!res.ok) {
                         this.$root.toastRes(res);
@@ -269,33 +236,62 @@ export default {
         },
 
         /**
-         * Update the terminal size to fit the container size.
-         *
-         * If the terminalFitAddOn is not created, creates it, loads it and then fits the terminal to the appropriate size.
-         * It then addes an event listener to the window object to listen for resize events and calls the fit method of the terminalFitAddOn.
+         * Fit the terminal to its container and notify the server about the
+         * new size (only when it actually changed, to avoid PTY resize spam).
          */
-        updateTerminalSize() {
-            if (!Object.hasOwn(this, "terminalFitAddOn")) {
-                this.terminalFitAddOn = new FitAddon();
-                this.terminal.loadAddon(this.terminalFitAddOn);
-                window.addEventListener("resize", this.onResizeEvent);
+        fitAndResize() {
+            this.fitAddon.fit();
+
+            const rows = this.terminal.rows;
+            const cols = this.terminal.cols;
+
+            if (rows !== this.lastRows || cols !== this.lastCols) {
+                this.lastRows = rows;
+                this.lastCols = cols;
+                this.$root.emitAgent(this.endpoint, "terminalResize", this.name, rows, cols);
             }
-            this.terminalFitAddOn.fit();
         },
-        /**
-         * Handles the resize event of the terminal component.
-         */
-        onResizeEvent() {
-            this.terminalFitAddOn.fit();
-            let rows = this.terminal.rows;
-            let cols = this.terminal.cols;
-            this.$root.emitAgent(this.endpoint, "terminalResize", this.name, rows, cols);
+
+        openSearch() {
+            this.showSearch = true;
+            this.$nextTick(() => {
+                this.$refs.searchInput?.focus();
+            });
+        },
+
+        closeSearch() {
+            this.showSearch = false;
+            this.searchAddon.clearDecorations();
+            this.terminal.focus();
+        },
+
+        findNext(forward) {
+            if (!this.searchTerm) {
+                return;
+            }
+
+            const options = {
+                incremental: false,
+                decorations: {
+                    activeMatchColorOverviewRuler: "#38bdf8",
+                },
+            };
+
+            if (forward) {
+                this.searchAddon.findNext(this.searchTerm, options);
+            } else {
+                this.searchAddon.findPrevious(this.searchTerm, options);
+            }
         },
 
         /**
          * Handle clipboard paste operation
          */
         async handlePaste() {
+            if (this.mode === "displayOnly") {
+                return;
+            }
+
             try {
                 const text = await navigator.clipboard.readText();
                 if (text) {
@@ -307,34 +303,15 @@ export default {
         },
 
         /**
-         * Paste text into the terminal based on current mode
+         * Paste text into the terminal: with raw pass-through the server-side
+         * shell handles it exactly like a physical paste would.
          */
         pasteText(text) {
-            if (this.mode === "mainTerminal") {
-                // For main terminal, insert text at current cursor position
-                const beforeCursor = this.terminalInputBuffer.slice(0, this.cursorPosition);
-                const afterCursor = this.terminalInputBuffer.slice(this.cursorPosition);
-
-                // Update the buffer with inserted text
-                this.terminalInputBuffer = beforeCursor + text + afterCursor;
-
-                // Clear the current line and rewrite it
-                this.clearCurrentLine();
-                this.terminal.write(this.terminalInputBuffer);
-
-                // Move cursor to the correct position (after the pasted text)
-                this.cursorPosition += text.length;
-                const backspaces = "\b".repeat(afterCursor.length);
-                this.terminal.write(backspaces);
-
-            } else if (this.mode === "interactive") {
-                // For interactive terminal, send directly to server
-                this.$root.emitAgent(this.endpoint, "terminalInput", this.name, text, (res) => {
-                    if (!res.ok) {
-                        this.$root.toastRes(res);
-                    }
-                });
-            }
+            this.$root.emitAgent(this.endpoint, "terminalInput", this.name, text, (res) => {
+                if (!res.ok) {
+                    this.$root.toastRes(res);
+                }
+            });
         },
 
         /**
@@ -344,8 +321,7 @@ export default {
             // Prevent default context menu
             event.preventDefault();
 
-            // Only handle paste for modes that support input
-            if (this.mode === "mainTerminal" || this.mode === "interactive") {
+            if (this.mode !== "displayOnly") {
                 this.handlePaste();
             }
         },
@@ -376,14 +352,36 @@ export default {
 </script>
 
 <style scoped lang="scss">
+.terminal-container {
+    position: relative;
+}
+
 .main-terminal {
     height: 100%;
+}
+
+.terminal-search {
+    position: absolute;
+    top: 10px;
+    right: 14px;
+    z-index: 5;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    padding: 8px;
+    background: rgba(11, 15, 20, 0.92);
+    border: 1px solid #223045;
+    border-radius: 8px;
+
+    input {
+        width: 240px;
+    }
 }
 </style>
 
 <style lang="scss">
 .terminal {
-    background-color: black !important;
+    background-color: #0b0f14 !important;
     height: 100%;
 }
 </style>

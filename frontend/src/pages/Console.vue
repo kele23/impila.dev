@@ -57,6 +57,8 @@ export default {
 
 <style scoped lang="scss">
 .terminal {
-    height: 410px;
+    /* Fill the viewport: the console is the whole point of the page */
+    height: calc(100vh - 260px);
+    min-height: 420px;
 }
 </style>

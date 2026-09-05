@@ -1,4 +1,10 @@
 {
+    "search": {
+        "placeholder": "Search output",
+        "previous": "Previous match",
+        "next": "Next match",
+        "close": "Close search"
+    },
     "languageName": "English",
     "Create your admin account": "Create your admin account",
     "authIncorrectCreds": "Incorrect username or password.",
