@@ -63,6 +63,14 @@ Terminal remains xterm.js (unrelated).
 
 
 ## Sprint 4 — UI restyle, page by page (P4) — IN PROGRESS
+
+Progress 2026-09-07: P4 rounds 1-3 + P5 usability (deploy guard, Ctrl+P,
+Ctrl+K, tree keyboard, host resources card, file CRUD in explorer backend
++ UI) + P6 **Bootstrap removal complete** (877f11c..0f685d4): Tailwind-only
+frontend with Preflight, DModal/DDropdown/CommandOverlay primitives,
+action-btn/note/chip/card utilities; bootstrap and bootstrap-vue-next
+removed from dependencies. Remaining: Compose.vue/Container.vue splits
+(p4 slice 7), log usability (p5 S4), then security-hardening.
 Working steps in plans/p4-ui-restyle.md (untracked).
 - [x] Slice 1 (2127d90): stack dashboard full-width (editor column gone for
       existing stacks) + explorer VS Code styling: ghost-btn @utility
