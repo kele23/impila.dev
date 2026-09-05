@@ -29,6 +29,7 @@
 
 <script>
 import { monaco } from "../../monaco-setup";
+import { attachComposeDiagnostics, formatComposeModel } from "../../compose/monaco-providers";
 import { useToast } from "vue-toastification";
 
 const toast = useToast();
@@ -113,8 +114,27 @@ export default {
         });
         // The content listener must always sit on the CURRENT model, so it is
         // re-attached every time setModel switches tabs.
-        this.modelListener = this.editor.onDidChangeModel(() => this.attachContentListener());
+        this.modelListener = this.editor.onDidChangeModel(() => {
+            this.attachContentListener();
+            this.attachDiagnosticsForCurrentModel();
+        });
         this.attachContentListener();
+
+        // Same compose affordances as the add-flow editor: prettier format via
+        // keyboard + context menu (yaml models only).
+        this.diagnosticsAttached = new Set();
+        this.editor.addAction({
+            id: "dockge.explorerFormat",
+            label: this.$t("composeDiff.format"),
+            keybindings: [ monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF ],
+            contextMenuGroupId: "1_modification",
+            contextMenuOrder: 1.2,
+            run: (editor) => {
+                if (editor.getModel() && editor.getModel().getLanguageId() === "yaml") {
+                    formatComposeModel(editor);
+                }
+            },
+        });
     },
     beforeUnmount() {
         window.removeEventListener("keydown", this.onKeydown);
@@ -146,6 +166,19 @@ export default {
             this.contentListener = model ? model.onDidChangeContent(() => {
                 this.revision++;
             }) : null;
+        },
+        /** Inline compose diagnostics per yaml model, attached once each. */
+        attachDiagnosticsForCurrentModel() {
+            const model = this.editor.getModel();
+            if (!model || model.getLanguageId() !== "yaml") {
+                return;
+            }
+            const key = model.uri.toString();
+            if (this.diagnosticsAttached.has(key)) {
+                return;
+            }
+            this.diagnosticsAttached.add(key);
+            attachComposeDiagnostics(model);
         },
         /** dirty is derived from the model value against the on-disk baseline. */
         isDirty(tab) {
