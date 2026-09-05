@@ -62,6 +62,13 @@ monaco-editor 0.52.2 (pinned); LAN-local serving makes the payload free.
 Terminal remains xterm.js (unrelated).
 
 
+## Sprint 4 — UI restyle, page by page (P4) — IN PROGRESS
+Working steps in plans/p4-ui-restyle.md (untracked).
+- [x] Slice 1 (2127d90): stack dashboard full-width (editor column gone for
+      existing stacks) + explorer VS Code styling: ghost-btn @utility
+      (kills the UA buttonface bands), 13px tree with active-file highlight,
+      35px tabs, icon refresh, back-to-stack link.
+
 ## Deployment switch (2026-09-05)
 - Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
 - Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).
