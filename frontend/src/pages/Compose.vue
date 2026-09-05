@@ -3,7 +3,7 @@
         <div>
             <div class="stack-head mb-3">
                 <h1 v-if="isAdd" class="mb-0 text-lg font-semibold">{{ $t("compose") }}</h1>
-                <h1 v-else class="mb-0 text-lg font-semibold d-flex align-items-center gap-2">
+                <h1 v-else class="mb-0 text-lg font-semibold flex items-center gap-2">
                     <Uptime :stack="globalStack" :pill="true" /> {{ stack.name }}
                     <span v-if="$root.agentCount > 1 && endpoint !== ''" class="agent-name">
                         ({{ endpointDisplay }})
@@ -51,16 +51,18 @@
                         {{ $t("stopStack") }}
                     </button>
 
-                    <BDropdown right text="" variant="normal" toggle-class="action-btn is-sm">
-                        <BDropdownItem @click="downStack">
-                            <font-awesome-icon icon="stop" class="me-1" />
-                            {{ $t("downStack") }}
-                        </BDropdownItem>
-                    </BDropdown>
+                    <DDropdown align="right" variant="is-sm is-icon">
+                        <template #default="{ close }">
+                            <button type="button" class="menu-item" @click="close(); downStack()">
+                                <font-awesome-icon icon="stop" />
+                                {{ $t("downStack") }}
+                            </button>
+                        </template>
+                    </DDropdown>
 
                     <button v-if="isEditMode && !isAdd" class="btn action-btn" :disabled="processing" @click="discardStack">{{ $t("discardStack") }}</button>
 
-                    <button v-if="!isEditMode" class="btn action-btn is-danger" :disabled="processing" @click="showDeleteDialog = !showDeleteDialog">
+                    <button v-if="!isEditMode" class="btn action-btn is-danger" :disabled="processing" @click="$refs.confirmDelete.show()">
                         <font-awesome-icon icon="trash" class="me-1" />
                         {{ $t("deleteStack") }}
                     </button>
@@ -70,7 +72,7 @@
             <!-- URLs -->
             <div v-if="urls.length > 0" class="mb-3">
                 <a v-for="(urlItem, index) in urls" :key="index" target="_blank" :href="urlItem.url">
-                    <span class="badge bg-secondary me-2">{{ urlItem.display }}</span>
+                    <span class="url-chip">{{ urlItem.display }}</span>
                 </a>
             </div>
 
@@ -87,23 +89,23 @@
                 ></Terminal>
             </transition>
 
-            <div v-if="stack.isManagedByDockge" class="row">
-                <div :class="isAdd ? 'col-lg-6' : 'col-lg-12'">
+            <div v-if="stack.isManagedByDockge" class="compose-grid" :class="{ 'two-col': isAdd }">
+                <div class="min-w-0">
                     <!-- General -->
                     <div v-if="isAdd">
                         <h4 class="mb-3">{{ $t("general") }}</h4>
-                        <div class="shadow-box big-padding mb-3">
+                        <div class="card mb-3">
                             <!-- Stack Name -->
                             <div>
-                                <label for="name" class="form-label">{{ $t("stackName") }}</label>
-                                <input id="name" v-model="stack.name" type="text" class="form-control" required @blur="stackNameToLowercase">
+                                <label for="name" class="field-label">{{ $t("stackName") }}</label>
+                                <input id="name" v-model="stack.name" type="text" class="input" required @blur="stackNameToLowercase">
                                 <div class="form-text">{{ $t("Lowercase only") }}</div>
                             </div>
 
                             <!-- Endpoint -->
                             <div class="mt-3">
-                                <label for="name" class="form-label">{{ $t("dockgeAgent") }}</label>
-                                <select v-model="stack.endpoint" class="form-select">
+                                <label for="name" class="field-label">{{ $t("dockgeAgent") }}</label>
+                                <select v-model="stack.endpoint" class="select">
                                     <option v-for="(agent, agentEndpoint) in $root.agentList" :key="agentEndpoint" :value="agentEndpoint" :disabled="$root.agentStatusList[agentEndpoint] != 'online'">
                                         ({{ $root.agentStatusList[agentEndpoint] }}) {{ (agent.name !== '') ? agent.name : agent.url || $t("Current") }}
                                     </option>
@@ -115,11 +117,11 @@
                     <!-- Containers -->
                     <h4 class="mb-3">{{ $tc("container", 2) }}</h4>
 
-                    <div v-if="isEditMode" class="input-group mb-3">
+                    <div v-if="isEditMode" class="mb-3 flex gap-2">
                         <input
                             v-model="newContainerName"
                             :placeholder="$t(`New Container Name...`)"
-                            class="form-control"
+                            class="input"
                             @keyup.enter="addContainer"
                         />
                         <button class="btn action-btn is-primary" @click="addContainer">
@@ -147,10 +149,10 @@
                     <!-- General -->
                     <div v-if="isEditMode">
                         <h4 class="mb-3">{{ $t("extra") }}</h4>
-                        <div class="shadow-box big-padding mb-3">
+                        <div class="card mb-3">
                             <!-- URLs -->
                             <div class="mb-4">
-                                <label class="form-label">
+                                <label class="field-label">
                                     {{ $tc("url", 2) }}
                                 </label>
                                 <ArrayInput name="urls" :display-name="$t('url')" placeholder="https://" object-type="x-dockge" />
@@ -172,11 +174,11 @@
                         ></Terminal>
                     </div>
                 </div>
-                <div v-if="isAdd" class="col-lg-6">
+                <div v-if="isAdd" class="min-w-0">
                     <h4 class="mb-3">{{ stack.composeFileName }}</h4>
 
                     <!-- YAML editor (add flow only; existing stacks edit through Files) -->
-                    <div v-if="isAdd" class="shadow-box mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
+                    <div v-if="isAdd" class="card mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
                         <MonacoEditor
                             v-model="stack.composeYAML"
                             language="yaml"
@@ -192,7 +194,7 @@
                     <!-- ENV editor -->
                     <div v-if="isEditMode">
                         <h4 class="mb-3">.env</h4>
-                        <div class="shadow-box mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
+                        <div class="card mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
                             <MonacoEditor
                                 v-model="stack.composeENV"
                                 language="python"
@@ -206,13 +208,13 @@
                         <!-- Volumes -->
                         <div v-if="false">
                             <h4 class="mb-3">{{ $tc("volume", 2) }}</h4>
-                            <div class="shadow-box big-padding mb-3">
+                            <div class="card mb-3">
                             </div>
                         </div>
 
                         <!-- Networks -->
                         <h4 class="mb-3">{{ $tc("network", 2) }}</h4>
-                        <div class="shadow-box big-padding mb-3">
+                        <div class="card mb-3">
                             <NetworkInput />
                         </div>
                     </div>
@@ -233,9 +235,9 @@
             </div>
 
             <!-- Delete Dialog -->
-            <BModal v-model="showDeleteDialog" :cancelTitle="$t('cancel')" :okTitle="$t('deleteStack')" okVariant="danger" @ok="deleteDialog">
+            <Confirm ref="confirmDelete" btn-style="is-danger" :yes-text="$t('deleteStack')" :no-text="$t('cancel')" @yes="deleteDialog">
                 {{ $t("deleteStackMsg") }}
-            </BModal>
+            </Confirm>
 
             <!-- Deploy diff preview (P3 step 4) -->
             <ComposeDiffModal
@@ -266,7 +268,8 @@ import {
     PROGRESS_TERMINAL_ROWS,
     RUNNING
 } from "../../../common/util-common";
-import { BModal } from "bootstrap-vue-next";
+import Confirm from "../components/Confirm.vue";
+import DDropdown from "../components/DDropdown.vue";
 import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
 
@@ -291,7 +294,8 @@ export default {
         ComposeDiffModal,
         FontAwesomeIcon,
         MonacoEditor,
-        BModal,
+        Confirm,
+        DDropdown,
     },
     beforeRouteUpdate(to, from, next) {
         this.exitConfirm(next);
@@ -317,7 +321,6 @@ export default {
             dockerStats: {},
             isEditMode: false,
             submitted: false,
-            showDeleteDialog: false,
             editorFocus: false,
             showDiffBeforeDeploy: false,
             deployDiffConfirmed: false,
@@ -974,11 +977,40 @@ h4 {
     height: 200px;
 }
 
+/* Two-column only for the add flow; existing stacks run full width */
+.compose-grid {
+    display: block;
+}
+
+.compose-grid.two-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+}
+
+@media (max-width: 991px) {
+    .compose-grid.two-col {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+.url-chip {
+    display: inline-block;
+    margin-right: 0.5rem;
+    padding: 0.25em 0.6em;
+    font-size: 0.6875rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-tab);
+    background-color: var(--color-field);
+    color: var(--color-ink-muted);
+}
+
 .editor-box {
     font-family: 'JetBrains Mono', monospace;
     font-size: 14px;
     height: 480px;
     overflow: hidden;
+    padding: 0;
 }
 
 .agent-name {

@@ -215,6 +215,20 @@
     }
 }
 
+@utility field-label {
+    display: block;
+    margin-bottom: 0.375rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--color-ink);
+}
+
+@utility form-text {
+    margin-top: 0.25rem;
+    font-size: 0.75rem;
+    color: var(--color-subtle);
+}
+
 @utility menu-pop {
     position: absolute;
     z-index: 1070;
