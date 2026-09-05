@@ -58,6 +58,7 @@ import {
     faChevronCircleRight,
     faChevronCircleDown,
     faMagic,
+    faFolderTree,
 } from "@fortawesome/free-solid-svg-icons";
 
 library.add(
@@ -117,6 +118,7 @@ library.add(
     faChevronCircleRight,
     faChevronCircleDown,
     faMagic,
+    faFolderTree,
 );
 
 export { FontAwesomeIcon };

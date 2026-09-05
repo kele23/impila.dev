@@ -26,6 +26,11 @@
                         {{ $t("composeDiff.format") }}
                     </button>
 
+                    <router-link v-if="!isAdd && !stack.endpoint" class="btn btn-normal" :to="explorerUrl">
+                        <font-awesome-icon icon="folder-tree" class="me-1" />
+                        {{ $t("explorer.files") }}
+                    </router-link>
+
                     <button v-if="!isEditMode" class="btn btn-secondary" :disabled="processing" @click="enableEditMode">
                         <font-awesome-icon icon="pen" class="me-1" />
                         {{ $t("editStack") }}
@@ -494,6 +499,10 @@ export default {
             } else {
                 return `/compose/${this.stack.name}`;
             }
+        },
+
+        explorerUrl() {
+            return `/stack/${this.stack.name}/explorer`;
         },
     },
     watch: {
