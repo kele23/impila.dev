@@ -9,6 +9,7 @@ import Compose from "./pages/Compose.vue";
 import ContainerTerminal from "./pages/ContainerTerminal.vue";
 
 const Settings = () => import("./pages/Settings.vue");
+const Explorer = () => import("./pages/Explorer.vue");
 
 // Settings - Sub Pages
 import Appearance from "./components/settings/Appearance.vue";
@@ -53,6 +54,11 @@ const routes = [
                                 path: "/terminal/:stackName/:serviceName/:type/:endpoint",
                                 component: ContainerTerminal,
                                 name: "containerTerminalEndpoint",
+                            },
+                            {
+                                path: "stack/:stackName/explorer",
+                                component: Explorer,
+                                name: "explorer",
                             },
                         ]
                     },

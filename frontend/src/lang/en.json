@@ -182,5 +182,45 @@
         "undefinedVolume": "Named volume \"{name}\" (referenced by \"{service}\") is not declared under the top-level volumes",
         "undefinedNetwork": "Network \"{name}\" (referenced by \"{service}\") is not declared under the top-level networks",
         "noServices": "This compose file does not define any services"
+    },
+    "explorer": {
+        "title": "Stack Explorer",
+        "stackLabel": "Stack: {name}",
+        "files": "Files",
+        "refresh": "Refresh",
+        "refreshHint": "Reload every open folder",
+        "retry": "Retry",
+        "loading": "Loading…",
+        "truncated": "Too many entries: some files in this folder are not listed.",
+        "emptyStack": "This stack folder is empty.",
+        "emptyFolder": "Empty folder",
+        "noFile": "Select a file in the tree to open it here.",
+        "unsaved": "Unsaved changes",
+        "closeTab": "Close {name}",
+        "closeDirtyConfirm": "{name} has unsaved changes. Close it anyway?",
+        "save": "Save",
+        "saveHint": "Ctrl+S or Cmd+S",
+        "saved": "Saved {name}",
+        "saveFailed": "Cannot save {name}: {reason}",
+        "openFailed": "Cannot open {name}: {reason}",
+        "conflictOnDisk": "{name} changed on disk since you opened it. Reopen the file before saving.",
+        "errors": {
+            "invalidStackName": "Invalid stack name.",
+            "traversal": "This path escapes the stack folder.",
+            "absolutePath": "Absolute paths are not allowed.",
+            "notDirectory": "This path is not a folder.",
+            "notFile": "This path is not a file.",
+            "binary": "Binary files cannot be opened here.",
+            "tooLarge": "The file is too large for the editor.",
+            "notFound": "The file or folder no longer exists.",
+            "generic": "The operation failed."
+        }
+    },
+    "composeDiff": {
+        "format": "Format",
+        "formatted": "Compose document formatted",
+        "title": "Changes since the deployed file",
+        "hint": "Left: on disk → right: pending editor text",
+        "deploy": "Deploy anyway"
     }
 }

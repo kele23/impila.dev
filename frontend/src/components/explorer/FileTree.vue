@@ -1,0 +1,273 @@
+<template>
+    <div class="flex h-full min-h-0 flex-col bg-surface text-ink">
+        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
+            <span class="truncate text-xs uppercase tracking-wide text-ink-muted">{{ $t("explorer.files") }}</span>
+            <button
+                type="button"
+                class="shrink-0 rounded-control border border-line px-2 py-0.5 text-xs text-ink-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                :disabled="busy"
+                :title="$t('explorer.refreshHint')"
+                @click="refresh"
+            >
+                {{ $t("explorer.refresh") }}
+            </button>
+        </div>
+
+        <div class="min-h-0 flex-1 overflow-y-auto py-1 font-mono text-xs">
+            <template v-for="row in rows" :key="row.key">
+                <p v-if="row.kind === 'loading'" class="py-1 pr-3 text-ink-muted" :style="pad(row.depth)">
+                    {{ $t("explorer.loading") }}
+                </p>
+                <p v-else-if="row.kind === 'empty'" class="py-1 pr-3 italic text-ink-muted" :style="pad(row.depth)">
+                    {{ emptyText(row.node) }}
+                </p>
+                <p v-else-if="row.kind === 'truncated'" class="py-1 pr-3 italic text-warn" :style="pad(row.depth)">
+                    {{ $t("explorer.truncated") }}
+                </p>
+                <div v-else-if="row.kind === 'error'" class="flex items-center gap-2 py-1 pr-3 text-err" :style="pad(row.depth)">
+                    <span class="min-w-0 flex-1 truncate" :title="errorText(row.node)">{{ errorText(row.node) }}</span>
+                    <button type="button" class="shrink-0 rounded-control border border-line px-2 py-0.5 text-ink-muted hover:border-accent hover:text-accent" @click="loadChildren(row.node)">
+                        {{ $t("explorer.retry") }}
+                    </button>
+                </div>
+                <button
+                    v-else
+                    type="button"
+                    class="flex w-full items-center gap-1.5 py-1 pr-3 text-left hover:bg-raised"
+                    :style="pad(row.depth)"
+                    :title="row.node.relPath"
+                    @click="select(row.node)"
+                >
+                    <span class="w-3 shrink-0 text-ink-muted">{{ row.node.isDirectory ? (row.node.expanded ? "▾" : "▸") : "" }}</span>
+                    <svg v-if="row.node.isDirectory" class="h-3.5 w-3.5 shrink-0 text-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                        <path d="M1.75 3.25h4.1l1.3 1.8h6.1v8h-11.5z" />
+                    </svg>
+                    <svg v-else class="h-3.5 w-3.5 shrink-0 text-ink-muted" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                        <path d="M4.25 1.75h4.6l2.9 2.9v9.6h-7.5z" />
+                    </svg>
+                    <span class="min-w-0 truncate">{{ row.node.name }}</span>
+                </button>
+            </template>
+        </div>
+    </div>
+</template>
+
+<script>
+/** Sub-path of the stack folder root, as accepted by listStackDir. */
+const ROOT_PATH = "";
+
+/** i18n key per machine-readable listStackDir failure code. */
+const LIST_ERROR_KEYS = {
+    invalidStackName: "explorer.errors.invalidStackName",
+    traversal: "explorer.errors.traversal",
+    absolutePath: "explorer.errors.absolutePath",
+    notDirectory: "explorer.errors.notDirectory",
+    notFile: "explorer.errors.notFile",
+    error: "explorer.errors.notFound",
+};
+
+/**
+ * Flat tree node. Every key is declared here so the whole subtree stays
+ * reactive once it is held in data().
+ * @param {object} entry Directory entry from listStackDir
+ * @param {string} parentPath Relative path of the containing directory
+ * @returns {object} node
+ */
+function makeNode(entry, parentPath) {
+    return {
+        name: entry.name,
+        relPath: parentPath ? parentPath + "/" + entry.name : entry.name,
+        isDirectory: entry.isDirectory,
+        size: entry.size,
+        mtimeMs: entry.mtimeMs,
+        expanded: false,
+        loaded: false,
+        loading: false,
+        truncated: false,
+        errorCode: "",
+        children: null,
+    };
+}
+
+/**
+ * VSCode-like lazy tree over a stack folder: one listStackDir call per folder,
+ * children cached, rows flattened so the template needs no recursion.
+ */
+export default {
+    props: {
+        /** Stack folder to browse */
+        stackName: {
+            type: String,
+            required: true,
+        },
+    },
+    emits: [ "open" ],
+    data() {
+        return {
+            root: {
+                name: this.stackName,
+                relPath: ROOT_PATH,
+                isDirectory: true,
+                size: 0,
+                mtimeMs: 0,
+                expanded: true,
+                loaded: false,
+                loading: false,
+                truncated: false,
+                errorCode: "",
+                children: null,
+            },
+            pending: 0,
+        };
+    },
+    computed: {
+        busy() {
+            return this.pending > 0;
+        },
+        rows() {
+            const rows = this.statusRows(this.root, 0);
+            this.appendRows(this.root.children, 0, rows);
+            return rows;
+        },
+    },
+    watch: {
+        stackName() {
+            this.root.children = null;
+            this.root.loaded = false;
+            this.root.errorCode = "";
+            this.loadChildren(this.root);
+        },
+    },
+    mounted() {
+        this.loadChildren(this.root);
+    },
+    methods: {
+        /** Inline indentation for a flattened row. */
+        pad(depth) {
+            return { paddingLeft: 8 + depth * 14 + "px" };
+        },
+        emptyText(node) {
+            return node.relPath === ROOT_PATH ? this.$t("explorer.emptyStack") : this.$t("explorer.emptyFolder");
+        },
+        errorText(node) {
+            return this.$t(LIST_ERROR_KEYS[node.errorCode] ?? "explorer.errors.generic");
+        },
+        /** Node lookup by relative path, always returning the reactive proxy. */
+        findNode(relPath) {
+            if (relPath === ROOT_PATH) {
+                return this.root;
+            }
+            let nodes = this.root.children;
+            let node = null;
+            for (const part of relPath.split("/")) {
+                if (!nodes) {
+                    return null;
+                }
+                node = nodes.find((child) => child.name === part) ?? null;
+                nodes = node ? node.children : null;
+            }
+            return node;
+        },
+        statusRows(node, depth) {
+            const rows = [];
+            if (node.loading) {
+                rows.push({ key: node.relPath + "#loading",
+                    kind: "loading",
+                    node,
+                    depth });
+            }
+            if (node.errorCode) {
+                rows.push({ key: node.relPath + "#error",
+                    kind: "error",
+                    node,
+                    depth });
+            }
+            if (!node.loading && !node.errorCode && node.loaded && node.children.length === 0) {
+                rows.push({ key: node.relPath + "#empty",
+                    kind: "empty",
+                    node,
+                    depth });
+            }
+            if (node.truncated) {
+                rows.push({ key: node.relPath + "#truncated",
+                    kind: "truncated",
+                    node,
+                    depth });
+            }
+            return rows;
+        },
+        appendRows(nodes, depth, out) {
+            if (!nodes) {
+                return;
+            }
+            for (const node of nodes) {
+                out.push({ key: node.relPath,
+                    kind: "node",
+                    node,
+                    depth });
+                if (node.isDirectory && node.expanded) {
+                    out.push(...this.statusRows(node, depth + 1));
+                    this.appendRows(node.children, depth + 1, out);
+                }
+            }
+        },
+        /** List one directory, caching children and preserving expansion state. */
+        loadChildren(node) {
+            const relPath = node.relPath;
+            node.loading = true;
+            node.errorCode = "";
+            this.pending++;
+
+            this.$root.getSocket().emit("listStackDir", this.stackName, relPath, (res) => {
+                this.pending--;
+                const target = this.findNode(relPath);
+                if (!target) {
+                    return;
+                }
+                target.loading = false;
+
+                if (!res || res.ok !== true) {
+                    target.errorCode = res?.code ?? "error";
+                    return;
+                }
+
+                const previous = new Map((target.children ?? []).map((child) => [ child.name, child ]));
+                target.children = res.entries.map((entry) => {
+                    const cached = previous.get(entry.name);
+                    if (cached && cached.isDirectory === entry.isDirectory) {
+                        cached.size = entry.size;
+                        cached.mtimeMs = entry.mtimeMs;
+                        return cached;
+                    }
+                    return makeNode(entry, relPath);
+                });
+                target.truncated = res.truncated === true;
+                target.loaded = true;
+                target.errorCode = "";
+            });
+        },
+        select(node) {
+            if (!node.isDirectory) {
+                this.$emit("open", node.relPath);
+                return;
+            }
+            node.expanded = !node.expanded;
+            if (node.expanded && !node.loaded) {
+                this.loadChildren(node);
+            }
+        },
+        /** Re-list the root plus every folder the user has open. */
+        refresh() {
+            this.refreshNode(this.root);
+        },
+        refreshNode(node) {
+            this.loadChildren(node);
+            for (const child of node.children ?? []) {
+                if (child.isDirectory && child.expanded) {
+                    this.refreshNode(child);
+                }
+            }
+        },
+    },
+};
+</script>
