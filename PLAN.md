@@ -12,6 +12,7 @@ file is deleted once fully complete and summarized in SPRINTS.md.
 | [plan-compose-editor.md](plan-compose-editor.md) | P3: compose-spec completions, inline diagnostics, diff-before-deploy | not started |
 | [plan-ui-restyle.md](plan-ui-restyle.md) | P4: Tailwind migration of pages (Console first), Pinia, split Compose.vue, Ctrl+K palette | not started |
 | [plan-quality.md](plan-quality.md) | P5: Vitest + Playwright baseline (upstream ships zero tests) | not started |
+| [plan-security-hardening.md](plan-security-hardening.md) | Owner-requested: authorized pentest + 2FA/MFA hardening after the feature work | backlog (scheduled after P3–P5) |
 
 Hard invariants (from AGENTS.md): pnpm only; English everywhere except i18n;
 user-facing strings via vue-i18n namespaced keys with `en` fallback; Tailwind
