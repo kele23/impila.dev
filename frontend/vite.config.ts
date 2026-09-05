@@ -19,6 +19,10 @@ export default defineConfig({
     root: "./frontend",
     build: {
         outDir: "../frontend-dist",
+        // outDir lives outside root, so vite refuses to clear it by default:
+        // without this, hashed chunks accumulate across builds and get baked
+        // into the docker image as dead files.
+        emptyOutDir: true,
     },
     plugins: [
         vue(),
