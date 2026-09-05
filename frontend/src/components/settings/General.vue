@@ -49,7 +49,7 @@
                         class="input"
                         :placeholder="$t(`CurrentHostname`)"
                     />
-                    <button class="btn action-btn" type="button" @click="autoGetPrimaryHostname">
+                    <button class="action-btn" type="button" @click="autoGetPrimaryHostname">
                         {{ $t("autoGet") }}
                     </button>
                 </div>
@@ -59,7 +59,7 @@
 
             <!-- Save Button -->
             <div>
-                <button class="btn action-btn is-primary" type="submit">
+                <button class="action-btn is-primary" type="submit">
                     {{ $t("Save") }}
                 </button>
             </div>

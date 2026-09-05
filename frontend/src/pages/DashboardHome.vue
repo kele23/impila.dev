@@ -85,8 +85,8 @@
                                 <label for="updatedName" class="field-label">Current value: {{ agentItem.name }}</label>
                                 <input id="updatedName" v-model="agentItem.updatedName" type="text" class="input">
                                 <template #footer>
-                                    <button type="button" class="btn action-btn is-primary" @click="updateName(agentItem.url, agentItem.updatedName); showEditAgentNameDialog[agentItem.name] = false">{{ $t("Update Name") }}</button>
-                                    <button type="button" class="btn action-btn" @click="showEditAgentNameDialog[agentItem.name] = false">{{ $t("cancel") }}</button>
+                                    <button type="button" class="action-btn is-primary" @click="updateName(agentItem.url, agentItem.updatedName); showEditAgentNameDialog[agentItem.name] = false">{{ $t("Update Name") }}</button>
+                                    <button type="button" class="action-btn" @click="showEditAgentNameDialog[agentItem.name] = false">{{ $t("cancel") }}</button>
                                 </template>
                             </DModal>
 
@@ -98,13 +98,13 @@
                                 <p>{{ agentItem.url }}</p>
                                 {{ $t("removeAgentMsg") }}
                                 <template #footer>
-                                    <button type="button" class="btn action-btn is-danger" @click="removeAgent(agentItem.url); showRemoveAgentDialog[agentItem.url] = false">{{ $t("removeAgent") }}</button>
-                                    <button type="button" class="btn action-btn" @click="showRemoveAgentDialog[agentItem.url] = false">{{ $t("cancel") }}</button>
+                                    <button type="button" class="action-btn is-danger" @click="removeAgent(agentItem.url); showRemoveAgentDialog[agentItem.url] = false">{{ $t("removeAgent") }}</button>
+                                    <button type="button" class="action-btn" @click="showRemoveAgentDialog[agentItem.url] = false">{{ $t("cancel") }}</button>
                                 </template>
                             </DModal>
                         </div>
 
-                        <button v-if="!showAgentForm" class="btn action-btn" @click="showAgentForm = !showAgentForm">{{ $t("addAgent") }}</button>
+                        <button v-if="!showAgentForm" class="action-btn" @click="showAgentForm = !showAgentForm">{{ $t("addAgent") }}</button>
 
                         <!-- Add Agent Form -->
                         <form v-if="showAgentForm" @submit.prevent="addAgent">
@@ -128,7 +128,7 @@
                                 <input id="name" v-model="agent.name" type="text" class="input" optional>
                             </div>
 
-                            <button type="submit" class="btn action-btn is-primary" :disabled="connectingAgent">
+                            <button type="submit" class="action-btn is-primary" :disabled="connectingAgent">
                                 <template v-if="connectingAgent">{{ $t("connecting") }}</template>
                                 <template v-else>{{ $t("connect") }}</template>
                             </button>

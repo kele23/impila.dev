@@ -8,7 +8,7 @@
             </li>
         </ul>
 
-        <button class="btn action-btn is-sm mt-3 me-2" @click="addField">{{ $t("addInternalNetwork") }}</button>
+        <button class="action-btn is-sm mt-3 me-2" @click="addField">{{ $t("addInternalNetwork") }}</button>
 
         <h5 class="mt-3">{{ $t("External Networks") }}</h5>
 

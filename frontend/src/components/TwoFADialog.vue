@@ -9,7 +9,7 @@
         <div class="mb-3">
             <div v-if="uri && twoFAStatus == false" class="mx-auto w-[13.125rem] text-center">
                 <vue-qrcode :key="uri" :value="uri" type="image/png" :quality="1" :color="{ light: '#ffffffff' }" />
-                <button v-show="!showURI" type="button" class="btn action-btn is-sm mt-2" @click="showURI = true">{{ $t("Show URI") }}</button>
+                <button v-show="!showURI" type="button" class="action-btn is-sm mt-2" @click="showURI = true">{{ $t("Show URI") }}</button>
             </div>
             <p v-if="showURI && twoFAStatus == false" class="mt-2 break-all">{{ uri }}</p>
 
@@ -26,12 +26,12 @@
                     required
                 >
 
-                <button v-if="uri == null && twoFAStatus == false" class="btn action-btn is-primary mt-3" type="button" @click="prepare2FA()">
+                <button v-if="uri == null && twoFAStatus == false" class="action-btn is-primary mt-3" type="button" @click="prepare2FA()">
                     {{ $t("Enable 2FA") }}
                 </button>
             </div>
 
-            <button v-if="twoFAStatus == true" class="btn action-btn is-danger" type="button" :disabled="processing" @click="confirmDisableTwoFA()">
+            <button v-if="twoFAStatus == true" class="action-btn is-danger" type="button" :disabled="processing" @click="confirmDisableTwoFA()">
                 {{ $t("Disable 2FA") }}
             </button>
 
@@ -39,14 +39,14 @@
                 <label for="basic-url" class="field-label">{{ $t("twoFAVerifyLabel") }}</label>
                 <div class="flex gap-2">
                     <input id="basic-url" v-model="token" type="text" maxlength="6" class="input" autocomplete="one-time-code" required>
-                    <button class="btn action-btn" type="button" @click="verifyToken()">{{ $t("Verify Token") }}</button>
+                    <button class="action-btn" type="button" @click="verifyToken()">{{ $t("Verify Token") }}</button>
                 </div>
                 <p v-show="tokenValid" class="mt-2 text-ok">{{ $t("tokenValidSettingsMsg") }}</p>
             </div>
         </div>
 
         <template v-if="uri && twoFAStatus == false" #footer>
-            <button type="button" class="btn action-btn is-primary" :disabled="processing || tokenValid == false" @click="confirmEnableTwoFA()">
+            <button type="button" class="action-btn is-primary" :disabled="processing || tokenValid == false" @click="confirmEnableTwoFA()">
                 <span v-if="processing" class="spinner me-1"></span>
                 {{ $t("Save") }}
             </button>

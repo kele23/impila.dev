@@ -11,42 +11,42 @@
                 </h1>
 
                 <div v-if="stack.isManagedByDockge" class="stack-actions">
-                    <button class="btn action-btn is-primary" :disabled="processing" @click="deployStack">
+                    <button class="action-btn is-primary" :disabled="processing" @click="deployStack">
                         <font-awesome-icon icon="rocket" class="me-1" />
                         {{ $t("deployStack") }}
                     </button>
 
-                    <button v-if="isEditMode" class="btn action-btn" :disabled="processing" @click="saveStack">
+                    <button v-if="isEditMode" class="action-btn" :disabled="processing" @click="saveStack">
                         <font-awesome-icon icon="save" class="me-1" />
                         {{ $t("saveStackDraft") }}
                     </button>
 
-                    <button v-if="isEditMode" class="btn action-btn" :disabled="processing" @click="formatNow">
+                    <button v-if="isEditMode" class="action-btn" :disabled="processing" @click="formatNow">
                         <font-awesome-icon icon="magic" class="me-1" />
                         {{ $t("composeDiff.format") }}
                     </button>
 
-                    <router-link v-if="!isAdd && !stack.endpoint" class="btn action-btn" :to="explorerUrl">
+                    <router-link v-if="!isAdd && !stack.endpoint" class="action-btn" :to="explorerUrl">
                         <font-awesome-icon icon="folder-tree" class="me-1" />
                         {{ $t("explorer.files") }}
                     </router-link>
 
-                    <button v-if="!isEditMode && !active" class="btn action-btn is-primary" :disabled="processing" @click="startStack">
+                    <button v-if="!isEditMode && !active" class="action-btn is-primary" :disabled="processing" @click="startStack">
                         <font-awesome-icon icon="play" class="me-1" />
                         {{ $t("startStack") }}
                     </button>
 
-                    <button v-if="!isEditMode && active" class="btn action-btn" :disabled="processing" @click="restartStack">
+                    <button v-if="!isEditMode && active" class="action-btn" :disabled="processing" @click="restartStack">
                         <font-awesome-icon icon="rotate" class="me-1" />
                         {{ $t("restartStack") }}
                     </button>
 
-                    <button v-if="!isEditMode" class="btn action-btn" :disabled="processing" @click="updateStack">
+                    <button v-if="!isEditMode" class="action-btn" :disabled="processing" @click="updateStack">
                         <font-awesome-icon icon="cloud-arrow-down" class="me-1" />
                         {{ $t("updateStack") }}
                     </button>
 
-                    <button v-if="!isEditMode && active" class="btn action-btn" :disabled="processing" @click="stopStack">
+                    <button v-if="!isEditMode && active" class="action-btn" :disabled="processing" @click="stopStack">
                         <font-awesome-icon icon="stop" class="me-1" />
                         {{ $t("stopStack") }}
                     </button>
@@ -60,9 +60,9 @@
                         </template>
                     </DDropdown>
 
-                    <button v-if="isEditMode && !isAdd" class="btn action-btn" :disabled="processing" @click="discardStack">{{ $t("discardStack") }}</button>
+                    <button v-if="isEditMode && !isAdd" class="action-btn" :disabled="processing" @click="discardStack">{{ $t("discardStack") }}</button>
 
-                    <button v-if="!isEditMode" class="btn action-btn is-danger" :disabled="processing" @click="$refs.confirmDelete.show()">
+                    <button v-if="!isEditMode" class="action-btn is-danger" :disabled="processing" @click="$refs.confirmDelete.show()">
                         <font-awesome-icon icon="trash" class="me-1" />
                         {{ $t("deleteStack") }}
                     </button>
@@ -124,7 +124,7 @@
                             class="input"
                             @keyup.enter="addContainer"
                         />
-                        <button class="btn action-btn is-primary" @click="addContainer">
+                        <button class="action-btn is-primary" @click="addContainer">
                             {{ $t("addContainer") }}
                         </button>
                     </div>

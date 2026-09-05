@@ -12,7 +12,7 @@
                 </li>
             </ul>
 
-            <button class="btn action-btn is-sm mt-3" @click="addField">{{ $t("addListItem", [ displayName ]) }}</button>
+            <button class="action-btn is-sm mt-3" @click="addField">{{ $t("addListItem", [ displayName ]) }}</button>
         </div>
         <div v-else>
             Long syntax is not supported here. Please use the YAML editor.

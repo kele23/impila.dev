@@ -16,13 +16,13 @@
             </div>
             <div class="svc-actions">
                 <div class="flex flex-wrap items-center justify-end gap-2">
-                    <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="btn action-btn is-sm" :to="terminalRouteLink" disabled="">
+                    <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="action-btn is-sm" :to="terminalRouteLink" disabled="">
                         <font-awesome-icon icon="terminal" />
                         Bash
                     </router-link>
                     <button
                         v-if="serviceCount > 1 && !isEditMode && status !== 'running' && status !== 'healthy'"
-                        class="btn action-btn is-primary is-sm"
+                        class="action-btn is-primary is-sm"
                         :disabled="processing"
                         @click="startService"
                     >
@@ -31,7 +31,7 @@
                     </button>
                     <button
                         v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
-                        class="btn action-btn is-sm"
+                        class="action-btn is-sm"
                         :disabled="processing"
                         @click="restartService"
                     >
@@ -40,7 +40,7 @@
                     </button>
                     <button
                         v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
-                        class="btn action-btn is-sm"
+                        class="action-btn is-sm"
                         :disabled="processing"
                         @click="stopService"
                     >
@@ -52,12 +52,12 @@
         </div>
 
         <div v-if="isEditMode" class="mt-2">
-            <button class="btn action-btn is-sm me-2" @click="showConfig = !showConfig">
+            <button class="action-btn is-sm me-2" @click="showConfig = !showConfig">
                 <font-awesome-icon icon="edit" />
                 {{ $t("Edit") }}
             </button>
             <button v-if="false" class="btn btn-normal me-2">Rename</button>
-            <button class="btn action-btn is-danger is-sm me-2" @click="remove">
+            <button class="action-btn is-danger is-sm me-2" @click="remove">
                 <font-awesome-icon icon="trash" />
                 {{ $t("deleteContainer") }}
             </button>
@@ -73,7 +73,7 @@
                     </div>
                 </template>
                 <div class="flex grow justify-end">
-                    <button class="btn action-btn is-sm is-icon" @click="expandedStats = !expandedStats">
+                    <button class="action-btn is-sm is-icon" @click="expandedStats = !expandedStats">
                         <font-awesome-icon :icon="expandedStats ? 'chevron-up' : 'chevron-down'" />
                     </button>
                 </div>

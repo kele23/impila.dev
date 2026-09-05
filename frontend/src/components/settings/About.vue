@@ -1,12 +1,12 @@
 <template>
-    <div class="d-flex justify-content-center align-items-center">
-        <div class="logo d-flex flex-column justify-content-center align-items-center">
+    <div class="flex items-center justify-center">
+        <div class="logo flex flex-col items-center justify-center">
             <object class="my-4" width="200" height="200" data="/icon.svg" />
-            <div class="fs-4 fw-bold">Dockge</div>
+            <div class="text-xl font-bold">Dockge</div>
             <div>{{ $t("Version") }}: {{ $root.info.version }}</div>
             <div class="frontend-version">{{ $t("Frontend Version") }}: {{ $root.frontendVersion }}</div>
 
-            <div v-if="!$root.isFrontendBackendVersionMatched" class="alert alert-warning mt-4" role="alert">
+            <div v-if="!$root.isFrontendBackendVersionMatched" class="note note-warn mt-4" role="alert">
                 ⚠️ {{ $t("Frontend Version do not match backend version!") }}
             </div>
 

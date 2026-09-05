@@ -7,10 +7,10 @@
             </router-link>
             <span class="font-semibold">{{ $t("explorer.title") }}</span>
             <span class="font-mono text-xs text-subtle">{{ $t("explorer.stackLabel", { name: stackName }) }}</span>
-            <button class="btn action-btn is-icon ms-auto" :title="$t('explorer.quickOpen')" @click="openQuickOpen">
+            <button class="action-btn is-icon ms-auto" :title="$t('explorer.quickOpen')" @click="openQuickOpen">
                 <font-awesome-icon icon="search" />
             </button>
-            <button class="btn action-btn is-primary" :disabled="deploying" @click="deployStack">
+            <button class="action-btn is-primary" :disabled="deploying" @click="deployStack">
                 <font-awesome-icon icon="rocket" class="me-1" />
                 {{ $t("explorer.deploy") }}
             </button>

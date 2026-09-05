@@ -31,7 +31,7 @@
                         autocomplete="off"
                         value="light"
                     />
-                    <label class="btn action-btn" for="btncheck1">
+                    <label class="action-btn" for="btncheck1">
                         {{ $t("Light") }}
                     </label>
 
@@ -44,7 +44,7 @@
                         autocomplete="off"
                         value="dark"
                     />
-                    <label class="btn action-btn" for="btncheck2">
+                    <label class="action-btn" for="btncheck2">
                         {{ $t("Dark") }}
                     </label>
 
@@ -57,7 +57,7 @@
                         autocomplete="off"
                         value="auto"
                     />
-                    <label class="btn action-btn" for="btncheck3">
+                    <label class="action-btn" for="btncheck3">
                         {{ $t("Auto") }}
                     </label>
                 </div>

@@ -2,10 +2,10 @@
     <DModal ref="modal" :title="title || $t('confirmTitle')">
         <slot />
         <template #footer>
-            <button type="button" class="btn action-btn" :class="btnStyle" @click="yes">
+            <button type="button" class="action-btn" :class="btnStyle" @click="yes">
                 {{ yesText }}
             </button>
-            <button type="button" class="btn action-btn" @click="no">
+            <button type="button" class="action-btn" @click="no">
                 {{ noText }}
             </button>
         </template>

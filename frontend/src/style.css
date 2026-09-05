@@ -1,15 +1,16 @@
 /*
  * Tailwind v4 entry for the Dockge fork (see DESIGN.md).
  *
- * Migration policy: Preflight is intentionally NOT imported while legacy
- * Bootstrap components are still in place — a global reset would restyle
- * every not-yet-migrated page. Utilities are imported unlayered and after
- * Bootstrap/main.scss (import order in main.ts), so Tailwind classes win on
- * ties. When P4 removes Bootstrap, switch back to the full
- * `@import "tailwindcss"` with preflight and layer utilities normally.
+ * p6: Bootstrap is gone, so the full import (Preflight included) is active.
+ * Plain rules below are unlayered and therefore win over utilities on ties
+ * by design; component classes live here, tokens in @theme.
  */
-@import "tailwindcss/theme.css" layer(theme);
-@import "tailwindcss/utilities.css";
+@import "tailwindcss";
+
+/* Preflight strips the UA link color: unclassed anchors get the accent */
+a:not([class]) {
+    color: var(--color-accent);
+}
 
 /* Design tokens — single source of truth, values from DESIGN.md.
    `static` keeps custom properties emitted even while no utility references
@@ -322,6 +323,27 @@
     border: 2px solid currentColor; /* focus-style ring weight, deliberate */
     border-right-color: transparent;
     animation: dockge-spin 0.8s linear infinite;
+}
+
+/* Info banners (version mismatch, audit errors): stacked note + tone */
+@utility note {
+    padding: 0.75rem 1rem;
+    font-size: 0.875rem;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-row);
+    background-color: var(--color-field);
+    color: var(--color-ink);
+}
+
+.note.note-warn {
+    border-color: rgba(251, 191, 36, 0.35);
+    background-color: rgba(251, 191, 36, 0.08);
+}
+
+.note.note-err {
+    border-color: rgba(244, 63, 94, 0.4);
+    background-color: rgba(244, 63, 94, 0.12);
+    color: #fda4af;
 }
 
 @utility menu-pop {

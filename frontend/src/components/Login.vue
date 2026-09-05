@@ -27,7 +27,7 @@
                         {{ $t("Remember me") }}
                     </label>
                 </div>
-                <button class="w-100 btn action-btn is-primary justify-content-center" type="submit" :disabled="processing">
+                <button class="w-full justify-center action-btn is-primary" type="submit" :disabled="processing">
                     {{ $t("Login") }}
                 </button>
 

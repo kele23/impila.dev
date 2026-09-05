@@ -37,7 +37,7 @@
                     <input id="repeat" v-model="repeatPassword" type="password" class="input" :placeholder="$t('Repeat Password')" required data-cy="password-repeat-input">
                 </div>
 
-                <button class="w-100 btn action-btn is-primary mt-3 justify-content-center" type="submit" :disabled="processing" data-cy="submit-setup-form">
+                <button class="mt-3 w-full justify-center action-btn is-primary" type="submit" :disabled="processing" data-cy="submit-setup-form">
                     {{ $t("Create") }}
                 </button>
             </form>

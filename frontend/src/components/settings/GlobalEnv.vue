@@ -13,7 +13,7 @@
                 <div class="my-4">
                     <!-- Save Button -->
                     <div>
-                        <button class="btn action-btn is-primary" type="submit">
+                        <button class="action-btn is-primary" type="submit">
                             {{ $t("Save") }}
                         </button>
                     </div>

@@ -3,7 +3,7 @@
         <template v-if="settingsLoaded">
             <h5 class="my-4 settings-subheading">{{ $t("consoleSettings.title") }}</h5>
 
-            <div v-if="envDisabled" class="alert alert-secondary py-2">
+            <div v-if="envDisabled" class="note py-2">
                 {{ $t("consoleSettings.envDisabledHint") }}
             </div>
 
@@ -34,7 +34,7 @@
 
             <h5 class="my-4 settings-subheading">{{ $t("consoleSettings.logTitle") }}</h5>
 
-            <div v-if="auditError" class="alert alert-danger py-2">{{ auditError }}</div>
+            <div v-if="auditError" class="note note-err py-2">{{ auditError }}</div>
 
             <div class="overflow-x-auto">
                 <table class="data-table">
@@ -66,13 +66,13 @@
             </div>
 
             <div class="mb-4 flex gap-2">
-                <button type="button" class="btn action-btn is-sm is-icon" :disabled="offset === 0" @click="loadPage(offset - limit)">
+                <button type="button" class="action-btn is-sm is-icon" :disabled="offset === 0" @click="loadPage(offset - limit)">
                     {{ $t("consoleSettings.prev") }}
                 </button>
-                <button type="button" class="btn action-btn is-sm is-icon" :disabled="offset + limit >= total" @click="loadPage(offset + limit)">
+                <button type="button" class="action-btn is-sm is-icon" :disabled="offset + limit >= total" @click="loadPage(offset + limit)">
                     {{ $t("consoleSettings.next") }}
                 </button>
-                <span class="small text-muted align-self-center">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} / {{ total }}</span>
+                <span class="self-center text-xs text-ink-muted">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} / {{ total }}</span>
             </div>
         </template>
     </div>
