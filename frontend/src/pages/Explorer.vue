@@ -1,17 +1,20 @@
 <template>
-    <div>
-        <div class="mb-3 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h1 class="text-xl font-semibold text-ink">{{ $t("explorer.title") }}</h1>
-            <span class="font-mono text-sm text-ink-muted">{{ $t("explorer.stackLabel", { name: stackName }) }}</span>
-            <router-link class="text-sm text-accent hover:text-accent-strong" :to="composeUrl">{{ $t("explorer.back") }}</router-link>
+    <div class="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
+        <div class="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-surface px-3 text-sm">
+            <router-link class="flex items-center gap-1.5 text-ink-muted hover:text-ink" :to="composeUrl">
+                <font-awesome-icon icon="chevron-left" />
+                {{ $t("explorer.back") }}
+            </router-link>
+            <span class="font-semibold">{{ $t("explorer.title") }}</span>
+            <span class="font-mono text-xs text-subtle">{{ $t("explorer.stackLabel", { name: stackName }) }}</span>
             <button class="btn action-btn is-primary ms-auto" :disabled="deploying" @click="deployStack">
                 <font-awesome-icon icon="rocket" class="me-1" />
                 {{ $t("explorer.deploy") }}
             </button>
         </div>
 
-        <div class="explorer-body flex overflow-hidden rounded-card border border-line bg-surface">
-            <aside class="w-64 shrink-0 overflow-hidden border-r border-line">
+        <div class="flex min-h-0 flex-1 overflow-hidden">
+            <aside class="w-60 shrink-0 overflow-hidden border-r border-line bg-surface">
                 <FileTree :stack-name="stackName" :active-path="activeRelPath" @open="openFile" />
             </aside>
 
@@ -90,9 +93,6 @@ export default {
 </script>
 
 <style scoped>
-.explorer-body {
-    /* Fill the viewport under the navbar, same idiom as pages/Console.vue */
-    height: calc(100vh - 260px);
-    min-height: 420px;
-}
+/* Full viewport by design: the route lives outside the dashboard shell
+   (see router.ts), so the flex column above owns 100vh. */
 </style>

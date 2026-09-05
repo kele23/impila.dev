@@ -55,11 +55,6 @@ const routes = [
                                 component: ContainerTerminal,
                                 name: "containerTerminalEndpoint",
                             },
-                            {
-                                path: "stack/:stackName/explorer",
-                                component: Explorer,
-                                name: "explorer",
-                            },
                         ]
                     },
                     {
@@ -101,6 +96,13 @@ const routes = [
                         ]
                     },
                 ]
+            },
+            {
+                // Full-screen file explorer: sibling of the dashboard so it
+                // owns the whole viewport (no navbar/sidebar), like VS Code.
+                path: "/stack/:stackName/explorer",
+                component: Explorer,
+                name: "explorer",
             },
         ]
     },
