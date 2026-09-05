@@ -1,16 +1,16 @@
 <template>
     <transition name="slide-fade" appear>
         <div>
-            <h1 v-if="isAdd" class="mb-3 text-lg font-semibold">{{ $t("compose") }}</h1>
-            <h1 v-else class="mb-3 text-lg font-semibold d-flex align-items-center gap-2 flex-wrap">
-                <Uptime :stack="globalStack" :pill="true" /> {{ stack.name }}
-                <span v-if="$root.agentCount > 1 && endpoint !== ''" class="agent-name">
-                    ({{ endpointDisplay }})
-                </span>
-            </h1>
+            <div class="stack-head mb-3">
+                <h1 v-if="isAdd" class="mb-0 text-lg font-semibold">{{ $t("compose") }}</h1>
+                <h1 v-else class="mb-0 text-lg font-semibold d-flex align-items-center gap-2">
+                    <Uptime :stack="globalStack" :pill="true" /> {{ stack.name }}
+                    <span v-if="$root.agentCount > 1 && endpoint !== ''" class="agent-name">
+                        ({{ endpointDisplay }})
+                    </span>
+                </h1>
 
-            <div v-if="stack.isManagedByDockge" class="mb-3">
-                <div class="d-flex flex-wrap gap-2 me-2">
+                <div v-if="stack.isManagedByDockge" class="stack-actions">
                     <button class="btn action-btn is-primary" :disabled="processing" @click="deployStack">
                         <font-awesome-icon icon="rocket" class="me-1" />
                         {{ $t("deployStack") }}
@@ -57,13 +57,14 @@
                             {{ $t("downStack") }}
                         </BDropdownItem>
                     </BDropdown>
-                </div>
 
-                <button v-if="isEditMode && !isAdd" class="btn action-btn" :disabled="processing" @click="discardStack">{{ $t("discardStack") }}</button>
-                <button v-if="!isEditMode" class="btn action-btn is-danger" :disabled="processing" @click="showDeleteDialog = !showDeleteDialog">
-                    <font-awesome-icon icon="trash" class="me-1" />
-                    {{ $t("deleteStack") }}
-                </button>
+                    <button v-if="isEditMode && !isAdd" class="btn action-btn" :disabled="processing" @click="discardStack">{{ $t("discardStack") }}</button>
+
+                    <button v-if="!isEditMode" class="btn action-btn is-danger" :disabled="processing" @click="showDeleteDialog = !showDeleteDialog">
+                        <font-awesome-icon icon="trash" class="me-1" />
+                        {{ $t("deleteStack") }}
+                    </button>
+                </div>
             </div>
 
             <!-- URLs -->
@@ -953,6 +954,20 @@ h4 {
     grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
     gap: 12px;
     margin-bottom: 1rem;
+}
+
+.stack-head {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.stack-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .terminal {
