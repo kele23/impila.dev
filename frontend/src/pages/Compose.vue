@@ -250,7 +250,9 @@ import CodeMirror from "vue-codemirror6";
 import { yaml } from "@codemirror/lang-yaml";
 import { python } from "@codemirror/lang-python";
 import { dracula as editorTheme } from "thememirror";
-import { lineNumbers, EditorView } from "@codemirror/view";
+import { lineNumbers, EditorView, keymap } from "@codemirror/view";
+import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
+import { completionsFor, resolveContext } from "../compose/schema";
 import { parseDocument, Document } from "yaml";
 
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
@@ -283,6 +285,41 @@ let yamlErrorTimeout = null;
 let serviceStatusTimeout = null;
 let dockerStatsTimeout = null;
 
+/**
+ * CodeMirror bridge for the pure compose completion module (../compose/schema).
+ * Resolution logic lives outside the editor on purpose so it keeps a
+ * framework-free unit test (P3).
+ */
+function composeCompletion(context) {
+    const doc = context.state.sliceDoc();
+    const line = context.state.doc.lineAt(context.pos);
+    const before = line.text.slice(0, context.pos - line.from);
+
+    if (before.includes("#")) {
+        return null;
+    }
+
+    const candidates = completionsFor(resolveContext(doc, line.number - 1, context.pos - line.from), doc);
+
+    if (candidates.length === 0) {
+        return null;
+    }
+
+    const partial = /[A-Za-z0-9_.-]*$/.exec(before)[0];
+
+    return {
+        from: context.pos - partial.length,
+        options: candidates.map((c) => ({
+            label: c.label,
+            detail: c.detail,
+            type: c.type,
+            // Insert the colon for keys/names; leave values plain.
+            apply: c.type === "value" ? undefined : c.label + ":",
+        })),
+        validFor: /^[A-Za-z0-9_.-]*$/,
+    };
+}
+
 export default {
     components: {
         NetworkInput,
@@ -308,6 +345,8 @@ export default {
             editorTheme,
             yaml(),
             lineNumbers(),
+            autocompletion({ override: [ composeCompletion ] }),
+            keymap.of(completionKeymap),
             EditorView.focusChangeEffect.of(focusEffectHandler)
         ];
 
