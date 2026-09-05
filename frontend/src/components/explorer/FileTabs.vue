@@ -18,18 +18,17 @@
             <button type="button" class="shrink-0 rounded-control border border-line px-3 py-1 text-xs hover:border-accent disabled:opacity-50" :disabled="!canSave" :title="$t('explorer.saveHint')" @click="save">{{ $t("explorer.save") }}</button>
         </div>
 
-        <div v-if="activeTab" class="min-h-0 flex-1 overflow-hidden">
-            <code-mirror :model-value="editorText" :extensions="extensions" minimal wrap dark tab @update:model-value="onInput" />
+        <!-- One monaco surface for all tabs: v-show (not v-if) keeps the host
+             element mounted so the editor is created exactly once. -->
+        <div v-show="activeTab" class="min-h-0 flex-1 overflow-hidden">
+            <div ref="editorHost" class="h-full w-full" />
         </div>
-        <p v-else class="flex flex-1 items-center justify-center p-6 text-sm text-ink-muted">{{ $t("explorer.noFile") }}</p>
+        <p v-if="!activeTab" class="flex flex-1 items-center justify-center p-6 text-sm text-ink-muted">{{ $t("explorer.noFile") }}</p>
     </div>
 </template>
 
 <script>
-import CodeMirror from "vue-codemirror6";
-import { EditorView, lineNumbers } from "@codemirror/view";
-import { yaml } from "@codemirror/lang-yaml";
-import { python } from "@codemirror/lang-python";
+import { monaco } from "../../monaco-setup";
 import { useToast } from "vue-toastification";
 
 const toast = useToast();
@@ -46,42 +45,30 @@ const ERROR_KEYS = {
     error: "explorer.errors.notFound",
 };
 
-/** Dark-first look built on the @theme tokens (see style.css). */
-const editorTheme = EditorView.theme({
-    "&": {
-        height: "100%",
-        fontSize: "13px",
-        fontFamily: "var(--font-mono)",
-        backgroundColor: "var(--color-canvas)",
-        color: "var(--color-ink)",
-    },
-    ".cm-gutters": {
-        backgroundColor: "var(--color-surface)",
-        color: "var(--color-ink-muted)",
-    },
-}, { dark: true });
-
-/** Language support by file extension; anything else gets no language. */
+/** Monaco language id by file name: compose files are yaml, .env/.py share python. */
 function languageFor(relPath) {
-    const ext = relPath.includes(".") ? relPath.split(".").pop().toLowerCase() : "";
-    if (ext === "yaml" || ext === "yml") {
-        return yaml();
+    const name = relPath.split("/").pop().toLowerCase();
+    if (name.endsWith(".yaml") || name.endsWith(".yml")) {
+        return "yaml";
     }
-    if (ext === "env" || ext === "py") {
-        return python();
+    if (name.endsWith(".py") || name === ".env" || name.startsWith(".env.") || name.endsWith(".env")) {
+        return "python";
     }
-    return null;
+    return "plaintext";
+}
+
+/** Stable per-file model URI: the identity that lets a tab model outlive switching. */
+function modelUri(stackName, relPath) {
+    return monaco.Uri.parse("inmemory://dockge/" + stackName + "/" + relPath);
 }
 
 /**
- * Tabbed editor over a stack folder: owns the open-file model
- * { relPath, text, baseline, mtimeMs } plus one shared CodeMirror instance,
- * reloaded (history and all) whenever the active tab changes.
+ * Tabbed editor over a stack folder: ONE monaco editor whose model is swapped
+ * per tab. Each open file owns a model (text plus native undo history) keyed
+ * by an inmemory://dockge URI, so switching tabs or re-opening a closed one
+ * never loses history; per-tab bookkeeping is just { relPath, baseline, mtimeMs }.
  */
 export default {
-    components: {
-        CodeMirror,
-    },
     props: {
         /** Stack whose files are edited */
         stackName: {
@@ -93,21 +80,15 @@ export default {
         return {
             tabs: [],
             activeRelPath: "",
-            editorText: "",
             saving: false,
+            // Monaco models are plain objects Vue never tracks: the content
+            // listener bumps this counter so dirty dots and canSave recompute.
+            revision: 0,
         };
     },
     computed: {
         activeTab() {
             return this.tabs.find((tab) => tab.relPath === this.activeRelPath) ?? null;
-        },
-        extensions() {
-            const language = languageFor(this.activeTab ? this.activeTab.relPath : "");
-            const extensions = [ editorTheme, lineNumbers() ];
-            if (language) {
-                extensions.push(language);
-            }
-            return extensions;
         },
         canSave() {
             const tab = this.activeTab;
@@ -116,9 +97,34 @@ export default {
     },
     mounted() {
         window.addEventListener("keydown", this.onKeydown);
+        this.blankModel = monaco.editor.createModel("", "plaintext");
+        this.editor = monaco.editor.create(this.$refs.editorHost, {
+            model: this.blankModel,
+            automaticLayout: true,
+            minimap: { enabled: false },
+            scrollBeyondLastLine: false,
+            wordWrap: "on",
+            fontSize: 14,
+            fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+            padding: {
+                top: 8,
+                bottom: 8,
+            },
+        });
+        // The content listener must always sit on the CURRENT model, so it is
+        // re-attached every time setModel switches tabs.
+        this.modelListener = this.editor.onDidChangeModel(() => this.attachContentListener());
+        this.attachContentListener();
     },
     beforeUnmount() {
         window.removeEventListener("keydown", this.onKeydown);
+        this.modelListener?.dispose();
+        this.contentListener?.dispose();
+        for (const tab of this.tabs) {
+            this.modelFor(tab.relPath)?.dispose();
+        }
+        this.blankModel?.dispose();
+        this.editor?.dispose();
     },
     methods: {
         baseName(relPath) {
@@ -127,35 +133,43 @@ export default {
         errorText(code) {
             return this.$t(ERROR_KEYS[code] ?? "explorer.errors.generic");
         },
-        /** dirty is derived from text !== baseline; the active tab lives in editorText. */
+        /** The monaco model owning this tab's text, or null while still loading. */
+        modelFor(relPath) {
+            if (!relPath) {
+                return null;
+            }
+            return monaco.editor.getModel(modelUri(this.stackName, relPath));
+        },
+        attachContentListener() {
+            this.contentListener?.dispose();
+            const model = this.editor.getModel();
+            this.contentListener = model ? model.onDidChangeContent(() => {
+                this.revision++;
+            }) : null;
+        },
+        /** dirty is derived from the model value against the on-disk baseline. */
         isDirty(tab) {
             if (!tab) {
                 return false;
             }
-            return (tab.relPath === this.activeRelPath ? this.editorText : tab.text) !== tab.baseline;
+            const model = this.modelFor(tab.relPath);
+            // Reading `revision` is what re-registers the dependency the
+            // content listener invalidates; models themselves are not reactive.
+            return Boolean(model) && this.revision >= 0 && model.getValue() !== tab.baseline;
         },
-        /** Write the editor buffer back into the model of the outgoing tab. */
-        flush() {
-            const tab = this.activeTab;
-            if (tab) {
-                tab.text = this.editorText;
-            }
-        },
-        onInput(value) {
-            this.editorText = value;
-            const tab = this.activeTab;
-            if (tab && !tab.loading) {
-                tab.text = value;
+        /** Point the single editor surface at relPath's model (blank when none). */
+        showModel(relPath) {
+            const model = this.modelFor(relPath) ?? this.blankModel;
+            if (model !== this.editor.getModel()) {
+                this.editor.setModel(model);
             }
         },
         activate(relPath) {
             if (relPath === this.activeRelPath) {
                 return;
             }
-            this.flush();
             this.activeRelPath = relPath;
-            const tab = this.activeTab;
-            this.editorText = tab ? tab.text : "";
+            this.showModel(relPath);
         },
         /** readStackFile; a refusal (binary, too large, ...) never opens a tab. */
         openFile(relPath) {
@@ -164,7 +178,6 @@ export default {
                 return;
             }
             this.tabs.push({ relPath,
-                text: "",
                 baseline: "",
                 mtimeMs: null,
                 loading: true });
@@ -184,12 +197,18 @@ export default {
                     }));
                     return;
                 }
-                tab.text = res.content;
+                // A model that survives (closed earlier in this page lifetime)
+                // keeps its text and undo stack; baseline always resets to the
+                // fresh disk read, so any drift shows up as dirty.
+                const uri = modelUri(this.stackName, relPath);
+                if (!monaco.editor.getModel(uri)) {
+                    monaco.editor.createModel(res.content, languageFor(relPath), uri);
+                }
                 tab.baseline = res.content;
                 tab.mtimeMs = res.mtimeMs;
                 tab.loading = false;
                 if (this.activeRelPath === relPath) {
-                    this.editorText = res.content;
+                    this.showModel(relPath);
                 }
             });
         },
@@ -202,16 +221,15 @@ export default {
             if (this.activeRelPath === relPath) {
                 const next = this.tabs[index] ?? this.tabs[index - 1] ?? null;
                 this.activeRelPath = next ? next.relPath : "";
-                this.editorText = next ? next.text : "";
+                this.showModel(this.activeRelPath);
             }
+            // Closing a tab must dispose its model: monaco keeps it otherwise.
+            this.modelFor(relPath)?.dispose();
         },
         closeFile(relPath) {
             const tab = this.tabs.find((open) => open.relPath === relPath);
             if (!tab) {
                 return;
-            }
-            if (relPath === this.activeRelPath) {
-                this.flush();
             }
             if (this.isDirty(tab) && !window.confirm(this.$t("explorer.closeDirtyConfirm", { name: relPath }))) {
                 return;
@@ -224,21 +242,22 @@ export default {
             if (!tab || tab.loading) {
                 return;
             }
-            tab.text = this.editorText;
-            if (!this.isDirty(tab)) {
+            const model = this.modelFor(tab.relPath);
+            if (!model || !this.isDirty(tab)) {
                 return;
             }
             this.saving = true;
 
-            this.$root.getSocket().emit("writeStackFile", this.stackName, tab.relPath, tab.text, tab.mtimeMs, (res) => {
+            this.$root.getSocket().emit("writeStackFile", this.stackName, tab.relPath, model.getValue(), tab.mtimeMs, (res) => {
                 this.saving = false;
                 const current = this.tabs.find((open) => open.relPath === tab.relPath);
                 if (!current) {
                     return;
                 }
                 if (res && res.ok === true) {
+                    const saved = this.modelFor(current.relPath);
                     current.mtimeMs = res.mtimeMs;
-                    current.baseline = current.text;
+                    current.baseline = saved ? saved.getValue() : current.baseline;
                     toast.info(this.$t("explorer.saved", { name: current.relPath }));
                 } else if (res?.code === "conflict") {
                     toast.warning(this.$t("explorer.conflictOnDisk", { name: current.relPath }));
@@ -259,11 +278,3 @@ export default {
     },
 };
 </script>
-
-<style scoped>
-/* vue-codemirror6 mounts the editor into an unsized div: give it the pane's
-   height so .cm-editor's 100% (see editorTheme) scrolls internally. */
-:deep(.vue-codemirror) {
-    height: 100%;
-}
-</style>
