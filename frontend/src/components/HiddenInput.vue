@@ -1,10 +1,10 @@
 <template>
-    <div class="input-group mb-3">
+    <div class="mb-3 flex gap-2">
         <input
             ref="input"
             v-model="model"
             :type="visibility"
-            class="form-control"
+            class="input"
             :placeholder="placeholder"
             :maxlength="maxlength"
             :autocomplete="autocomplete"

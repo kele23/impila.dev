@@ -4,12 +4,12 @@
             ref="input"
             v-model="term"
             type="text"
-            class="form-control form-control-sm"
+            class="input"
             :placeholder="$t('search.placeholder')"
             @keydown.enter.prevent="emitFind(true)"
             @keydown.esc.prevent="$emit('close')"
         >
-        <div class="btn-group btn-group-sm" role="group">
+        <div class="flex gap-1">
             <button type="button" class="btn action-btn is-sm is-icon" :title="$t('search.previous')" @click="emitFind(false)">
                 <font-awesome-icon icon="chevron-up" />
             </button>

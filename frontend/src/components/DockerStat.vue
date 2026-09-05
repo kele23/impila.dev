@@ -3,7 +3,7 @@
         <div class="stats-title">
             {{ stat.Name }}
         </div>
-        <div class="d-flex justify-content-between stats gap-2 mt-1">
+        <div class="stats mt-1 flex items-center justify-between gap-2">
             <div class="stat">
                 <div class="stat-label">
                     {{ $t('CPU') }}

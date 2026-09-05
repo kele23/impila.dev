@@ -1,8 +1,8 @@
 <template>
     <div>
         <h5>{{ $t("Internal Networks") }}</h5>
-        <ul class="list-group">
-            <li v-for="(networkRow, index) in networkList" :key="index" class="list-group-item">
+        <ul class="arr-list">
+            <li v-for="(networkRow, index) in networkList" :key="index" class="arr-row">
                 <input v-model="networkRow.key" type="text" class="no-bg domain-input" :placeholder="$t(`Network name...`)" />
                 <font-awesome-icon icon="times" class="action remove ms-2 me-3 text-danger" @click="remove(index)" />
             </li>
@@ -16,10 +16,10 @@
             {{ $t("No External Networks") }}
         </div>
 
-        <div v-for="(networkName, index) in externalNetworkList" :key="networkName" class="form-check form-switch my-3">
-            <input :id=" 'external-network' + index" v-model="selectedExternalList[networkName]" class="form-check-input" type="checkbox">
+        <div v-for="(networkName, index) in externalNetworkList" :key="networkName" class="my-3 flex items-center gap-2">
+            <input :id=" 'external-network' + index" v-model="selectedExternalList[networkName]" class="switch-input" type="checkbox">
 
-            <label class="form-check-label" :for=" 'external-network' +index">
+            <label class="text-[0.875rem] text-ink" :for=" 'external-network' +index">
                 {{ networkName }}
             </label>
 
@@ -197,8 +197,10 @@ export default {
 <style lang="scss" scoped>
 @import "../styles/vars.scss";
 
-.list-group {
-    background-color: $dark-bg2;
+.arr-list {
+    background-color: var(--color-field);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-row);
 
     li {
         display: flex;

@@ -1,12 +1,12 @@
 <template>
     <transition name="slide-fade" appear>
         <div v-if="!processing">
-            <h1 class="mb-3">{{ $t("console") }}</h1>
+            <h1 class="mb-3 text-lg font-semibold">{{ $t("console") }}</h1>
 
             <Terminal v-if="enableConsole" class="terminal" :rows="20" mode="mainTerminal" name="console" :endpoint="endpoint"></Terminal>
 
-            <div v-else class="alert alert-warning shadow-box" role="alert">
-                <h4 class="alert-heading">{{ $t("Console is not enabled") }}</h4>
+            <div v-else class="warn-card" role="alert">
+                <h4 class="mb-2">{{ $t("Console is not enabled") }}</h4>
 
                 <p v-if="consoleReason === 'settings-disabled'">
                     {{ $t("consoleSettings.disabledBySettings") }}
@@ -69,5 +69,14 @@ export default {
     /* Fill the viewport: the console is the whole point of the page */
     height: calc(100vh - 260px);
     min-height: 420px;
+}
+
+/* Warning panel when the console is off: token colors, no bootstrap alert */
+.warn-card {
+    background-color: rgba(251, 191, 36, 0.08);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: var(--radius-card);
+    padding: 1.25rem;
+    color: var(--color-ink);
 }
 </style>

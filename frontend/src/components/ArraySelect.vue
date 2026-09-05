@@ -1,8 +1,8 @@
 <template>
     <div>
         <div v-if="valid">
-            <ul v-if="isArrayInited" class="list-group">
-                <li v-for="(value, index) in array" :key="index" class="list-group-item">
+            <ul v-if="isArrayInited" class="arr-list">
+                <li v-for="(value, index) in array" :key="index" class="arr-row">
                     <select v-model="array[index]" class="no-bg domain-input">
                         <option value="">{{ $t(`Select a network...`) }}</option>
                         <option v-for="option in options" :key="option" :value="option">{{ option }}</option>
@@ -104,8 +104,10 @@ export default {
 <style lang="scss" scoped>
 @import "../styles/vars.scss";
 
-.list-group {
-    background-color: $dark-bg2;
+.arr-list {
+    background-color: var(--color-field);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-row);
 
     li {
         display: flex;

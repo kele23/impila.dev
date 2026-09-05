@@ -13,28 +13,28 @@
                     {{ $t("Create your admin account") }}
                 </p>
 
-                <div class="form-floating">
-                    <select id="language" v-model="$root.language" class="form-select">
+                <div class="mt-3 text-left">
+                    <label for="language" class="field-label">{{ $t("Language") }}</label>
+                    <select id="language" v-model="$root.language" class="select">
                         <option v-for="(lang, i) in $i18n.availableLocales" :key="`Lang${i}`" :value="lang">
                             {{ $i18n.messages[lang].languageName }}
                         </option>
                     </select>
-                    <label for="language" class="form-label">{{ $t("Language") }}</label>
                 </div>
 
-                <div class="form-floating mt-3">
-                    <input id="floatingInput" v-model="username" type="text" class="form-control" :placeholder="$t('Username')" required data-cy="username-input">
-                    <label for="floatingInput">{{ $t("Username") }}</label>
+                <div class="mt-3 text-left">
+                    <label for="floatingInput" class="field-label">{{ $t("Username") }}</label>
+                    <input id="floatingInput" v-model="username" type="text" class="input" :placeholder="$t('Username')" required data-cy="username-input">
                 </div>
 
-                <div class="form-floating mt-3">
-                    <input id="floatingPassword" v-model="password" type="password" class="form-control" :placeholder="$t('Password')" required data-cy="password-input">
-                    <label for="floatingPassword">{{ $t("Password") }}</label>
+                <div class="mt-3 text-left">
+                    <label for="floatingPassword" class="field-label">{{ $t("Password") }}</label>
+                    <input id="floatingPassword" v-model="password" type="password" class="input" :placeholder="$t('Password')" required data-cy="password-input">
                 </div>
 
-                <div class="form-floating mt-3">
-                    <input id="repeat" v-model="repeatPassword" type="password" class="form-control" :placeholder="$t('Repeat Password')" required data-cy="password-repeat-input">
-                    <label for="repeat">{{ $t("Repeat Password") }}</label>
+                <div class="mt-3 text-left">
+                    <label for="repeat" class="field-label">{{ $t("Repeat Password") }}</label>
+                    <input id="repeat" v-model="repeatPassword" type="password" class="input" :placeholder="$t('Repeat Password')" required data-cy="password-repeat-input">
                 </div>
 
                 <button class="w-100 btn action-btn is-primary mt-3 justify-content-center" type="submit" :disabled="processing" data-cy="submit-setup-form">
@@ -107,25 +107,7 @@ export default {
     padding-bottom: 40px;
 }
 
-.form-floating {
-    > .form-select {
-        padding-left: 1.3rem;
-        padding-top: 1.525rem;
-        line-height: 1.35;
 
-        ~ label {
-            padding-left: 1.3rem;
-        }
-    }
-
-    > label {
-        padding-left: 1.3rem;
-    }
-
-    > .form-control {
-        padding-left: 1.3rem;
-    }
-}
 
 .form {
 

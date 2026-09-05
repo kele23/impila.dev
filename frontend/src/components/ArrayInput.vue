@@ -1,8 +1,8 @@
 <template>
     <div>
         <div v-if="valid">
-            <ul v-if="isArrayInited" class="list-group">
-                <li v-for="(value, index) in array" :key="index" class="list-group-item">
+            <ul v-if="isArrayInited" class="arr-list">
+                <li v-for="(value, index) in array" :key="index" class="arr-row">
                     <input v-model="array[index]" type="text" class="no-bg domain-input" :placeholder="placeholder" />
                     <font-awesome-icon icon="times" class="action remove ms-2 me-3 text-danger" @click="remove(index)" />
                 </li>
@@ -125,8 +125,10 @@ export default {
 <style lang="scss" scoped>
 @import "../styles/vars.scss";
 
-.list-group {
-    background-color: $dark-bg2;
+.arr-list {
+    background-color: var(--color-field);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-row);
 
     li {
         display: flex;
