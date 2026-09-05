@@ -1,0 +1,42 @@
+/*
+ * Tailwind v4 entry for the Dockge fork (see DESIGN.md).
+ *
+ * Migration policy: Preflight is intentionally NOT imported while legacy
+ * Bootstrap components are still in place — a global reset would restyle
+ * every not-yet-migrated page. Utilities are imported unlayered and after
+ * Bootstrap/main.scss (import order in main.ts), so Tailwind classes win on
+ * ties. When P4 removes Bootstrap, switch back to the full
+ * `@import "tailwindcss"` with preflight and layer utilities normally.
+ */
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css";
+
+/* Design tokens — single source of truth, values from DESIGN.md.
+   `static` keeps custom properties emitted even while no utility references
+   them yet (migration period, see header note). */
+@theme static {
+    --color-canvas: #0b0f14;
+    --color-surface: #131c28;
+    --color-raised: #1a2534;
+    --color-line: #223045;
+
+    --color-ink: #e2e8f0;
+    --color-ink-muted: #8fa0b3;
+
+    --color-accent: #38bdf8;
+    --color-accent-strong: #0ea5e9;
+
+    --color-ok: #34d399;
+    --color-warn: #fbbf24;
+    --color-err: #f87171;
+
+    --radius-card: 12px;
+    --radius-control: 8px;
+    --radius-pill: 999px;
+
+    --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+:root {
+    color-scheme: dark;
+}
