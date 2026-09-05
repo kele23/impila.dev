@@ -25,6 +25,10 @@
 ## Sprint 2 — Dockge-aware completion (P2)
 Steps in [plan-dockge-completion.md](plan-dockge-completion.md); kickoff pending owner priority call (P2 vs P3).
 
+## Intermezzo — Console permissions (owner-requested, ahead of P2/P3)
+- Runtime kill-switch + audit trail + settings panel: see [plan-console-permissions.md](plan-console-permissions.md).
+- Status: implemented; E2E 11/11 PASS; awaiting owner visual review on :5052 before promotion.
+
 ## Deployment switch (2026-09-05)
 - Production compose now runs `dockge-fork:1` (local build of this branch).
 - Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).

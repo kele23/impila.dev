@@ -12,8 +12,9 @@ per-user matrix until a user-management UI exists upstream-side.
 - [x] Backend: `getConsoleAuditLog` socket event (login-gated, paged, capped 200).
 - [x] Frontend: Settings → Console panel (toggles + audit table + pagination + env hint) with nested i18n `consoleSettings.*`; Console page explains settings-off state.
 - [x] Checks: eslint 0 errors, tsc, vite build.
-- [ ] E2E on fresh instance: setup → open console → run command → rows appear → toggle off → console refused.
-- [ ] Owner review, then rebuild + redeploy `dockge-fork:1`.
+- [x] E2E on fresh instance: setup → open console → run command → rows appear → toggle off → console refused.
+  (`extra/e2e-console-permissions.ts`, 11/11 PASS inside `dockge-fork:test`; scratch container kept on :5052 for owner visual review.)
+- [ ] Owner review of the Settings → Console panel, then promote image (`docker tag dockge-fork:test dockge-fork:1` + compose up -d) and retire :5052.
 
 Known limitation (tracked for plan-quality): with remote Dockge agents, audit
 rows land in the agent-local database, not the hub.
