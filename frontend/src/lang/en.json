@@ -186,6 +186,7 @@
     "explorer": {
         "title": "Stack Explorer",
         "stackLabel": "Stack: {name}",
+        "back": "Back to stack",
         "files": "Files",
         "refresh": "Refresh",
         "refreshHint": "Reload every open folder",
@@ -224,6 +225,5 @@
         "title": "Changes since the deployed file",
         "hint": "Left: on disk → right: pending editor text",
         "deploy": "Deploy anyway"
-    },
-    "composeFilesHint": "compose.yaml and .env are edited through Files. Saving writes them to disk; Deploy applies them."
+    }
 }

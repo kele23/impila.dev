@@ -87,7 +87,7 @@
             </transition>
 
             <div v-if="stack.isManagedByDockge" class="row">
-                <div class="col-lg-6">
+                <div :class="isAdd ? 'col-lg-6' : 'col-lg-12'">
                     <!-- General -->
                     <div v-if="isAdd">
                         <h4 class="mb-3">{{ $t("general") }}</h4>
@@ -171,7 +171,7 @@
                         ></Terminal>
                     </div>
                 </div>
-                <div class="col-lg-6">
+                <div v-if="isAdd" class="col-lg-6">
                     <h4 class="mb-3">{{ stack.composeFileName }}</h4>
 
                     <!-- YAML editor (add flow only; existing stacks edit through Files) -->
@@ -186,13 +186,6 @@
                     </div>
                     <div v-if="isEditMode" class="mb-3">
                         {{ yamlError }}
-                    </div>
-                    <div v-if="!isAdd" class="shadow-box big-padding mb-3 text-center">
-                        <p class="mb-3 text-[var(--color-ink-muted)]">{{ $t("composeFilesHint") }}</p>
-                        <router-link class="btn btn-primary" :to="explorerUrl">
-                            <font-awesome-icon icon="folder-tree" class="me-1" />
-                            {{ $t("explorer.files") }}
-                        </router-link>
                     </div>
 
                     <!-- ENV editor -->

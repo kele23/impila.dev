@@ -1,48 +1,51 @@
 <template>
     <div class="flex h-full min-h-0 flex-col bg-surface text-ink">
-        <div class="flex shrink-0 items-center justify-between gap-2 border-b border-line px-3 py-2">
-            <span class="truncate text-xs uppercase tracking-wide text-ink-muted">{{ $t("explorer.files") }}</span>
+        <div class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
+            <span class="truncate text-[11px] font-semibold uppercase tracking-wider text-ink-muted">{{ $t("explorer.files") }}</span>
             <button
                 type="button"
-                class="shrink-0 rounded-control border border-line px-2 py-0.5 text-xs text-ink-muted hover:border-accent hover:text-accent disabled:opacity-50"
+                class="ghost-btn shrink-0 rounded-control p-1 text-ink-muted hover:bg-raised hover:text-accent disabled:opacity-40"
                 :disabled="busy"
                 :title="$t('explorer.refreshHint')"
                 @click="refresh"
             >
-                {{ $t("explorer.refresh") }}
+                <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                    <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.5V4.5H10.5" />
+                </svg>
             </button>
         </div>
 
-        <div class="min-h-0 flex-1 overflow-y-auto py-1 font-mono text-xs">
+        <div class="min-h-0 flex-1 select-none overflow-y-auto py-1 text-[13px] leading-5">
             <template v-for="row in rows" :key="row.key">
-                <p v-if="row.kind === 'loading'" class="py-1 pr-3 text-ink-muted" :style="pad(row.depth)">
+                <p v-if="row.kind === 'loading'" class="py-[3px] pr-3 italic text-ink-muted" :style="pad(row.depth)">
                     {{ $t("explorer.loading") }}
                 </p>
-                <p v-else-if="row.kind === 'empty'" class="py-1 pr-3 italic text-ink-muted" :style="pad(row.depth)">
+                <p v-else-if="row.kind === 'empty'" class="py-[3px] pr-3 italic text-ink-muted" :style="pad(row.depth)">
                     {{ emptyText(row.node) }}
                 </p>
-                <p v-else-if="row.kind === 'truncated'" class="py-1 pr-3 italic text-warn" :style="pad(row.depth)">
+                <p v-else-if="row.kind === 'truncated'" class="py-[3px] pr-3 italic text-warn" :style="pad(row.depth)">
                     {{ $t("explorer.truncated") }}
                 </p>
-                <div v-else-if="row.kind === 'error'" class="flex items-center gap-2 py-1 pr-3 text-err" :style="pad(row.depth)">
+                <div v-else-if="row.kind === 'error'" class="flex items-center gap-2 py-[3px] pr-3 text-err" :style="pad(row.depth)">
                     <span class="min-w-0 flex-1 truncate" :title="errorText(row.node)">{{ errorText(row.node) }}</span>
-                    <button type="button" class="shrink-0 rounded-control border border-line px-2 py-0.5 text-ink-muted hover:border-accent hover:text-accent" @click="loadChildren(row.node)">
+                    <button type="button" class="ghost-btn shrink-0 rounded-control border border-line px-2 text-[11px] text-ink-muted hover:border-accent hover:text-accent" @click="loadChildren(row.node)">
                         {{ $t("explorer.retry") }}
                     </button>
                 </div>
                 <button
                     v-else
                     type="button"
-                    class="flex w-full items-center gap-1.5 py-1 pr-3 text-left hover:bg-raised"
+                    class="ghost-btn flex w-full items-center gap-1.5 py-[3px] pr-3 text-left text-ink-muted hover:bg-raised hover:text-ink"
+                    :class="{ 'bg-raised font-medium text-ink': isActiveRow(row.node), 'font-semibold text-ink': row.depth === 0 }"
                     :style="pad(row.depth)"
-                    :title="row.node.relPath"
+                    :title="row.node.relPath || stackName"
                     @click="select(row.node)"
                 >
-                    <span class="w-3 shrink-0 text-ink-muted">{{ row.node.isDirectory ? (row.node.expanded ? "▾" : "▸") : "" }}</span>
-                    <svg v-if="row.node.isDirectory" class="h-3.5 w-3.5 shrink-0 text-accent" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                    <span class="w-3 shrink-0 text-[10px] text-ink-muted">{{ row.node.isDirectory ? (row.node.expanded ? "▾" : "▸") : "" }}</span>
+                    <svg v-if="row.node.isDirectory" class="h-4 w-4 shrink-0" :class="row.node.expanded ? 'text-accent' : 'text-ink-muted'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
                         <path d="M1.75 3.25h4.1l1.3 1.8h6.1v8h-11.5z" />
                     </svg>
-                    <svg v-else class="h-3.5 w-3.5 shrink-0 text-ink-muted" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                    <svg v-else class="h-4 w-4 shrink-0 opacity-70" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
                         <path d="M4.25 1.75h4.6l2.9 2.9v9.6h-7.5z" />
                     </svg>
                     <span class="min-w-0 truncate">{{ row.node.name }}</span>
@@ -100,6 +103,11 @@ export default {
             type: String,
             required: true,
         },
+        /** Relative path of the file open in the editor tab, for row highlight. */
+        activePath: {
+            type: String,
+            default: "",
+        },
     },
     emits: [ "open" ],
     data() {
@@ -145,6 +153,10 @@ export default {
         /** Inline indentation for a flattened row. */
         pad(depth) {
             return { paddingLeft: 8 + depth * 14 + "px" };
+        },
+        /** True when this file row is the one currently open in the editor. */
+        isActiveRow(node) {
+            return !node.isDirectory && node.relPath === this.activePath;
         },
         emptyText(node) {
             return node.relPath === ROOT_PATH ? this.$t("explorer.emptyStack") : this.$t("explorer.emptyFolder");

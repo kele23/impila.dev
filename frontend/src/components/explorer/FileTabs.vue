@@ -5,17 +5,17 @@
                 <div
                     v-for="tab in tabs"
                     :key="tab.relPath"
-                    class="flex shrink-0 cursor-pointer items-center gap-2 border-b-2 py-2 pl-2 pr-2 text-xs"
-                    :class="tab.relPath === activeRelPath ? 'border-accent text-ink' : 'border-line text-ink-muted hover:text-ink'"
+                    class="flex h-[35px] shrink-0 cursor-pointer items-center gap-2 border-r border-line py-2 pl-3 pr-2 text-xs"
+                    :class="tab.relPath === activeRelPath ? 'border-b-2 border-b-accent bg-canvas text-ink' : 'border-b-2 border-b-line bg-surface text-ink-muted hover:bg-raised hover:text-ink'"
                     :title="tab.relPath"
                     @click="activate(tab.relPath)"
                 >
                     <span v-if="isDirty(tab)" class="h-1.5 w-1.5 shrink-0 rounded-pill bg-warn" :title="$t('explorer.unsaved')" />
-                    <span class="max-w-48 truncate font-mono">{{ baseName(tab.relPath) }}</span>
-                    <button type="button" class="shrink-0 rounded-control px-1 leading-none text-ink-muted hover:bg-raised hover:text-ink" :title="$t('explorer.closeTab', { name: baseName(tab.relPath) })" @click.stop="closeFile(tab.relPath)">×</button>
+                    <span class="max-w-48 truncate">{{ baseName(tab.relPath) }}</span>
+                    <button type="button" class="ghost-btn shrink-0 rounded-control px-1 leading-none text-ink-muted hover:bg-raised hover:text-ink" :title="$t('explorer.closeTab', { name: baseName(tab.relPath) })" @click.stop="closeFile(tab.relPath)">×</button>
                 </div>
             </div>
-            <button type="button" class="shrink-0 rounded-control border border-line px-3 py-1 text-xs hover:border-accent disabled:opacity-50" :disabled="!canSave" :title="$t('explorer.saveHint')" @click="save">{{ $t("explorer.save") }}</button>
+            <button type="button" class="ghost-btn shrink-0 self-center rounded-control border border-line bg-transparent px-3 py-1 text-xs text-ink-muted hover:border-accent hover:text-accent disabled:opacity-40" :disabled="!canSave" :title="$t('explorer.saveHint')" @click="save">{{ $t("explorer.save") }}</button>
         </div>
 
         <!-- One monaco surface for all tabs: v-show (not v-if) keeps the host
@@ -87,6 +87,7 @@ export default {
             revision: 0,
         };
     },
+    emits: [ "active" ],
     computed: {
         activeTab() {
             return this.tabs.find((tab) => tab.relPath === this.activeRelPath) ?? null;
@@ -94,6 +95,11 @@ export default {
         canSave() {
             const tab = this.activeTab;
             return Boolean(tab) && !tab.loading && !this.saving && this.isDirty(tab);
+        },
+    },
+    watch: {
+        activeRelPath(next) {
+            this.$emit("active", next);
         },
     },
     mounted() {

@@ -40,3 +40,15 @@
 :root {
     color-scheme: dark;
 }
+
+/*
+ * Preflight is intentionally not imported (it would reset Bootstrap 5), but
+ * that also means bare <button> elements keep the UA gray buttonface.
+ * ghost-btn normalises them for the Tailwind-styled surfaces (explorer).
+ */
+@utility ghost-btn {
+    appearance: none;
+    background-color: transparent;
+    border-width: 0;
+    color: var(--color-ink);
+}
