@@ -295,37 +295,43 @@ main {
         border: 1px solid var(--color-line);
         overflow: hidden;
 
+        background-color: var(--color-surface);
+        color: var(--color-ink);
+
         .dropdown-divider {
-            margin: 0;
-            border-top: 1px solid rgba(0, 0, 0, 0.4);
+            margin: 4px 0;
+            border-top: 1px solid var(--color-line);
             background-color: transparent;
+            opacity: 1;
         }
 
         .dropdown-item-text {
-            font-size: 14px;
-            padding-bottom: 0.7rem;
+            font-size: 12.5px;
+            color: var(--color-ink-muted);
+            padding: 0.4rem 1rem 0.6rem;
         }
 
         .dropdown-item {
-            padding: 0.7rem 1rem;
-        }
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            text-align: left;
+            padding: 0.55rem 1rem;
+            font-size: 13.5px;
+            color: var(--color-ink);
+            background-color: transparent;
+            border: 0;
 
-        .dark & {
-            background-color: $dark-bg;
-            color: $dark-font-color;
-            border-color: $dark-border-color;
+            &:hover,
+            &:focus {
+                background-color: var(--color-hover);
+                color: var(--color-ink);
+            }
 
-            .dropdown-item {
-                color: $dark-font-color;
-
-                &.active {
-                    color: $dark-font-color2;
-                    background-color: $highlight !important;
-                }
-
-                &:hover {
-                    background-color: $dark-bg2;
-                }
+            &.active {
+                background-color: var(--color-raised);
+                color: var(--color-accent);
             }
         }
     }
