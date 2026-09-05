@@ -14,6 +14,7 @@ declare module 'vue' {
     BDropdown: typeof import('bootstrap-vue-next')['BDropdown']
     BDropdownItem: typeof import('bootstrap-vue-next')['BDropdownItem']
     BModal: typeof import('bootstrap-vue-next')['BModal']
+    CommandOverlay: typeof import('./src/components/CommandOverlay.vue')['default']
     ComposeDiffModal: typeof import('./src/components/ComposeDiffModal.vue')['default']
     Confirm: typeof import('./src/components/Confirm.vue')['default']
     Console: typeof import('./src/components/settings/Console.vue')['default']
