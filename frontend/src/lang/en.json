@@ -1,4 +1,25 @@
 {
+    "consoleSettings": {
+        "title": "Host Console Access",
+        "envDisabledHint": "The console is disabled at deployment level (DOCKGE_ENABLE_CONSOLE); the setting has no effect until it is turned on in the environment.",
+        "allow": "Allow the privileged host console",
+        "allowHint": "When the Docker socket is mounted, this console is effectively a root shell on the host. Turning it off here applies to newly opened terminals immediately.",
+        "audit": "Record console audit trail",
+        "auditHint": "Logs console and container-shell openings and, on a best-effort basis, the command lines typed in the host console.",
+        "logTitle": "Audit Log",
+        "disabledBySettings": "The host console is currently switched off in Settings → Console.",
+        "logEmpty": "No entries yet.",
+        "colWhen": "When (local)",
+        "colWho": "Who",
+        "colEvent": "Event",
+        "colCommand": "Command",
+        "prev": "Previous",
+        "next": "Next",
+        "eventOpenConsole": "Host console opened",
+        "eventOpenExec": "Container shell opened",
+        "eventOpenExecWith": "{stack} / {service}: shell opened",
+        "eventCommand": "Command"
+    },
     "search": {
         "placeholder": "Search output",
         "previous": "Previous match",

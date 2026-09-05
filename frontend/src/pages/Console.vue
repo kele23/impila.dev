@@ -7,22 +7,29 @@
 
             <div v-else class="alert alert-warning shadow-box" role="alert">
                 <h4 class="alert-heading">{{ $t("Console is not enabled") }}</h4>
-                <i18n-t keypath="ConsoleNotEnabledMSG1" tag="p">
-                    <template #docker><code>{{ $t('dockerCode') }}</code></template>
-                    <template #rm><code>{{ $t('rmCode') }}</code></template>
-                </i18n-t>
 
-                <i18n-t keypath="ConsoleNotEnabledMSG2" tag="p">
-                    <template #rmRf>
-                        <code>{{ $t('rmRfCode') }}</code>
-                    </template>
-                </i18n-t>
+                <p v-if="consoleReason === 'settings-disabled'">
+                    {{ $t("consoleSettings.disabledBySettings") }}
+                </p>
 
-                <i18n-t keypath="ConsoleNotEnabledMSG3" tag="p">
-                    <template #envVar>
-                        <code>{{ $t('envVarCode') }}</code>
-                    </template>
-                </i18n-t>
+                <template v-else>
+                    <i18n-t keypath="ConsoleNotEnabledMSG1" tag="p">
+                        <template #docker><code>{{ $t('dockerCode') }}</code></template>
+                        <template #rm><code>{{ $t('rmCode') }}</code></template>
+                    </i18n-t>
+
+                    <i18n-t keypath="ConsoleNotEnabledMSG2" tag="p">
+                        <template #rmRf>
+                            <code>{{ $t('rmRfCode') }}</code>
+                        </template>
+                    </i18n-t>
+
+                    <i18n-t keypath="ConsoleNotEnabledMSG3" tag="p">
+                        <template #envVar>
+                            <code>{{ $t('envVarCode') }}</code>
+                        </template>
+                    </i18n-t>
+                </template>
             </div>
         </div>
     </transition>
@@ -36,6 +43,7 @@ export default {
         return {
             processing: true,
             enableConsole: false,
+            consoleReason: "",
         };
     },
     computed: {
@@ -46,6 +54,7 @@ export default {
     mounted() {
         this.$root.emitAgent(this.endpoint, "checkMainTerminal", (res) => {
             this.enableConsole = res.ok;
+            this.consoleReason = res.reason ?? "";
             this.processing = false;
         });
     },

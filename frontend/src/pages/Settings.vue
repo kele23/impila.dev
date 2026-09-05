@@ -83,6 +83,9 @@ export default {
                 security: {
                     title: this.$t("Security"),
                 },
+                console: {
+                    title: this.$t("console"),
+                },
                 globalEnv: {
                     title: this.$t("GlobalEnv"),
                 },
