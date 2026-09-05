@@ -2,7 +2,7 @@ import { io, Socket } from "socket.io-client";
 import { setTimeout as delay } from "node:timers/promises";
 
 /**
- * End-to-end proof for the console permission layer (plan-console-permissions.md).
+ * End-to-end proof for the console permission layer (plans/console-permissions.md).
  *
  * Runs INSIDE the dockge container (self-connect to the local server), so no
  * browser is needed:

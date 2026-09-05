@@ -1,4 +1,4 @@
-# plan-dockge-completion.md — P2 domain-aware suggestions
+# plans/dockge-completion.md — P2 domain-aware suggestions
 
 Goal: Tab suggests Dockge knowledge (stack names, service names, compose
 subcommands), not only filesystem/CLI completion.

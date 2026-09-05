@@ -1,4 +1,4 @@
-# plan-quality.md — P5 testing baseline
+# plans/quality.md — P5 testing baseline
 
 - [ ] Vitest infra (node env; jsdom for components): unit for `stack.ts` config parsing/`getComposeOptions`, terminal naming utils, completion matching
 - [ ] Playwright smoke: setup→login→create stack→edit YAML→deploy (against local instance with DOCKER_HOST sandbox)

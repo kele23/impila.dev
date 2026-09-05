@@ -1,4 +1,4 @@
-# plan-console-permissions.md — privileged terminal governance
+# plans/console-permissions.md — privileged terminal governance
 
 Goal: the host console (a de-facto root shell when docker.sock is mounted)
 becomes governance-aware: runtime kill-switch independent of the env var,
@@ -16,5 +16,5 @@ per-user matrix until a user-management UI exists upstream-side.
   (`extra/e2e-console-permissions.ts`, 11/11 PASS inside `dockge-fork:test`; scratch container kept on :5052 for owner visual review.)
 - [ ] Owner review of the Settings → Console panel, then promote image (`docker tag dockge-fork:test dockge-fork:1` + compose up -d) and retire :5052.
 
-Known limitation (tracked for plan-quality): with remote Dockge agents, audit
+Known limitation (tracked for plans/quality.md): with remote Dockge agents, audit
 rows land in the agent-local database, not the hub.

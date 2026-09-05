@@ -14,7 +14,7 @@ export type ConsoleAuditEvent = "open-console" | "open-exec" | "command";
  *
  * NOTE: rows land in the database of the process that hosts the PTY. With
  * remote Dockge agents that is the agent machine, not the hub; central
- * forwarding is tracked in plan-quality.md.
+ * forwarding is tracked in plans/quality.md.
  */
 export class ConsoleAudit {
     /**

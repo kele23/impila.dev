@@ -23,10 +23,10 @@
 - [x] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F). Status: approved 2026-09-05 ("il terminale è molto buono ora"); plan-terminal.md deleted per policy.
 
 ## Sprint 2 — Dockge-aware completion (P2)
-Steps in [plan-dockge-completion.md](plan-dockge-completion.md); kickoff pending owner priority call (P2 vs P3).
+Steps in [plans/dockge-completion.md](plans/dockge-completion.md); kickoff pending owner priority call (P2 vs P3).
 
 ## Intermezzo — Console permissions (owner-requested, ahead of P2/P3)
-- Runtime kill-switch + audit trail + settings panel: see [plan-console-permissions.md](plan-console-permissions.md).
+- Runtime kill-switch + audit trail + settings panel: see [plans/console-permissions.md](plans/console-permissions.md).
 - Status: implemented; E2E 11/11 PASS; awaiting owner visual review on :5052 before promotion.
 
 ## Deployment switch (2026-09-05)

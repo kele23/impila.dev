@@ -1,4 +1,4 @@
-# plan-security-hardening.md — pentest + login/MFA hardening
+# plans/security-hardening.md — pentest + login/MFA hardening
 
 Owner-requested 2026-09-05, scheduled AFTER P3–P5 ("dopo le altre modifiche").
 

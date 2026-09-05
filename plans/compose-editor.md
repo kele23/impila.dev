@@ -1,4 +1,4 @@
-# plan-compose-editor.md — P3 editor assist
+# plans/compose-editor.md — P3 editor assist
 
 - [ ] compose-spec JSON schema completion in CodeMirror (`@codemirror/autocomplete` + schema source)
 - [ ] key/value completions for enums (restart policies, drivers…), service-name refs (depends_on/networks/volumes)
