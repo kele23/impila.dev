@@ -1,8 +1,8 @@
 <template>
     <transition name="slide-fade" appear>
         <div>
-            <h1 v-if="isAdd" class="mb-3">{{ $t("compose") }}</h1>
-            <h1 v-else class="mb-3">
+            <h1 v-if="isAdd" class="mb-3 text-lg font-semibold">{{ $t("compose") }}</h1>
+            <h1 v-else class="mb-3 text-lg font-semibold d-flex align-items-center gap-2 flex-wrap">
                 <Uptime :stack="globalStack" :pill="true" /> {{ stack.name }}
                 <span v-if="$root.agentCount > 1 && endpoint !== ''" class="agent-name">
                     ({{ endpointDisplay }})

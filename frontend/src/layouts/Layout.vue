@@ -10,10 +10,10 @@
         </div>
 
         <!-- Desktop header -->
-        <header v-if="! $root.isMobile" class="d-flex flex-wrap justify-content-center py-3 mb-3 border-bottom">
-            <router-link to="/" class="d-flex align-items-center mb-3 mb-md-0 me-md-auto text-dark text-decoration-none">
-                <object class="bi me-2 ms-4" width="40" height="40" data="/icon.svg" />
-                <span class="fs-4 title">Dockge</span>
+        <header v-if="! $root.isMobile" class="d-flex align-items-center flex-wrap px-3 py-2 mb-3 border-bottom">
+            <router-link to="/" class="d-flex align-items-center me-md-auto text-decoration-none">
+                <object class="bi me-2" width="26" height="26" data="/icon.svg" />
+                <span class="title">Dockge</span>
             </router-link>
 
             <a v-if="hasNewVersion" target="_blank" href="https://github.com/louislam/dockge/releases" class="btn btn-warning me-3">
@@ -158,6 +158,45 @@ export default {
 <style lang="scss" scoped>
 @import "../styles/vars.scss";
 
+/* VS Code-ish title bar: compact, token-colored, tab-like nav entries */
+header {
+    background-color: var(--color-surface);
+    border-bottom: 1px solid var(--color-line) !important;
+
+    .title {
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--color-ink);
+        letter-spacing: 0.2px;
+    }
+}
+
+.nav-pills .nav-link {
+    border-radius: var(--radius-row);
+    color: var(--color-muted);
+    font-size: 13.5px;
+    padding: 0.35rem 0.7rem;
+    transition: background-color 0.12s ease, color 0.12s ease;
+
+    &:hover {
+        color: var(--color-ink);
+        background-color: var(--color-hover);
+    }
+}
+
+.dark .nav-pills .nav-link.active,
+.dark .nav-pills .show > .nav-link,
+.nav-pills .nav-link.active,
+.nav-pills .show > .nav-link {
+    color: var(--color-ink);
+    background: var(--color-raised);
+    box-shadow: inset 0 -2px 0 var(--color-accent);
+
+    &:hover {
+        background: var(--color-raised);
+    }
+}
+
 .nav-link {
     &.status-page {
         background-color: rgba(255, 255, 255, 0.1);
@@ -207,14 +246,11 @@ main {
     font-weight: bold;
 }
 
-.nav {
-    margin-right: 25px;
-}
-
 .lost-connection {
-    padding: 5px;
-    background-color: crimson;
-    color: white;
+    padding: 5px 12px;
+    font-size: 13px;
+    background-color: var(--color-danger);
+    color: #fff;
     position: fixed;
     width: 100%;
     z-index: 99999;
@@ -229,11 +265,15 @@ main {
         display: flex;
         gap: 6px;
         align-items: center;
-        background-color: rgba(200, 200, 200, 0.2);
-        padding: 0.5rem 0.8rem;
+        background-color: var(--color-field);
+        border: 1px solid var(--color-line);
+        border-radius: var(--radius-row);
+        padding: 0.3rem 0.7rem;
+        color: var(--color-subtle);
 
         &:hover {
-            background-color: rgba(255, 255, 255, 0.2);
+            background-color: var(--color-hover);
+            color: var(--color-ink);
         }
     }
 
@@ -241,8 +281,9 @@ main {
         transition: all 0.2s;
         padding-left: 0;
         padding-bottom: 0;
-        margin-top: 8px !important;
-        border-radius: 16px;
+        margin-top: 6px !important;
+        border-radius: var(--radius-menu);
+        border: 1px solid var(--color-line);
         overflow: hidden;
 
         .dropdown-divider {
@@ -284,8 +325,8 @@ main {
         display: flex;
         align-items: center;
         justify-content: center;
-        color: white;
-        background-color: $primary;
+        color: var(--color-on-accent);
+        background-color: var(--color-accent);
         width: 24px;
         height: 24px;
         margin-right: 5px;
@@ -296,17 +337,12 @@ main {
 }
 
 .dark {
-    header {
-        background-color: $dark-header-bg;
-        border-bottom-color: $dark-header-bg !important;
-
-        span {
-            color: #f0f6fc;
-        }
-    }
-
     .bottom-nav {
-        background-color: $dark-bg;
+        background-color: var(--color-surface);
     }
+}
+
+.nav {
+    margin-right: 8px;
 }
 </style>

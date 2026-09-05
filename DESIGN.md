@@ -25,6 +25,11 @@ via utilities or CSS variables. No arbitrary values in components.
 | `--color-ok` | `oklch(77% 0.16 165)` | running/healthy |
 | `--color-warn` | `oklch(82% 0.16 85)` | exited/degraded |
 | `--color-err` | `oklch(66% 0.2 20)` | stopped/errors, destructive |
+| `--color-danger` | `#f43f5e` | destructive fills, lost-connection banner |
+| `--color-hover` | `#18222f` | row hover (between surface and raised) |
+| `--color-field` | `#0d1522` | inputs, port chips |
+| `--color-subtle` | `#6b7c91` | tertiary text, section labels |
+| `--color-on-accent` | `#052031` | text/icon placed on accent fills |
 
 xterm palette (16 ANSI slots) maps to the same families; terminal background =
 `--color-canvas`, selection = accent @ 30%.
@@ -36,7 +41,7 @@ xterm palette (16 ANSI slots) maps to the same families; terminal background =
 
 ## Spacing & radii
 - Spacing: Tailwind default 4px scale; page gutter 16px, card padding 20px, terminal padding 8px.
-- Radii: `--radius-card: 12px`, `--radius-control: 8px`, `--radius-pill: 999px`.
+- Radii: `--radius-card: 12px`, `--radius-control: 8px`, `--radius-pill: 999px`, `--radius-row: 6px` (list rows/nav pills), `--radius-menu: 10px` (dropdowns), `--radius-tab: 4px` (badges inside titles).
 
 ## Bootstrap migration policy
 Tailwind v4 `@import "tailwindcss"` includes Preflight, which would reset every

@@ -29,10 +29,20 @@
     --color-ok: #34d399;
     --color-warn: #fbbf24;
     --color-err: #f87171;
+    --color-danger: #f43f5e;
+
+    /* interaction surfaces (P4): hover sits between surface and raised */
+    --color-hover: #18222f;
+    --color-field: #0d1522;
+    --color-subtle: #6b7c91;
+    --color-on-accent: #052031;
 
     --radius-card: 12px;
     --radius-control: 8px;
     --radius-pill: 999px;
+    --radius-row: 6px;
+    --radius-menu: 10px;
+    --radius-tab: 4px;
 
     --font-mono: "JetBrains Mono", ui-monospace, monospace;
 }
