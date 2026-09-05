@@ -252,6 +252,9 @@ import { python } from "@codemirror/lang-python";
 import { dracula as editorTheme } from "thememirror";
 import { lineNumbers, EditorView, keymap } from "@codemirror/view";
 import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
+import { linter } from "@codemirror/lint";
+import { collectDiagnostics } from "../compose/diagnostics";
+import { i18n } from "../i18n";
 import { completionsFor, resolveContext } from "../compose/schema";
 import { parseDocument, Document } from "yaml";
 
@@ -347,6 +350,12 @@ export default {
             lineNumbers(),
             autocompletion({ override: [ composeCompletion ] }),
             keymap.of(completionKeymap),
+            linter((view) => collectDiagnostics(view.state.doc.toString()).map((d) => ({
+                from: d.from,
+                to: d.to,
+                severity: d.severity,
+                message: i18n.global.t(d.messageKey, d.params),
+            })), { delay: 700 }),
             EditorView.focusChangeEffect.of(focusEffectHandler)
         ];
 

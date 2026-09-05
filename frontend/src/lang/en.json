@@ -175,5 +175,12 @@
     "rmCode": "rm",
     "rmRfCode": "rm -rf",
     "envVarCode": "DOCKGE_ENABLE_CONSOLE=true",
-    "confirmLeaveStack": "You are currently editing a stack. Are you sure you want to leave?"
+    "confirmLeaveStack": "You are currently editing a stack. Are you sure you want to leave?",
+    "composeDiag": {
+        "parseError": "YAML error: {message}",
+        "undefinedService": "Service \"{name}\" (referenced by \"{service}\") is not defined in this file",
+        "undefinedVolume": "Named volume \"{name}\" (referenced by \"{service}\") is not declared under the top-level volumes",
+        "undefinedNetwork": "Network \"{name}\" (referenced by \"{service}\") is not declared under the top-level networks",
+        "noServices": "This compose file does not define any services"
+    }
 }
