@@ -11,7 +11,7 @@
 
             <div v-if="stack.isManagedByDockge" class="mb-3">
                 <div class="btn-group me-2" role="group">
-                    <button v-if="isEditMode" class="btn btn-primary" :disabled="processing" @click="deployStack">
+                    <button class="btn btn-primary" :disabled="processing" @click="deployStack">
                         <font-awesome-icon icon="rocket" class="me-1" />
                         {{ $t("deployStack") }}
                     </button>
@@ -30,11 +30,6 @@
                         <font-awesome-icon icon="folder-tree" class="me-1" />
                         {{ $t("explorer.files") }}
                     </router-link>
-
-                    <button v-if="!isEditMode" class="btn btn-secondary" :disabled="processing" @click="enableEditMode">
-                        <font-awesome-icon icon="pen" class="me-1" />
-                        {{ $t("editStack") }}
-                    </button>
 
                     <button v-if="!isEditMode && !active" class="btn btn-primary" :disabled="processing" @click="startStack">
                         <font-awesome-icon icon="play" class="me-1" />
@@ -179,8 +174,8 @@
                 <div class="col-lg-6">
                     <h4 class="mb-3">{{ stack.composeFileName }}</h4>
 
-                    <!-- YAML editor -->
-                    <div class="shadow-box mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
+                    <!-- YAML editor (add flow only; existing stacks edit through Files) -->
+                    <div v-if="isAdd" class="shadow-box mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
                         <MonacoEditor
                             v-model="stack.composeYAML"
                             language="yaml"
@@ -191,6 +186,13 @@
                     </div>
                     <div v-if="isEditMode" class="mb-3">
                         {{ yamlError }}
+                    </div>
+                    <div v-if="!isAdd" class="shadow-box big-padding mb-3 text-center">
+                        <p class="mb-3 text-[var(--color-ink-muted)]">{{ $t("composeFilesHint") }}</p>
+                        <router-link class="btn btn-primary" :to="explorerUrl">
+                            <font-awesome-icon icon="folder-tree" class="me-1" />
+                            {{ $t("explorer.files") }}
+                        </router-link>
                     </div>
 
                     <!-- ENV editor -->
@@ -591,6 +593,21 @@ export default {
             });
         },
 
+        /** Fetch the stack again without UI side effects; used before deploying. */
+        refreshStack() {
+            return new Promise((resolve) => {
+                const guard = setTimeout(resolve, 6000);
+                this.$root.emitAgent(this.endpoint, "getStack", this.stack.name, (res) => {
+                    clearTimeout(guard);
+                    if (res && res.ok && res.stack) {
+                        this.stack = res.stack;
+                        this.yamlCodeChange();
+                    }
+                    resolve();
+                });
+            });
+        },
+
         onComposeEditorReady(editor) {
             attachComposeDiagnostics(editor.getModel());
             editor.addAction({
@@ -665,7 +682,14 @@ export default {
             // Format first so the diff shows exactly what will be deployed;
             // then gate non-first deploys behind a diff-vs-disk preview.
             if (!this.deployDiffConfirmed) {
-                await this.formatDocument();
+                // The files may have been edited in Files while this page stayed
+                // open: refresh the text so a deploy ships the current disk state.
+                if (!this.isAdd && !this.stack.endpoint) {
+                    await this.refreshStack();
+                }
+                if (this.isEditMode) {
+                    await this.formatDocument();
+                }
                 const original = await this.readDeployedCompose();
                 if (original !== null && original !== this.stack.composeYAML) {
                     this.diffOriginal = original;

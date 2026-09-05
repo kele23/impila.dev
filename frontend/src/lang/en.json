@@ -214,7 +214,9 @@
             "tooLarge": "The file is too large for the editor.",
             "notFound": "The file or folder no longer exists.",
             "generic": "The operation failed."
-        }
+        },
+        "deploy": "Deploy",
+        "noCompose": "No compose file found for this stack to deploy."
     },
     "composeDiff": {
         "format": "Format",
@@ -222,5 +224,6 @@
         "title": "Changes since the deployed file",
         "hint": "Left: on disk → right: pending editor text",
         "deploy": "Deploy anyway"
-    }
+    },
+    "composeFilesHint": "compose.yaml and .env are edited through Files. Saving writes them to disk; Deploy applies them."
 }
