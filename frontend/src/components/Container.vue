@@ -7,15 +7,15 @@
                     <span class="me-1">{{ imageName }}:</span><span class="tag">{{ imageTag }}</span>
                 </div>
                 <div v-if="!isEditMode" class="svc-chips">
-                    <span class="badge me-1" :class="bgStyle">{{ status }}</span>
+                    <span class="chip me-1" :class="bgStyle">{{ status }}</span>
 
                     <a v-for="port in (ports ?? envsubstService.ports)" :key="port" :href="parsePort(port).url" target="_blank">
-                        <span class="badge me-1 chip chip-port">{{ parsePort(port).display }}</span>
+                        <span class="chip chip-port me-1">{{ parsePort(port).display }}</span>
                     </a>
                 </div>
             </div>
             <div class="svc-actions">
-                <div class="d-flex gap-2 flex-wrap justify-content-end">
+                <div class="flex flex-wrap items-center justify-end gap-2">
                     <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="btn action-btn is-sm" :to="terminalRouteLink" disabled="">
                         <font-awesome-icon icon="terminal" />
                         Bash
@@ -63,7 +63,7 @@
             </button>
         </div>
         <div v-else-if="statsInstances.length > 0" class="mt-2">
-            <div class="d-flex align-items-center gap-3">
+            <div class="flex items-center gap-3">
                 <template v-if="!expandedStats">
                     <div class="stats">
                         {{ $t('CPU') }}: {{ statsInstances[0].CPUPerc }}
@@ -72,14 +72,14 @@
                         {{ $t('memoryAbbreviated') }}: {{ statsInstances[0].MemUsage }}
                     </div>
                 </template>
-                <div class="d-flex flex-grow-1 justify-content-end">
+                <div class="flex grow justify-end">
                     <button class="btn action-btn is-sm is-icon" @click="expandedStats = !expandedStats">
                         <font-awesome-icon :icon="expandedStats ? 'chevron-up' : 'chevron-down'" />
                     </button>
                 </div>
             </div>
             <transition name="slide-fade" appear>
-                <div v-if="expandedStats" class="d-flex flex-column gap-3 mt-2">
+                <div v-if="expandedStats" class="mt-2 flex flex-col gap-3">
                     <DockerStat
                         v-for="stat in statsInstances"
                         :key="stat.Name"
@@ -93,13 +93,13 @@
             <div v-if="isEditMode && showConfig" class="config mt-3">
                 <!-- Image -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $t("dockerImage") }}
                     </label>
-                    <div class="input-group mb-3">
+                    <div class="mb-3 flex gap-2">
                         <input
                             v-model="service.image"
-                            class="form-control"
+                            class="input"
                             list="image-datalist"
                         />
                     </div>
@@ -113,7 +113,7 @@
 
                 <!-- Ports -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $tc("port", 2) }}
                     </label>
                     <ArrayInput name="ports" :display-name="$t('port')" placeholder="HOST:CONTAINER" />
@@ -121,7 +121,7 @@
 
                 <!-- Volumes -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $tc("volume", 2) }}
                     </label>
                     <ArrayInput name="volumes" :display-name="$t('volume')" placeholder="HOST:CONTAINER" />
@@ -129,7 +129,7 @@
 
                 <!-- Restart Policy -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $t("restartPolicy") }}
                     </label>
                     <select v-model="service.restart" class="form-select">
@@ -142,7 +142,7 @@
 
                 <!-- Environment Variables -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $tc("environmentVariable", 2) }}
                     </label>
                     <ArrayInput name="environment" :display-name="$t('environmentVariable')" placeholder="KEY=VALUE" />
@@ -150,13 +150,13 @@
 
                 <!-- Container Name -->
                 <div v-if="false" class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $t("containerName") }}
                     </label>
-                    <div class="input-group mb-3">
+                    <div class="mb-3 flex gap-2">
                         <input
                             v-model="service.container_name"
-                            class="form-control"
+                            class="input"
                         />
                     </div>
                     <div class="form-text"></div>
@@ -164,11 +164,11 @@
 
                 <!-- Network -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $tc("network", 2) }}
                     </label>
 
-                    <div v-if="networkList.length === 0 && service.networks && service.networks.length > 0" class="text-warning mb-3">
+                    <div v-if="networkList.length === 0 && service.networks && service.networks.length > 0" class="text-warn mb-3">
                         {{ $t("NoNetworksAvailable") }}
                     </div>
 
@@ -177,7 +177,7 @@
 
                 <!-- Depends on -->
                 <div class="mb-4">
-                    <label class="form-label">
+                    <label class="field-label">
                         {{ $t("dependsOn") }}
                     </label>
                     <ArrayInput name="depends_on" :display-name="$t('dependsOn')" :placeholder="$t(`containerName`)" />
@@ -429,12 +429,6 @@ export default defineComponent({
         .tag {
             color: var(--color-ink);
         }
-    }
-
-    .badge {
-        font-size: 0.6875rem;
-        font-weight: 500;
-        letter-spacing: 0.2px;
     }
 
     .chip-ok {

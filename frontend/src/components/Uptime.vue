@@ -31,7 +31,7 @@ export default {
         },
 
         className() {
-            let className = `badge rounded-pill bg-${this.color}`;
+            let className = `chip uptime-pill uptime-${this.color}`;
 
             if (this.fixedWidth) {
                 className += " fixed-width";
@@ -43,33 +43,31 @@ export default {
 </script>
 
 <style scoped>
-/* Status reads as a quiet chip, not a saturated badge (VS Code problem-style colors) */
-.badge {
+/* Status reads as a quiet pill, VS Code problem-style colors, no bootstrap */
+.uptime-pill {
     min-width: 3.875rem;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    letter-spacing: 0.2px;
+    justify-content: center;
     padding: 0.32em 0.75em;
 }
 
-.badge.bg-primary {
-    background: rgba(56, 189, 248, 0.14) !important;
-    color: #7dd3fc !important;
+.uptime-primary {
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
 }
 
-.badge.bg-danger {
-    background: rgba(244, 63, 94, 0.15) !important;
-    color: #fda4af !important;
+.uptime-danger {
+    background: rgba(244, 63, 94, 0.15);
+    color: #fda4af;
 }
 
-.badge.bg-dark {
-    background: rgba(148, 163, 184, 0.12) !important;
-    color: var(--color-muted) !important;
+.uptime-dark {
+    background: rgba(148, 163, 184, 0.12);
+    color: var(--color-ink-muted);
 }
 
-.badge.bg-secondary {
-    background: var(--color-raised) !important;
-    color: var(--color-muted) !important;
+.uptime-secondary {
+    background: var(--color-raised);
+    color: var(--color-ink-muted);
 }
 
 .fixed-width {

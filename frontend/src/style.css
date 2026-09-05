@@ -229,6 +229,18 @@
     color: var(--color-subtle);
 }
 
+@utility chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.25em 0.6em;
+    font-size: 0.6875rem;
+    font-weight: 500;
+    letter-spacing: 0.0125rem;
+    line-height: 1.4;
+    border-radius: var(--radius-pill); /* intentional pill */
+}
+
 @utility menu-pop {
     position: absolute;
     z-index: 1070;

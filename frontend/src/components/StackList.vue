@@ -1,5 +1,5 @@
 <template>
-    <div class="shadow-box stack-panel mb-3" :style="boxStyle">
+    <div class="stack-panel mb-3" :style="boxStyle">
         <div class="list-header">
             <div class="header-top">
                 <!-- TODO -->
@@ -19,7 +19,7 @@
                         <font-awesome-icon icon="times" />
                     </a>
                     <form>
-                        <input v-model="searchText" class="form-control search-input" autocomplete="off" />
+                        <input v-model="searchText" class="input search-input" autocomplete="off" />
                     </form>
                 </div>
             </div>
@@ -367,6 +367,8 @@ export default {
 .stack-panel {
     position: sticky;
     top: 4rem;
+    padding: 0.625rem;
+    border-radius: var(--radius-card);
     background-color: var(--color-surface);
     border: 1px solid var(--color-line);
     border-radius: var(--radius-card);

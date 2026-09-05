@@ -5,21 +5,21 @@
                 {{ $t("home") }}
             </h1>
 
-            <div class="row first-row">
+            <div class="home-grid">
                 <!-- Left -->
-                <div class="col-md-7">
+                <div class="min-w-0">
                     <!-- Stats -->
-                    <div class="shadow-box big-padding text-center mb-4">
-                        <div class="row">
-                            <div class="col">
+                    <div class="card text-center mb-4">
+                        <div class="flex flex-wrap">
+                            <div class="min-w-0 flex-1">
                                 <h3>{{ $t("active") }}</h3>
                                 <span class="num active">{{ activeNum }}</span>
                             </div>
-                            <div class="col">
+                            <div class="min-w-0 flex-1">
                                 <h3>{{ $t("exited") }}</h3>
                                 <span class="num exited">{{ exitedNum }}</span>
                             </div>
-                            <div class="col">
+                            <div class="min-w-0 flex-1">
                                 <h3>{{ $t("inactive") }}</h3>
                                 <span class="num inactive">{{ inactiveNum }}</span>
                             </div>
@@ -57,22 +57,22 @@
                     </div>
                 </div>
                 <!-- Right -->
-                <div class="col-md-5">
+                <div class="min-w-0">
                     <!-- Agent List -->
-                    <div class="shadow-box big-padding">
-                        <h4 class="mb-3">{{ $tc("dockgeAgent", 2) }} <span class="badge bg-warning" style="font-size: 12px;">beta</span></h4>
+                    <div class="card">
+                        <h4 class="mb-3">{{ $tc("dockgeAgent", 2) }} <span class="chip beta-chip">beta</span></h4>
 
                         <div v-for="(agentItem, endpoint) in $root.agentList" :key="endpoint" class="mb-3 agent">
                             <!-- Agent Status -->
                             <template v-if="$root.agentStatusList[endpoint]">
-                                <span v-if="$root.agentStatusList[endpoint] === 'online'" class="badge bg-primary me-2">{{ $t("agentOnline") }}</span>
-                                <span v-else-if="$root.agentStatusList[endpoint] === 'offline'" class="badge bg-danger me-2">{{ $t("agentOffline") }}</span>
-                                <span v-else class="badge bg-secondary me-2">{{ $t($root.agentStatusList[endpoint]) }}</span>
+                                <span v-if="$root.agentStatusList[endpoint] === 'online'" class="chip agent-chip online me-2">{{ $t("agentOnline") }}</span>
+                                <span v-else-if="$root.agentStatusList[endpoint] === 'offline'" class="chip agent-chip offline me-2">{{ $t("agentOffline") }}</span>
+                                <span v-else class="chip agent-chip neutral me-2">{{ $t($root.agentStatusList[endpoint]) }}</span>
                             </template>
 
                             <!-- Agent Display Name -->
                             <template v-if="$root.agentStatusList[endpoint]">
-                                <span v-if="endpoint === '' && agentItem.name === ''" class="badge bg-secondary me-2">Current</span>
+                                <span v-if="endpoint === '' && agentItem.name === ''" class="chip agent-chip neutral me-2">Current</span>
                                 <span v-else-if="agentItem.name === ''" :href="agentItem.url" class="me-2">{{ endpoint }}</span>
                                 <span v-else :href="agentItem.url" class="me-2">{{ agentItem.name }}</span>
                             </template>
@@ -81,19 +81,27 @@
                             <font-awesome-icon v-if="agentItem.name !== ''" icon="pen-to-square" @click="showEditAgentNameDialog[agentItem.name] = !showEditAgentNameDialog[agentItem.Name]" />
 
                             <!-- Edit Dialog -->
-                            <BModal v-model="showEditAgentNameDialog[agentItem.name]" :no-close-on-backdrop="true" :close-on-esc="true" :okTitle="$t('Update Name')" okVariant="info" @ok="updateName(agentItem.url, agentItem.updatedName)">
-                                <label for="Update Name" class="form-label">Current value: {{ $t(agentItem.name) }}</label>
-                                <input id="updatedName" v-model="agentItem.updatedName" type="text" class="form-control" optional>
-                            </BModal>
+                            <DModal v-model="showEditAgentNameDialog[agentItem.name]" :title="$t('Update Name')">
+                                <label for="updatedName" class="field-label">Current value: {{ agentItem.name }}</label>
+                                <input id="updatedName" v-model="agentItem.updatedName" type="text" class="input">
+                                <template #footer>
+                                    <button type="button" class="btn action-btn is-primary" @click="updateName(agentItem.url, agentItem.updatedName); showEditAgentNameDialog[agentItem.name] = false">{{ $t("Update Name") }}</button>
+                                    <button type="button" class="btn action-btn" @click="showEditAgentNameDialog[agentItem.name] = false">{{ $t("cancel") }}</button>
+                                </template>
+                            </DModal>
 
                             <!-- Remove Button -->
                             <font-awesome-icon v-if="endpoint !== ''" class="ms-2 remove-agent" icon="trash" @click="showRemoveAgentDialog[agentItem.url] = !showRemoveAgentDialog[agentItem.url]" />
 
                             <!-- Remove Agent Dialog -->
-                            <BModal v-model="showRemoveAgentDialog[agentItem.url]" :okTitle="$t('removeAgent')" okVariant="danger" @ok="removeAgent(agentItem.url)">
+                            <DModal v-model="showRemoveAgentDialog[agentItem.url]" :title="$t('removeAgent')">
                                 <p>{{ agentItem.url }}</p>
                                 {{ $t("removeAgentMsg") }}
-                            </BModal>
+                                <template #footer>
+                                    <button type="button" class="btn action-btn is-danger" @click="removeAgent(agentItem.url); showRemoveAgentDialog[agentItem.url] = false">{{ $t("removeAgent") }}</button>
+                                    <button type="button" class="btn action-btn" @click="showRemoveAgentDialog[agentItem.url] = false">{{ $t("cancel") }}</button>
+                                </template>
+                            </DModal>
                         </div>
 
                         <button v-if="!showAgentForm" class="btn action-btn" @click="showAgentForm = !showAgentForm">{{ $t("addAgent") }}</button>
@@ -101,23 +109,23 @@
                         <!-- Add Agent Form -->
                         <form v-if="showAgentForm" @submit.prevent="addAgent">
                             <div class="mb-3">
-                                <label for="url" class="form-label">{{ $t("dockgeURL") }}</label>
-                                <input id="url" v-model="agent.url" type="url" class="form-control" required placeholder="http://">
+                                <label for="url" class="field-label">{{ $t("dockgeURL") }}</label>
+                                <input id="url" v-model="agent.url" type="url" class="input" required placeholder="http://">
                             </div>
 
                             <div class="mb-3">
-                                <label for="username" class="form-label">{{ $t("Username") }}</label>
-                                <input id="username" v-model="agent.username" type="text" class="form-control" required>
+                                <label for="username" class="field-label">{{ $t("Username") }}</label>
+                                <input id="username" v-model="agent.username" type="text" class="input" required>
                             </div>
 
                             <div class="mb-3">
-                                <label for="password" class="form-label">{{ $t("Password") }}</label>
-                                <input id="password" v-model="agent.password" type="password" class="form-control" required autocomplete="new-password">
+                                <label for="password" class="field-label">{{ $t("Password") }}</label>
+                                <input id="password" v-model="agent.password" type="password" class="input" required autocomplete="new-password">
                             </div>
 
                             <div class="mb-3">
-                                <label for="name" class="form-label">{{ $t("Friendly Name") }}</label>
-                                <input id="name" v-model="agent.name" type="text" class="form-control" optional>
+                                <label for="name" class="field-label">{{ $t("Friendly Name") }}</label>
+                                <input id="name" v-model="agent.name" type="text" class="input" optional>
                             </div>
 
                             <button type="submit" class="btn action-btn is-primary" :disabled="connectingAgent">
@@ -387,10 +395,6 @@ export default {
     }
 }
 
-.shadow-box {
-    padding: 20px;
-}
-
 table {
     font-size: 14px;
 
@@ -452,10 +456,6 @@ table {
     transition: width 0.4s ease;
 }
 
-.first-row .shadow-box {
-
-}
-
 .remove-agent {
     cursor: pointer;
     color: rgba(255, 255, 255, 0.3);
@@ -467,4 +467,38 @@ table {
     }
 }
 
+/* 7/5 split like the old col-md grid, ours now */
+.home-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem;
+}
+
+@media (min-width: 768px) {
+    .home-grid {
+        grid-template-columns: 7fr 5fr;
+    }
+}
+
+.beta-chip {
+    background: var(--color-warn);
+    color: #291a02;
+    font-size: 0.75rem;
+    vertical-align: 0.125rem;
+}
+
+.agent-chip.online {
+    background: rgba(56, 189, 248, 0.14);
+    color: #7dd3fc;
+}
+
+.agent-chip.offline {
+    background: rgba(244, 63, 94, 0.15);
+    color: #fda4af;
+}
+
+.agent-chip.neutral {
+    background: var(--color-raised);
+    color: var(--color-ink-muted);
+}
 </style>

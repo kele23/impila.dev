@@ -39,6 +39,11 @@
  */
 export default {
     props: {
+        /** Optional v-model; imperative show()/hide() still work. */
+        modelValue: {
+            type: Boolean,
+            default: null,
+        },
         title: {
             type: String,
             default: "",
@@ -53,14 +58,22 @@ export default {
             default: true,
         },
     },
-    emits: [ "shown", "hidden" ],
+    emits: [ "shown", "hidden", "update:modelValue" ],
     data() {
         return {
             visible: false,
         };
     },
     watch: {
+        modelValue(value) {
+            if (value !== null) {
+                this.visible = Boolean(value);
+            }
+        },
         visible(value) {
+            if (this.modelValue !== null && this.modelValue !== value) {
+                this.$emit("update:modelValue", value);
+            }
             document.documentElement.classList.toggle("modal-open", value);
             if (value) {
                 document.addEventListener("keydown", this.onKeydown);
