@@ -40,7 +40,22 @@ Working steps in `plans/p3-compose-editor.md` (untracked).
 Working steps in `plans/p6-vscode-file-editing.md` (untracked).
 - [x] Backend file socket API (list/read/write, stack-scoped, traversal + symlink safe, conflict mtime) — commits `e53de67`, `9650674`; e2e 23 checks green.
 - [x] Explorer page shell: file tree + tabbed editors + Ctrl+S save with conflict warning — this checkpoint.
-- [x] Header navigation button (Files, local stacks only) — commit this checkpoint; mobile affordance folded into P4 restyle.
+- [x] Header navigation button (Files, local stacks only) — commit e1e73e8; mobile affordance folded into P4 restyle.
+
+## Sprint 7 — Monaco editor adoption (P7) — DONE
+Owner request: the editor should feel like home (VS Code). Adopted
+monaco-editor 0.52.2 (pinned); LAN-local serving makes the payload free.
+- [x] Shell: monaco-setup.ts (local ?worker modules, dockge-dark theme from
+      DESIGN tokens) + MonacoEditor.vue v-model wrapper — commit bfd2cb7.
+- [x] Compose bridge: completion from schema.ts, markers from diagnostics.ts,
+      format via format.ts (Shift+Alt+F + context menu); the pure modules
+      survived unchanged — commit bfd2cb7.
+- [x] Diff modal: monaco createDiffEditor (side-by-side, read-only) — 61b7a41.
+- [x] Explorer: per-file monaco models (native undo per tab, inmemory URIs)
+      + GlobalEnv swap — commit 3babb44.
+- [x] CodeMirror stack removed entirely — commit 0ee3522.
+Terminal remains xterm.js (unrelated).
+
 
 ## Deployment switch (2026-09-05)
 - Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
