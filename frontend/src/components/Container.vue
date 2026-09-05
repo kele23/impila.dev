@@ -17,13 +17,13 @@
             <div class="col-7">
                 <div class="function">
                     <div class="btn-group me-2" role="group">
-                        <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="btn btn-normal" :to="terminalRouteLink" disabled="">
+                        <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="btn action-btn is-sm" :to="terminalRouteLink" disabled="">
                             <font-awesome-icon icon="terminal" />
                             Bash
                         </router-link>
                         <button
                             v-if="serviceCount > 1 && !isEditMode && status !== 'running' && status !== 'healthy'"
-                            class="btn btn-primary"
+                            class="btn action-btn is-primary is-sm"
                             :disabled="processing"
                             @click="startService"
                         >
@@ -32,7 +32,7 @@
                         </button>
                         <button
                             v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
-                            class="btn btn-normal"
+                            class="btn action-btn is-sm"
                             :disabled="processing"
                             @click="restartService"
                         >
@@ -41,7 +41,7 @@
                         </button>
                         <button
                             v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
-                            class="btn btn-normal"
+                            class="btn action-btn is-sm"
                             :disabled="processing"
                             @click="stopService"
                         >
@@ -54,12 +54,12 @@
         </div>
 
         <div v-if="isEditMode" class="mt-2">
-            <button class="btn btn-normal me-2" @click="showConfig = !showConfig">
+            <button class="btn action-btn is-sm me-2" @click="showConfig = !showConfig">
                 <font-awesome-icon icon="edit" />
                 {{ $t("Edit") }}
             </button>
             <button v-if="false" class="btn btn-normal me-2">Rename</button>
-            <button class="btn btn-danger me-2" @click="remove">
+            <button class="btn action-btn is-danger is-sm me-2" @click="remove">
                 <font-awesome-icon icon="trash" />
                 {{ $t("deleteContainer") }}
             </button>
@@ -75,7 +75,7 @@
                     </div>
                 </template>
                 <div class="d-flex flex-grow-1 justify-content-end">
-                    <button class="btn btn-sm btn-normal" @click="expandedStats = !expandedStats">
+                    <button class="btn action-btn is-sm is-icon" @click="expandedStats = !expandedStats">
                         <font-awesome-icon :icon="expandedStats ? 'chevron-up' : 'chevron-down'" />
                     </button>
                 </div>

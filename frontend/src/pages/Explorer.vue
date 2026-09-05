@@ -4,7 +4,7 @@
             <h1 class="text-xl font-semibold text-ink">{{ $t("explorer.title") }}</h1>
             <span class="font-mono text-sm text-ink-muted">{{ $t("explorer.stackLabel", { name: stackName }) }}</span>
             <router-link class="text-sm text-accent hover:text-accent-strong" :to="composeUrl">{{ $t("explorer.back") }}</router-link>
-            <button class="btn btn-primary btn-sm ms-auto" :disabled="deploying" @click="deployStack">
+            <button class="btn action-btn is-primary ms-auto" :disabled="deploying" @click="deployStack">
                 <font-awesome-icon icon="rocket" class="me-1" />
                 {{ $t("explorer.deploy") }}
             </button>
