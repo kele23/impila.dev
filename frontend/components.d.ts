@@ -19,6 +19,8 @@ declare module 'vue' {
     Confirm: typeof import('./src/components/Confirm.vue')['default']
     Console: typeof import('./src/components/settings/Console.vue')['default']
     Container: typeof import('./src/components/Container.vue')['default']
+    DDropdown: typeof import('./src/components/DDropdown.vue')['default']
+    DModal: typeof import('./src/components/DModal.vue')['default']
     DockerStat: typeof import('./src/components/DockerStat.vue')['default']
     FileTabs: typeof import('./src/components/explorer/FileTabs.vue')['default']
     FileTree: typeof import('./src/components/explorer/FileTree.vue')['default']
