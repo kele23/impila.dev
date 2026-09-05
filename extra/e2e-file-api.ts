@@ -126,6 +126,19 @@ async function main() {
     check("overwrite took effect", String(read3.content) === "clobber\n");
     await fsAsync.rm(path.join(ROOT, "sub", "hello.txt"), { force: true });
 
+    // Canonical writes behave like saveStack: validation first, refresh after
+    const badCompose = asObj(await emit("writeStackFile", STACK, "compose.yaml", "services:\n  ]broken[\n", null));
+    check("invalid compose rejected", badCompose.ok === false);
+    await expectCode("invalid .env rejected", await emit("writeStackFile", STACK, ".env", "just-a-bare-line", null), "validation");
+    const composeRead = asObj(await emit("readStackFile", STACK, "compose.yaml"));
+    await expectCode("conflict guard survives validation", await emit("writeStackFile", STACK, "compose.yaml", "services:\n  app:\n    image: busybox\n", 12345), "conflict");
+    const goodCompose = asObj(await emit("writeStackFile", STACK, "compose.yaml", "services:\n  app:\n    image: alpine\n", composeRead.mtimeMs ?? null));
+    check("valid compose save accepted", goodCompose.ok === true);
+    const reread = asObj(await emit("readStackFile", STACK, "compose.yaml"));
+    check("compose save persisted", String(reread.content).includes("alpine"));
+    const envOk = asObj(await emit("writeStackFile", STACK, ".env", "FOO=bar\n", null));
+    check("valid .env accepted", envOk.ok === true);
+
     console.log(`\nfile-api e2e: ${passed} passed, ${failed} failed`);
     socket.close();
     process.exit(failed === 0 ? 0 : 1);

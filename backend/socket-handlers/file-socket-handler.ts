@@ -3,6 +3,7 @@ import { DockgeServer } from "../dockge-server";
 import { checkLogin, DockgeSocket, ValidationError } from "../util-server";
 import { promises as fsAsync } from "fs";
 import path from "path";
+import { Stack } from "../stack";
 import { log } from "../log";
 
 /**
@@ -47,6 +48,29 @@ export function resolveInsideStack(root : string, rel : string) : string {
         throw new FileApiError("traversal", "Path escapes the stack directory");
     }
     return target;
+}
+
+const CANONICAL_COMPOSE_NAMES = new Set([ "compose.yaml", "docker-compose.yml" ]);
+
+/**
+ * A canonical file written through the explorer IS a stack save: Dockge's
+ * source of truth for compose/env text is disk (Stack getters read it).
+ * Validate before touching the filesystem - Stack.validate runs the same
+ * checks saveStack does, with the untouched counterpart read from disk -
+ * and report whether callers should refresh the stack list afterwards.
+ */
+function validateCanonicalWrite(server : DockgeServer, stackName : string, rel : string, content : string) : boolean {
+    if (rel.includes("/")) {
+        return false;
+    }
+    const isCompose = CANONICAL_COMPOSE_NAMES.has(rel);
+    const isEnv = rel === ".env";
+    if (!isCompose && !isEnv) {
+        return false;
+    }
+    const stack = new Stack(server, stackName, isCompose ? content : undefined, isEnv ? content : undefined, false);
+    stack.validate();
+    return true;
 }
 
 /**
@@ -176,10 +200,15 @@ export class FileSocketHandler extends SocketHandler {
                 if (current && typeof expectedMtimeMs === "number" && Math.abs(current.mtimeMs - expectedMtimeMs) > 1) {
                     throw new FileApiError("conflict", "The file changed on disk since it was opened");
                 }
+                const canonical = validateCanonicalWrite(server, stackName, String(relPath ?? ""), content);
                 const tmp = file + ".dockge-tmp-" + Date.now();
                 await fsAsync.writeFile(tmp, content, "utf-8");
                 await fsAsync.rename(tmp, file);
                 const after = await fsAsync.stat(file);
+                if (canonical) {
+                    // Same notification saveStack emits, so dashboards refresh now.
+                    server.sendStackList();
+                }
                 log.info("file", `Stack file written by user ${socket.userID}: ${stackName}/${relPath}`);
                 callback({ ok: true,
                     mtimeMs: after.mtimeMs,
