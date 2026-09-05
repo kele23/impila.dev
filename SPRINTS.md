@@ -41,6 +41,11 @@ Working steps in `plans/p6-vscode-file-editing.md` (untracked).
 - [x] Backend file socket API (list/read/write, stack-scoped, traversal + symlink safe, conflict mtime) — commits `e53de67`, `9650674`; e2e 23 checks green.
 - [x] Explorer page shell: file tree + tabbed editors + Ctrl+S save with conflict warning — this checkpoint.
 - [x] Header navigation button (Files, local stacks only) — commit e1e73e8; mobile affordance folded into P4 restyle.
+- [x] Workspace flow (owner follow-up): compose page is now a dashboard - Edit
+      toggle/Save/Format/inline editors removed for existing stacks; Files gets
+      a Deploy button (fresh-from-disk); canonical saves validate like saveStack
+      and refresh dashboards; deploy refreshes stack text (stale-copy path
+      closed). Commits 9ed0481 + 94f3097 + ad4ea9f. P6 plan complete - deleted.
 
 ## Sprint 7 — Monaco editor adoption (P7) — DONE
 Owner request: the editor should feel like home (VS Code). Adopted
