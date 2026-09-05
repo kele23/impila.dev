@@ -1,6 +1,6 @@
 <template>
     <div>
-        <h1 v-show="show" class="mb-3">
+        <h1 v-show="show" class="mb-3 text-lg font-semibold">
             {{ $t("Settings") }}
         </h1>
 
@@ -198,32 +198,31 @@ footer {
         text-decoration: none !important;
     }
 
+    /* VS Code-ish settings nav: compact rows, flat radii */
     .menu-item {
-        border-radius: 10px;
-        margin: 0.5em;
-        padding: 0.7em 1em;
+        border-radius: var(--radius-row);
+        margin: 0.25em 0.5em;
+        padding: 0.45em 0.9em;
+        font-size: 14px;
+        color: var(--color-muted);
         cursor: pointer;
         border-left-width: 0;
-        transition: all ease-in-out 0.1s;
+        transition: background-color 0.12s ease, color 0.12s ease;
     }
 
     .menu-item:hover {
-        background: $highlight-white;
-
-        .dark & {
-            background: $dark-header-bg;
-        }
+        background: var(--color-hover);
+        color: var(--color-ink);
     }
 
+    .router-link-active .menu-item,
     .active .menu-item {
-        background: $highlight-white;
-        border-left: 4px solid $primary;
+        background: var(--color-raised);
+        color: var(--color-ink);
+        font-weight: 500;
+        border-left: 3px solid var(--color-accent);
         border-top-left-radius: 0;
         border-bottom-left-radius: 0;
-
-        .dark & {
-            background: $dark-header-bg;
-        }
     }
 }
 
@@ -234,12 +233,13 @@ footer {
         border-radius: 0 10px 0 0;
         margin-top: -20px;
         margin-right: -20px;
-        padding: 12.5px 1em;
-        font-size: 26px;
+        padding: 11px 1em;
+        font-size: 19px;
+        font-weight: 600;
 
         .dark & {
-            background: $dark-header-bg;
-            border-bottom: 0;
+            background: var(--color-surface);
+            border-bottom: 1px solid var(--color-line);
         }
 
         .mobile & {
