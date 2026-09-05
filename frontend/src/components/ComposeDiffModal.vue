@@ -38,14 +38,12 @@
 </template>
 
 <script>
-import { EditorView } from "@codemirror/view";
-import { yaml } from "@codemirror/lang-yaml";
-import { unifiedMergeView } from "@codemirror/merge";
-import { dracula as editorTheme } from "thememirror";
+import { monaco } from "../monaco-setup";
 
 /**
- * Read-only unified diff between the deployed compose file (original) and
- * the pending editor content, shown before a deploy (P3 step 4).
+ * Read-only side-by-side diff between the deployed compose file (original) and
+ * the pending editor content, shown before a deploy (P3 step 4). Monaco's
+ * native diff editor; dockge-dark is applied globally by monaco-setup.
  */
 export default {
     name: "ComposeDiffModal",
@@ -61,29 +59,31 @@ export default {
     },
     emits: [ "cancel", "confirm" ],
     mounted() {
-        this.view = new EditorView({
-            doc: this.modified,
-            extensions: [
-                editorTheme,
-                EditorView.editable.of(false),
-                EditorView.lineWrapping,
-                yaml(),
-                unifiedMergeView({
-                    original: this.original,
-                    highlightChanges: true,
-                    gutter: true,
-                    mergeControls: false,
-                    collapseUnchanged: {
-                        margin: 3,
-                        minSize: 8,
-                    },
-                }),
-            ],
-            parent: this.$refs.diffMount,
+        this.models = [];
+        this.diff = monaco.editor.createDiffEditor(this.$refs.diffMount, {
+            renderSideBySide: true,
+            readOnly: true,
+            originalEditable: false,
+            automaticLayout: true,
+            minimap: { enabled: false },
+            scrollBeyondLastLine: false,
+            renderOverviewRuler: false,
+            fontSize: 14,
+            fontFamily: "'JetBrains Mono', 'Fira Code', Consolas, monospace",
+        });
+
+        this.models.push(monaco.editor.createModel(this.original, "yaml"));
+        this.models.push(monaco.editor.createModel(this.modified, "yaml"));
+        this.diff.setModel({
+            original: this.models[0],
+            modified: this.models[1],
         });
     },
-    unmounted() {
-        this.view?.destroy();
+    beforeUnmount() {
+        for (const model of this.models) {
+            model.dispose();
+        }
+        this.diff?.dispose();
     },
 };
 </script>
