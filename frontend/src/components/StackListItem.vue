@@ -132,22 +132,28 @@ export default {
     text-decoration: none;
     display: flex;
     align-items: center;
-    min-height: 52px;
-    border-radius: 10px;
-    transition: all ease-in-out 0.15s;
+    min-height: 38px;
+    border-radius: var(--radius-row);
+    transition: background-color 0.12s ease;
     width: 100%;
-    padding: 5px 8px;
+    padding: 4px 10px;
     &.disabled {
         opacity: 0.3;
     }
     &:hover {
-        background-color: $highlight-white;
+        background-color: var(--color-hover);
     }
-    &.active {
-        background-color: #cdf8f4;
+    &.active,
+    &.router-link-exact-active {
+        background-color: var(--color-raised);
     }
     .title {
         margin-top: -4px;
+
+        span {
+            font-size: 13.5px;
+            color: var(--color-ink);
+        }
     }
     .endpoint {
         font-size: 12px;

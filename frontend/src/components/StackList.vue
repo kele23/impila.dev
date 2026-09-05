@@ -402,16 +402,11 @@ export default {
 }
 
 .list-header {
-    border-bottom: 1px solid #dee2e6;
-    border-radius: 10px 10px 0 0;
+    border-bottom: 1px solid var(--color-line);
+    border-radius: var(--radius-card) var(--radius-card) 0 0;
     margin: -10px;
     margin-bottom: 10px;
     padding: 10px;
-
-    .dark & {
-        background-color: $dark-header-bg;
-        border-bottom: 0;
-    }
 }
 
 .header-top {
@@ -440,7 +435,7 @@ export default {
 
 .search-icon {
     padding: 10px;
-    color: #c0c0c0;
+    color: var(--color-subtle);
 
     // Clear filter button (X)
     svg[data-icon="times"] {
@@ -455,6 +450,18 @@ export default {
 
 .search-input {
     max-width: 15em;
+    background-color: var(--color-field);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-row);
+    font-size: 13px;
+    color: var(--color-ink);
+
+    &:focus {
+        background-color: var(--color-field);
+        border-color: var(--color-accent-strong);
+        color: var(--color-ink);
+        box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.12);
+    }
 }
 
 .stack-item {
@@ -483,9 +490,11 @@ export default {
 
 .agent-select {
     cursor: pointer;
-    font-size: 14px;
-    font-weight: 500;
-    color: $dark-font-color3;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    color: var(--color-subtle);
     padding-left: 10px;
     padding-right: 10px;
     display: flex;
