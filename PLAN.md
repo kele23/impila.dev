@@ -1,18 +1,20 @@
 # PLAN.md — index
 
-Micro-plans live one file per topic: `plan-<topic>.md`. Each step is atomic,
-verifiable and leaves the tree working; done steps get a status line. A plan
-file is deleted once fully complete and summarized in SPRINTS.md.
+Durable scope lives here; working micro-plans live in untracked
+`plans/<scope>-<topic>.md` — one file per unit of work, atomic `- [ ]`
+steps with a status line when done, deleted once complete and summarized in
+SPRINTS.md. No pushable remote is configured yet, so these files double as
+the issue backlog; tracking moves to GitHub Issues once a fork remote exists.
 
-| Plan | Scope | Status |
+| Scope | Working plan (untracked) | Status |
 |---|---|---|
-| ~~P1 terminal~~ | P1: usable raw-PTY console | **done** — see SPRINTS.md Sprint 1; plan file deleted per policy |
-| [plans/dockge-completion.md](plans/dockge-completion.md) | P2: Dockge-aware completion (stacks/services/subcommands over agent socket) | not started |
-| [plans/console-permissions.md](plans/console-permissions.md) | Cross-cutting: console runtime kill-switch + audit trail + settings UI | implementation done, E2E pending |
-| [plans/compose-editor.md](plans/compose-editor.md) | P3: compose-spec completions, inline diagnostics, diff-before-deploy | not started |
-| [plans/ui-restyle.md](plans/ui-restyle.md) | P4: Tailwind migration of pages (Console first), Pinia, split Compose.vue, Ctrl+K palette | not started |
-| [plans/quality.md](plans/quality.md) | P5: Vitest + Playwright baseline (upstream ships zero tests) | not started |
-| [plans/security-hardening.md](plans/security-hardening.md) | Owner-requested: authorized pentest + 2FA/MFA hardening after the feature work | backlog (scheduled after P3–P5) |
+| P1 terminal | — (done → SPRINTS.md) | **done, in production** |
+| Console permissions | — (done → SPRINTS.md) | **done, promoted** |
+| P2 Dockge-aware completion | plans/p2-dockge-completion.md | not started |
+| P3 compose editor assist | plans/p3-compose-editor.md | step 1 done: schema completion (pure module, vitest 11/11) |
+| P4 UI restyle | plans/p4-ui-restyle.md | not started |
+| P5 quality | plans/p5-quality.md | bootstrap done (vitest); coverage pending |
+| Security hardening (pentest + 2FA review) | plans/security-hardening.md | backlog, owner-requested after feature work |
 
 Hard invariants (from AGENTS.md): pnpm only; English everywhere except i18n;
 user-facing strings via vue-i18n namespaced keys with `en` fallback; Tailwind

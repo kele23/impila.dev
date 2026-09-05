@@ -23,13 +23,17 @@
 - [x] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F). Status: approved 2026-09-05 ("il terminale è molto buono ora"); plan-terminal.md deleted per policy.
 
 ## Sprint 2 — Dockge-aware completion (P2)
-Steps in [plans/dockge-completion.md](plans/dockge-completion.md); kickoff pending owner priority call (P2 vs P3).
+Steps in `plans/p2-dockge-completion.md` (untracked). Deferred by owner: P3 first.
 
-## Intermezzo — Console permissions (owner-requested, ahead of P2/P3)
-- Runtime kill-switch + audit trail + settings panel: see [plans/console-permissions.md](plans/console-permissions.md).
-- Status: implemented; E2E 11/11 PASS; awaiting owner visual review on :5052 before promotion.
+## Console permissions (owner-requested, ahead of P2/P3) ✅
+- Runtime kill-switch + audit trail + settings panel; E2E 11/11 PASS (`extra/e2e-console-permissions.ts`).
+- Status: **promoted to production 2026-09-05** — :5001 runs this build; demo instances (:5051, :5052) removed; plan file closed and deleted per policy.
+
+## Sprint 3 — Compose editor assist (P3) — IN PROGRESS
+Working steps in `plans/p3-compose-editor.md` (untracked).
+- [x] Step 1: vendored compose-spec schema (pinned sha256) + pure completion module + CodeMirror bridge + vitest bootstrap — 11/11 specs, build/lint green, commit `a7a3fb2`. Not yet promoted to production.
 
 ## Deployment switch (2026-09-05)
-- Production compose now runs `dockge-fork:1` (local build of this branch).
+- Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
 - Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).
 - Data snapshot taken while stopped: `../data-backup-2026-09-05/`.
