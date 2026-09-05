@@ -13,7 +13,10 @@ import { log } from "../log";
  */
 
 const MAX_READ_BYTES = 256 * 1024;
-const MAX_WRITE_BYTES = 1024 * 1024;
+// Must stay under socket.io's default maxHttpBufferSize (1,000,000 bytes):
+// above that the transport kills the connection before the app can politely
+// reject with code=tooLarge (proved by extra/e2e-file-api.ts).
+const MAX_WRITE_BYTES = 768 * 1024;
 const MAX_LIST_ENTRIES = 500;
 
 // No leading dot: keeps ".", ".." and hidden junk out of the API surface.
