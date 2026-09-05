@@ -2,20 +2,45 @@
     <div class="flex h-full min-h-0 flex-col bg-surface text-ink">
         <div class="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-line px-3">
             <span class="truncate text-[0.6875rem] font-semibold uppercase tracking-wider text-ink-muted">{{ $t("explorer.files") }}</span>
-            <button
-                type="button"
-                class="ghost-btn shrink-0 rounded-control p-1 text-ink-muted hover:bg-raised hover:text-accent disabled:opacity-40"
-                :disabled="busy"
-                :title="$t('explorer.refreshHint')"
-                @click="refresh"
-            >
-                <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
-                    <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.5V4.5H10.5" />
-                </svg>
-            </button>
+            <div class="flex shrink-0 items-center gap-1">
+                <button
+                    type="button"
+                    class="ghost-btn shrink-0 rounded-control p-1 text-ink-muted hover:bg-raised hover:text-accent"
+                    :title="$t('explorer.newFile')"
+                    @click="openCreate('')"
+                >
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                        <path d="M8 3v10M3 8h10" />
+                    </svg>
+                </button>
+                <button
+                    type="button"
+                    class="ghost-btn shrink-0 rounded-control p-1 text-ink-muted hover:bg-raised hover:text-accent disabled:opacity-40"
+                    :disabled="busy"
+                    :title="$t('explorer.refreshHint')"
+                    @click="refresh"
+                >
+                    <svg class="h-3.5 w-3.5" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+                        <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 1.5V4.5H10.5" />
+                    </svg>
+                </button>
+            </div>
         </div>
 
-        <div ref="list" class="min-h-0 flex-1 select-none overflow-y-auto py-1 text-[0.8125rem] leading-5" @keydown="onKeydown">
+        <div v-if="creating" class="flex shrink-0 items-center gap-1 border-b border-line px-2 py-1.5">
+            <input
+                ref="createInput"
+                v-model="createValue"
+                type="text"
+                class="h-7 w-full min-w-0 rounded-control border border-line bg-field px-2 text-[0.8125rem] text-ink outline-none focus:border-accent"
+                :placeholder="$t('explorer.newFilePlaceholder')"
+                @keydown.enter="submitCreate"
+                @keydown.esc="creating = false"
+            >
+            <button type="button" class="ghost-btn shrink-0 rounded-control px-2 py-1 text-[0.6875rem] text-accent hover:bg-raised" @click="submitCreate">{{ $t("explorer.create") }}</button>
+        </div>
+
+        <div ref="list" class="min-h-0 flex-1 select-none overflow-y-auto py-1 text-[0.8125rem] leading-5" @keydown="onKeydown" @contextmenu.prevent="openMenu(root, $event)">
             <template v-for="row in rows" :key="row.key">
                 <p v-if="row.kind === 'loading'" class="py-[0.1875rem] pr-3 italic text-ink-muted" :style="pad(row.depth)">
                     {{ $t("explorer.loading") }}
@@ -32,6 +57,17 @@
                         {{ $t("explorer.retry") }}
                     </button>
                 </div>
+                <input
+                    v-else-if="renamingRel === row.node.relPath"
+                    v-model="renameValue"
+                    type="text"
+                    data-renaming="1"
+                    class="mr-3 h-6 w-[calc(100%-0.75rem)] rounded-control border border-accent bg-field px-1 text-[0.8125rem] text-ink outline-none"
+                    :style="pad(row.depth)"
+                    @keydown.enter="submitRename"
+                    @keydown.esc="renamingRel = ''"
+                    @blur="renamingRel = ''"
+                >
                 <button
                     v-else
                     type="button"
@@ -41,6 +77,7 @@
                     :data-rel="row.node.relPath"
                     :title="row.node.relPath || stackName"
                     @click="select(row.node)"
+                    @contextmenu.prevent.stop="openMenu(row.node, $event)"
                 >
                     <span class="w-3 shrink-0 text-[0.625rem] text-ink-muted">{{ row.node.isDirectory ? (row.node.expanded ? "▾" : "▸") : "" }}</span>
                     <svg v-if="row.node.isDirectory" class="h-4 w-4 shrink-0" :class="row.node.expanded ? 'text-accent' : 'text-ink-muted'" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
@@ -53,10 +90,29 @@
                 </button>
             </template>
         </div>
+
+        <div
+            v-if="menu.visible"
+            class="fixed z-[1070] min-w-[11rem] rounded-card border border-line bg-surface py-1 shadow-xl"
+            :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
+        >
+            <button v-if="menu.node && menu.node.isDirectory" type="button" class="ctx-item" @click="menuNewFile">{{ $t("explorer.newFile") }}</button>
+            <button v-if="menu.node && menu.node.relPath !== ''" type="button" class="ctx-item" @click="menuRename">{{ $t("explorer.rename") }}</button>
+            <button v-if="menu.node && menu.node.relPath !== ''" type="button" class="ctx-item text-err" @click="menuDelete">{{ $t("explorer.delete") }}</button>
+        </div>
+
+        <Confirm ref="confirmDelete" :title="$t('explorer.delete')" :yes-text="$t('Yes')" :no-text="$t('No')" btn-style="is-danger" @yes="doDelete">
+            {{ deleteTarget ? $t("explorer.deleteConfirm", { name: deleteTarget.name }) : "" }}
+        </Confirm>
     </div>
 </template>
 
 <script>
+import Confirm from "../Confirm.vue";
+import { useToast } from "vue-toastification";
+
+const toast = useToast();
+
 /** Sub-path of the stack folder root, as accepted by listStackDir. */
 const ROOT_PATH = "";
 
@@ -68,6 +124,11 @@ const LIST_ERROR_KEYS = {
     notDirectory: "explorer.errors.notDirectory",
     notFile: "explorer.errors.notFile",
     error: "explorer.errors.notFound",
+    reservedName: "explorer.errors.reservedName",
+    exists: "explorer.errors.exists",
+    notFound: "explorer.errors.notFound",
+    notEmpty: "explorer.errors.notEmpty",
+    invalidName: "explorer.errors.invalidName",
 };
 
 /**
@@ -98,6 +159,9 @@ function makeNode(entry, parentPath) {
  * children cached, rows flattened so the template needs no recursion.
  */
 export default {
+    components: {
+        Confirm,
+    },
     props: {
         /** Stack folder to browse */
         stackName: {
@@ -110,9 +174,18 @@ export default {
             default: "",
         },
     },
-    emits: [ "open" ],
+    emits: [ "open", "renamed", "deleted" ],
     data() {
         return {
+            creating: false,
+            createValue: "",
+            renamingRel: "",
+            renameValue: "",
+            deleteTarget: null,
+            menu: { visible: false,
+                x: 0,
+                y: 0,
+                node: null },
             root: {
                 name: this.stackName,
                 relPath: ROOT_PATH,
@@ -149,6 +222,13 @@ export default {
     },
     mounted() {
         this.loadChildren(this.root);
+        document.addEventListener("click", this.onDocClick);
+        document.addEventListener("keydown", this.onDocKeydown);
+    },
+
+    beforeUnmount() {
+        document.removeEventListener("click", this.onDocClick);
+        document.removeEventListener("keydown", this.onDocKeydown);
     },
     methods: {
         /** Inline indentation for a flattened row. */
@@ -269,6 +349,115 @@ export default {
                 this.loadChildren(node);
             }
         },
+        /** Open the create bar; parentRel seeds the path prefix. */
+        openCreate(parentRel) {
+            this.closeMenu();
+            this.creating = true;
+            this.createValue = parentRel ? parentRel + "/" : "";
+            this.$nextTick(() => this.$refs.createInput?.focus());
+        },
+        submitCreate() {
+            const rel = this.createValue.trim();
+            if (rel === "" || this.busy) {
+                return;
+            }
+            this.$root.getSocket().emit("createStackFile", this.stackName, rel, (res) => {
+                if (res && res.ok === true) {
+                    this.creating = false;
+                    toast.info(this.$t("explorer.created", { name: rel }));
+                    this.refresh();
+                    this.$emit("open", rel);
+                } else {
+                    toast.error(this.$t("explorer.createFailed", { reason: this.crudReason(res) }));
+                }
+            });
+        },
+        openRename(node) {
+            this.closeMenu();
+            this.renamingRel = node.relPath;
+            this.renameValue = node.name;
+            this.$nextTick(() => {
+                const el = this.$el.querySelector("input[data-renaming=\"1\"]");
+                el?.focus();
+                el?.select();
+            });
+        },
+        submitRename() {
+            const from = this.renamingRel;
+            const name = this.renameValue.trim();
+            this.renamingRel = "";
+            if (!from || name === "" || name === from.split("/").pop()) {
+                return;
+            }
+            const to = from.includes("/") ? from.split("/").slice(0, -1).join("/") + "/" + name : name;
+            this.$root.getSocket().emit("renameStackFile", this.stackName, from, to, (res) => {
+                if (res && res.ok === true) {
+                    toast.info(this.$t("explorer.renamed", { name: to }));
+                    this.refresh();
+                    this.$emit("renamed", { from,
+                        to });
+                } else {
+                    toast.error(this.$t("explorer.renameFailed", { reason: this.crudReason(res) }));
+                }
+            });
+        },
+        askDelete(node) {
+            this.closeMenu();
+            this.deleteTarget = node;
+            this.$refs.confirmDelete.show();
+        },
+        doDelete() {
+            const node = this.deleteTarget;
+            this.deleteTarget = null;
+            if (!node) {
+                return;
+            }
+            this.$root.getSocket().emit("deleteStackFile", this.stackName, node.relPath, (res) => {
+                if (res && res.ok === true) {
+                    toast.info(this.$t("explorer.deleted", { name: node.name }));
+                    this.refresh();
+                    this.$emit("deleted", node.relPath);
+                } else {
+                    toast.error(this.$t("explorer.deleteFailed", { reason: this.crudReason(res) }));
+                }
+            });
+        },
+        /** Machine code -> localized reason for the CRUD verbs. */
+        crudReason(res) {
+            return this.$t(LIST_ERROR_KEYS[res?.code] ?? "explorer.errors.generic");
+        },
+        openMenu(node, event) {
+            this.menu = { visible: true,
+                x: event.clientX,
+                y: event.clientY,
+                node };
+        },
+        closeMenu() {
+            this.menu.visible = false;
+        },
+        menuNewFile() {
+            this.openCreate(this.menu.node?.relPath ?? "");
+        },
+        menuRename() {
+            if (this.menu.node) {
+                this.openRename(this.menu.node);
+            }
+        },
+        menuDelete() {
+            if (this.menu.node) {
+                this.askDelete(this.menu.node);
+            }
+        },
+        onDocClick() {
+            this.closeMenu();
+        },
+        onDocKeydown(event) {
+            if (event.key === "Escape") {
+                this.closeMenu();
+                this.creating = false;
+                this.renamingRel = "";
+            }
+        },
         /** VS Code-style tree keyboard: arrows move focus, Right/Left fold. */
         onKeydown(event) {
             const rows = Array.from(this.$refs.list.querySelectorAll("button.tree-row"));
@@ -315,4 +504,25 @@ export default {
         },
     },
 };
+
 </script>
+
+<style scoped>
+.ctx-item {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.35rem 0.85rem;
+    font-size: 0.8125rem;
+    color: var(--color-ink);
+    background: transparent;
+    border: 0;
+    text-align: left;
+    cursor: pointer;
+}
+
+.ctx-item:hover {
+    background-color: var(--color-hover);
+}
+</style>

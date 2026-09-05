@@ -18,7 +18,7 @@
 
         <div class="explorer-body">
             <aside class="w-60 shrink-0 overflow-hidden border-r border-line bg-surface">
-                <FileTree :stack-name="stackName" :active-path="activeRelPath" @open="openFile" />
+                <FileTree :stack-name="stackName" :active-path="activeRelPath" @open="openFile" @renamed="onFileRenamed" @deleted="onFileDeleted" />
             </aside>
 
             <section class="min-w-0 flex-1">
@@ -70,9 +70,24 @@ export default {
             return "/compose/" + this.stackName;
         },
     },
+    mounted() {
+        document.addEventListener("keydown", this.onGlobalKeydown);
+        window.addEventListener("beforeunload", this.onBeforeUnload);
+    },
+    beforeUnmount() {
+        document.removeEventListener("keydown", this.onGlobalKeydown);
+        window.removeEventListener("beforeunload", this.onBeforeUnload);
+    },
     methods: {
         openFile(relPath) {
             this.$refs.tabs?.openFile(relPath);
+        },
+        onFileRenamed({ from, to }) {
+            this.$refs.tabs?.closeFile(from);
+            this.openFile(to);
+        },
+        onFileDeleted(relPath) {
+            this.$refs.tabs?.closeFile(relPath);
         },
         /** Read one stack file through the file API (null when absent/unreadable). */
         readStackFile(relPath) {
@@ -154,7 +169,8 @@ export default {
                     if (entry.isDirectory) {
                         queue.push(rel);
                     } else {
-                        files.push({ id: rel, label: rel });
+                        files.push({ id: rel,
+                            label: rel });
                     }
                 }
             }
@@ -182,14 +198,6 @@ export default {
                 event.returnValue = "";
             }
         },
-    },
-    mounted() {
-        document.addEventListener("keydown", this.onGlobalKeydown);
-        window.addEventListener("beforeunload", this.onBeforeUnload);
-    },
-    beforeUnmount() {
-        document.removeEventListener("keydown", this.onGlobalKeydown);
-        window.removeEventListener("beforeunload", this.onBeforeUnload);
     },
 };
 </script>
