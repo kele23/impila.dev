@@ -183,6 +183,16 @@
         "undefinedNetwork": "Network \"{name}\" (referenced by \"{service}\") is not declared under the top-level networks",
         "noServices": "This compose file does not define any services"
     },
+    "overlay": {
+        "empty": "No matches"
+    },
+    "palette": {
+        "placeholder": "Type a command or stack name...",
+        "go": "go to",
+        "action": "action",
+        "stack": "stack",
+        "files": "files"
+    },
     "resources": {
         "title": "Resources",
         "cpu": "CPU",
@@ -190,6 +200,12 @@
         "containers": "Running containers"
     },
     "explorer": {
+        "quickOpen": "Search files (Ctrl+P)",
+        "quickOpenPlaceholder": "Type to find a file...",
+        "unsavedTitle": "Unsaved changes",
+        "unsavedBody": "{count} file(s) have unsaved changes. Deploy reads the files on disk — save them first?",
+        "saveAllAndDeploy": "Save all & deploy",
+        "cancel": "Cancel",
         "title": "Stack Explorer",
         "stackLabel": "Stack: {name}",
         "back": "Back to stack",

@@ -15,7 +15,7 @@
             </button>
         </div>
 
-        <div class="min-h-0 flex-1 select-none overflow-y-auto py-1 text-[0.8125rem] leading-5">
+        <div ref="list" class="min-h-0 flex-1 select-none overflow-y-auto py-1 text-[0.8125rem] leading-5" @keydown="onKeydown">
             <template v-for="row in rows" :key="row.key">
                 <p v-if="row.kind === 'loading'" class="py-[0.1875rem] pr-3 italic text-ink-muted" :style="pad(row.depth)">
                     {{ $t("explorer.loading") }}
@@ -35,9 +35,10 @@
                 <button
                     v-else
                     type="button"
-                    class="ghost-btn flex w-full items-center gap-1.5 py-[0.1875rem] pr-3 text-left text-ink-muted hover:bg-raised hover:text-ink"
+                    class="tree-row ghost-btn flex w-full items-center gap-1.5 py-[0.1875rem] pr-3 text-left text-ink-muted hover:bg-raised hover:text-ink"
                     :class="{ 'bg-raised font-medium text-ink': isActiveRow(row.node), 'font-semibold text-ink': row.depth === 0 }"
                     :style="pad(row.depth)"
+                    :data-rel="row.node.relPath"
                     :title="row.node.relPath || stackName"
                     @click="select(row.node)"
                 >
@@ -266,6 +267,38 @@ export default {
             node.expanded = !node.expanded;
             if (node.expanded && !node.loaded) {
                 this.loadChildren(node);
+            }
+        },
+        /** VS Code-style tree keyboard: arrows move focus, Right/Left fold. */
+        onKeydown(event) {
+            const rows = Array.from(this.$refs.list.querySelectorAll("button.tree-row"));
+            if (rows.length === 0) {
+                return;
+            }
+            const idx = rows.indexOf(document.activeElement);
+
+            if (event.key === "ArrowDown") {
+                event.preventDefault();
+                rows[Math.min(idx + 1, rows.length - 1)].focus();
+            } else if (event.key === "ArrowUp") {
+                event.preventDefault();
+                rows[Math.max(idx - 1, 0)].focus();
+            } else if (idx >= 0 && (event.key === "ArrowRight" || event.key === "ArrowLeft")) {
+                event.preventDefault();
+                const node = this.findNode(rows[idx].dataset.rel ?? "");
+                if (!node) {
+                    return;
+                }
+                if (event.key === "ArrowRight" && node.isDirectory && !node.expanded) {
+                    this.select(node);
+                } else if (event.key === "ArrowLeft") {
+                    if (node.isDirectory && node.expanded) {
+                        this.select(node);
+                    } else if (node.relPath !== ROOT_PATH) {
+                        const parent = node.relPath.split("/").slice(0, -1).join("/");
+                        rows.find((row) => (row.dataset.rel ?? "") === parent)?.focus();
+                    }
+                }
             }
         },
         /** Re-list the root plus every folder the user has open. */

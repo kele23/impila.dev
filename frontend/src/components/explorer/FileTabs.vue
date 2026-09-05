@@ -15,7 +15,7 @@
                     <button type="button" class="ghost-btn shrink-0 rounded-control px-1 leading-none text-ink-muted hover:bg-raised hover:text-ink" :title="$t('explorer.closeTab', { name: baseName(tab.relPath) })" @click.stop="closeFile(tab.relPath)">×</button>
                 </div>
             </div>
-            <button type="button" class="ghost-btn shrink-0 self-center rounded-control border border-line bg-transparent px-3 py-1 text-xs text-ink-muted hover:border-accent hover:text-accent disabled:opacity-40" :disabled="!canSave" :title="$t('explorer.saveHint')" @click="save">{{ $t("explorer.save") }}</button>
+            <button type="button" class="ghost-btn shrink-0 self-center rounded-control border border-line bg-transparent px-3 py-1 text-xs text-ink-muted hover:border-accent hover:text-accent disabled:opacity-40" :disabled="!canSave" :title="$t('explorer.saveHint')" @click="save()">{{ $t("explorer.save") }}</button>
         </div>
 
         <!-- One monaco surface for all tabs: v-show (not v-if) keeps the host
@@ -275,38 +275,57 @@ export default {
             }
             this.dropTab(relPath);
         },
-        /** writeStackFile, sending the model mtime so the backend can flag conflicts. */
-        save() {
-            const tab = this.activeTab;
+        /** writeStackFile, sending the model mtime so the backend can flag conflicts. Resolves true when the file landed. */
+        save(relPath) {
+            const tab = relPath ? this.tabs.find((open) => open.relPath === relPath) : this.activeTab;
             if (!tab || tab.loading) {
-                return;
+                return Promise.resolve(false);
             }
             const model = this.modelFor(tab.relPath);
             if (!model || !this.isDirty(tab)) {
-                return;
+                return Promise.resolve(false);
             }
             this.saving = true;
 
-            this.$root.getSocket().emit("writeStackFile", this.stackName, tab.relPath, model.getValue(), tab.mtimeMs, (res) => {
-                this.saving = false;
-                const current = this.tabs.find((open) => open.relPath === tab.relPath);
-                if (!current) {
-                    return;
-                }
-                if (res && res.ok === true) {
-                    const saved = this.modelFor(current.relPath);
-                    current.mtimeMs = res.mtimeMs;
-                    current.baseline = saved ? saved.getValue() : current.baseline;
-                    toast.info(this.$t("explorer.saved", { name: current.relPath }));
-                } else if (res?.code === "conflict") {
-                    toast.warning(this.$t("explorer.conflictOnDisk", { name: current.relPath }));
-                } else {
-                    toast.error(this.$t("explorer.saveFailed", {
-                        name: current.relPath,
-                        reason: this.errorText(res?.code ?? "error"),
-                    }));
-                }
+            return new Promise((resolve) => {
+                this.$root.getSocket().emit("writeStackFile", this.stackName, tab.relPath, model.getValue(), tab.mtimeMs, (res) => {
+                    this.saving = false;
+                    const current = this.tabs.find((open) => open.relPath === tab.relPath);
+                    if (!current) {
+                        resolve(false);
+                        return;
+                    }
+                    if (res && res.ok === true) {
+                        const saved = this.modelFor(current.relPath);
+                        current.mtimeMs = res.mtimeMs;
+                        current.baseline = saved ? saved.getValue() : current.baseline;
+                        toast.info(this.$t("explorer.saved", { name: current.relPath }));
+                        resolve(true);
+                    } else if (res?.code === "conflict") {
+                        toast.warning(this.$t("explorer.conflictOnDisk", { name: current.relPath }));
+                        resolve(false);
+                    } else {
+                        toast.error(this.$t("explorer.saveFailed", {
+                            name: current.relPath,
+                            reason: this.errorText(res?.code ?? "error"),
+                        }));
+                        resolve(false);
+                    }
+                });
             });
+        },
+        /** Tabs whose buffer differs from the on-disk baseline. */
+        dirtyTabs() {
+            return this.tabs.filter((tab) => this.isDirty(tab));
+        },
+        /** Persist every dirty tab in order; stops at the first failure. */
+        async saveAll() {
+            for (const tab of this.dirtyTabs()) {
+                if (!await this.save(tab.relPath)) {
+                    return false;
+                }
+            }
+            return true;
         },
         onKeydown(event) {
             if (this.activeTab && (event.ctrlKey || event.metaKey) && !event.altKey && String(event.key).toLowerCase() === "s") {
