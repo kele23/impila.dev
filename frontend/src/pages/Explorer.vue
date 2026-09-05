@@ -1,6 +1,6 @@
 <template>
-    <div class="flex h-screen flex-col overflow-hidden bg-canvas text-ink">
-        <div class="flex h-10 shrink-0 items-center gap-3 border-b border-line bg-surface px-3 text-sm">
+    <div>
+        <div class="explorer-bar">
             <router-link class="flex items-center gap-1.5 text-ink-muted hover:text-ink" :to="composeUrl">
                 <font-awesome-icon icon="chevron-left" />
                 {{ $t("explorer.back") }}
@@ -13,7 +13,7 @@
             </button>
         </div>
 
-        <div class="flex min-h-0 flex-1 overflow-hidden">
+        <div class="explorer-body">
             <aside class="w-60 shrink-0 overflow-hidden border-r border-line bg-surface">
                 <FileTree :stack-name="stackName" :active-path="activeRelPath" @open="openFile" />
             </aside>
@@ -93,6 +93,23 @@ export default {
 </script>
 
 <style scoped>
-/* Full viewport by design: the route lives outside the dashboard shell
-   (see router.ts), so the flex column above owns 100vh. */
+.explorer-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 40px;
+    margin-bottom: 10px;
+    font-size: 13.5px;
+}
+
+/* Fills the right column down to the same bottom line as the stack panel */
+.explorer-body {
+    display: flex;
+    overflow: hidden;
+    height: calc(100vh - 148px);
+    min-height: 420px;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    background-color: var(--color-surface);
+}
 </style>

@@ -10,7 +10,7 @@
         </div>
 
         <!-- Desktop header -->
-        <header v-if="! $root.isMobile && !isFullscreenRoute" class="d-flex align-items-center flex-wrap px-3 py-2 mb-3 border-bottom">
+        <header v-if="! $root.isMobile" class="d-flex align-items-center flex-wrap px-3 py-2 mb-3 border-bottom">
             <router-link to="/" class="d-flex align-items-center me-md-auto text-decoration-none">
                 <object class="bi me-2" width="26" height="26" data="/icon.svg" />
                 <span class="title">Dockge</span>
@@ -84,7 +84,7 @@
             </ul>
         </header>
 
-        <main :class="{ 'main-flush': isFullscreenRoute }">
+        <main>
             <div v-if="$root.socketIO.connecting" class="container mt-5">
                 <h4>{{ $t("connecting...") }}</h4>
             </div>
@@ -120,11 +120,6 @@ export default {
             classes[this.$root.theme] = true;
             classes["mobile"] = this.$root.isMobile;
             return classes;
-        },
-
-        /** Routes that own the whole viewport (VS Code-style windows) */
-        isFullscreenRoute() {
-            return this.$route.name === "explorer";
         },
 
         hasNewVersion() {
@@ -245,10 +240,6 @@ header {
 
 main {
     min-height: calc(100vh - 160px);
-
-    &.main-flush {
-        min-height: 0;
-    }
 }
 
 .title {

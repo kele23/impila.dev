@@ -55,6 +55,13 @@ const routes = [
                                 component: ContainerTerminal,
                                 name: "containerTerminalEndpoint",
                             },
+                            {
+                                // Explorer keeps the standard shell (navbar + stack
+                                // sidebar); the body fills the right column viewport.
+                                path: "stack/:stackName/explorer",
+                                component: Explorer,
+                                name: "explorer",
+                            },
                         ]
                     },
                     {
@@ -96,13 +103,6 @@ const routes = [
                         ]
                     },
                 ]
-            },
-            {
-                // Full-screen file explorer: sibling of the dashboard so it
-                // owns the whole viewport (no navbar/sidebar), like VS Code.
-                path: "/stack/:stackName/explorer",
-                component: Explorer,
-                name: "explorer",
             },
         ]
     },
