@@ -6,20 +6,22 @@ FROM louislam/dockge:build-healthcheck AS build_healthcheck
 ############################################
 # Build
 ############################################
-FROM louislam/dockge:base AS build
+ARG BASE_IMAGE=louislam/dockge:base
+FROM ${BASE_IMAGE} AS build
 WORKDIR /app
-COPY --chown=node:node  ./package.json ./package.json
-COPY --chown=node:node  ./package-lock.json ./package-lock.json
-RUN npm ci --omit=dev
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+# pnpm reads pnpm-workspace.yaml (allowBuilds) to run native install scripts.
+# node-pty and @louislam/sqlite3 ship prebuilds for node 22; no toolchain needed.
+RUN pnpm install --frozen-lockfile --prod --store-dir /tmp/pnpm-store
 
 ############################################
 # ⭐ Main Image
 ############################################
-FROM louislam/dockge:base AS release
+FROM ${BASE_IMAGE} AS release
 WORKDIR /app
 COPY --chown=node:node --from=build_healthcheck /app/extra/healthcheck /app/extra/healthcheck
 COPY --from=build /app/node_modules /app/node_modules
-COPY --chown=node:node  . .
+COPY --chown=node:node . .
 RUN mkdir ./data
 
 
@@ -39,4 +41,4 @@ CMD ["tsx", "./backend/index.ts"]
 # Mark as Nightly
 ############################################
 FROM release AS nightly
-RUN npm run mark-as-nightly
+RUN pnpm run mark-as-nightly
