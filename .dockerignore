@@ -8,7 +8,8 @@ tmp
 /private
 
 # Docker extra
-docker
+docker/*
+!docker/console.bashrc
 frontend
 .editorconfig
 .eslintrc.cjs

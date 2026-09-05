@@ -1,12 +1,12 @@
 ############################################
 # Healthcheck Binary
 ############################################
+ARG BASE_IMAGE=louislam/dockge:base
 FROM louislam/dockge:build-healthcheck AS build_healthcheck
 
 ############################################
 # Build
 ############################################
-ARG BASE_IMAGE=louislam/dockge:base
 FROM ${BASE_IMAGE} AS build
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./

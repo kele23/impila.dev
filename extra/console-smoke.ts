@@ -36,7 +36,11 @@ const results = new Promise<boolean>((resolve) => {
         const promptOk = out.includes("@dockge");
         const completionOk = out.includes("compose");
 
-        console.log(JSON.stringify({ termOk, promptOk, completionOk }));
+        console.log(JSON.stringify({
+            termOk,
+            promptOk,
+            completionOk
+        }));
         if (! (termOk && promptOk && completionOk)) {
             console.log("--- raw pty output ---");
             console.log(out.slice(0, 2500));
