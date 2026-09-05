@@ -126,7 +126,7 @@
                         </button>
                     </div>
 
-                    <div ref="containerList">
+                    <div ref="containerList" class="svc-grid">
                         <Container
                             v-for="(service, name) in jsonConfig.services"
                             :key="name"
@@ -939,6 +939,21 @@ export default {
 
 <style scoped lang="scss">
 @import "../styles/vars.scss";
+
+/* Section headings read as panel titles, not marketing h4s */
+h4 {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 0.75rem;
+}
+
+/* Services as compact cards; the terminal keeps the vertical space */
+.svc-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(430px, 1fr));
+    gap: 12px;
+    margin-bottom: 1rem;
+}
 
 .terminal {
     height: 200px;

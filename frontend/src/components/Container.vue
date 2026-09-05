@@ -1,12 +1,12 @@
 <template>
-    <div class="shadow-box big-padding mb-3 container">
-        <div class="row">
-            <div class="col-5">
-                <h4>{{ name }}</h4>
-                <div class="image mb-2">
+    <div class="container svc-card">
+        <div class="svc-head">
+            <div class="min-w-0">
+                <h4 class="svc-name">{{ name }}</h4>
+                <div class="image mb-1">
                     <span class="me-1">{{ imageName }}:</span><span class="tag">{{ imageTag }}</span>
                 </div>
-                <div v-if="!isEditMode">
+                <div v-if="!isEditMode" class="svc-chips">
                     <span class="badge me-1" :class="bgStyle">{{ status }}</span>
 
                     <a v-for="port in (ports ?? envsubstService.ports)" :key="port" :href="parsePort(port).url" target="_blank">
@@ -14,41 +14,39 @@
                     </a>
                 </div>
             </div>
-            <div class="col-7">
-                <div class="function">
-                    <div class="btn-group me-2" role="group">
-                        <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="btn action-btn is-sm" :to="terminalRouteLink" disabled="">
-                            <font-awesome-icon icon="terminal" />
-                            Bash
-                        </router-link>
-                        <button
-                            v-if="serviceCount > 1 && !isEditMode && status !== 'running' && status !== 'healthy'"
-                            class="btn action-btn is-primary is-sm"
-                            :disabled="processing"
-                            @click="startService"
-                        >
-                            <font-awesome-icon icon="play" class="me-1" />
-                            {{ $t("startStack") }}
-                        </button>
-                        <button
-                            v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
-                            class="btn action-btn is-sm"
-                            :disabled="processing"
-                            @click="restartService"
-                        >
-                            <font-awesome-icon icon="rotate" class="me-1" />
-                            {{ $t("restartStack") }}
-                        </button>
-                        <button
-                            v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
-                            class="btn action-btn is-sm"
-                            :disabled="processing"
-                            @click="stopService"
-                        >
-                            <font-awesome-icon icon="stop" class="me-1" />
-                            {{ $t("stopStack") }}
-                        </button>
-                    </div>
+            <div class="svc-actions">
+                <div class="d-flex gap-2 flex-wrap justify-content-end">
+                    <router-link v-if="!isEditMode && (status === 'running' || status === 'healthy')" class="btn action-btn is-sm" :to="terminalRouteLink" disabled="">
+                        <font-awesome-icon icon="terminal" />
+                        Bash
+                    </router-link>
+                    <button
+                        v-if="serviceCount > 1 && !isEditMode && status !== 'running' && status !== 'healthy'"
+                        class="btn action-btn is-primary is-sm"
+                        :disabled="processing"
+                        @click="startService"
+                    >
+                        <font-awesome-icon icon="play" class="me-1" />
+                        {{ $t("startStack") }}
+                    </button>
+                    <button
+                        v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
+                        class="btn action-btn is-sm"
+                        :disabled="processing"
+                        @click="restartService"
+                    >
+                        <font-awesome-icon icon="rotate" class="me-1" />
+                        {{ $t("restartStack") }}
+                    </button>
+                    <button
+                        v-if="serviceCount > 1 && !isEditMode && (status === 'running' || status === 'healthy' || status === 'unhealthy')"
+                        class="btn action-btn is-sm"
+                        :disabled="processing"
+                        @click="stopService"
+                    >
+                        <font-awesome-icon icon="stop" class="me-1" />
+                        {{ $t("stopStack") }}
+                    </button>
                 </div>
             </div>
         </div>
@@ -387,6 +385,42 @@ export default defineComponent({
 @import "../styles/vars";
 
 .container {
+    /* Compact card: surface + hairline, no drop shadow, 12/14px padding */
+    &.svc-card {
+        background-color: var(--color-surface);
+        border: 1px solid var(--color-line);
+        border-radius: var(--radius-card);
+        padding: 12px 14px;
+        margin-bottom: 0;
+    }
+
+    .svc-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+    }
+
+    .svc-name {
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--color-ink);
+        margin: 0 0 2px;
+        word-break: break-word;
+    }
+
+    .svc-chips {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px;
+        margin-top: 6px;
+    }
+
+    .svc-actions {
+        flex-shrink: 0;
+    }
+
     .image {
         font-size: 12px;
         font-family: var(--font-mono);
@@ -422,15 +456,6 @@ export default defineComponent({
         background: var(--color-field) !important;
         border: 1px solid var(--color-line);
         color: var(--color-ink-muted) !important;
-    }
-
-    .function {
-        align-content: center;
-        display: flex;
-        height: 100%;
-        width: 100%;
-        align-items: center;
-        justify-content: end;
     }
 
     .stats {
