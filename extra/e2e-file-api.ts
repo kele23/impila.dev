@@ -139,6 +139,36 @@ async function main() {
     const envOk = asObj(await emit("writeStackFile", STACK, ".env", "FOO=bar\n", null));
     check("valid .env accepted", envOk.ok === true);
 
+    // CRUD: create / rename / delete with guards
+    await expectCode("create refuses reserved compose.yaml", await emit("createStackFile", STACK, "compose.yaml"), "reservedName");
+    await expectCode("create refuses reserved .env", await emit("createStackFile", STACK, ".env"), "reservedName");
+    await expectCode("create refuses empty name", await emit("createStackFile", STACK, ""), "invalidName");
+    await expectCode("create refuses traversal", await emit("createStackFile", STACK, "../evil"), "traversal");
+    const created = asObj(await emit("createStackFile", STACK, "notes/todo.md"));
+    check("create nested file ok", created.ok === true);
+    check("created file exists on disk", await fsAsync.stat(path.join(ROOT, "notes", "todo.md")).then(() => true, () => false));
+    await expectCode("create refuses existing", await emit("createStackFile", STACK, "notes/todo.md"), "exists");
+
+    await expectCode("rename refuses reserved source", await emit("renameStackFile", STACK, "compose.yaml", "backup.yaml"), "reservedName");
+    await expectCode("rename refuses reserved target", await emit("renameStackFile", STACK, "notes/todo.md", ".env"), "reservedName");
+    await expectCode("rename refuses missing source", await emit("renameStackFile", STACK, "nope.md", "ok.md"), "notFound");
+    await expectCode("rename refuses existing target", await emit("renameStackFile", STACK, "notes/todo.md", "sub/conf.yml"), "exists");
+    const renamed = asObj(await emit("renameStackFile", STACK, "notes/todo.md", "notes/done.md"));
+    check("rename ok", renamed.ok === true);
+    check("renamed file on disk", await fsAsync.stat(path.join(ROOT, "notes", "done.md")).then(() => true, () => false));
+    await expectCode("rename refuses symlink-escaping target", await emit("renameStackFile", STACK, "notes/done.md", "escape/leaked.md"), "traversal");
+    check("nothing leaked outside root", ! await fsAsync.stat("/tmp/outside-root/leaked.md").then(() => true, () => false));
+
+    await expectCode("delete refuses reserved .env", await emit("deleteStackFile", STACK, ".env"), "reservedName");
+    await expectCode("delete refuses missing", await emit("deleteStackFile", STACK, "gone.md"), "notFound");
+    await expectCode("delete refuses non-empty folder", await emit("deleteStackFile", STACK, "sub"), "notEmpty");
+    await expectCode("delete refuses escaping symlink child", await emit("deleteStackFile", STACK, "escape/passwd-like"), "traversal");
+    check("outside file survived delete attempt", await fsAsync.stat("/tmp/outside-root/passwd-like").then(() => true, () => false));
+    const deleted = asObj(await emit("deleteStackFile", STACK, "notes/done.md"));
+    check("delete file ok", deleted.ok === true);
+    const dirDeleted = asObj(await emit("deleteStackFile", STACK, "notes"));
+    check("delete empty folder ok", dirDeleted.ok === true);
+
     console.log(`\nfile-api e2e: ${passed} passed, ${failed} failed`);
     socket.close();
     process.exit(failed === 0 ? 0 : 1);

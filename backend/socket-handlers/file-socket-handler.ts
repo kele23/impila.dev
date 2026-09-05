@@ -52,6 +52,10 @@ export function resolveInsideStack(root : string, rel : string) : string {
 
 const CANONICAL_COMPOSE_NAMES = new Set([ "compose.yaml", "docker-compose.yml" ]);
 
+/** Root files that carry stack identity: explorer must never create,
+ *  rename or delete them (write remains the save path). */
+const RESERVED_ROOT_NAMES = new Set([ "compose.yaml", "docker-compose.yml", ".env" ]);
+
 /**
  * A canonical file written through the explorer IS a stack save: Dockge's
  * source of truth for compose/env text is disk (Stack getters read it).
@@ -215,6 +219,96 @@ export class FileSocketHandler extends SocketHandler {
                     size: after.size });
             } catch (err) {
                 fail(callback, err);
+            }
+        });
+
+        socket.on("createStackFile", async (stackName : string, relPath : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                const root = stackRoot(stackName);
+                const rel = String(relPath ?? "");
+                if (rel === "" || rel.endsWith("/")) {
+                    throw new FileApiError("invalidName", "Missing file name");
+                }
+                const file = await resolveSafe(root, rel);
+                if (!rel.includes("/") && RESERVED_ROOT_NAMES.has(rel)) {
+                    throw new FileApiError("reservedName", "Reserved stack file");
+                }
+                await fsAsync.mkdir(path.dirname(file), { recursive: true });
+                // "wx" makes the exists-check and the touch atomic.
+                await fsAsync.writeFile(file, "", { flag: "wx" });
+                log.info("file", `Stack file created by user ${socket.userID}: ${stackName}/${rel}`);
+                callback({ ok: true });
+            } catch (err) {
+                const e = err as NodeJS.ErrnoException;
+                if (e?.code === "EEXIST") {
+                    fail(callback, new FileApiError("exists", "A file with this name already exists"));
+                } else {
+                    fail(callback, err);
+                }
+            }
+        });
+
+        socket.on("renameStackFile", async (stackName : string, fromRel : unknown, toRel : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                const root = stackRoot(stackName);
+                const from = String(fromRel ?? "");
+                const to = String(toRel ?? "");
+                if (from === "" || to === "" || to.endsWith("/") || to.includes("..")) {
+                    throw new FileApiError("invalidName", "Missing or invalid file name");
+                }
+                if ((! from.includes("/") && RESERVED_ROOT_NAMES.has(from)) || (! to.includes("/") && RESERVED_ROOT_NAMES.has(to))) {
+                    throw new FileApiError("reservedName", "Reserved stack file");
+                }
+                const src = await resolveSafe(root, from);
+                const dst = await resolveSafe(root, to);
+                if (! await fsAsync.lstat(src).catch(() => null)) {
+                    throw new FileApiError("notFound", "Source does not exist");
+                }
+                if (await fsAsync.lstat(dst).catch(() => null)) {
+                    throw new FileApiError("exists", "Target already exists");
+                }
+                await fsAsync.rename(src, dst);
+                log.info("file", `Stack entry renamed by user ${socket.userID}: ${stackName}/${from} -> ${to}`);
+                callback({ ok: true });
+            } catch (err) {
+                fail(callback, err);
+            }
+        });
+
+        socket.on("deleteStackFile", async (stackName : string, relPath : unknown, callback) => {
+            try {
+                checkLogin(socket);
+                const root = stackRoot(stackName);
+                const rel = String(relPath ?? "");
+                if (rel === "") {
+                    throw new FileApiError("invalidName", "Missing path");
+                }
+                if (!rel.includes("/") && RESERVED_ROOT_NAMES.has(rel)) {
+                    throw new FileApiError("reservedName", "Reserved stack file");
+                }
+                const target = await resolveSafe(root, rel);
+                const stat = await fsAsync.lstat(target).catch(() => null);
+                if (! stat) {
+                    throw new FileApiError("notFound", "Does not exist");
+                }
+                if (stat.isDirectory()) {
+                    // rmdir refuses non-empty folders: no recursive deletes
+                    // through the explorer, by design.
+                    await fsAsync.rmdir(target);
+                } else {
+                    await fsAsync.unlink(target);
+                }
+                log.info("file", `Stack entry deleted by user ${socket.userID}: ${stackName}/${rel}`);
+                callback({ ok: true });
+            } catch (err) {
+                const e = err as NodeJS.ErrnoException;
+                if (e?.code === "ENOTEMPTY" || e?.code === "ENOTDIR") {
+                    fail(callback, new FileApiError("notEmpty", "Folder is not empty"));
+                } else {
+                    fail(callback, err);
+                }
             }
         });
     }
