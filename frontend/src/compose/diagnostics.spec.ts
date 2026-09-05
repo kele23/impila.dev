@@ -99,6 +99,22 @@ describe("collectDiagnostics — volumes and networks", () => {
         expect(text.slice(found[0].from, found[0].to)).toBe("cache");
     });
 
+    it("treats variable-prefixed hosts as binds, not named volumes", () => {
+        const text = [
+            "services:",
+            "  web:",
+            "    image: x",
+            "    volumes:",
+            "      - ${NAS_LOCATION}/Immich/library:/data",
+            "      - $HOME/cache:/other",
+            "      - model-cache:/var/lib/model",
+            "",
+        ].join("\n");
+        const found = byKey(text, "composeDiag.undefinedVolume");
+        expect(found).toHaveLength(1);
+        expect(found[0].params.name).toBe("model-cache");
+    });
+
     it("accepts a declared named volume, including external ones", () => {
         const text = [
             "services:",

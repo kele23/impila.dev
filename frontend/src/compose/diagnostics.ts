@@ -103,7 +103,10 @@ function namedVolume(spotValue : Spot) : { name : string; to : number } | null {
         return null;
     }
     const name = spotValue.value.slice(0, idx);
-    if (name.startsWith(".") || name.startsWith("/") || name.startsWith("~")) {
+    // Named volumes must match [a-zA-Z0-9][a-zA-Z0-9_.-]* (docker reference
+    // grammar); anything else is a path — including "$VAR/..." and ".../${V}/..."
+    // host binds, which never need a top-level declaration.
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) {
         return null;
     }
     return { name,
