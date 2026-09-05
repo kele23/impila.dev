@@ -6,7 +6,7 @@ file is deleted once fully complete and summarized in SPRINTS.md.
 
 | Plan | Scope | Status |
 |---|---|---|
-| [plan-terminal.md](plan-terminal.md) | P1: usable raw-PTY console (TERM, pass-through, bash-completion, xterm addons/theme) | implementation done, image-verified; owner browser smoke pending |
+| ~~P1 terminal~~ | P1: usable raw-PTY console | **done** — see SPRINTS.md Sprint 1; plan file deleted per policy |
 | [plan-dockge-completion.md](plan-dockge-completion.md) | P2: Dockge-aware completion (stacks/services/subcommands over agent socket) | not started |
 | [plan-compose-editor.md](plan-compose-editor.md) | P3: compose-spec completions, inline diagnostics, diff-before-deploy | not started |
 | [plan-ui-restyle.md](plan-ui-restyle.md) | P4: Tailwind migration of pages (Console first), Pinia, split Compose.vue, Ctrl+K palette | not started |

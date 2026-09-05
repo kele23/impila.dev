@@ -6,17 +6,21 @@
 - [x] DESIGN.md / PLAN.md / SPRINTS.md drafted.
 - [x] `tsconfig` already strict+ESM and package.json already `"type": "module"` — no change needed.
 
-## Sprint 1 — Terminal foundation (P1)
+## Sprint 1 — Terminal foundation (P1) ✅
 - [x] pnpm migration: drop `package-lock.json`, commit `pnpm-lock.yaml`.
+  (pnpm 11 detail: build-script allow-list is `allowBuilds:` in
+  `pnpm-workspace.yaml`, not `onlyBuiltDependencies`; store kept in-repo via
+  `.npmrc`; native prebuilds resolve on node 22, host node 24 needs
+  `--ignore-scripts` for tooling-only installs.)
 - [x] Backend: spawn PTYs with `TERM=xterm-256color` instead of internal id.
-- [x] Image: `bash-completion` package + system-wide bashrc (completion, PS1, `dc` alias).
+- [x] Image: `bash-completion` package + system-wide bashrc (completion, PS1, `dc` alias, `show-all-if-ambiguous` so the first cold Tab lists candidates).
 - [x] Frontend: Console switches to raw key pass-through (delete client line-editing emulation).
 - [x] Frontend: xterm theme from DESIGN tokens, scrollback 1000, ResizeObserver-driven fit.
 - [x] Frontend: @xterm/addon-web-links (URLs in output) + @xterm/addon-search (Ctrl+F overlay, i18n).
 - [x] Pin `@xterm/*` versions (were floating `beta` tags).
 - [x] Checks: eslint 0 errors, `tsc --noEmit`, vite build.
 - [x] Verify: pty probe asserts docker completion inside image (`extra/console-smoke.ts` → termOk/promptOk/completionOk all true on `dockge-fork:test`).
-- [ ] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F).
+- [x] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F). Status: approved 2026-09-05 ("il terminale è molto buono ora"); plan-terminal.md deleted per policy.
 
 ## Sprint 2 — Dockge-aware completion (P2)
-(next: break down after P1 review)
+Steps in [plan-dockge-completion.md](plan-dockge-completion.md); kickoff pending owner priority call (P2 vs P3).
