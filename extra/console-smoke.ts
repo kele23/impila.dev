@@ -32,9 +32,12 @@ const results = new Promise<boolean>((resolve) => {
     setTimeout(() => terminal.write("echo TERM=$TERM\r"), 300);
     setTimeout(() => terminal.write("docker com\t"), 1400);
     setTimeout(() => {
-        const termOk = out.includes("TERM=xterm-256color");
-        const promptOk = out.includes("@dockge");
-        const completionOk = out.includes("compose");
+        // Strip ANSI/CSI sequences: readline colouring (colored-completion-
+        // prefix, prompts) embeds escapes inside matched words.
+        const clean = out.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "").replace(/\x1b\][^\x07]*\x07/g, "");
+        const termOk = clean.includes("TERM=xterm-256color");
+        const promptOk = clean.includes("@dockge");
+        const completionOk = clean.includes("compose");
 
         console.log(JSON.stringify({
             termOk,

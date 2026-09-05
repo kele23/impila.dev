@@ -14,6 +14,12 @@ if [ -n "$PS1" ] && ! shopt -oq posix; then
     # Prompt: user@dockge: cwd (colored, respects exit status of last cmd)
     PS1='\[\e[1;36m\]\u@dockge\[\e[0m\]:\[\e[1;32m\]\w\[\e[0m\]\$ '
 
+    # Completion UX: list ambiguous candidates on the FIRST Tab instead of
+    # ringing a silent bell (a cold shell needs two tabs without this).
+    bind 'set show-all-if-ambiguous on' 2>/dev/null
+    bind 'set show-all-if-unmodified on' 2>/dev/null
+    bind 'set colored-completion-prefix on' 2>/dev/null
+
     # Compose shortcuts
     alias dc="docker compose"
     alias dps="docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}'"
