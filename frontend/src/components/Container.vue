@@ -10,7 +10,7 @@
                     <span class="badge me-1" :class="bgStyle">{{ status }}</span>
 
                     <a v-for="port in (ports ?? envsubstService.ports)" :key="port" :href="parsePort(port).url" target="_blank">
-                        <span class="badge me-1 bg-secondary">{{ parsePort(port).display }}</span>
+                        <span class="badge me-1 chip chip-port">{{ parsePort(port).display }}</span>
                     </a>
                 </div>
             </div>
@@ -245,11 +245,11 @@ export default defineComponent({
 
         bgStyle() {
             if (this.status === "running" || this.status === "healthy") {
-                return "bg-primary";
+                return "chip chip-ok";
             } else if (this.status === "unhealthy") {
-                return "bg-danger";
+                return "chip chip-bad";
             } else {
-                return "bg-secondary";
+                return "chip chip-idle";
             }
         },
 
@@ -388,11 +388,40 @@ export default defineComponent({
 
 .container {
     .image {
-        font-size: 0.8rem;
-        color: #6c757d;
+        font-size: 12px;
+        font-family: var(--font-mono);
+        color: var(--color-ink-muted);
+
         .tag {
-            color: #33383b;
+            color: var(--color-ink);
         }
+    }
+
+    .badge {
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.2px;
+    }
+
+    .chip-ok {
+        background: rgba(52, 211, 153, 0.14) !important;
+        color: #6ee7b7 !important;
+    }
+
+    .chip-bad {
+        background: rgba(244, 63, 94, 0.15) !important;
+        color: #fda4af !important;
+    }
+
+    .chip-idle {
+        background: var(--color-raised) !important;
+        color: var(--color-ink-muted) !important;
+    }
+
+    .chip-port {
+        background: var(--color-field) !important;
+        border: 1px solid var(--color-line);
+        color: var(--color-ink-muted) !important;
     }
 
     .function {
@@ -405,8 +434,9 @@ export default defineComponent({
     }
 
     .stats {
-        font-size: 0.8rem;
-        color: #6c757d;
+        font-size: 12px;
+        font-family: var(--font-mono);
+        color: var(--color-ink-muted);
     }
 }
 </style>
