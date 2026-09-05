@@ -18,6 +18,7 @@ import {
 import { passwordStrength } from "check-password-strength";
 import jwt from "jsonwebtoken";
 import { Settings } from "../settings";
+import { ConsoleAudit } from "../console-audit";
 import fs, { promises as fsAsync } from "fs";
 import path from "path";
 
@@ -255,6 +256,30 @@ export class MainSocketHandler extends SocketHandler {
                     data: data,
                 });
 
+            } catch (e) {
+                if (e instanceof Error) {
+                    callback({
+                        ok: false,
+                        msg: e.message,
+                    });
+                }
+            }
+        });
+
+        // Newest-first page of the web-terminal audit trail
+        socket.on("getConsoleAuditLog", async (limit : unknown, offset : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
+                const safeOffset = Math.max(Number(offset) || 0, 0);
+                const page = await ConsoleAudit.list(safeLimit, safeOffset);
+
+                callback({
+                    ok: true,
+                    list: page.list,
+                    total: page.total,
+                });
             } catch (e) {
                 if (e instanceof Error) {
                     callback({

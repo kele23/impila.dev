@@ -5,8 +5,28 @@ import { InteractiveTerminal, MainTerminal, Terminal } from "../terminal";
 import { Stack } from "../stack";
 import { AgentSocketHandler } from "../agent-socket-handler";
 import { AgentSocket } from "../../common/agent-socket";
+import { Settings } from "../settings";
+import { ConsoleAudit } from "../console-audit";
 
 export class TerminalSocketHandler extends AgentSocketHandler {
+    /**
+     * Effective console availability: the deployment-level flag (env/CLI) is
+     * the hard master switch; the runtime setting lets the admin turn the
+     * privileged host console off from the web UI without restarting.
+     */
+    static async consoleState(server : DockgeServer) : Promise<{ enabled : boolean, reason : "ok" | "env-disabled" | "settings-disabled" }> {
+        if (! server.config.enableConsole) {
+            return { enabled: false,
+                reason: "env-disabled" };
+        }
+        if ((await Settings.get("consoleAllow")) === false) {
+            return { enabled: false,
+                reason: "settings-disabled" };
+        }
+        return { enabled: true,
+            reason: "ok" };
+    }
+
     create(socket : DockgeSocket, server : DockgeServer, agentSocket : AgentSocket) {
 
         agentSocket.on("terminalInput", async (terminalName : unknown, cmd : unknown, callback) => {
@@ -38,8 +58,8 @@ export class TerminalSocketHandler extends AgentSocketHandler {
             try {
                 checkLogin(socket);
 
-                // Throw an error if console is not enabled
-                if (!server.config.enableConsole) {
+                const state = await TerminalSocketHandler.consoleState(server);
+                if (! state.enabled) {
                     throw new ValidationError("Console is not enabled.");
                 }
 
@@ -60,8 +80,18 @@ export class TerminalSocketHandler extends AgentSocketHandler {
                     log.debug("mainTerminal", "Terminal created");
                 }
 
+                if (terminal instanceof MainTerminal) {
+                    // Last client to open the console owns the audit sink;
+                    // the console is a single shared shell by design.
+                    terminal.auditSink = (line : string) => {
+                        void ConsoleAudit.record(socket, socket.endpoint ?? "", "command", { command: line });
+                    };
+                }
+
                 terminal.join(socket);
                 terminal.start();
+
+                await ConsoleAudit.record(socket, socket.endpoint ?? "", "open-console");
 
                 callbackResult({
                     ok: true,
@@ -75,8 +105,10 @@ export class TerminalSocketHandler extends AgentSocketHandler {
         agentSocket.on("checkMainTerminal", async (callback) => {
             try {
                 checkLogin(socket);
+                const state = await TerminalSocketHandler.consoleState(server);
                 callbackResult({
-                    ok: server.config.enableConsole,
+                    ok: state.enabled,
+                    reason: state.reason,
                 }, callback);
             } catch (e) {
                 callbackError(e, callback);
@@ -106,6 +138,11 @@ export class TerminalSocketHandler extends AgentSocketHandler {
                 // Get stack
                 const stack = await Stack.getStack(server, stackName);
                 stack.joinContainerTerminal(socket, serviceName, shell);
+
+                await ConsoleAudit.record(socket, socket.endpoint ?? "", "open-exec", {
+                    stack: stackName,
+                    service: serviceName
+                });
 
                 callbackResult({
                     ok: true,

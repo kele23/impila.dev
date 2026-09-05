@@ -271,6 +271,17 @@ export class InteractiveTerminal extends Terminal {
  * User interactive terminal that use bash or powershell with limited commands such as docker, ls, cd, dir
  */
 export class MainTerminal extends InteractiveTerminal {
+    /**
+     * Best-effort command reconstruction for the audit trail.
+     *
+     * Raw pass-through means we receive keystrokes, so mid-line editing with
+     * arrows, Ctrl-R or Tab-inserted text cannot be reproduced perfectly —
+     * the sink is documented as best-effort, never a forensic source.
+     */
+    public auditSink? : (line : string) => void;
+
+    protected lineBuffer : string = "";
+
     constructor(server : DockgeServer, name : string) {
         let shell;
 
@@ -293,5 +304,39 @@ export class MainTerminal extends InteractiveTerminal {
 
     public write(input : string) {
         super.write(input);
+        this.feedAuditBuffer(input);
+    }
+
+    /**
+     * Accumulate printable characters until Enter; flush the line to the
+     * audit sink. Backspace/Delete shrink the buffer, Ctrl-C discards it,
+     * Tab and escape sequences (arrows etc.) are ignored.
+     */
+    protected feedAuditBuffer(input : string) {
+        for (const ch of input) {
+            const code = ch.codePointAt(0) ?? 0;
+
+            if (ch === "\r" || ch === "\n") {
+                const line = this.lineBuffer.trim();
+                this.lineBuffer = "";
+                if (line.length > 0 && this.auditSink) {
+                    this.auditSink(line);
+                }
+            } else if (ch === "\u007F" || ch === "\b") {
+                this.lineBuffer = this.lineBuffer.slice(0, -1);
+            } else if (ch === "\u0003" || ch === "\u0015") {
+                // Ctrl-C / Ctrl-U
+                this.lineBuffer = "";
+            } else if (ch === "\t") {
+                // Completion inserts come back as PTY output, not input;
+                // the inserted text simply is not captured here (best-effort).
+            } else if (code >= 32) {
+                this.lineBuffer += ch;
+            }
+        }
+
+        if (this.lineBuffer.length > 4000) {
+            this.lineBuffer = this.lineBuffer.slice(-4000);
+        }
     }
 }
