@@ -183,6 +183,12 @@
         "undefinedNetwork": "Network \"{name}\" (referenced by \"{service}\") is not declared under the top-level networks",
         "noServices": "This compose file does not define any services"
     },
+    "resources": {
+        "title": "Resources",
+        "cpu": "CPU",
+        "memory": "Memory",
+        "containers": "Running containers"
+    },
     "explorer": {
         "title": "Stack Explorer",
         "stackLabel": "Stack: {name}",

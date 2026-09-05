@@ -26,13 +26,35 @@
                         </div>
                     </div>
 
-                    <!-- Docker Run -->
-                    <h2 class="mb-3">{{ $t("Docker Run") }}</h2>
-                    <div class="mb-3">
-                        <textarea id="name" v-model="dockerRunCommand" type="text" class="form-control docker-run shadow-box" required placeholder="docker run ..."></textarea>
-                    </div>
+                    <!-- Host resources (docker stats, local endpoint) -->
+                    <div class="res-card">
+                        <div class="res-title">{{ $t("resources.title") }}</div>
 
-                    <button class="btn-normal btn mb-4" @click="convertDockerRun">{{ $t("Convert to Compose") }}</button>
+                        <div class="res-row">
+                            <div class="res-head">
+                                <span>{{ $t("resources.cpu") }}</span>
+                                <span class="res-val">{{ cpuText }}</span>
+                            </div>
+                            <div class="res-bar">
+                                <div class="res-fill" :style="{ width: cpuWidth }"></div>
+                            </div>
+                        </div>
+
+                        <div class="res-row">
+                            <div class="res-head">
+                                <span>{{ $t("resources.memory") }}</span>
+                                <span class="res-val">{{ memText }}</span>
+                            </div>
+                            <div class="res-bar">
+                                <div class="res-fill" :style="{ width: memWidth }"></div>
+                            </div>
+                        </div>
+
+                        <div class="res-head">
+                            <span>{{ $t("resources.containers") }}</span>
+                            <span class="res-val">{{ hostStats.containerCount }}</span>
+                        </div>
+                    </div>
                 </div>
                 <!-- Right -->
                 <div class="col-md-5">
@@ -113,6 +135,10 @@
 
 <script>
 import { statusNameShort } from "../../../common/util-common";
+import { aggregateDockerStats, formatBytes } from "../util-hoststats";
+
+/** Poll handle for the host stats card; module-level so it stays non-reactive. */
+let hostStatsTimer = null;
 
 export default {
     components: {
@@ -135,7 +161,10 @@ export default {
             },
             importantHeartBeatListLength: 0,
             displayedRecords: [],
-            dockerRunCommand: "",
+            hostStats: { cpuPercent: 0,
+                memUsedBytes: 0,
+                memLimitBytes: 0,
+                containerCount: 0 },
             showAgentForm: false,
             showRemoveAgentDialog: {},
             showEditAgentNameDialog: {},
@@ -160,6 +189,24 @@ export default {
         exitedNum() {
             return this.getStatusNum("exited");
         },
+        cpuText() {
+            return this.hostStats.cpuPercent.toFixed(1) + "%";
+        },
+        memText() {
+            if (this.hostStats.memLimitBytes <= 0) {
+                return this.$t("notAvailableShort");
+            }
+            return formatBytes(this.hostStats.memUsedBytes) + " / " + formatBytes(this.hostStats.memLimitBytes);
+        },
+        cpuWidth() {
+            return Math.min(100, this.hostStats.cpuPercent) + "%";
+        },
+        memWidth() {
+            if (this.hostStats.memLimitBytes <= 0) {
+                return "0%";
+            }
+            return Math.min(100, this.hostStats.memUsedBytes / this.hostStats.memLimitBytes * 100) + "%";
+        },
     },
 
     watch: {
@@ -179,10 +226,18 @@ export default {
 
         window.addEventListener("resize", this.updatePerPage);
         this.updatePerPage();
+
+        this.refreshHostStats();
+        hostStatsTimer = setInterval(() => this.refreshHostStats(), 5000);
     },
 
     beforeUnmount() {
         window.removeEventListener("resize", this.updatePerPage);
+
+        if (hostStatsTimer !== null) {
+            clearInterval(hostStatsTimer);
+            hostStatsTimer = null;
+        }
     },
 
     methods: {
@@ -244,19 +299,10 @@ export default {
             return num;
         },
 
-        convertDockerRun() {
-            if (this.dockerRunCommand.trim() === "docker run") {
-                throw new Error("Please enter a docker run command");
-            }
-
-            // composerize is working in dev, but after "vite build", it is not working
-            // So pass to backend to do the conversion
-            this.$root.getSocket().emit("composerize", this.dockerRunCommand, (res) => {
-                if (res.ok) {
-                    this.$root.composeTemplate = res.composeTemplate;
-                    this.$router.push("/compose");
-                } else {
-                    this.$root.toastRes(res);
+        refreshHostStats() {
+            this.$root.emitAgent("", "dockerStats", (res) => {
+                if (res.ok && res.dockerStats) {
+                    this.hostStats = aggregateDockerStats(res.dockerStats);
                 }
             });
         },
@@ -358,10 +404,52 @@ table {
     }
 }
 
-.docker-run {
-    border: none;
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 15px;
+/* Host resources card (P4): token surfaces, rem sizing, mono values */
+.res-card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-line); /* hairline: 1 device pixel */
+    border-radius: var(--radius-card);
+    padding: 1rem;
+    margin-bottom: 1.5rem;
+    font-size: 0.8125rem;
+    color: var(--color-ink-muted);
+}
+
+.res-title {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: var(--color-ink);
+    margin-bottom: 0.75rem;
+}
+
+.res-row {
+    margin-bottom: 0.75rem;
+}
+
+.res-head {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 0.25rem;
+}
+
+.res-val {
+    font-family: var(--font-mono);
+    color: var(--color-ink);
+}
+
+.res-bar {
+    height: 0.375rem;
+    border-radius: var(--radius-pill); /* intentional pill */
+    background-color: var(--color-field);
+    overflow: hidden;
+}
+
+.res-fill {
+    height: 100%;
+    width: 0;
+    background-color: var(--color-accent);
+    border-radius: var(--radius-pill);
+    transition: width 0.4s ease;
 }
 
 .first-row .shadow-box {
