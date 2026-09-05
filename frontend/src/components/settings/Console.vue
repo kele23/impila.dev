@@ -66,10 +66,10 @@
             </div>
 
             <div class="d-flex gap-2 mb-4">
-                <button type="button" class="btn btn-normal btn-sm" :disabled="offset === 0" @click="loadPage(offset - limit)">
+                <button type="button" class="btn action-btn is-sm is-icon" :disabled="offset === 0" @click="loadPage(offset - limit)">
                     {{ $t("consoleSettings.prev") }}
                 </button>
-                <button type="button" class="btn btn-normal btn-sm" :disabled="offset + limit >= total" @click="loadPage(offset + limit)">
+                <button type="button" class="btn action-btn is-sm is-icon" :disabled="offset + limit >= total" @click="loadPage(offset + limit)">
                     {{ $t("consoleSettings.next") }}
                 </button>
                 <span class="small text-muted align-self-center">{{ offset + 1 }}–{{ Math.min(offset + limit, total) }} / {{ total }}</span>

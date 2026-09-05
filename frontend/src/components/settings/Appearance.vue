@@ -31,7 +31,7 @@
                         autocomplete="off"
                         value="light"
                     />
-                    <label class="btn btn-outline-primary" for="btncheck1">
+                    <label class="btn action-btn" for="btncheck1">
                         {{ $t("Light") }}
                     </label>
 
@@ -44,7 +44,7 @@
                         autocomplete="off"
                         value="dark"
                     />
-                    <label class="btn btn-outline-primary" for="btncheck2">
+                    <label class="btn action-btn" for="btncheck2">
                         {{ $t("Dark") }}
                     </label>
 
@@ -57,7 +57,7 @@
                         autocomplete="off"
                         value="auto"
                     />
-                    <label class="btn btn-outline-primary" for="btncheck3">
+                    <label class="btn action-btn" for="btncheck3">
                         {{ $t("Auto") }}
                     </label>
                 </div>
@@ -75,14 +75,10 @@ export default {
 <style lang="scss" scoped>
 @import "../../styles/vars.scss";
 
-.btn-check:active + .btn-outline-primary,
-.btn-check:checked + .btn-outline-primary,
-.btn-check:hover + .btn-outline-primary {
-    color: #fff;
-
-    .dark & {
-        color: #000;
-    }
+.btn-check:checked + .action-btn {
+    background-color: var(--color-accent);
+    border-color: var(--color-accent);
+    color: var(--color-on-accent);
 }
 
 .dark {

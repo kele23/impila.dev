@@ -10,13 +10,13 @@
             @keydown.esc.prevent="$emit('close')"
         >
         <div class="btn-group btn-group-sm" role="group">
-            <button type="button" class="btn btn-normal" :title="$t('search.previous')" @click="emitFind(false)">
+            <button type="button" class="btn action-btn is-sm is-icon" :title="$t('search.previous')" @click="emitFind(false)">
                 <font-awesome-icon icon="chevron-up" />
             </button>
-            <button type="button" class="btn btn-normal" :title="$t('search.next')" @click="emitFind(true)">
+            <button type="button" class="btn action-btn is-sm is-icon" :title="$t('search.next')" @click="emitFind(true)">
                 <font-awesome-icon icon="chevron-down" />
             </button>
-            <button type="button" class="btn btn-normal" :title="$t('search.close')" @click="$emit('close')">
+            <button type="button" class="btn action-btn is-sm is-icon" :title="$t('search.close')" @click="$emit('close')">
                 <font-awesome-icon icon="times" />
             </button>
         </div>

@@ -96,7 +96,7 @@
                             </BModal>
                         </div>
 
-                        <button v-if="!showAgentForm" class="btn btn-normal" @click="showAgentForm = !showAgentForm">{{ $t("addAgent") }}</button>
+                        <button v-if="!showAgentForm" class="btn action-btn" @click="showAgentForm = !showAgentForm">{{ $t("addAgent") }}</button>
 
                         <!-- Add Agent Form -->
                         <form v-if="showAgentForm" @submit.prevent="addAgent">
@@ -120,7 +120,7 @@
                                 <input id="name" v-model="agent.name" type="text" class="form-control" optional>
                             </div>
 
-                            <button type="submit" class="btn btn-primary" :disabled="connectingAgent">
+                            <button type="submit" class="btn action-btn is-primary" :disabled="connectingAgent">
                                 <template v-if="connectingAgent">{{ $t("connecting") }}</template>
                                 <template v-else>{{ $t("connect") }}</template>
                             </button>

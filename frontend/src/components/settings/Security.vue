@@ -5,7 +5,7 @@
             <template v-if="!settings.disableAuth">
                 <p>
                     {{ $t("Current User") }}: <strong>{{ $root.username }}</strong>
-                    <button v-if="! settings.disableAuth" id="logout-btn" class="btn btn-danger ms-4 me-2 mb-2" @click="$root.logout">{{ $t("Logout") }}</button>
+                    <button v-if="! settings.disableAuth" id="logout-btn" class="btn action-btn is-danger ms-4 me-2 mb-2" @click="$root.logout">{{ $t("Logout") }}</button>
                 </p>
 
                 <h5 class="my-4 settings-subheading">{{ $t("Change Password") }}</h5>
@@ -57,7 +57,7 @@
                     </div>
 
                     <div>
-                        <button class="btn btn-primary" type="submit">
+                        <button class="btn action-btn is-primary" type="submit">
                             {{ $t("Update Password") }}
                         </button>
                     </div>
@@ -71,7 +71,7 @@
                 </h5>
                 <div class="mb-4">
                     <button
-                        class="btn btn-primary me-2"
+                        class="btn action-btn is-primary me-2"
                         type="button"
                         @click="$refs.TwoFADialog.show()"
                     >
@@ -85,15 +85,15 @@
                 <h5 class="my-4 settings-subheading">{{ $t("Advanced") }}</h5>
 
                 <div class="mb-4">
-                    <button v-if="settings.disableAuth" id="enableAuth-btn" class="btn btn-outline-primary me-2 mb-2" @click="enableAuth">{{ $t("Enable Auth") }}</button>
-                    <button v-if="! settings.disableAuth" id="disableAuth-btn" class="btn btn-primary me-2 mb-2" @click="confirmDisableAuth">{{ $t("Disable Auth") }}</button>
+                    <button v-if="settings.disableAuth" id="enableAuth-btn" class="btn action-btn me-2 mb-2" @click="enableAuth">{{ $t("Enable Auth") }}</button>
+                    <button v-if="! settings.disableAuth" id="disableAuth-btn" class="btn action-btn is-danger me-2 mb-2" @click="confirmDisableAuth">{{ $t("Disable Auth") }}</button>
                 </div>
             </div>
         </div>
 
         <TwoFADialog ref="TwoFADialog" />
 
-        <Confirm ref="confirmDisableAuth" btn-style="btn-danger" :yes-text="$t('I understand, please disable')" :no-text="$t('Leave')" @yes="disableAuth">
+        <Confirm ref="confirmDisableAuth" btn-style="is-danger" :yes-text="$t('I understand, please disable')" :no-text="$t('Leave')" @yes="disableAuth">
             <i18n-t keypath="disableauth.message1" tag="p">
                 <template #disableAuth>
                     <strong>{{ $t('disableAuth') }}</strong>

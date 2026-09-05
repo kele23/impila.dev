@@ -21,13 +21,13 @@
 
             <div class="flex justify-end gap-2 border-t border-[var(--color-line)] px-4 py-3">
                 <button
-                    class="btn btn-normal"
+                    class="btn action-btn"
                     @click="$emit('cancel')"
                 >
                     {{ $t("cancel") }}
                 </button>
                 <button
-                    class="btn btn-primary"
+                    class="btn action-btn is-primary"
                     @click="$emit('confirm')"
                 >
                     {{ $t("composeDiff.deploy") }}

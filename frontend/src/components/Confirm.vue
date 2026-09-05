@@ -12,10 +12,10 @@
                     <slot />
                 </div>
                 <div class="modal-footer">
-                    <button type="button" class="btn" :class="btnStyle" data-bs-dismiss="modal" @click="yes">
+                    <button type="button" class="btn action-btn" :class="btnStyle" data-bs-dismiss="modal" @click="yes">
                         {{ yesText }}
                     </button>
-                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" @click="no">
+                    <button type="button" class="btn action-btn" data-bs-dismiss="modal" @click="no">
                         {{ noText }}
                     </button>
                 </div>
@@ -32,7 +32,7 @@ export default {
         /** Style of button */
         btnStyle: {
             type: String,
-            default: "btn-primary",
+            default: "is-primary",
         },
         /** Text to use as yes */
         yesText: {

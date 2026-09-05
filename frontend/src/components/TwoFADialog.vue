@@ -15,7 +15,7 @@
                         <div class="mb-3">
                             <div v-if="uri && twoFAStatus == false" class="mx-auto text-center" style="width: 210px;">
                                 <vue-qrcode :key="uri" :value="uri" type="image/png" :quality="1" :color="{ light: '#ffffffff' }" />
-                                <button v-show="!showURI" type="button" class="btn btn-outline-primary btn-sm mt-2" @click="showURI = true">{{ $t("Show URI") }}</button>
+                                <button v-show="!showURI" type="button" class="btn action-btn is-sm mt-2" @click="showURI = true">{{ $t("Show URI") }}</button>
                             </div>
                             <p v-if="showURI && twoFAStatus == false" class="text-break mt-2">{{ uri }}</p>
 
@@ -33,11 +33,11 @@
                                 />
                             </div>
 
-                            <button v-if="uri == null && twoFAStatus == false" class="btn btn-primary" type="button" @click="prepare2FA()">
+                            <button v-if="uri == null && twoFAStatus == false" class="btn action-btn is-primary" type="button" @click="prepare2FA()">
                                 {{ $t("Enable 2FA") }}
                             </button>
 
-                            <button v-if="twoFAStatus == true" class="btn btn-danger" type="button" :disabled="processing" @click="confirmDisableTwoFA()">
+                            <button v-if="twoFAStatus == true" class="btn action-btn is-danger" type="button" :disabled="processing" @click="confirmDisableTwoFA()">
                                 {{ $t("Disable 2FA") }}
                             </button>
 
@@ -45,7 +45,7 @@
                                 <label for="basic-url" class="form-label">{{ $t("twoFAVerifyLabel") }}</label>
                                 <div class="input-group">
                                     <input v-model="token" type="text" maxlength="6" class="form-control" autocomplete="one-time-code" required>
-                                    <button class="btn btn-outline-primary" type="button" @click="verifyToken()">{{ $t("Verify Token") }}</button>
+                                    <button class="btn action-btn" type="button" @click="verifyToken()">{{ $t("Verify Token") }}</button>
                                 </div>
                                 <p v-show="tokenValid" class="mt-2" style="color: green;">{{ $t("tokenValidSettingsMsg") }}</p>
                             </div>
@@ -53,7 +53,7 @@
                     </div>
 
                     <div v-if="uri && twoFAStatus == false" class="modal-footer">
-                        <button type="submit" class="btn btn-primary" :disabled="processing || tokenValid == false" @click="confirmEnableTwoFA()">
+                        <button type="submit" class="btn action-btn is-primary" :disabled="processing || tokenValid == false" @click="confirmEnableTwoFA()">
                             <div v-if="processing" class="spinner-border spinner-border-sm me-1"></div>
                             {{ $t("Save") }}
                         </button>
@@ -63,11 +63,11 @@
         </div>
     </form>
 
-    <Confirm ref="confirmEnableTwoFA" btn-style="btn-danger" :yes-text="$t('Yes')" :no-text="$t('No')" @yes="save2FA">
+    <Confirm ref="confirmEnableTwoFA" btn-style="is-danger" :yes-text="$t('Yes')" :no-text="$t('No')" @yes="save2FA">
         {{ $t("confirmEnableTwoFAMsg") }}
     </Confirm>
 
-    <Confirm ref="confirmDisableTwoFA" btn-style="btn-danger" :yes-text="$t('Yes')" :no-text="$t('No')" @yes="disable2FA">
+    <Confirm ref="confirmDisableTwoFA" btn-style="is-danger" :yes-text="$t('Yes')" :no-text="$t('No')" @yes="disable2FA">
         {{ $t("confirmDisableTwoFAMsg") }}
     </Confirm>
 </template>

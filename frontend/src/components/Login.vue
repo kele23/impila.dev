@@ -30,7 +30,7 @@
                         </label>
                     </div>
                 </div>
-                <button class="w-100 btn btn-primary" type="submit" :disabled="processing">
+                <button class="w-100 btn action-btn is-primary justify-content-center" type="submit" :disabled="processing">
                     {{ $t("Login") }}
                 </button>
 
