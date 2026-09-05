@@ -2,151 +2,152 @@
 
 /*
  * Post-bootstrap legacy (p6): only what Tailwind utilities do not cover.
- * Bootstrap, bootstrap-vue-next and their overrides are gone — pages use
- * the design tokens (style.css @theme) and the utilities.
+ * Everything sits in the base layer on purpose — unlayered CSS would beat
+ * Tailwind's layered utilities (cascade layers outrank specificity).
  */
-
-#app {
-    font-family: BlinkMacSystemFont, "segoe ui", Roboto, "helvetica neue", Arial, "noto sans", sans-serif, "apple color emoji", "segoe ui emoji", "segoe ui symbol", "noto color emoji";
-}
-
-/* Heading scale kept at the pre-migration sizes; classed headings override */
-h1 {
-    font-size: 2rem;
-}
-
-h2 {
-    font-size: 1.625rem;
-}
-
-h3 {
-    font-size: 1.75rem;
-}
-
-h4 {
-    font-size: 1.5rem;
-}
-
-h5 {
-    font-size: 1.25rem;
-}
-
-::placeholder {
-    color: var(--color-subtle);
-}
-
-optgroup {
-    color: var(--color-ink-muted);
-
-    option {
-        color: var(--color-ink);
-    }
-}
-
-::-webkit-scrollbar {
-    width: 10px; /* device-pixel scrollbar, deliberate */
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--color-line);
-    border-radius: 20px;
-}
-
-/* Vue transition names used across the app */
-.slide-fade-enter-active {
-    transition: all 0.2s $easing-in;
-}
-
-.slide-fade-leave-active {
-    transition: all 0.2s $easing-in;
-}
-
-.slide-fade-enter-from,
-.slide-fade-leave-to {
-    transform: translateY(50px);
-    opacity: 0;
-}
-
-.slide-fade-right-enter-active {
-    transition: all 0.2s $easing-in;
-}
-
-.slide-fade-right-leave-active {
-    transition: all 0.2s $easing-in;
-}
-
-.slide-fade-right-enter-from,
-.slide-fade-right-leave-to {
-    transform: translateX(50px);
-    opacity: 0;
-}
-
-.slide-fade-up-enter-active {
-    transition: all 0.2s $easing-in;
-}
-
-.slide-fade-up-leave-active {
-    transition: all 0.2s $easing-in;
-}
-
-.slide-fade-up-enter-from,
-.slide-fade-up-leave-to {
-    transform: translateY(-50px);
-    opacity: 0;
-}
-
-.stack-list {
-    &.scrollbar {
-        overflow-y: auto;
+@layer base {
+    #app {
+        font-family: BlinkMacSystemFont, "segoe ui", Roboto, "helvetica neue", Arial, "noto sans", sans-serif, "apple color emoji", "segoe ui emoji", "segoe ui symbol", "noto color emoji";
     }
 
-    @media (max-width: 770px) {
-        &.scrollbar {
-            height: calc(100% - 97px);
+    /* Heading scale kept at the pre-migration sizes; classed headings override */
+    h1 {
+        font-size: 2rem;
+    }
+
+    h2 {
+        font-size: 1.625rem;
+    }
+
+    h3 {
+        font-size: 1.75rem;
+    }
+
+    h4 {
+        font-size: 1.5rem;
+    }
+
+    h5 {
+        font-size: 1.25rem;
+    }
+
+    ::placeholder {
+        color: var(--color-subtle);
+    }
+
+    optgroup {
+        color: var(--color-ink-muted);
+
+        option {
+            color: var(--color-ink);
         }
     }
-}
 
-/* Hover-scale affordance for inline icon actions (array editors) */
-.action {
-    transition: all $easing-in 0.2s;
-
-    &:hover {
-        cursor: pointer;
-        transform: scale(1.2);
+    ::-webkit-scrollbar {
+        width: 10px; /* device-pixel scrollbar, deliberate */
     }
-}
 
-h5.settings-subheading::after {
-    content: "";
-    display: block;
-    width: 50%;
-    padding-top: 8px;
-    border-bottom: 1px solid var(--color-line);
-}
-
-/* Toasts clear the mobile bottom area */
-@media (max-width: 770px) {
-    .toast-container {
-        margin-bottom: 100px !important;
+    ::-webkit-scrollbar-thumb {
+        background: var(--color-line);
+        border-radius: 20px;
     }
-}
 
-@media (max-width: 550px) {
-    .toast-container {
-        margin-bottom: 126px !important;
+    /* Vue transition names used across the app */
+    .slide-fade-enter-active {
+        transition: all 0.2s $easing-in;
     }
-}
 
-code {
-    padding: 0.2em 0.4em;
-    margin: 0;
-    font-size: 85%;
-    white-space: break-spaces;
-    background-color: rgba(239, 239, 239, 0.15);
-    border-radius: 0.375rem;
-    font-family: var(--font-mono);
-    color: var(--color-ink);
+    .slide-fade-leave-active {
+        transition: all 0.2s $easing-in;
+    }
+
+    .slide-fade-enter-from,
+    .slide-fade-leave-to {
+        transform: translateY(50px);
+        opacity: 0;
+    }
+
+    .slide-fade-right-enter-active {
+        transition: all 0.2s $easing-in;
+    }
+
+    .slide-fade-right-leave-active {
+        transition: all 0.2s $easing-in;
+    }
+
+    .slide-fade-right-enter-from,
+    .slide-fade-right-leave-to {
+        transform: translateX(50px);
+        opacity: 0;
+    }
+
+    .slide-fade-up-enter-active {
+        transition: all 0.2s $easing-in;
+    }
+
+    .slide-fade-up-leave-active {
+        transition: all 0.2s $easing-in;
+    }
+
+    .slide-fade-up-enter-from,
+    .slide-fade-up-leave-to {
+        transform: translateY(-50px);
+        opacity: 0;
+    }
+
+    .stack-list {
+        &.scrollbar {
+            overflow-y: auto;
+        }
+
+        @media (max-width: 770px) {
+            &.scrollbar {
+                height: calc(100% - 97px);
+            }
+        }
+    }
+
+    /* Hover-scale affordance for inline icon actions (array editors) */
+    .action {
+        transition: all $easing-in 0.2s;
+
+        &:hover {
+            cursor: pointer;
+            transform: scale(1.2);
+        }
+    }
+
+    h5.settings-subheading::after {
+        content: "";
+        display: block;
+        width: 50%;
+        padding-top: 8px;
+        border-bottom: 1px solid var(--color-line);
+    }
+
+    /* Toasts clear the mobile bottom area */
+    @media (max-width: 770px) {
+        .toast-container {
+            margin-bottom: 100px !important;
+        }
+    }
+
+    @media (max-width: 550px) {
+        .toast-container {
+            margin-bottom: 126px !important;
+        }
+    }
+
+    code {
+        padding: 0.2em 0.4em;
+        margin: 0;
+        font-size: 85%;
+        white-space: break-spaces;
+        background-color: rgba(239, 239, 239, 0.15);
+        border-radius: 0.375rem;
+        font-family: var(--font-mono);
+        color: var(--color-ink);
+    }
 }
 
 // Localization

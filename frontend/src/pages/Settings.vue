@@ -4,9 +4,9 @@
             {{ $t("Settings") }}
         </h1>
 
-        <div class="shadow-box shadow-box-settings">
-            <div class="row">
-                <div v-if="showSubMenu" class="settings-menu col-lg-3 col-md-5">
+        <div class="card settings-shell">
+            <div class="settings-grid">
+                <div v-if="showSubMenu" class="settings-menu">
                     <router-link
                         v-for="(item, key) in subMenus"
                         :key="key"
@@ -25,7 +25,7 @@
                         </div>
                     </a>
                 </div>
-                <div class="settings-content col-lg-9 col-md-7">
+                <div class="settings-content">
                     <div v-if="currentPage" class="settings-content-header">
                         {{ subMenus[currentPage].title }}
                     </div>
@@ -180,9 +180,20 @@ export default {
 <style lang="scss" scoped>
 @import "../styles/vars.scss";
 
-.shadow-box-settings {
-    padding: 20px;
-    min-height: calc(100vh - 155px);
+.settings-shell {
+    min-height: calc(100vh - 9.5rem);
+}
+
+.settings-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+}
+
+@media (min-width: 768px) {
+    .settings-grid {
+        grid-template-columns: 15rem minmax(0, 1fr);
+    }
 }
 
 footer {
@@ -204,7 +215,7 @@ footer {
         margin: 0.25em 0.5em;
         padding: 0.45em 0.9em;
         font-size: 0.875rem;
-        color: var(--color-muted);
+        color: var(--color-ink-muted);
         cursor: pointer;
         border-left-width: 0;
         transition: background-color 0.12s ease, color 0.12s ease;
@@ -228,11 +239,11 @@ footer {
 
 .settings-content {
     .settings-content-header {
-        width: calc(100% + 20px);
-        border-bottom: 1px solid #dee2e6;
-        border-radius: 0 10px 0 0;
-        margin-top: -20px;
-        margin-right: -20px;
+        width: calc(100% + 1.25rem);
+        border-bottom: 1px solid var(--color-line);
+        border-radius: 0 var(--radius-card) 0 0;
+        margin-top: -1.25rem;
+        margin-right: -1.25rem;
         padding: 0.6875rem 1em;
         font-size: 1.1875rem;
         font-weight: 600;
