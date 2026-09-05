@@ -40,7 +40,7 @@ Working steps in `plans/p3-compose-editor.md` (untracked).
 Working steps in `plans/p6-vscode-file-editing.md` (untracked).
 - [x] Backend file socket API (list/read/write, stack-scoped, traversal + symlink safe, conflict mtime) — commits `e53de67`, `9650674`; e2e 23 checks green.
 - [x] Explorer page shell: file tree + tabbed editors + Ctrl+S save with conflict warning — this checkpoint.
-- [ ] Header navigation button + mobile affordance.
+- [x] Header navigation button (Files, local stacks only) — commit this checkpoint; mobile affordance folded into P4 restyle.
 
 ## Deployment switch (2026-09-05)
 - Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
