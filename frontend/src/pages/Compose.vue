@@ -21,6 +21,11 @@
                         {{ $t("saveStackDraft") }}
                     </button>
 
+                    <button v-if="isEditMode" class="btn btn-normal" :disabled="processing" @click="formatNow">
+                        <font-awesome-icon icon="magic" class="me-1" />
+                        {{ $t("composeDiff.format") }}
+                    </button>
+
                     <button v-if="!isEditMode" class="btn btn-secondary" :disabled="processing" @click="enableEditMode">
                         <font-awesome-icon icon="pen" class="me-1" />
                         {{ $t("editStack") }}
@@ -241,6 +246,15 @@
             <BModal v-model="showDeleteDialog" :cancelTitle="$t('cancel')" :okTitle="$t('deleteStack')" okVariant="danger" @ok="deleteDialog">
                 {{ $t("deleteStackMsg") }}
             </BModal>
+
+            <!-- Deploy diff preview (P3 step 4) -->
+            <ComposeDiffModal
+                v-if="showDiffBeforeDeploy"
+                :original="diffOriginal"
+                :modified="diffModified"
+                @cancel="cancelDeployDiff"
+                @confirm="confirmDeployDiff"
+            />
         </div>
     </transition>
 </template>
@@ -255,6 +269,7 @@ import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
 import { linter } from "@codemirror/lint";
 import { collectDiagnostics } from "../compose/diagnostics";
 import { i18n } from "../i18n";
+import ComposeDiffModal from "../components/ComposeDiffModal.vue";
 import { completionsFor, resolveContext } from "../compose/schema";
 import { parseDocument, Document } from "yaml";
 
@@ -326,6 +341,7 @@ function composeCompletion(context) {
 export default {
     components: {
         NetworkInput,
+        ComposeDiffModal,
         FontAwesomeIcon,
         CodeMirror,
         BModal,
@@ -389,6 +405,10 @@ export default {
             isEditMode: false,
             submitted: false,
             showDeleteDialog: false,
+            showDiffBeforeDeploy: false,
+            deployDiffConfirmed: false,
+            diffOriginal: "",
+            diffModified: "",
             newContainerName: "",
             stopServiceStatusTimeout: false,
             stopDockerStatsTimeout: false,
@@ -649,7 +669,78 @@ export default {
             });
         },
 
-        deployStack() {
+        /** Format the current compose text with prettier, best-effort (P3 step 4). */
+        async formatDocument() {
+            const text = this.stack.composeYAML;
+            if (typeof text !== "string" || !text.trim()) {
+                return;
+            }
+            try {
+                const { formatComposeText } = await import("../compose/format");
+                const res = await formatComposeText(text);
+                if (res.ok && res.changed) {
+                    this.stack.composeYAML = res.text;
+                }
+            } catch {
+                // Formatter chunk unavailable: keep the document as typed.
+            }
+        },
+
+        async formatNow() {
+            await this.formatDocument();
+            this.$root.toastSuccess(this.$t("composeDiff.formatted"));
+        },
+
+        /** Read the on-disk compose file for the diff gate; null when not comparable. */
+        readDeployedCompose() {
+            if (this.isAdd || this.stack.endpoint || !this.stack.name) {
+                return Promise.resolve(null);
+            }
+            const socket = this.$root.getSocket();
+            const names = [ "compose.yaml", "docker-compose.yml" ];
+            return new Promise((resolve) => {
+                const attempt = (i) => {
+                    if (i >= names.length) {
+                        resolve(null);
+                        return;
+                    }
+                    socket.emit("readStackFile", this.stack.name, names[i], (res) => {
+                        if (res && res.ok) {
+                            resolve(res.content);
+                        } else {
+                            attempt(i + 1);
+                        }
+                    });
+                };
+                attempt(0);
+            });
+        },
+
+        cancelDeployDiff() {
+            this.showDiffBeforeDeploy = false;
+            this.deployDiffConfirmed = false;
+        },
+
+        confirmDeployDiff() {
+            this.showDiffBeforeDeploy = false;
+            this.deployDiffConfirmed = true;
+            this.deployStack();
+        },
+
+        async deployStack() {
+            // Format first so the diff shows exactly what will be deployed;
+            // then gate non-first deploys behind a diff-vs-disk preview.
+            if (!this.deployDiffConfirmed) {
+                await this.formatDocument();
+                const original = await this.readDeployedCompose();
+                if (original !== null && original !== this.stack.composeYAML) {
+                    this.diffOriginal = original;
+                    this.diffModified = this.stack.composeYAML;
+                    this.showDiffBeforeDeploy = true;
+                    return;
+                }
+            }
+            this.deployDiffConfirmed = false;
             this.processing = true;
 
             if (!this.jsonConfig.services) {
@@ -692,7 +783,8 @@ export default {
             });
         },
 
-        saveStack() {
+        async saveStack() {
+            await this.formatDocument();
             this.processing = true;
 
             this.$root.emitAgent(this.stack.endpoint, "saveStack", this.stack.name, this.stack.composeYAML, this.stack.composeENV, this.isAdd, (res) => {
