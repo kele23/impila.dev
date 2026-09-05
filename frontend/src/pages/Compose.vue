@@ -181,17 +181,12 @@
 
                     <!-- YAML editor -->
                     <div class="shadow-box mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
-                        <code-mirror
-                            ref="editor"
+                        <MonacoEditor
                             v-model="stack.composeYAML"
-                            :extensions="extensions"
-                            minimal
-                            wrap="true"
-                            dark="true"
-                            tab="true"
+                            language="yaml"
                             :disabled="!isEditMode"
-                            :hasFocus="editorFocus"
-                            @change="yamlCodeChange"
+                            @focus="editorFocus = $event"
+                            @ready="onComposeEditorReady"
                         />
                     </div>
                     <div v-if="isEditMode" class="mb-3">
@@ -202,17 +197,11 @@
                     <div v-if="isEditMode">
                         <h4 class="mb-3">.env</h4>
                         <div class="shadow-box mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
-                            <code-mirror
-                                ref="editor"
+                            <MonacoEditor
                                 v-model="stack.composeENV"
-                                :extensions="extensionsEnv"
-                                minimal
-                                wrap="true"
-                                dark="true"
-                                tab="true"
+                                language="python"
                                 :disabled="!isEditMode"
-                                :hasFocus="editorFocus"
-                                @change="yamlCodeChange"
+                                @focus="editorFocus = $event"
                             />
                         </div>
                     </div>
@@ -265,17 +254,10 @@
 </template>
 
 <script>
-import CodeMirror from "vue-codemirror6";
-import { yaml } from "@codemirror/lang-yaml";
-import { python } from "@codemirror/lang-python";
-import { dracula as editorTheme } from "thememirror";
-import { lineNumbers, EditorView, keymap } from "@codemirror/view";
-import { autocompletion, completionKeymap } from "@codemirror/autocomplete";
-import { linter } from "@codemirror/lint";
-import { collectDiagnostics } from "../compose/diagnostics";
-import { i18n } from "../i18n";
+import MonacoEditor from "../components/MonacoEditor.vue";
 import ComposeDiffModal from "../components/ComposeDiffModal.vue";
-import { completionsFor, resolveContext } from "../compose/schema";
+import { monaco } from "../monaco-setup";
+import { attachComposeDiagnostics, formatComposeModel } from "../compose/monaco-providers";
 import { parseDocument, Document } from "yaml";
 
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
@@ -291,7 +273,6 @@ import {
 import { BModal } from "bootstrap-vue-next";
 import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
-import { ref } from "vue";
 
 const template = `
 services:
@@ -308,47 +289,12 @@ let yamlErrorTimeout = null;
 let serviceStatusTimeout = null;
 let dockerStatsTimeout = null;
 
-/**
- * CodeMirror bridge for the pure compose completion module (../compose/schema).
- * Resolution logic lives outside the editor on purpose so it keeps a
- * framework-free unit test (P3).
- */
-function composeCompletion(context) {
-    const doc = context.state.sliceDoc();
-    const line = context.state.doc.lineAt(context.pos);
-    const before = line.text.slice(0, context.pos - line.from);
-
-    if (before.includes("#")) {
-        return null;
-    }
-
-    const candidates = completionsFor(resolveContext(doc, line.number - 1, context.pos - line.from), doc);
-
-    if (candidates.length === 0) {
-        return null;
-    }
-
-    const partial = /[A-Za-z0-9_.-]*$/.exec(before)[0];
-
-    return {
-        from: context.pos - partial.length,
-        options: candidates.map((c) => ({
-            label: c.label,
-            detail: c.detail,
-            type: c.type,
-            // Insert the colon for keys/names; leave values plain.
-            apply: c.type === "value" ? undefined : c.label + ":",
-        })),
-        validFor: /^[A-Za-z0-9_.-]*$/,
-    };
-}
-
 export default {
     components: {
         NetworkInput,
         ComposeDiffModal,
         FontAwesomeIcon,
-        CodeMirror,
+        MonacoEditor,
         BModal,
     },
     beforeRouteUpdate(to, from, next) {
@@ -356,40 +302,6 @@ export default {
     },
     beforeRouteLeave(to, from, next) {
         this.exitConfirm(next);
-    },
-    setup() {
-        const editorFocus = ref(false);
-
-        const focusEffectHandler = (state, focusing) => {
-            editorFocus.value = focusing;
-            return null;
-        };
-
-        const extensions = [
-            editorTheme,
-            yaml(),
-            lineNumbers(),
-            autocompletion({ override: [ composeCompletion ] }),
-            keymap.of(completionKeymap),
-            linter((view) => collectDiagnostics(view.state.doc.toString()).map((d) => ({
-                from: d.from,
-                to: d.to,
-                severity: d.severity,
-                message: i18n.global.t(d.messageKey, d.params),
-            })), { delay: 700 }),
-            EditorView.focusChangeEffect.of(focusEffectHandler)
-        ];
-
-        const extensionsEnv = [
-            editorTheme,
-            python(),
-            lineNumbers(),
-            EditorView.focusChangeEffect.of(focusEffectHandler)
-        ];
-
-        return { extensions,
-            extensionsEnv,
-            editorFocus };
     },
     yamlDoc: null,  // For keeping the yaml comments
     data() {
@@ -410,6 +322,7 @@ export default {
             isEditMode: false,
             submitted: false,
             showDeleteDialog: false,
+            editorFocus: false,
             showDiffBeforeDeploy: false,
             deployDiffConfirmed: false,
             diffOriginal: "",
@@ -675,6 +588,18 @@ export default {
                 } else {
                     this.$root.toastRes(res);
                 }
+            });
+        },
+
+        onComposeEditorReady(editor) {
+            attachComposeDiagnostics(editor.getModel());
+            editor.addAction({
+                id: "dockge.formatCompose",
+                label: this.$t("composeDiff.format"),
+                keybindings: [ monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF ],
+                contextMenuGroupId: "1_modification",
+                contextMenuOrder: 1.2,
+                run: () => formatComposeModel(editor),
             });
         },
 
@@ -1005,6 +930,8 @@ export default {
 .editor-box {
     font-family: 'JetBrains Mono', monospace;
     font-size: 14px;
+    height: 480px;
+    overflow: hidden;
 }
 
 .agent-name {

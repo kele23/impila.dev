@@ -109,6 +109,7 @@
         "vue-toastification": "2.0.0-rc.5",
         "wait-on": "^7.2.0",
         "@codemirror/merge": "^6.10.0",
-        "prettier": "^3.3.3"
+        "prettier": "^3.3.3",
+        "monaco-editor": "0.52.2"
     }
 }
