@@ -25,6 +25,7 @@ declare module 'vue' {
     GlobalEnv: typeof import('./src/components/settings/GlobalEnv.vue')['default']
     HiddenInput: typeof import('./src/components/HiddenInput.vue')['default']
     Login: typeof import('./src/components/Login.vue')['default']
+    MonacoEditor: typeof import('./src/components/MonacoEditor.vue')['default']
     NetworkInput: typeof import('./src/components/NetworkInput.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
