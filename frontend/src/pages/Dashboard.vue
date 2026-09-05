@@ -1,17 +1,13 @@
 <template>
-    <div class="container-fluid">
-        <div class="row">
-            <div v-if="!$root.isMobile" class="col-12 col-md-4 col-xl-3">
-                <div>
-                    <router-link to="/compose" class="new-stack mb-2"><font-awesome-icon icon="plus" class="me-2" />{{ $t("compose") }}</router-link>
-                </div>
-                <StackList :scrollbar="true" />
-            </div>
+    <div class="dash">
+        <aside v-if="!$root.isMobile" class="dash-side">
+            <router-link to="/compose" class="new-stack mb-2"><font-awesome-icon icon="plus" class="me-2" />{{ $t("compose") }}</router-link>
+            <StackList :scrollbar="true" />
+        </aside>
 
-            <div ref="container" class="col-12 col-md-8 col-xl-9 mb-3">
-                <!-- Add :key to disable vue router re-use the same component -->
-                <router-view :key="$route.fullPath" :calculatedHeight="height" />
-            </div>
+        <div ref="container" class="dash-main mb-3">
+            <!-- Add :key to disable vue router re-use the same component -->
+            <router-view :key="$route.fullPath" :calculatedHeight="height" />
         </div>
     </div>
 </template>
@@ -36,8 +32,29 @@ export default {
 </script>
 
 <style lang="scss" scoped>
-.container-fluid {
-    width: 98%;
+/* VS Code-ish shell: fixed-width side panel, fluid editor column */
+.dash {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    padding: 0 12px;
+}
+
+.dash-side {
+    width: 250px;
+    flex-shrink: 0;
+}
+
+.dash-main {
+    flex: 1;
+    min-width: 0;
+}
+
+@media (max-width: 770px) {
+    .dash {
+        display: block;
+        padding: 0;
+    }
 }
 
 /* Sidebar entry point: quiet dashed affordance, not a loud CTA */

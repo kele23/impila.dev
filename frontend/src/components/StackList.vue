@@ -1,5 +1,5 @@
 <template>
-    <div class="shadow-box mb-3" :style="boxStyle">
+    <div class="shadow-box stack-panel mb-3" :style="boxStyle">
         <div class="list-header">
             <div class="header-top">
                 <!-- TODO -->
@@ -100,7 +100,6 @@ export default {
             selectAll: false,
             disableSelectAllWatcher: false,
             selectedStacks: {},
-            windowTop: 0,
             filterState: {
                 status: null,
                 active: null,
@@ -117,16 +116,9 @@ export default {
          * @returns {object} Style for stack list
          */
         boxStyle() {
-            if (window.innerWidth > 550) {
-                return {
-                    height: `calc(100vh - 160px + ${this.windowTop}px)`,
-                };
-            } else {
-                return {
-                    height: "calc(100vh - 160px)",
-                };
-            }
-
+            return {
+                height: "calc(100vh - 96px)",
+            };
         },
 
         /**
@@ -288,25 +280,7 @@ export default {
             }
         },
     },
-    mounted() {
-        window.addEventListener("scroll", this.onScroll);
-    },
-    beforeUnmount() {
-        window.removeEventListener("scroll", this.onScroll);
-    },
     methods: {
-        /**
-         * Handle user scroll
-         * @returns {void}
-         */
-        onScroll() {
-            if (window.top.scrollY <= 133) {
-                this.windowTop = window.top.scrollY;
-            } else {
-                this.windowTop = 133;
-            }
-        },
-
         /**
          * Clear the search bar
          * @returns {void}
@@ -390,10 +364,13 @@ export default {
 <style lang="scss" scoped>
 @import "../styles/vars.scss";
 
-.shadow-box {
-    height: calc(100vh - 150px);
+.stack-panel {
     position: sticky;
-    top: 10px;
+    top: 64px;
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    box-shadow: none;
 }
 
 .small-padding {
