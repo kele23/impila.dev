@@ -113,7 +113,11 @@ export class Terminal {
 
         try {
             this._ptyProcess = pty.spawn(this.file, this.args, {
-                name: this.name,
+                // node-pty's `name` option is the TERM environment variable value,
+                // NOT this terminal's id. Using the internal name here (e.g. "console",
+                // "container-exec-...") points bash/readline/TUIs at a terminfo entry
+                // that does not exist, breaking redraw, colors and completion.
+                name: "xterm-256color",
                 cwd: this.cwd,
                 cols: TERMINAL_COLS,
                 rows: this.rows,
