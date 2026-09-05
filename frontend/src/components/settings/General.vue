@@ -3,10 +3,10 @@
         <form class="my-4" autocomplete="off" @submit.prevent="saveGeneral">
             <!-- Client side Timezone -->
             <div v-if="false" class="mb-4">
-                <label for="timezone" class="form-label">
+                <label for="timezone" class="field-label">
                     {{ $t("Display Timezone") }}
                 </label>
-                <select id="timezone" v-model="$root.userTimezone" class="form-select">
+                <select id="timezone" v-model="$root.userTimezone" class="select">
                     <option value="auto">
                         {{ $t("Auto") }}: {{ guessTimezone }}
                     </option>
@@ -22,10 +22,10 @@
 
             <!-- Server Timezone -->
             <div v-if="false" class="mb-4">
-                <label for="timezone" class="form-label">
+                <label for="timezone" class="field-label">
                     {{ $t("Server Timezone") }}
                 </label>
-                <select id="timezone" v-model="settings.serverTimezone" class="form-select">
+                <select id="timezone" v-model="settings.serverTimezone" class="select">
                     <option value="UTC">UTC</option>
                     <option
                         v-for="(timezone, index) in timezoneList"
@@ -39,14 +39,14 @@
 
             <!-- Primary Hostname -->
             <div class="mb-4">
-                <label class="form-label" for="primaryBaseURL">
+                <label class="field-label" for="primaryBaseURL">
                     {{ $t("primaryHostname") }}
                 </label>
 
-                <div class="input-group mb-3">
+                <div class="mb-3 flex gap-2">
                     <input
                         v-model="settings.primaryHostname"
-                        class="form-control"
+                        class="input"
                         :placeholder="$t(`CurrentHostname`)"
                     />
                     <button class="btn action-btn" type="button" @click="autoGetPrimaryHostname">

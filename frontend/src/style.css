@@ -241,6 +241,89 @@
     border-radius: var(--radius-pill); /* intentional pill */
 }
 
+@utility checkbox {
+    width: 1rem;
+    height: 1rem;
+    accent-color: var(--color-accent);
+    cursor: pointer;
+}
+
+@utility switch-input {
+    appearance: none;
+    width: 2.25rem;
+    height: 1.25rem;
+    flex-shrink: 0;
+    border-radius: var(--radius-pill); /* intentional pill */
+    background-color: var(--color-field);
+    border: 1px solid var(--color-line);
+    position: relative;
+    cursor: pointer;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+
+    &::after {
+        content: "";
+        position: absolute;
+        top: 0.125rem;
+        left: 0.125rem;
+        width: 0.875rem;
+        height: 0.875rem;
+        border-radius: var(--radius-pill);
+        background: var(--color-ink-muted);
+        transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+
+    &:checked {
+        background-color: var(--color-accent);
+        border-color: var(--color-accent);
+    }
+
+    &:checked::after {
+        transform: translateX(1rem);
+        background: var(--color-on-accent);
+    }
+
+    &:disabled {
+        opacity: 0.55;
+        cursor: default;
+    }
+}
+
+@utility data-table {
+    width: 100%;
+    font-size: 0.8125rem;
+    border-collapse: collapse;
+
+    & th {
+        text-align: left;
+        padding: 0.4rem 0.6rem;
+        font-weight: 600;
+        color: var(--color-ink-muted);
+        border-bottom: 1px solid var(--color-line);
+    }
+
+    & td {
+        padding: 0.4rem 0.6rem;
+        border-bottom: 1px solid var(--color-line);
+        color: var(--color-ink);
+    }
+}
+
+@keyframes dockge-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@utility spinner {
+    display: inline-block;
+    width: 0.75rem;
+    height: 0.75rem;
+    border-radius: var(--radius-pill);
+    border: 2px solid currentColor; /* focus-style ring weight, deliberate */
+    border-right-color: transparent;
+    animation: dockge-spin 0.8s linear infinite;
+}
+
 @utility menu-pop {
     position: absolute;
     z-index: 1070;

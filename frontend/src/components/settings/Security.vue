@@ -11,42 +11,42 @@
                 <h5 class="my-4 settings-subheading">{{ $t("Change Password") }}</h5>
                 <form class="mb-3" @submit.prevent="savePassword">
                     <div class="mb-3">
-                        <label for="current-password" class="form-label">
+                        <label for="current-password" class="field-label">
                             {{ $t("Current Password") }}
                         </label>
                         <input
                             id="current-password"
                             v-model="password.currentPassword"
                             type="password"
-                            class="form-control"
+                            class="input"
                             autocomplete="current-password"
                             required
                         />
                     </div>
 
                     <div class="mb-3">
-                        <label for="new-password" class="form-label">
+                        <label for="new-password" class="field-label">
                             {{ $t("New Password") }}
                         </label>
                         <input
                             id="new-password"
                             v-model="password.newPassword"
                             type="password"
-                            class="form-control"
+                            class="input"
                             autocomplete="new-password"
                             required
                         />
                     </div>
 
                     <div class="mb-3">
-                        <label for="repeat-new-password" class="form-label">
+                        <label for="repeat-new-password" class="field-label">
                             {{ $t("Repeat New Password") }}
                         </label>
                         <input
                             id="repeat-new-password"
                             v-model="password.repeatNewPassword"
                             type="password"
-                            class="form-control"
+                            class="input"
                             :class="{ 'is-invalid': invalidPassword }"
                             autocomplete="new-password"
                             required
@@ -109,14 +109,14 @@
             <p>{{ $t("Please use this option carefully!") }}</p>
 
             <div class="mb-3">
-                <label for="current-password2" class="form-label">
+                <label for="current-password2" class="field-label">
                     {{ $t("Current Password") }}
                 </label>
                 <input
                     id="current-password2"
                     v-model="password.currentPassword"
                     type="password"
-                    class="form-control"
+                    class="input"
                     required
                 />
             </div>

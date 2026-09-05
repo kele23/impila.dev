@@ -7,28 +7,28 @@
                 {{ $t("consoleSettings.envDisabledHint") }}
             </div>
 
-            <div class="form-check form-switch my-3">
+            <div class="my-3 flex flex-wrap items-center gap-2">
                 <input
                     id="console-allow"
                     v-model="settings.consoleAllow"
                     type="checkbox"
-                    class="form-check-input"
+                    class="switch-input"
                     :disabled="envDisabled"
                     @change="saveSettings()"
                 >
-                <label class="form-check-label" for="console-allow">{{ $t("consoleSettings.allow") }}</label>
+                <label class="text-[0.875rem] text-ink" for="console-allow">{{ $t("consoleSettings.allow") }}</label>
                 <div class="form-text">{{ $t("consoleSettings.allowHint") }}</div>
             </div>
 
-            <div class="form-check form-switch my-3">
+            <div class="my-3 flex flex-wrap items-center gap-2">
                 <input
                     id="console-audit"
                     v-model="settings.consoleAudit"
                     type="checkbox"
-                    class="form-check-input"
+                    class="switch-input"
                     @change="saveSettings()"
                 >
-                <label class="form-check-label" for="console-audit">{{ $t("consoleSettings.audit") }}</label>
+                <label class="text-[0.875rem] text-ink" for="console-audit">{{ $t("consoleSettings.audit") }}</label>
                 <div class="form-text">{{ $t("consoleSettings.auditHint") }}</div>
             </div>
 
@@ -36,8 +36,8 @@
 
             <div v-if="auditError" class="alert alert-danger py-2">{{ auditError }}</div>
 
-            <div class="table-responsive">
-                <table class="table table-sm align-middle">
+            <div class="overflow-x-auto">
+                <table class="data-table">
                     <thead>
                         <tr>
                             <th>{{ $t("consoleSettings.colWhen") }}</th>
@@ -51,21 +51,21 @@
                             <td class="text-nowrap">{{ formatTime(row.created) }}</td>
                             <td>{{ row.username || ("#" + row.user_id) }}</td>
                             <td>
-                                <span class="badge text-bg-secondary">{{ eventLabel(row) }}</span>
+                                <span class="chip audit-chip">{{ eventLabel(row) }}</span>
                             </td>
                             <td>
-                                <code v-if="row.command" class="small">{{ row.command }}</code>
-                                <span v-else class="text-muted">—</span>
+                                <code v-if="row.command" class="text-xs">{{ row.command }}</code>
+                                <span v-else class="text-ink-muted">—</span>
                             </td>
                         </tr>
                         <tr v-if="auditList.length === 0">
-                            <td colspan="4" class="text-muted">{{ $t("consoleSettings.logEmpty") }}</td>
+                            <td colspan="4" class="text-ink-muted">{{ $t("consoleSettings.logEmpty") }}</td>
                         </tr>
                     </tbody>
                 </table>
             </div>
 
-            <div class="d-flex gap-2 mb-4">
+            <div class="mb-4 flex gap-2">
                 <button type="button" class="btn action-btn is-sm is-icon" :disabled="offset === 0" @click="loadPage(offset - limit)">
                     {{ $t("consoleSettings.prev") }}
                 </button>

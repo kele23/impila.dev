@@ -2,7 +2,7 @@
     <div>
         <div v-if="settingsLoaded" class="my-4">
             <form class="my-4" autocomplete="off" @submit.prevent="saveGeneral">
-                <div class="shadow-box mb-3 editor-box edit-mode">
+                <div class="card editor-box edit-mode">
                     <MonacoEditor
                         v-model="settings.globalENV"
                         language="python"
@@ -65,6 +65,7 @@ export default {
        scoped there, so this host gives the editor its own explicit height. */
     height: 20rem;
     overflow: hidden;
+    padding: 0;
 
     &.edit-mode {
         background-color: #2c2f38 !important;

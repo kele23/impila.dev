@@ -1,10 +1,10 @@
 <template>
     <div>
         <div class="my-4">
-            <label for="language" class="form-label">
+            <label for="language" class="field-label">
                 {{ $t("Language") }}
             </label>
-            <select id="language" v-model="$root.language" class="form-select">
+            <select id="language" v-model="$root.language" class="select">
                 <option
                     v-for="(lang, i) in $i18n.availableLocales"
                     :key="`Lang${i}`"
@@ -15,7 +15,7 @@
             </select>
         </div>
         <div v-show="true" class="my-4">
-            <label for="timezone" class="form-label">{{ $t("Theme") }}</label>
+            <label for="timezone" class="field-label">{{ $t("Theme") }}</label>
             <div>
                 <div
                     class="btn-group"
@@ -75,16 +75,18 @@ export default {
 <style lang="scss" scoped>
 @import "../../styles/vars.scss";
 
+/* btn-check was a bootstrap helper: hide the radio, style via :checked */
+.btn-check {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
 .btn-check:checked + .action-btn {
     background-color: var(--color-accent);
     border-color: var(--color-accent);
     color: var(--color-on-accent);
 }
 
-.dark {
-    .list-group-item {
-        background-color: $dark-bg2;
-        color: $dark-font-color;
-    }
-}
+
 </style>
