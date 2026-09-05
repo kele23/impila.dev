@@ -14,9 +14,9 @@
 - [x] Frontend: xterm theme from DESIGN tokens, scrollback 1000, ResizeObserver-driven fit.
 - [x] Frontend: @xterm/addon-web-links (URLs in output) + @xterm/addon-search (Ctrl+F overlay, i18n).
 - [x] Pin `@xterm/*` versions (were floating `beta` tags).
-- [x] Checks: eslint, `tsc --noEmit`, vite build.
-- [ ] Verify: pty probe asserts docker completion inside image (`extra/console-smoke.ts`).
-- [ ] Verify: run fork image on :5051 (isolated data dir), manual console smoke by owner.
+- [x] Checks: eslint 0 errors, `tsc --noEmit`, vite build.
+- [x] Verify: pty probe asserts docker completion inside image (`extra/console-smoke.ts` → termOk/promptOk/completionOk all true on `dockge-fork:test`).
+- [ ] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F).
 
 ## Sprint 2 — Dockge-aware completion (P2)
 (next: break down after P1 review)

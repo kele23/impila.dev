@@ -1,44 +1,19 @@
-# PLAN.md — Dockge fork roadmap
+# PLAN.md — index
 
-Goal: make the UI feel modern and make the terminal genuinely usable, keeping
-upstream's stack-folder model intact so stacks stay portable with vanilla Dockge.
+Micro-plans live one file per topic: `plan-<topic>.md`. Each step is atomic,
+verifiable and leaves the tree working; done steps get a status line. A plan
+file is deleted once fully complete and summarized in SPRINTS.md.
 
-Baseline analyzed: upstream `f809ae1` (2026-04-18). Upstream remote kept as
-`upstream`; our work on branch `feat/terminal-modern-ui`.
+| Plan | Scope | Status |
+|---|---|---|
+| [plan-terminal.md](plan-terminal.md) | P1: usable raw-PTY console (TERM, pass-through, bash-completion, xterm addons/theme) | implementation done, image-verified; owner browser smoke pending |
+| [plan-dockge-completion.md](plan-dockge-completion.md) | P2: Dockge-aware completion (stacks/services/subcommands over agent socket) | not started |
+| [plan-compose-editor.md](plan-compose-editor.md) | P3: compose-spec completions, inline diagnostics, diff-before-deploy | not started |
+| [plan-ui-restyle.md](plan-ui-restyle.md) | P4: Tailwind migration of pages (Console first), Pinia, split Compose.vue, Ctrl+K palette | not started |
+| [plan-quality.md](plan-quality.md) | P5: Vitest + Playwright baseline (upstream ships zero tests) | not started |
 
-## Phases
-
-### P1 — Terminal foundation (Sprint 1)
-Root causes fixed (see SPRINTS.md Sprint 1 for tasks):
-1. Console swallowed keystrokes client-side (no Tab/readline) → raw pass-through.
-2. node-pty `name` (TERM) was set to internal terminal ids → `xterm-256color`.
-3. Image lacked `bash-completion` + rc wiring → install + system bashrc.
-4. xterm.js underused (search, links, theme, fit-on-layout).
-Exit criteria: Tab completes `docker com…` → `docker compose` in the web console;
-history (↑↓/Ctrl-R), Ctrl-C, less/vim usable; links clickable; Ctrl+F finds text.
-
-### P2 — Dockge-aware completion (Sprint 2)
-Backend exposes stack/service/container names over the existing agent socket;
-console offers a completion popup (Tab/ghost text) composed of shell completions
-+ Dockge domain data (stack names, service names, compose subcommands).
-Exit criteria: `dc up <Tab>` suggests the current stack's services.
-
-### P3 — Compose editor assist (Sprint 3)
-CodeMirror completion + inline diagnostics driven by the compose-spec JSON schema,
-plus service-reference validation (`depends_on`, `networks`, named volumes) and
-diff-before-deploy. `Ctrl+K` palette (jump to stack, actions) lands here.
-
-### P4 — UI restyle (Sprints 4–5)
-Migrate pages to Tailwind + DESIGN.md tokens progressively (Console → Stack list →
-Compose editor → Settings); Pinia store to replace `$root` mixin state; split
-Compose.vue; xterm/Bootstrap theming unified; responsive sidebar.
-
-### P5 — Quality (continuous, starts Sprint 1)
-Vitest units (stack config parsing, terminal naming, completion matching),
-Playwright happy paths (login, stack create, console smoke). Zero tests upstream
-is the top structural risk for a tool that writes your compose files.
-
-## Non-goals
-- No changes to the stack-on-disk format (portability with upstream preserved).
-- No light theme until P4 is done.
-- Backend stays Express+Socket.io (no framework swap).
+Hard invariants (from AGENTS.md): pnpm only; English everywhere except i18n;
+user-facing strings via vue-i18n namespaced keys with `en` fallback; Tailwind
+v4 tokens per DESIGN.md (no preflight during migration); TS strict/ESM.
+Upstream compatibility: the stack-on-disk format must keep working with
+vanilla Dockge.
