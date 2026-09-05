@@ -24,3 +24,8 @@
 
 ## Sprint 2 — Dockge-aware completion (P2)
 Steps in [plan-dockge-completion.md](plan-dockge-completion.md); kickoff pending owner priority call (P2 vs P3).
+
+## Deployment switch (2026-09-05)
+- Production compose now runs `dockge-fork:1` (local build of this branch).
+- Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).
+- Data snapshot taken while stopped: `../data-backup-2026-09-05/`.
