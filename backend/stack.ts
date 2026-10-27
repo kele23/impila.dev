@@ -19,6 +19,7 @@ import {
 import { InteractiveTerminal, Terminal } from "./terminal";
 import childProcessAsync from "promisify-child-process";
 import { Settings } from "./settings";
+import { getComposeCommandArgs } from "../common/compose-command";
 
 export class Stack {
 
@@ -204,9 +205,16 @@ export class Stack {
         }
     }
 
-    async deploy(socket : DockgeSocket) : Promise<number> {
+    async deploy(socket : DockgeSocket, build = false) : Promise<number> {
         const terminalName = getComposeTerminalName(socket.endpoint, this.name);
-        let exitCode = await Terminal.exec(this.server, socket, terminalName, "docker", this.getComposeOptions("up", "-d", "--remove-orphans"), this.path);
+        const upOptions = [ "-d" ];
+        if (build) {
+            // Rebuild images for services that declare a build section before
+            // starting them (docker compose up --build).
+            upOptions.push("--build");
+        }
+        upOptions.push("--remove-orphans");
+        let exitCode = await Terminal.exec(this.server, socket, terminalName, "docker", this.getComposeOptions("up", ...upOptions), this.path);
         if (exitCode !== 0) {
             throw new Error("Failed to deploy, please check the terminal output for more information.");
         }
@@ -406,14 +414,11 @@ export class Stack {
     }
 
     getComposeOptions(command : string, ...extraOptions : string[]) {
-        //--env-file ./../global.env --env-file .env
-        let options = [ "compose", command, ...extraOptions ];
-        if (fs.existsSync(path.join(this.server.stacksDir, "global.env"))) {
-            if (fs.existsSync(path.join(this.path, ".env"))) {
-                options.splice(1, 0, "--env-file", "./.env");
-            }
-            options.splice(1, 0, "--env-file", "../global.env");
-        }
+        // --env-file ../global.env --env-file ./.env, in that order.
+        const options = getComposeCommandArgs(command, extraOptions, {
+            globalEnv: fs.existsSync(path.join(this.server.stacksDir, "global.env")),
+            stackEnv: fs.existsSync(path.join(this.path, ".env")),
+        });
         console.log(options);
         return options;
     }

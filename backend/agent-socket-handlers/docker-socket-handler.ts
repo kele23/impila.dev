@@ -8,11 +8,17 @@ export class DockerSocketHandler extends AgentSocketHandler {
     create(socket : DockgeSocket, server : DockgeServer, agentSocket : AgentSocket) {
         // Do not call super.create()
 
-        agentSocket.on("deployStack", async (name : unknown, composeYAML : unknown, composeENV : unknown, isAdd : unknown, callback) => {
+        agentSocket.on("deployStack", async (name : unknown, composeYAML : unknown, composeENV : unknown, isAdd : unknown, buildOrCallback : unknown, maybeCallback : unknown) => {
+            // Backward compatible payloads: older clients send
+            // (name, composeYAML, composeENV, isAdd, callback) without a build
+            // flag; current clients append the flag before the callback.
+            const callback = typeof buildOrCallback === "function" ? buildOrCallback : maybeCallback;
+            const build = typeof buildOrCallback === "boolean" ? buildOrCallback : false;
+
             try {
                 checkLogin(socket);
                 const stack = await this.saveStack(server, name, composeYAML, composeENV, isAdd);
-                await stack.deploy(socket);
+                await stack.deploy(socket, build);
                 server.sendStackList();
                 callbackResult({
                     ok: true,

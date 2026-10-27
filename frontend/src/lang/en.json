@@ -41,6 +41,8 @@
     "addFirstStackMsg": "Compose your first stack!",
     "stackName": "Stack Name",
     "deployStack": "Deploy",
+    "deployStackBuild": "Deploy with --build",
+    "deployStackBuildHint": "Run docker compose up --build (rebuilds services that define a build section)",
     "deleteStack": "Delete",
     "stopStack": "Stop",
     "restartStack": "Restart",

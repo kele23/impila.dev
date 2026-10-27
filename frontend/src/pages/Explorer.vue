@@ -10,10 +10,22 @@
             <button class="action-btn is-icon ms-auto" :title="$t('explorer.quickOpen')" @click="openQuickOpen">
                 <font-awesome-icon icon="search" />
             </button>
-            <button class="action-btn is-primary" :disabled="deploying" @click="deployStack">
+            <button class="action-btn is-primary" :disabled="deploying" @click="deployStack()">
                 <font-awesome-icon icon="rocket" class="me-1" />
                 {{ $t("explorer.deploy") }}
             </button>
+            <DDropdown align="right" variant="is-sm is-icon" icon="wrench" :disabled="deploying">
+                <template #default="{ close }">
+                    <button
+                        type="button"
+                        class="menu-item"
+                        :title="$t('deployStackBuildHint')"
+                        @click="close(); deployStack(true)"
+                    >
+                        {{ $t("deployStackBuild") }}
+                    </button>
+                </template>
+            </DDropdown>
         </div>
 
         <div class="explorer-body">
@@ -39,6 +51,7 @@ import FileTree from "../components/explorer/FileTree.vue";
 import FileTabs from "../components/explorer/FileTabs.vue";
 import CommandOverlay from "../components/CommandOverlay.vue";
 import Confirm from "../components/Confirm.vue";
+import DDropdown from "../components/DDropdown.vue";
 
 /**
  * Stack explorer shell: the file tree of a stack folder on the left and the
@@ -51,10 +64,12 @@ export default {
         FileTabs,
         CommandOverlay,
         Confirm,
+        DDropdown,
     },
     data() {
         return {
             deploying: false,
+            pendingBuild: false,
             activeRelPath: "",
             quickOpenVisible: false,
             fileItems: [],
@@ -104,23 +119,25 @@ export default {
          * them (and validation happened server-side), so this just runs
          * compose up with the current disk contents via the stack agent.
          */
-        async deployStack() {
+        async deployStack(build = false) {
+            // Remember the requested mode across the dirty-tabs confirm.
+            this.pendingBuild = build;
             const dirty = this.$refs.tabs?.dirtyTabs() ?? [];
             if (dirty.length > 0) {
                 this.dirtyCount = dirty.length;
                 this.$refs.confirmDirty.show();
                 return;
             }
-            await this.doDeploy();
+            await this.doDeploy(build);
         },
         /** Confirm handler: persist every dirty buffer first, then deploy. */
         async saveAllAndDeploy() {
             if (!await this.$refs.tabs.saveAll()) {
                 return;
             }
-            await this.doDeploy();
+            await this.doDeploy(this.pendingBuild);
         },
-        async doDeploy() {
+        async doDeploy(build = false) {
             this.deploying = true;
             try {
                 const compose = await this.readStackFile("compose.yaml") ?? await this.readStackFile("docker-compose.yml");
@@ -129,11 +146,12 @@ export default {
                     return;
                 }
                 const env = (await this.readStackFile(".env")) ?? "";
-                this.$root.emitAgent("", "deployStack", this.stackName, compose, env, false, (res) => {
+                this.$root.emitAgent("", "deployStack", this.stackName, compose, env, false, build, (res) => {
                     this.$root.toastRes(res);
                 });
             } finally {
                 this.deploying = false;
+                this.pendingBuild = false;
             }
         },
         /** Promise wrapper over listStackDir for the quick-open gather. */

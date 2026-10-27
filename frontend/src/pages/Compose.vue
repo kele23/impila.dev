@@ -11,10 +11,23 @@
                 </h1>
 
                 <div v-if="stack.isManagedByDockge" class="stack-actions">
-                    <button class="action-btn is-primary" :disabled="processing" @click="deployStack">
+                    <button class="action-btn is-primary" :disabled="processing" @click="deployStack()">
                         <font-awesome-icon icon="rocket" class="me-1" />
                         {{ $t("deployStack") }}
                     </button>
+
+                    <DDropdown align="right" variant="is-sm is-icon" icon="wrench" :disabled="processing">
+                        <template #default="{ close }">
+                            <button
+                                type="button"
+                                class="menu-item"
+                                :title="$t('deployStackBuildHint')"
+                                @click="close(); deployStack(true)"
+                            >
+                                {{ $t("deployStackBuild") }}
+                            </button>
+                        </template>
+                    </DDropdown>
 
                     <button v-if="isEditMode" class="action-btn" :disabled="processing" @click="saveStack">
                         <font-awesome-icon icon="save" class="me-1" />
@@ -324,6 +337,7 @@ export default {
             editorFocus: false,
             showDiffBeforeDeploy: false,
             deployDiffConfirmed: false,
+            pendingBuild: false,
             diffOriginal: "",
             diffModified: "",
             newContainerName: "",
@@ -667,15 +681,20 @@ export default {
         cancelDeployDiff() {
             this.showDiffBeforeDeploy = false;
             this.deployDiffConfirmed = false;
+            this.pendingBuild = false;
         },
 
         confirmDeployDiff() {
             this.showDiffBeforeDeploy = false;
             this.deployDiffConfirmed = true;
-            this.deployStack();
+            this.deployStack(this.pendingBuild);
         },
 
-        async deployStack() {
+        async deployStack(build = false) {
+            // Remember the requested mode across the diff gate: the modal
+            // confirm re-enters deployStack() without arguments.
+            this.pendingBuild = build;
+
             // Format first so the diff shows exactly what will be deployed;
             // then gate non-first deploys behind a diff-vs-disk preview.
             if (!this.deployDiffConfirmed) {
@@ -727,7 +746,9 @@ export default {
 
             this.bindTerminal();
 
-            this.$root.emitAgent(this.stack.endpoint, "deployStack", this.stack.name, this.stack.composeYAML, this.stack.composeENV, this.isAdd, (res) => {
+            const deployWithBuild = this.pendingBuild;
+            this.pendingBuild = false;
+            this.$root.emitAgent(this.stack.endpoint, "deployStack", this.stack.name, this.stack.composeYAML, this.stack.composeENV, this.isAdd, deployWithBuild, (res) => {
                 this.processing = false;
                 this.$root.toastRes(res);
 
