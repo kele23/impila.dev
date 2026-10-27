@@ -139,9 +139,21 @@ async function main() {
     const envOk = asObj(await emit("writeStackFile", STACK, ".env", "FOO=bar\n", null));
     check("valid .env accepted", envOk.ok === true);
 
+    // .env is user-managed content: the explorer may delete, create and
+    // rename it, unlike the compose identity files.
+    const envDelete = asObj(await emit("deleteStackFile", STACK, ".env"));
+    check("delete .env allowed", envDelete.ok === true);
+    check(".env removed from disk", ! await fsAsync.stat(path.join(ROOT, ".env")).then(() => true, () => false));
+    const envCreate = asObj(await emit("createStackFile", STACK, ".env"));
+    check("create .env allowed", envCreate.ok === true);
+    check(".env created on disk", await fsAsync.stat(path.join(ROOT, ".env")).then(() => true, () => false));
+    const envRewrite = asObj(await emit("writeStackFile", STACK, ".env", "FOO=bar\n", null));
+    check("write recreated .env accepted", envRewrite.ok === true);
+
     // CRUD: create / rename / delete with guards
     await expectCode("create refuses reserved compose.yaml", await emit("createStackFile", STACK, "compose.yaml"), "reservedName");
-    await expectCode("create refuses reserved .env", await emit("createStackFile", STACK, ".env"), "reservedName");
+    await expectCode("create refuses reserved docker-compose.yml", await emit("createStackFile", STACK, "docker-compose.yml"), "reservedName");
+    await expectCode("create refuses reserved compose.yml", await emit("createStackFile", STACK, "compose.yml"), "reservedName");
     await expectCode("create refuses empty name", await emit("createStackFile", STACK, ""), "invalidName");
     await expectCode("create refuses traversal", await emit("createStackFile", STACK, "../evil"), "traversal");
     const created = asObj(await emit("createStackFile", STACK, "notes/todo.md"));
@@ -150,7 +162,14 @@ async function main() {
     await expectCode("create refuses existing", await emit("createStackFile", STACK, "notes/todo.md"), "exists");
 
     await expectCode("rename refuses reserved source", await emit("renameStackFile", STACK, "compose.yaml", "backup.yaml"), "reservedName");
-    await expectCode("rename refuses reserved target", await emit("renameStackFile", STACK, "notes/todo.md", ".env"), "reservedName");
+    await expectCode("rename refuses reserved target", await emit("renameStackFile", STACK, "notes/todo.md", "compose.yaml"), "reservedName");
+    const envGone = asObj(await emit("deleteStackFile", STACK, ".env"));
+    check("delete .env before rename", envGone.ok === true);
+    const renameToEnv = asObj(await emit("renameStackFile", STACK, "notes/todo.md", ".env"));
+    check("rename to .env allowed", renameToEnv.ok === true);
+    check(".env renamed on disk", await fsAsync.stat(path.join(ROOT, ".env")).then(() => true, () => false));
+    const renameEnvBack = asObj(await emit("renameStackFile", STACK, ".env", "notes/todo.md"));
+    check("rename from .env allowed", renameEnvBack.ok === true);
     await expectCode("rename refuses missing source", await emit("renameStackFile", STACK, "nope.md", "ok.md"), "notFound");
     await expectCode("rename refuses existing target", await emit("renameStackFile", STACK, "notes/todo.md", "sub/conf.yml"), "exists");
     const renamed = asObj(await emit("renameStackFile", STACK, "notes/todo.md", "notes/done.md"));
@@ -159,7 +178,7 @@ async function main() {
     await expectCode("rename refuses symlink-escaping target", await emit("renameStackFile", STACK, "notes/done.md", "escape/leaked.md"), "traversal");
     check("nothing leaked outside root", ! await fsAsync.stat("/tmp/outside-root/leaked.md").then(() => true, () => false));
 
-    await expectCode("delete refuses reserved .env", await emit("deleteStackFile", STACK, ".env"), "reservedName");
+    await expectCode("delete refuses reserved compose.yaml", await emit("deleteStackFile", STACK, "compose.yaml"), "reservedName");
     await expectCode("delete refuses missing", await emit("deleteStackFile", STACK, "gone.md"), "notFound");
     await expectCode("delete refuses non-empty folder", await emit("deleteStackFile", STACK, "sub"), "notEmpty");
     await expectCode("delete refuses escaping symlink child", await emit("deleteStackFile", STACK, "escape/passwd-like"), "traversal");

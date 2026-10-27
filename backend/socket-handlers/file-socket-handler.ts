@@ -5,6 +5,12 @@ import { promises as fsAsync } from "fs";
 import path from "path";
 import { Stack } from "../stack";
 import { log } from "../log";
+import {
+    isCanonicalComposeFile,
+    isCanonicalRootFile,
+    isReservedStackRootName,
+    isStackEnvFile,
+} from "../../common/stack-file-policy";
 
 /**
  * File APIs for the stack explorer (P6). Everything is confined to
@@ -50,28 +56,21 @@ export function resolveInsideStack(root : string, rel : string) : string {
     return target;
 }
 
-const CANONICAL_COMPOSE_NAMES = new Set([ "compose.yaml", "docker-compose.yml" ]);
-
-/** Root files that carry stack identity: explorer must never create,
- *  rename or delete them (write remains the save path). */
-const RESERVED_ROOT_NAMES = new Set([ "compose.yaml", "docker-compose.yml", ".env" ]);
-
 /**
  * A canonical file written through the explorer IS a stack save: Dockge's
  * source of truth for compose/env text is disk (Stack getters read it).
  * Validate before touching the filesystem - Stack.validate runs the same
  * checks saveStack does, with the untouched counterpart read from disk -
  * and report whether callers should refresh the stack list afterwards.
+ * Compose identity files stay reserved; .env is user-managed content
+ * (see common/stack-file-policy).
  */
 function validateCanonicalWrite(server : DockgeServer, stackName : string, rel : string, content : string) : boolean {
-    if (rel.includes("/")) {
+    if (!isCanonicalRootFile(rel)) {
         return false;
     }
-    const isCompose = CANONICAL_COMPOSE_NAMES.has(rel);
-    const isEnv = rel === ".env";
-    if (!isCompose && !isEnv) {
-        return false;
-    }
+    const isCompose = isCanonicalComposeFile(rel);
+    const isEnv = isStackEnvFile(rel);
     const stack = new Stack(server, stackName, isCompose ? content : undefined, isEnv ? content : undefined, false);
     stack.validate();
     return true;
@@ -231,7 +230,7 @@ export class FileSocketHandler extends SocketHandler {
                     throw new FileApiError("invalidName", "Missing file name");
                 }
                 const file = await resolveSafe(root, rel);
-                if (!rel.includes("/") && RESERVED_ROOT_NAMES.has(rel)) {
+                if (isReservedStackRootName(rel)) {
                     throw new FileApiError("reservedName", "Reserved stack file");
                 }
                 await fsAsync.mkdir(path.dirname(file), { recursive: true });
@@ -258,7 +257,7 @@ export class FileSocketHandler extends SocketHandler {
                 if (from === "" || to === "" || to.endsWith("/") || to.includes("..")) {
                     throw new FileApiError("invalidName", "Missing or invalid file name");
                 }
-                if ((! from.includes("/") && RESERVED_ROOT_NAMES.has(from)) || (! to.includes("/") && RESERVED_ROOT_NAMES.has(to))) {
+                if (isReservedStackRootName(from) || isReservedStackRootName(to)) {
                     throw new FileApiError("reservedName", "Reserved stack file");
                 }
                 const src = await resolveSafe(root, from);
@@ -285,7 +284,7 @@ export class FileSocketHandler extends SocketHandler {
                 if (rel === "") {
                     throw new FileApiError("invalidName", "Missing path");
                 }
-                if (!rel.includes("/") && RESERVED_ROOT_NAMES.has(rel)) {
+                if (isReservedStackRootName(rel)) {
                     throw new FileApiError("reservedName", "Reserved stack file");
                 }
                 const target = await resolveSafe(root, rel);
