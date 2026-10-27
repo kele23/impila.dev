@@ -114,6 +114,12 @@ screen (which cannot be reopened), no way to deploy with `--build`.
       `docker compose up -d --build --remove-orphans`; wrench menu next to
       Deploy in the Compose dashboard and the Files explorer.
       `common/compose-command.ts` extracts argv building (5 specs).
+- [x] Add-stack screen: removed the right-hand YAML/.env editor column
+      (owner: "si gestirà dai file system"): the structured form (general,
+      containers, extra URLs) creates `compose.yaml`, then the Files explorer
+      owns compose/.env content. Monaco editors, network input and the related
+      watchers/CSS are dropped from the page; parse errors still surface in the
+      left column.
 - Checks: vitest 66/66, `tsc --noEmit`, eslint 0 errors, `vite build` green.
   `e2e-file-api` was not runnable on the dev host (no docker, native node
   modules unavailable); rerun it inside a scratch container before promote.

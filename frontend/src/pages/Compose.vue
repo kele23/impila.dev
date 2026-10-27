@@ -102,7 +102,7 @@
                 ></Terminal>
             </transition>
 
-            <div v-if="stack.isManagedByDockge" class="compose-grid" :class="{ 'two-col': isAdd }">
+            <div v-if="stack.isManagedByDockge" class="compose-grid">
                 <div class="min-w-0">
                     <!-- General -->
                     <div v-if="isAdd">
@@ -126,6 +126,9 @@
                             </div>
                         </div>
                     </div>
+
+                    <!-- Parse/validation errors for the generated compose file -->
+                    <div v-if="yamlError" class="mb-3 text-err">{{ yamlError }}</div>
 
                     <!-- Containers -->
                     <h4 class="mb-3">{{ $tc("container", 2) }}</h4>
@@ -187,60 +190,6 @@
                         ></Terminal>
                     </div>
                 </div>
-                <div v-if="isAdd" class="min-w-0">
-                    <h4 class="mb-3">{{ stack.composeFileName }}</h4>
-
-                    <!-- YAML editor (add flow only; existing stacks edit through Files) -->
-                    <div v-if="isAdd" class="card mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
-                        <MonacoEditor
-                            v-model="stack.composeYAML"
-                            language="yaml"
-                            :disabled="!isEditMode"
-                            @focus="editorFocus = $event"
-                            @ready="onComposeEditorReady"
-                        />
-                    </div>
-                    <div v-if="isEditMode" class="mb-3">
-                        {{ yamlError }}
-                    </div>
-
-                    <!-- ENV editor -->
-                    <div v-if="isEditMode">
-                        <h4 class="mb-3">.env</h4>
-                        <div class="card mb-3 editor-box" :class="{'edit-mode' : isEditMode}">
-                            <MonacoEditor
-                                v-model="stack.composeENV"
-                                language="python"
-                                :disabled="!isEditMode"
-                                @focus="editorFocus = $event"
-                            />
-                        </div>
-                    </div>
-
-                    <div v-if="isEditMode">
-                        <!-- Volumes -->
-                        <div v-if="false">
-                            <h4 class="mb-3">{{ $tc("volume", 2) }}</h4>
-                            <div class="card mb-3">
-                            </div>
-                        </div>
-
-                        <!-- Networks -->
-                        <h4 class="mb-3">{{ $tc("network", 2) }}</h4>
-                        <div class="card mb-3">
-                            <NetworkInput />
-                        </div>
-                    </div>
-
-                    <!-- <div class="shadow-box big-padding mb-3">
-                        <div class="mb-3">
-                            <label for="name" class="form-label"> Search Templates</label>
-                            <input id="name" v-model="name" type="text" class="form-control" placeholder="Search..." required>
-                        </div>
-
-                        <prism-editor v-if="false" v-model="yamlConfig" class="yaml-editor" :highlight="highlighter" line-numbers @input="yamlCodeChange"></prism-editor>
-                    </div>-->
-                </div>
             </div>
 
             <div v-if="!stack.isManagedByDockge && !processing">
@@ -265,10 +214,7 @@
 </template>
 
 <script>
-import MonacoEditor from "../components/MonacoEditor.vue";
 import ComposeDiffModal from "../components/ComposeDiffModal.vue";
-import { monaco } from "../monaco-setup";
-import { attachComposeDiagnostics, formatComposeModel } from "../compose/monaco-providers";
 import { parseDocument, Document } from "yaml";
 
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
@@ -283,7 +229,6 @@ import {
 } from "../../../common/util-common";
 import Confirm from "../components/Confirm.vue";
 import DDropdown from "../components/DDropdown.vue";
-import NetworkInput from "../components/NetworkInput.vue";
 import dotenv from "dotenv";
 
 const template = `
@@ -303,10 +248,8 @@ let dockerStatsTimeout = null;
 
 export default {
     components: {
-        NetworkInput,
         ComposeDiffModal,
         FontAwesomeIcon,
-        MonacoEditor,
         Confirm,
         DDropdown,
     },
@@ -334,7 +277,6 @@ export default {
             dockerStats: {},
             isEditMode: false,
             submitted: false,
-            editorFocus: false,
             showDiffBeforeDeploy: false,
             deployDiffConfirmed: false,
             pendingBuild: false,
@@ -432,41 +374,19 @@ export default {
         },
     },
     watch: {
-        "stack.composeYAML": {
-            handler() {
-                if (this.editorFocus) {
-                    console.debug("yaml code changed");
-                    this.yamlCodeChange();
-                }
-            },
-            deep: true,
-        },
-
-        "stack.composeENV": {
-            handler() {
-                if (this.editorFocus) {
-                    console.debug("env code changed");
-                    this.yamlCodeChange();
-                }
-            },
-            deep: true,
-        },
-
         jsonConfig: {
             handler() {
-                if (!this.editorFocus) {
-                    console.debug("jsonConfig changed");
+                console.debug("jsonConfig changed");
 
-                    let doc = new Document(this.jsonConfig);
+                let doc = new Document(this.jsonConfig);
 
-                    // Stick back the yaml comments
-                    if (this.yamlDoc) {
-                        copyYAMLComments(doc, this.yamlDoc);
-                    }
-
-                    this.stack.composeYAML = doc.toString();
-                    this.yamlDoc = doc;
+                // Stick back the yaml comments
+                if (this.yamlDoc) {
+                    copyYAMLComments(doc, this.yamlDoc);
                 }
+
+                this.stack.composeYAML = doc.toString();
+                this.yamlDoc = doc;
             },
             deep: true,
         },
@@ -616,18 +536,6 @@ export default {
                     }
                     resolve();
                 });
-            });
-        },
-
-        onComposeEditorReady(editor) {
-            attachComposeDiagnostics(editor.getModel());
-            editor.addAction({
-                id: "dockge.formatCompose",
-                label: this.$t("composeDiff.format"),
-                keybindings: [ monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF ],
-                contextMenuGroupId: "1_modification",
-                contextMenuOrder: 1.2,
-                run: () => formatComposeModel(editor),
             });
         },
 
@@ -998,21 +906,9 @@ h4 {
     height: 200px;
 }
 
-/* Two-column only for the add flow; existing stacks run full width */
+/* Single column: compose/.env are edited from the stack explorer (Files) */
 .compose-grid {
     display: block;
-}
-
-.compose-grid.two-col {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1.25rem;
-}
-
-@media (max-width: 991px) {
-    .compose-grid.two-col {
-        grid-template-columns: minmax(0, 1fr);
-    }
 }
 
 .url-chip {
@@ -1024,14 +920,6 @@ h4 {
     border-radius: var(--radius-tab);
     background-color: var(--color-field);
     color: var(--color-ink-muted);
-}
-
-.editor-box {
-    font-family: 'JetBrains Mono', monospace;
-    font-size: 14px;
-    height: 480px;
-    overflow: hidden;
-    padding: 0;
 }
 
 .agent-name {
