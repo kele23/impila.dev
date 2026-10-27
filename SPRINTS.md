@@ -81,3 +81,25 @@ Working steps in plans/p4-ui-restyle.md (untracked).
 - Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
 - Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).
 - Data snapshot taken while stopped: `../data-backup-2026-09-05/`.
+
+## Owner bugfix round (2026-10-27) ✅
+Owner reports: terminal copy dead, `.env` only creatable in the add-stack
+screen (which cannot be reopened), no way to deploy with `--build`.
+- [x] Terminal clipboard: `frontend/src/mixins/clipboard.ts` uses the async
+      Clipboard API only in secure contexts and falls back to
+      `execCommand("copy")` on plain HTTP; copy gestures Ctrl+Shift+C / Cmd+C /
+      Ctrl+C-with-selection and right-click-on-selection; Ctrl+F now also works
+      in displayOnly log terminals. 7 specs.
+- [x] Explorer `.env`: `common/stack-file-policy.ts` splits stack identity
+      files (all accepted compose names) from user content, so `.env` can be
+      created/renamed/deleted from the Files explorer while compose files stay
+      protected; canonical writes validate all accepted compose names. 4 specs
+      + `extra/e2e-file-api.ts` updated.
+- [x] Deploy with `--build`: `Stack.deploy(socket, build)` and the
+      `deployStack` socket payload (backward compatible) run
+      `docker compose up -d --build --remove-orphans`; wrench menu next to
+      Deploy in the Compose dashboard and the Files explorer.
+      `common/compose-command.ts` extracts argv building (5 specs).
+- Checks: vitest 66/66, `tsc --noEmit`, eslint 0 errors, `vite build` green.
+  `e2e-file-api` was not runnable on the dev host (no docker, native node
+  modules unavailable); rerun it inside a scratch container before promote.
