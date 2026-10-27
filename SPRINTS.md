@@ -82,6 +82,20 @@ Working steps in plans/p4-ui-restyle.md (untracked).
 - Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).
 - Data snapshot taken while stopped: `../data-backup-2026-09-05/`.
 
+### Rebuilding the local image (2026-10-27)
+The image is built on the fork base image, not the upstream Docker Hub one:
+`docker/Base.Dockerfile` adds pnpm, bash-completion and the console defaults.
+Build base + app with:
+```
+pnpm run build:image-local
+```
+which is `pnpm run build:frontend`, then
+`docker build -f docker/Base.Dockerfile -t dockge-fork:base .`, then
+`docker build -t dockge-fork:1 -f docker/Dockerfile .`. Finish with
+`docker compose up -d` in the workspace root. A plain `docker build` against
+the upstream base now fails fast with a readable hint instead of
+`pnpm: not found`.
+
 ## Owner bugfix round (2026-10-27) ✅
 Owner reports: terminal copy dead, `.env` only creatable in the add-stack
 screen (which cannot be reopened), no way to deploy with `--build`.

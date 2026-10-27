@@ -1,13 +1,25 @@
 ############################################
 # Healthcheck Binary
 ############################################
-ARG BASE_IMAGE=louislam/dockge:base
+# The fork base image (docker/Base.Dockerfile) carries pnpm, the console
+# tooling and bash-completion. It is NOT the upstream louislam/dockge:base.
+# Build it locally first: see "pnpm run build:image-local" below.
+ARG BASE_IMAGE=dockge-fork:base
 FROM louislam/dockge:build-healthcheck AS build_healthcheck
 
 ############################################
 # Build
 ############################################
 FROM ${BASE_IMAGE} AS build
+ARG BASE_IMAGE
+# Fail fast with an actionable message if the upstream base image is used:
+# it only ships npm, which used to surface as a bare "pnpm: not found".
+RUN if ! command -v pnpm >/dev/null 2>&1; then \
+        echo "ERROR: pnpm is missing from BASE_IMAGE=${BASE_IMAGE}." >&2; \
+        echo "Build the fork base first: docker build -f docker/Base.Dockerfile -t dockge-fork:base ." >&2; \
+        echo "or run the whole local build: pnpm run build:image-local" >&2; \
+        exit 1; \
+    fi
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # pnpm reads pnpm-workspace.yaml (allowBuilds) to run native install scripts.
