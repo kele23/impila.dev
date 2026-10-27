@@ -104,21 +104,16 @@ export default {
         this.terminal.loadAddon(new WebLinksAddon());
         this.terminal.loadAddon(this.searchAddon);
 
-        if (this.mode !== "displayOnly") {
-            this.rawPassThroughConfig();
-        }
+        // Keyboard/context-menu setup also covers displayOnly terminals: the
+        // log viewers still need copy shortcuts and Ctrl+F search.
+        this.rawPassThroughConfig();
 
         // Bind to a div
         this.terminal.open(this.$refs.terminal);
         this.terminal.focus();
 
-        // Add right-click context menu handler for paste
+        // Copy/paste context menu (the mixin decides copy vs paste).
         this.$refs.terminal.addEventListener("contextmenu", this.handleContextMenu);
-
-        // Add selection handler for copy to clipboard
-        this.terminal.onSelectionChange(() => {
-            this.handleSelection();
-        });
 
         // Notify parent component when data is received
         this.terminal.onCursorMove(() => {
