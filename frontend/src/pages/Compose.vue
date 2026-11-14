@@ -29,6 +29,20 @@
                         </template>
                     </DDropdown>
 
+                    <!-- Stop the compose operation that is currently running
+                         (deploy, deploy --build, start, update, ...). Ctrl-C in
+                         the terminal below does the same thing. -->
+                    <button
+                        v-if="operationRunning"
+                        class="action-btn is-danger"
+                        :disabled="stopping"
+                        :title="$t('stopOperationHint')"
+                        @click="stopOperation"
+                    >
+                        <font-awesome-icon icon="stop" class="me-1" />
+                        {{ $t("stopOperation") }}
+                    </button>
+
                     <button v-if="isEditMode" class="action-btn" :disabled="processing" @click="saveStack">
                         <font-awesome-icon icon="save" class="me-1" />
                         {{ $t("saveStackDraft") }}
@@ -89,17 +103,28 @@
                 </a>
             </div>
 
-            <!-- Progress Terminal -->
+            <!-- Progress Terminal: the compose operation runs as a real
+                 terminal, so its output stays readable and Ctrl-C interrupts it -->
             <transition name="slide-fade" appear>
-                <Terminal
-                    v-show="showProgressTerminal"
-                    ref="progressTerminal"
-                    class="mb-3 terminal"
-                    :name="terminalName"
-                    :endpoint="endpoint"
-                    :rows="progressTerminalRows"
-                    @has-data="showProgressTerminal = true; submitted = true;"
-                ></Terminal>
+                <div v-show="showProgressTerminal || operationRunning" class="mb-3">
+                    <div v-if="operationCommand" class="terminal-header">
+                        <code class="terminal-command">
+                            <span class="terminal-prompt">$</span> {{ operationCommand }}
+                        </code>
+                        <span class="terminal-hint">
+                            {{ operationRunning ? $t("terminalStopHint") : "" }}
+                        </span>
+                    </div>
+                    <Terminal
+                        ref="progressTerminal"
+                        class="terminal"
+                        mode="stackOps"
+                        :name="terminalName"
+                        :endpoint="endpoint"
+                        :rows="progressTerminalRows"
+                        @has-data="showProgressTerminal = true; submitted = true;"
+                    ></Terminal>
+                </div>
             </transition>
 
             <div v-if="stack.isManagedByDockge" class="compose-grid">
@@ -260,6 +285,7 @@ export default {
         this.exitConfirm(next);
     },
     yamlDoc: null,  // For keeping the yaml comments
+    operationWatchInterval: null,  // Polls the running compose command
     data() {
         return {
             jsonConfig: {},
@@ -285,6 +311,16 @@ export default {
             newContainerName: "",
             stopServiceStatusTimeout: false,
             stopDockerStatsTimeout: false,
+            // A compose command (deploy/build/start/...) is running for this
+            // stack: its terminal is live and can be interrupted.
+            operating: false,
+            stopping: false,
+            // True when this page started the command and holds its callback;
+            // false when we merely re-attached to a running one.
+            localOperation: false,
+            // Consecutive polls that saw no running command. Locally started
+            // operations wait for their callback, but not forever.
+            emptyPolls: 0,
         };
     },
     computed: {
@@ -351,6 +387,21 @@ export default {
                 return "";
             }
             return getCombinedTerminalName(this.endpoint, this.stack.name);
+        },
+
+        /** True while a compose command runs, whoever started it. */
+        operationRunning() {
+            return this.operating || !!this.operationState;
+        },
+
+        /** Server-side state of the running command (null when idle). */
+        operationState() {
+            return this.stack?.operation ?? null;
+        },
+
+        /** Command line of the running operation, shown above its terminal. */
+        operationCommand() {
+            return this.operationState?.command ?? "";
         },
 
         networks() {
@@ -500,6 +551,7 @@ export default {
             this.stopDockerStatsTimeout = true;
             clearTimeout(serviceStatusTimeout);
             clearTimeout(dockerStatsTimeout);
+            this.stopOperationWatch();
 
             // Leave Combined Terminal
             console.debug("leaveCombinedTerminal", this.endpoint, this.stack.name);
@@ -510,6 +562,81 @@ export default {
             this.$refs.progressTerminal?.bind(this.endpoint, this.terminalName);
         },
 
+        /** Mark the stack as busy with a compose command. */
+        beginOperation() {
+            this.operating = true;
+            this.stopping = false;
+            this.localOperation = true;
+            this.emptyPolls = 0;
+            this.startOperationWatch();
+        },
+
+        /** The compose command exited (or was stopped): unlock the actions. */
+        endOperation() {
+            this.operating = false;
+            this.stopping = false;
+            this.localOperation = false;
+            this.stopOperationWatch();
+        },
+
+        /**
+         * Track the operation through the server instead of a single callback:
+         * the command outlives a page reload (and the client that started it),
+         * so the UI must be able to notice its end and offer Stop either way.
+         */
+        startOperationWatch() {
+            this.stopOperationWatch();
+            this.operationWatchInterval = setInterval(() => this.refreshOperationState(), 2000);
+        },
+
+        stopOperationWatch() {
+            if (this.operationWatchInterval) {
+                clearInterval(this.operationWatchInterval);
+                this.operationWatchInterval = null;
+            }
+        },
+
+        refreshOperationState() {
+            if (!this.stack.name) {
+                return;
+            }
+
+            this.$root.emitAgent(this.endpoint, "getStackOperation", this.stack.name, (res) => {
+                if (!res || !res.ok) {
+                    return;
+                }
+
+                this.stack.operation = res.operation;
+
+                if (res.operation) {
+                    this.emptyPolls = 0;
+                    return;
+                }
+
+                // When this page started the command, its own callback closes
+                // the operation: an empty poll right after the click only means
+                // the server has not spawned the terminal yet. Give up on it
+                // after a few polls so a lost callback cannot pin the UI.
+                this.emptyPolls++;
+                if (!this.localOperation || this.emptyPolls >= 5) {
+                    this.processing = false;
+                    this.endOperation();
+                }
+            });
+        },
+
+        /** Send SIGINT (then SIGKILL) to the running compose command. */
+        stopOperation() {
+            this.stopping = true;
+            this.$root.emitAgent(this.endpoint, "stopStackOperation", this.stack.name, (res) => {
+                this.$root.toastRes(res);
+
+                if (!res.ok) {
+                    this.stopping = false;
+                }
+            });
+        },
+
         loadStack() {
             this.processing = true;
             this.$root.emitAgent(this.endpoint, "getStack", this.stack.name, (res) => {
@@ -518,6 +645,16 @@ export default {
                     this.yamlCodeChange();
                     this.processing = false;
                     this.bindTerminal();
+
+                    if (this.stack.operation) {
+                        // A command is still running (started before a reload or
+                        // from another client): re-attach and keep it stoppable.
+                        this.operating = true;
+                        this.localOperation = false;
+                        this.processing = true;
+                        this.showProgressTerminal = true;
+                        this.startOperationWatch();
+                    }
                 } else {
                     this.$root.toastRes(res);
                 }
@@ -653,11 +790,13 @@ export default {
             }
 
             this.bindTerminal();
+            this.beginOperation();
 
             const deployWithBuild = this.pendingBuild;
             this.pendingBuild = false;
             this.$root.emitAgent(this.stack.endpoint, "deployStack", this.stack.name, this.stack.composeYAML, this.stack.composeENV, this.isAdd, deployWithBuild, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
 
                 if (res.ok) {
@@ -684,45 +823,55 @@ export default {
 
         startStack() {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "startStack", this.stack.name, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
             });
         },
 
         stopStack() {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "stopStack", this.stack.name, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
             });
         },
 
         downStack() {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "downStack", this.stack.name, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
             });
         },
 
         restartStack() {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "restartStack", this.stack.name, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
             });
         },
 
         updateStack() {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "updateStack", this.stack.name, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
             });
         },
@@ -830,9 +979,11 @@ export default {
 
         startService(serviceName) {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "startService", this.stack.name, serviceName, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
 
                 if (res.ok) {
@@ -843,9 +994,11 @@ export default {
 
         stopService(serviceName) {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "stopService", this.stack.name, serviceName, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
 
                 if (res.ok) {
@@ -856,9 +1009,11 @@ export default {
 
         restartService(serviceName) {
             this.processing = true;
+            this.beginOperation();
 
             this.$root.emitAgent(this.endpoint, "restartService", this.stack.name, serviceName, (res) => {
                 this.processing = false;
+                this.endOperation();
                 this.$root.toastRes(res);
 
                 if (res.ok) {
@@ -904,6 +1059,38 @@ h4 {
 
 .terminal {
     height: 200px;
+}
+
+/* Terminal chrome: the command line being run, as in a real shell */
+.terminal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    padding: 0.375rem 0.625rem;
+    border: 1px solid var(--color-line);
+    border-bottom: none;
+    border-radius: var(--radius-tab) var(--radius-tab) 0 0;
+    background-color: var(--color-raised);
+    font-size: 0.75rem;
+}
+
+.terminal-command {
+    font-family: 'JetBrains Mono', monospace;
+    font-size: 0.75rem;
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+}
+
+.terminal-prompt {
+    color: var(--color-accent);
+    margin-right: 0.25rem;
+}
+
+.terminal-hint {
+    color: var(--color-ink-muted);
+    font-size: 0.6875rem;
 }
 
 /* Single column: compose/.env are edited from the stack explorer (Files) */

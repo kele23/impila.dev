@@ -27,6 +27,9 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 }, callback);
                 stack.joinCombinedTerminal(socket);
             } catch (e) {
+                // Refresh the stack even when the operation was interrupted:
+                // the terminal is gone, so the UI must stop offering "Stop".
+                server.sendStackList();
                 callbackError(e, callback);
             }
         });
@@ -85,11 +88,36 @@ export class DockerSocketHandler extends AgentSocketHandler {
 
                 if (stack.isManagedByDockge) {
                     stack.joinCombinedTerminal(socket);
+                    // A compose operation may still be running from an earlier
+                    // client: attach so its output keeps streaming here.
+                    stack.joinOperationTerminal(socket);
                 }
 
                 callbackResult({
                     ok: true,
                     stack: await stack.toJSON(socket.endpoint),
+                }, callback);
+            } catch (e) {
+                callbackError(e, callback);
+            }
+        });
+
+        // Running compose operation of a stack, polled by the compose page so a
+        // reloaded client still sees (and can stop) an operation it did not
+        // start itself.
+        agentSocket.on("getStackOperation", async (stackName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                if (typeof(stackName) !== "string") {
+                    throw new ValidationError("Stack name must be a string");
+                }
+
+                const stack = await Stack.getStack(server, stackName, true);
+
+                callbackResult({
+                    ok: true,
+                    operation: stack.getOperation(socket.endpoint) ?? null,
                 }, callback);
             } catch (e) {
                 callbackError(e, callback);
@@ -132,6 +160,7 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 stack.joinCombinedTerminal(socket);
 
             } catch (e) {
+                server.sendStackList();
                 callbackError(e, callback);
             }
         });
@@ -156,6 +185,7 @@ export class DockerSocketHandler extends AgentSocketHandler {
 
                 stack.leaveCombinedTerminal(socket);
             } catch (e) {
+                server.sendStackList();
                 callbackError(e, callback);
             }
         });
@@ -178,6 +208,7 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 }, callback);
                 server.sendStackList();
             } catch (e) {
+                server.sendStackList();
                 callbackError(e, callback);
             }
         });
@@ -200,6 +231,7 @@ export class DockerSocketHandler extends AgentSocketHandler {
                 }, callback);
                 server.sendStackList();
             } catch (e) {
+                server.sendStackList();
                 callbackError(e, callback);
             }
         });
@@ -221,6 +253,34 @@ export class DockerSocketHandler extends AgentSocketHandler {
                     msgi18n: true,
                 }, callback);
                 server.sendStackList();
+            } catch (e) {
+                server.sendStackList();
+                callbackError(e, callback);
+            }
+        });
+
+        // Stop the compose operation currently running on a stack. The command
+        // gets SIGINT (Ctrl-C) and is killed if it ignores it, so a build that
+        // never finishes can always be abandoned from the UI.
+        agentSocket.on("stopStackOperation", async (stackName : unknown, callback) => {
+            try {
+                checkLogin(socket);
+
+                if (typeof(stackName) !== "string") {
+                    throw new ValidationError("Stack name must be a string");
+                }
+
+                const stack = await Stack.getStack(server, stackName, true);
+
+                if (!stack.interruptOperation(socket.endpoint)) {
+                    throw new ValidationError("No operation is running on this stack.");
+                }
+
+                callbackResult({
+                    ok: true,
+                    msg: "Stopping...",
+                    msgi18n: true,
+                }, callback);
             } catch (e) {
                 callbackError(e, callback);
             }

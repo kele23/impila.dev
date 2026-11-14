@@ -87,6 +87,9 @@ export class Stack {
             isManagedByDockge: this.isManagedByDockge,
             composeFileName: this._composeFileName,
             endpoint,
+            // Running compose operation, if any. Lets the UI show (and stop)
+            // it even after a reload, when the client that started it is gone.
+            operation: this.getOperation(endpoint) ?? null,
         };
     }
 
@@ -496,6 +499,39 @@ export class Stack {
         if (terminal) {
             terminal.leave(socket);
         }
+    }
+
+    /**
+     * The compose operation currently running for this stack, if any. The
+     * terminal lives in the process-wide registry, so it is still found from a
+     * fresh Stack instance (page reload) or from another client.
+     */
+    getOperation(endpoint : string) : { command : string, startedAt : number } | undefined {
+        const terminal = Terminal.getTerminal(getComposeTerminalName(endpoint, this.name));
+        if (!terminal) {
+            return undefined;
+        }
+        return {
+            command: terminal.commandLine,
+            startedAt: terminal.startedAt,
+        };
+    }
+
+    /** Re-attach a client to the running compose operation, if any. */
+    joinOperationTerminal(socket: DockgeSocket) {
+        Terminal.getTerminal(getComposeTerminalName(socket.endpoint, this.name))?.join(socket);
+    }
+
+    /**
+     * Stop the running compose operation (SIGINT, then SIGKILL after a grace
+     * period). Returns false when nothing is running.
+     */
+    interruptOperation(endpoint : string) : boolean {
+        const terminal = Terminal.getTerminal(getComposeTerminalName(endpoint, this.name));
+        if (!terminal) {
+            return false;
+        }
+        return terminal.interrupt();
     }
 
     async joinContainerTerminal(socket: DockgeSocket, serviceName: string, shell : string = "sh", index: number = 0) {

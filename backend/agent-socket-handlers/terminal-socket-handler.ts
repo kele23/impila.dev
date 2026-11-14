@@ -42,11 +42,13 @@ export class TerminalSocketHandler extends AgentSocketHandler {
                 }
 
                 let terminal = Terminal.getTerminal(terminalName);
-                if (terminal instanceof InteractiveTerminal) {
+                // Interactive terminals always accept input; stack operation
+                // terminals opt in so Ctrl-C reaches docker compose.
+                if (terminal && (terminal instanceof InteractiveTerminal || terminal.acceptsInput)) {
                     //log.debug("terminalInput", "Terminal found, writing to terminal.");
                     terminal.write(cmd);
                 } else {
-                    throw new Error("Terminal not found or it is not a Interactive Terminal.");
+                    throw new Error("Terminal not found or it does not accept input.");
                 }
             } catch (e) {
                 callbackError(e, callback);

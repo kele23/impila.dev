@@ -3,6 +3,13 @@
         <Uptime :stack="stack" :fixed-width="true" class="me-2" />
         <div class="title">
             <span>{{ stackName }}</span>
+            <font-awesome-icon
+                v-if="stack.operation"
+                :title="$t('operationRunning')"
+                icon="spinner"
+                spin
+                class="running-badge"
+            />
         </div>
     </router-link>
 </template>
@@ -149,10 +156,19 @@ export default {
     }
     .title {
         margin-top: -4px;
+        display: flex;
+        align-items: center;
+        gap: 0.375rem;
 
         span {
             font-size: 0.84375rem;
             color: var(--color-ink);
+        }
+
+        /* A compose command (build/deploy/...) is running for this stack */
+        .running-badge {
+            font-size: 0.6875rem;
+            color: var(--color-ink-muted);
         }
     }
     .endpoint {

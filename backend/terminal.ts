@@ -12,6 +12,17 @@ import { sync as commandExistsSync } from "command-exists";
 import { log } from "./log";
 
 /**
+ * Raised when a stack operation is stopped on purpose (SIGINT from the
+ * terminal or the Stop button), so callers can report "stopped" instead of
+ * the generic "failed, check the output" error.
+ */
+export class TerminalInterruptedError extends Error {
+    constructor(message = "Operation stopped by user.") {
+        super(message);
+    }
+}
+
+/**
  * Terminal for running commands, no user interaction
  */
 export class Terminal {
@@ -33,6 +44,20 @@ export class Terminal {
     public enableKeepAlive : boolean = false;
     protected keepAliveInterval? : NodeJS.Timeout;
     protected kickDisconnectedClientsInterval? : NodeJS.Timeout;
+
+    /**
+     * True for terminals that back a user-facing stack operation: keystrokes
+     * from the terminal view are forwarded to the PTY, so Ctrl-C is a real
+     * SIGINT for docker compose and its build workers.
+     */
+    public acceptsInput : boolean = false;
+
+    protected _interrupted : boolean = false;
+    protected readonly _startedAt : number = Date.now();
+    protected forceKillTimeout? : NodeJS.Timeout;
+
+    /** How long a SIGINT gets before the PTY is killed outright. */
+    protected static readonly INTERRUPT_GRACE_MS = 10 * 1000;
 
     protected socketList : Record<string, DockgeSocket> = {};
 
@@ -76,6 +101,62 @@ export class Terminal {
                 log.debug("Terminal", "Failed to resize terminal: " + e.message);
             }
         }
+    }
+
+    get interrupted() {
+        return this._interrupted;
+    }
+
+    get startedAt() {
+        return this._startedAt;
+    }
+
+    /** Human readable command line, shown above the terminal in the UI. */
+    get commandLine() : string {
+        const args = Array.isArray(this.args) ? this.args : [ this.args ];
+        return [ this.file, ...args ].join(" ");
+    }
+
+    /** Forward keystrokes to the PTY (only meaningful for acceptsInput terminals). */
+    public write(input : string) {
+        // Ctrl-C typed in a stack terminal means "stop": same outcome as the
+        // Stop button, including the SIGKILL escalation if it is ignored.
+        if (this.acceptsInput && input.includes("\x03")) {
+            this.interrupt();
+            return;
+        }
+
+        this.ptyProcess?.write(input);
+    }
+
+    /**
+     * Ask the running command to stop. Ctrl-C goes through the tty, so it
+     * reaches the whole foreground process group (docker compose plus its
+     * build workers), which killing the pty leader alone would miss. If the
+     * command ignores SIGINT, the PTY is killed after a grace period.
+     * @returns true when a running PTY was signalled.
+     */
+    public interrupt() : boolean {
+        if (!this._ptyProcess) {
+            return false;
+        }
+
+        this._interrupted = true;
+        this._ptyProcess.write("\x03");
+
+        clearTimeout(this.forceKillTimeout);
+        this.forceKillTimeout = setTimeout(() => {
+            log.debug("Terminal", `Terminal ${this.name} ignored SIGINT, killing it`);
+            try {
+                this._ptyProcess?.kill("SIGKILL");
+            } catch (e) {
+                if (e instanceof Error) {
+                    log.debug("Terminal", "Failed to kill terminal: " + e.message);
+                }
+            }
+        }, Terminal.INTERRUPT_GRACE_MS);
+
+        return true;
     }
 
     public start() {
@@ -166,6 +247,7 @@ export class Terminal {
 
         clearInterval(this.keepAliveInterval);
         clearInterval(this.kickDisconnectedClientsInterval);
+        clearTimeout(this.forceKillTimeout);
 
         if (this.callback) {
             this.callback(res.exitCode);
@@ -229,19 +311,28 @@ export class Terminal {
         return new Promise((resolve, reject) => {
             // check if terminal exists
             if (Terminal.terminalMap.has(terminalName)) {
-                reject("Another operation is already running, please try again later.");
+                // An Error (not a bare string): callbackError only reports
+                // Error instances, otherwise the client waits forever.
+                reject(new Error("Another operation is already running, please try again later."));
                 return;
             }
 
             let terminal = new Terminal(server, terminalName, file, args, cwd);
             terminal.rows = PROGRESS_TERMINAL_ROWS;
+            // Stack operations are user-facing: the terminal view may send
+            // keystrokes (Ctrl-C in particular) straight to docker compose.
+            terminal.acceptsInput = true;
 
             if (socket) {
                 terminal.join(socket);
             }
 
             terminal.onExit((exitCode : number) => {
-                resolve(exitCode);
+                if (terminal.interrupted) {
+                    reject(new TerminalInterruptedError());
+                } else {
+                    resolve(exitCode);
+                }
             });
             terminal.start();
         });
@@ -257,10 +348,6 @@ export class Terminal {
  * Mainly used for container exec
  */
 export class InteractiveTerminal extends Terminal {
-    public write(input : string) {
-        this.ptyProcess?.write(input);
-    }
-
     resetCWD() {
         const cwd = process.cwd();
         this.ptyProcess?.write(`cd "${cwd}"\r`);
