@@ -303,12 +303,12 @@ const stackName = computed(() => props.stack.name);
 const activeTab = computed<EditorTab | null>(() => tabs.find((tab) => tab.relPath === activeRelPath.value) ?? null);
 const activeIsYaml = computed(() => {
     const tab = activeTab.value;
-    return Boolean(tab) && isYamlFile(tab.relPath);
+    return tab !== null && isYamlFile(tab.relPath);
 });
 const dirtyTabs = computed(() => tabs.filter((tab) => isDirty(tab)));
 const canSave = computed(() => {
     const tab = activeTab.value;
-    return Boolean(tab) && !tab.loading && !tab.saving && isDirty(tab);
+    return tab !== null && !tab.loading && !tab.saving && isDirty(tab);
 });
 const activeStatus = computed<StatusKind>(() => {
     const tab = activeTab.value;
@@ -409,7 +409,7 @@ function isDirty(tab: EditorTab | null): boolean {
         return false;
     }
     const model = modelFor(tab.relPath);
-    return Boolean(model) && revision.value >= 0 && model.getValue() !== tab.baseline;
+    return model !== null && revision.value >= 0 && model.getValue() !== tab.baseline;
 }
 
 function errorMessage(res: { code?: string;
@@ -933,7 +933,7 @@ function resetForStack(previousStack: string): void {
     if (editor) {
         editor.setModel(blankModel);
     }
-    for (const tab of [ ...tabs ]) {
+    for (const tab of tabs) {
         modelFor(tab.relPath)?.dispose();
     }
     tabs.splice(0, tabs.length);

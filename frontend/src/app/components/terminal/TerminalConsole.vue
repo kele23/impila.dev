@@ -503,6 +503,7 @@ function handleFind(payload: SearchPayload): void {
     const options = {
         incremental: false,
         decorations: {
+            matchOverviewRuler: theme.resolvedMode === "light" ? "#0a7ea4" : "#4cc2ff",
             activeMatchColorOverviewRuler: theme.resolvedMode === "light" ? "#0a7ea4" : "#4cc2ff",
         },
     };

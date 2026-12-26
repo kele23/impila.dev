@@ -52,6 +52,14 @@ interface BranchingNode extends JsonNode {
     anyOf? : JsonNode[];
 }
 
+/** Normalize the JSON Schema "type" field to a list of type names. */
+function nodeTypes(node : JsonNode) : string[] {
+    if (! node.type) {
+        return [];
+    }
+    return Array.isArray(node.type) ? node.type : [ node.type ];
+}
+
 /**
  * Merge oneOf/anyOf branches (e.g. depends_on is list-of-strings OR a map)
  * into a single view: completion only cares about the union of keys/patterns,
@@ -68,7 +76,7 @@ function flatten(node : BranchingNode | undefined) : JsonNode | undefined {
     const merged : BranchingNode = {
         properties: { ...node.properties },
         patternProperties: { ...node.patternProperties },
-        type: [ ...new Set([].concat(node.type ?? [])) ],
+        type: [ ...new Set(nodeTypes(node)) ],
     };
     for (const raw of branches) {
         const branch = flatten(raw);
@@ -77,7 +85,7 @@ function flatten(node : BranchingNode | undefined) : JsonNode | undefined {
         }
         Object.assign(merged.properties ??= {}, branch.properties ?? {});
         Object.assign(merged.patternProperties ??= {}, branch.patternProperties ?? {});
-        const bt = [].concat(branch.type ?? []);
+        const bt = nodeTypes(branch);
         if (bt.length) {
             merged.type = [ ...new Set([ ...(Array.isArray(merged.type) ? merged.type : []), ...bt ]) ];
         }
@@ -235,7 +243,7 @@ export function collectNames(text : string, section : string) : string[] {
         if (raw.match(/^\s*(#|$)/)) {
             continue;
         }
-        if (/^#/.test(raw.trim())) {
+        if (raw.trim().startsWith("#")) {
             continue;
         }
         const top = /^(\S+):/.exec(raw);
@@ -282,7 +290,7 @@ function valueOptions(node : JsonNode, leafKey : string) : CompletionOption[] {
         return curated.map((v) => ({ label: v,
             type: "value" as const }));
     }
-    const types = [].concat(node.type ?? [] as never);
+    const types = nodeTypes(node);
     if (types.includes("boolean")) {
         return [{ label: "true",
             type: "value" }, { label: "false",

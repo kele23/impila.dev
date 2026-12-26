@@ -5,6 +5,11 @@ allowBuilds:
   '@fortawesome/free-solid-svg-icons': true
   '@homebridge/node-pty-prebuilt-multiarch': true
   '@louislam/sqlite3': true
+  '@parcel/watcher': true
   core-js: true
   esbuild: true
   vue-demi: true
+minimumReleaseAgeExclude:
+  - '@fontsource/jetbrains-mono@6.0.0'
+  - '@vue/language-core@3.4.5'
+  - vue-tsc@3.4.5

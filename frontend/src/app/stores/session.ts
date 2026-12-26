@@ -1,5 +1,5 @@
 import { reactive } from "vue";
-import jwtDecode from "jwt-decode";
+import { jwtDecode } from "jwt-decode";
 import { connection, connectSocket, emitTopAck, initSocket, onEvent, resetSocket } from "../lib/socket";
 import type { BaseRes, LoginByTokenRes, LoginRes } from "../lib/types";
 import { resetAgents } from "./agents";

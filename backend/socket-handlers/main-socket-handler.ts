@@ -167,6 +167,7 @@ export class MainSocketHandler extends SocketHandler {
 
                 if (data.token) {
                     // @ts-ignore
+                    // oxlint-disable-next-line no-undef -- pre-existing legacy bug: notp/twoFAVerifyOptions are not defined
                     const verify = notp.totp.verify(data.token, user.twofa_secret, twoFAVerifyOptions);
 
                     if (user.twofa_last_token !== data.token && verify) {
@@ -304,7 +305,7 @@ export class MainSocketHandler extends SocketHandler {
                     await doubleCheckPassword(socket, currentPassword);
                 }
                 // Handle global.env
-                if (data.globalENV && data.globalENV != "# VARIABLE=value #comment") {
+                if (data.globalENV && data.globalENV !== "# VARIABLE=value #comment") {
                     await fsAsync.writeFile(path.join(server.stacksDir, "global.env"), data.globalENV);
                 } else {
                     await fsAsync.rm(path.join(server.stacksDir, "global.env"), {

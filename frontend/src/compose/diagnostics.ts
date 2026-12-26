@@ -11,7 +11,7 @@
  * (external volumes/networks still require a top-level declaration, so the
  * rules hold; bind paths are skipped by their "./", "/" or "~" prefix.)
  */
-import { parseDocument, isMap, isScalar, isSeq, type Node, type Pair } from "yaml";
+import { parseDocument, isMap, isScalar, isSeq, type Node } from "yaml";
 
 export type DiagnosticSeverity = "error" | "warning";
 
@@ -32,7 +32,7 @@ interface Spot {
 
 /** A string scalar as text + document range, or null. */
 function spot(node : Node | null) : Spot | null {
-    if (node && isScalar(node) && typeof node.value === "string") {
+    if (node && isScalar(node) && typeof node.value === "string" && node.range) {
         return { value: node.value,
             from: node.range[0],
             to: node.range[1] };
@@ -45,7 +45,7 @@ function valueOf(map : unknown, key : string) : Node | null {
     if (!isMap(map)) {
         return null;
     }
-    for (const pair of map.items as Pair[]) {
+    for (const pair of map.items) {
         const k = spot(pair.key as Node | null);
         if (k && k.value === key) {
             return pair.value as Node | null;
@@ -57,7 +57,7 @@ function valueOf(map : unknown, key : string) : Node | null {
 function keySpots(node : unknown) : Spot[] {
     const spots : Spot[] = [];
     if (isMap(node)) {
-        for (const pair of (node as ReturnType<typeof isMap>).items) {
+        for (const pair of node.items) {
             const k = spot(pair.key as Node | null);
             if (k) {
                 spots.push(k);
@@ -79,7 +79,7 @@ function add(list : ComposeDiagnostic[], severity : DiagnosticSeverity, from : n
 function checkDependsOn(service : string, node : Node | null, known : Set<string>, out : ComposeDiagnostic[]) {
     const targets : Spot[] = [];
     if (isSeq(node)) {
-        for (const item of (node as ReturnType<typeof isSeq>).items) {
+        for (const item of node.items) {
             const s = spot(item as Node | null);
             if (s) {
                 targets.push(s);
@@ -117,7 +117,7 @@ function checkVolumes(service : string, node : Node | null, declared : Set<strin
     if (!isSeq(node)) {
         return;
     }
-    for (const item of (node as ReturnType<typeof isSeq>).items) {
+    for (const item of node.items) {
         const s = spot(item as Node | null);
         if (!s) {
             continue;
@@ -134,7 +134,7 @@ function checkVolumes(service : string, node : Node | null, declared : Set<strin
 function checkNetworks(service : string, node : Node | null, declared : Set<string>, out : ComposeDiagnostic[]) {
     const targets : Spot[] = [];
     if (isSeq(node)) {
-        for (const item of (node as ReturnType<typeof isSeq>).items) {
+        for (const item of node.items) {
             const s = spot(item as Node | null);
             if (s) {
                 targets.push(s);
@@ -175,19 +175,19 @@ export function collectDiagnostics(text : string) : ComposeDiagnostic[] {
     if (!isMap(root)) {
         return out;
     }
-    const rootMap = root as ReturnType<typeof isMap>;
+    const rootMap = root;
     const services = valueOf(rootMap, "services");
     const declaredVolumes = new Set(keySpots(valueOf(rootMap, "volumes")).map(s => s.value));
     const declaredNetworks = new Set(keySpots(valueOf(rootMap, "networks")).map(s => s.value));
 
-    if (!isMap(services) || (services as ReturnType<typeof isMap>).items.length === 0) {
-        const from = (services as Node | null)?.range?.[0] ?? rootMap.range[0];
+    if (!isMap(services) || services.items.length === 0) {
+        const from = services?.range?.[0] ?? rootMap.range?.[0] ?? 0;
         add(out, "warning", from, from + 1, "composeDiag.noServices");
         return out;
     }
 
     const knownServices = new Set(keySpots(services).map(s => s.value));
-    for (const pair of (services as ReturnType<typeof isMap>).items) {
+    for (const pair of services.items) {
         const name = spot(pair.key as Node | null);
         const body = pair.value as Node | null;
         if (!name || !isMap(body)) {

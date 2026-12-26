@@ -57,7 +57,7 @@ for (const line of lines) {
     message = message.split("* ").pop();
 
     let thanks = "";
-    if (username != "@louislam") {
+    if (username !== "@louislam") {
         thanks = `(Thanks ${username})`;
     }
 

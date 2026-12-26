@@ -367,7 +367,7 @@ export function parseDockerPort(input : string, hostname : string) {
 
     let portInt = parseInt(port);
 
-    if (portInt == 443) {
+    if (portInt === 443) {
         protocol = "https";
     } else if (protocol === "tcp") {
         protocol = "http";
@@ -427,4 +427,3 @@ function traverseYAML(pair : Pair, env : DotenvParseOutput) : void {
         pair.value.value = envsubst(pair.value.value, env);
     }
 }
-

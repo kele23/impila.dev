@@ -69,7 +69,20 @@ function run(action: MenuAction): void {
     if (props.disabled) {
         return;
     }
-    emit(action);
+    switch (action) {
+        case "deploy-build":
+            emit("deploy-build");
+            break;
+        case "update":
+            emit("update");
+            break;
+        case "down":
+            emit("down");
+            break;
+        case "delete":
+            emit("delete");
+            break;
+    }
 }
 </script>
 

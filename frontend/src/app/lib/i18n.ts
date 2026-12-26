@@ -1,5 +1,6 @@
-// @ts-ignore Performance: use the precompiled browser build of vue-i18n (see legacy i18n.ts).
+// Performance: use the precompiled browser build of vue-i18n (types come from env.d.ts).
 import { createI18n, useI18n } from "vue-i18n/dist/vue-i18n.esm-browser.prod.js";
+
 import en from "../../lang/en.json";
 
 const languageList: Record<string, string> = {
@@ -93,7 +94,7 @@ export const i18n = createI18n({
     globalInjection: true,
     locale: currentLocale(),
     fallbackLocale: "en",
-    messages,
+    messages: messages as unknown as NonNullable<Parameters<typeof createI18n>[0]>["messages"],
     missingWarn: false,
     fallbackWarn: false,
     silentFallbackWarn: true,
@@ -148,7 +149,14 @@ export const languageOptions = [
 export { useI18n };
 
 export function translate(key: string, values?: Record<string, unknown> | unknown[]): string {
-    const result = values === undefined ? i18n.global.t(key) : i18n.global.t(key, values);
+    let result: unknown;
+    if (values === undefined) {
+        result = i18n.global.t(key);
+    } else if (Array.isArray(values)) {
+        result = i18n.global.t(key, values);
+    } else {
+        result = i18n.global.t(key, values);
+    }
     return String(result);
 }
 

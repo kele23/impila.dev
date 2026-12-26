@@ -93,7 +93,7 @@
                                         <BaseIconButton
                                             icon="x"
                                             :label="t('stacks.new.removeItem')"
-                                            size="15"
+                                            :size="15"
                                             :disabled="processing"
                                             @click="removeArrayItem(service, field.key, itemIndex)"
                                         />
@@ -129,7 +129,7 @@
                                 <BaseIconButton
                                     icon="x"
                                     :label="t('stacks.new.removeItem')"
-                                    size="15"
+                                    :size="15"
                                     :disabled="processing"
                                     @click="removeUrl(index)"
                                 />

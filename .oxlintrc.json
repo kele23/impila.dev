@@ -1,0 +1,90 @@
+{
+    "$schema": "./node_modules/oxlint/configuration_schema.json",
+    "plugins": [
+        "eslint",
+        "typescript",
+        "unicorn",
+        "oxc",
+        "vue"
+    ],
+    "env": {
+        "browser": true,
+        "node": true,
+        "builtin": true
+    },
+    "globals": {
+        "defineProps": "readonly",
+        "defineEmits": "readonly",
+        "defineExpose": "readonly",
+        "defineOptions": "readonly",
+        "defineSlots": "readonly",
+        "defineModel": "readonly",
+        "withDefaults": "readonly"
+    },
+    "categories": {
+        "correctness": "error",
+        "suspicious": "warn"
+    },
+    "rules": {
+        "no-unused-vars": [
+            "warn",
+            {
+                "args": "none",
+                "caughtErrors": "none"
+            }
+        ],
+        "typescript/no-unused-vars": [
+            "warn",
+            {
+                "args": "none",
+                "caughtErrors": "none"
+            }
+        ],
+        "no-undef": "error",
+        "yoda": "error",
+        "no-var": "error",
+        "eqeqeq": [
+            "error",
+            "smart"
+        ],
+        "curly": "error",
+        "no-empty": [
+            "error",
+            {
+                "allowEmptyCatch": true
+            }
+        ],
+        "no-constant-condition": [
+            "error",
+            {
+                "checkLoops": false
+            }
+        ],
+        "no-unneeded-ternary": "error",
+        "no-unused-expressions": [
+            "error",
+            {
+                "allowShortCircuit": true,
+                "allowTernary": true
+            }
+        ],
+        "no-control-regex": "off",
+        "no-underscore-dangle": "off",
+        "unicorn/no-array-sort": "off",
+        "typescript/no-explicit-any": "off",
+        "typescript/ban-ts-comment": "off"
+    },
+    "ignorePatterns": [
+        "node_modules/**",
+        "frontend-dist/**",
+        "frontend/components.d.ts",
+        "plans/**",
+        ".agents/**",
+        "data/**",
+        "stacks/**",
+        "tmp/**",
+        "tmp-logs/**",
+        ".pnpm-store/**",
+        "pnpm-lock.yaml"
+    ]
+}

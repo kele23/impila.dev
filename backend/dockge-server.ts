@@ -30,7 +30,7 @@ import { Stack } from "./stack";
 import { Cron } from "croner";
 import gracefulShutdown from "http-graceful-shutdown";
 import User from "./models/user";
-import childProcessAsync from "promisify-child-process";
+import { spawn } from "promisify-child-process";
 import { AgentManager } from "./agent-manager";
 import { AgentProxySocketHandler } from "./socket-handlers/agent-proxy-socket-handler";
 import { AgentSocketHandler } from "./agent-socket-handler";
@@ -384,7 +384,7 @@ export class DockgeServer {
         log.debug("server", "User count: " + userCount);
 
         // If there is no record in user table, it is a new Dockge instance, need to setup
-        if (userCount == 0) {
+        if (userCount === 0) {
             log.info("server", "No user, need setup");
             this.needSetup = true;
         }
@@ -398,7 +398,7 @@ export class DockgeServer {
             }
 
             // Run every 10 seconds
-            Cron("*/10 * * * * *", {
+            new Cron("*/10 * * * * *", {
                 protect: true,  // Enabled over-run protection.
             }, () => {
                 //log.debug("server", "Cron job running");
@@ -619,7 +619,7 @@ export class DockgeServer {
     }
 
     async getDockerNetworkList() : Promise<string[]> {
-        let res = await childProcessAsync.spawn("docker", [ "network", "ls", "--format", "{{.Name}}" ], {
+        let res = await spawn("docker", [ "network", "ls", "--format", "{{.Name}}" ], {
             encoding: "utf-8",
         });
 
@@ -643,7 +643,7 @@ export class DockgeServer {
         let stats = new Map<string, object>();
 
         try {
-            let res = await childProcessAsync.spawn("docker", [ "stats", "--format", "json", "--no-stream" ], {
+            let res = await spawn("docker", [ "stats", "--format", "json", "--no-stream" ], {
                 encoding: "utf-8",
             });
 
