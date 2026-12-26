@@ -23,17 +23,26 @@ RUN if ! command -v pnpm >/dev/null 2>&1; then \
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # pnpm reads pnpm-workspace.yaml (allowBuilds) to run native install scripts.
-# node-pty and @louislam/sqlite3 ship prebuilds for node 22; no toolchain needed.
-RUN pnpm install --frozen-lockfile --prod --store-dir /tmp/pnpm-store
+# node-pty and @louislam/sqlite3 ship prebuilds for node 24; no toolchain needed.
+# Development dependencies are required by the Vite + Nitro build.
+RUN pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store
+COPY index.html ./
+COPY src ./src
+COPY server ./server
+COPY public ./public
+COPY common ./common
+COPY vite.config.ts nitro.config.ts tsconfig.json tsconfig.app.json ./
+RUN pnpm build
 
 ############################################
 # ⭐ Main Image
 ############################################
 FROM ${BASE_IMAGE} AS release
 WORKDIR /app
-COPY --chown=node:node --from=build_healthcheck /app/extra/healthcheck /app/extra/healthcheck
-COPY --from=build /app/node_modules /app/node_modules
-COPY --chown=node:node . .
+COPY --chown=node:node --from=build_healthcheck /app/scripts/healthcheck /app/scripts/healthcheck
+COPY --from=build /app/.output /app/.output
+COPY --chown=node:node package.json ./package.json
+COPY --chown=node:node docker/console.bashrc /etc/dockge-console.bashrc
 RUN mkdir ./data
 
 
@@ -42,15 +51,19 @@ RUN mkdir ./data
 # - https://github.com/sagemathinc/cocalc/issues/6963
 # - https://github.com/microsoft/node-pty/issues/630#issuecomment-1987212447
 ENV UV_USE_IO_URING=0
+ENV HOST=0.0.0.0
+ENV PORT=5001
 
 VOLUME /app/data
 EXPOSE 5001
-HEALTHCHECK --interval=60s --timeout=30s --start-period=60s --retries=5 CMD extra/healthcheck
+HEALTHCHECK --interval=60s --timeout=30s --start-period=60s --retries=5 CMD scripts/healthcheck
 ENTRYPOINT ["/usr/bin/dumb-init", "--"]
-CMD ["tsx", "./backend/index.ts"]
+CMD ["node", ".output/server/index.mjs"]
 
 ############################################
 # Mark as Nightly
 ############################################
 FROM release AS nightly
+COPY scripts/mark-as-nightly.ts ./scripts/mark-as-nightly.ts
+COPY --from=build /app/node_modules/dayjs ./node_modules/dayjs
 RUN pnpm run mark-as-nightly

@@ -1,5 +1,5 @@
 <div align="center" width="100%">
-    <img src="./frontend/public/icon.svg" width="128" alt="" />
+    <img src="./public/icon.svg" width="128" alt="" />
 </div>
 
 # Dockge
@@ -134,6 +134,40 @@ cd /opt/dockge
 docker compose pull && docker compose up -d
 ```
 
+## Development
+
+Project layout (single package at the repository root):
+
+- `src/` — Vue 3 client (`src/app/` is the active app)
+- `server/` — Nitro v3 backend (`server/routes/` is scanned by Nitro)
+- `common/` — shared code and tests
+- `public/` — static assets (favicons, manifest, `robots.txt`)
+- `scripts/` — build, release and maintenance helpers
+- `docs/` — design, planning and contribution documents
+
+Requirements: Node.js >= 24 and pnpm 11.
+
+```bash
+pnpm install
+pnpm dev        # single Vite + Nitro dev server on :5000 (UI, /api and WebSocket same-origin)
+pnpm test
+pnpm lint
+pnpm check-ts
+pnpm build      # client + Nitro server -> .output/
+pnpm preview    # serve the production build
+pnpm start      # run the production server: node .output/server/index.mjs
+```
+
+The Docker image is multi-stage: the build stage runs `pnpm install --frozen-lockfile` and
+`pnpm build`; the runtime image copies `.output/`, starts `node .output/server/index.mjs`
+with `HOST=0.0.0.0` and `PORT=5001`, and keeps the console tooling from the base image.
+Build it with `pnpm run build:image-local` (base image first) or
+`docker build -f docker/Dockerfile .`.
+
+The Nitro migration is in progress: the SPA, `/api/health`, `/robots.txt` and the API 404
+fallback are served by Nitro; the remaining HTTP routes, database and realtime handlers are
+still being ported from the legacy Express + Socket.IO server under `server/`.
+
 ## Screenshots
 
 ![](https://github.com/louislam/dockge/assets/1336778/e7ff0222-af2e-405c-b533-4eab04791b40)
@@ -163,11 +197,11 @@ https://github.com/louislam/dockge/issues
 https://github.com/louislam/dockge/discussions
 
 ### Translation
-If you want to translate Dockge into your language, please read [Translation Guide](https://github.com/louislam/dockge/blob/master/frontend/src/lang/README.md)
+If you want to translate Dockge into your language, please read [Translation Guide](https://github.com/louislam/dockge/blob/master/src/lang/README.md)
 
 ### Create a Pull Request
 
-Be sure to read the [guide](https://github.com/louislam/dockge/blob/master/CONTRIBUTING.md), as we don't accept all types of pull requests and don't want to waste your time.
+Be sure to read the [guide](https://github.com/louislam/dockge/blob/master/docs/CONTRIBUTING.md), as we don't accept all types of pull requests and don't want to waste your time.
 
 ## FAQ
 

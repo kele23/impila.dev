@@ -10,9 +10,9 @@
         "types": [ "vite/client" ]
     },
     "include": [
-        "frontend/src/app/**/*.ts",
-        "frontend/src/app/**/*.d.ts",
-        "frontend/src/app/**/*.vue",
+        "src/app/**/*.ts",
+        "src/app/**/*.d.ts",
+        "src/app/**/*.vue",
         "common/**/*.ts"
     ]
 }

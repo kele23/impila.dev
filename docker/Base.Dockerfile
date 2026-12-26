@@ -1,4 +1,4 @@
-FROM node:22-bookworm-slim
+FROM node:24-bookworm-slim
 
 # Console tooling: bash-completion powers Tab completion in the web terminal
 # (see docker/console.bashrc); keep it in sync with the MainTerminal work.
@@ -21,7 +21,7 @@ RUN apt update && apt install --yes --no-install-recommends \
          docker-ce-cli \
          docker-compose-plugin \
     && rm -rf /var/lib/apt/lists/* \
-    && npm install -g tsx@4 pnpm@11
+    && npm install -g tsx@4 pnpm@11.28.5
 
 # Enable the Dockge console defaults in every interactive bash
 COPY docker/console.bashrc /etc/dockge-console.bashrc

@@ -14,8 +14,8 @@
     "sortPackageJson": false,
     "ignorePatterns": [
         "node_modules/**",
-        "frontend-dist/**",
-        "frontend/components.d.ts",
+        ".output/**",
+        ".nitro/**",
         "plans/**",
         ".agents/**",
         "data/**",
@@ -24,7 +24,7 @@
         "tmp-logs/**",
         ".pnpm-store/**",
         "pnpm-lock.yaml",
-        "frontend/src/lang/**"
+        "src/lang/**"
     ],
     "quoteProps": "preserve"
 }

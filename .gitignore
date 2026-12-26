@@ -1,14 +1,15 @@
 # Should update .dockerignore as well
 .env
 /node_modules
-.idea
+/.idea
 /data
 /stacks
 /tmp
 /private
 
-# Git only
-/frontend-dist
+# Build output
+/.output
+/.nitro
 
 /.pnpm-store
 /tmp-logs

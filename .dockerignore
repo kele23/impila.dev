@@ -1,21 +1,22 @@
 # Should be identical to .gitignore
 .env
-node_modules
-.idea
-data
-stacks
-tmp
+/node_modules
+/.idea
+/data
+/stacks
+/tmp
 /private
+/.output
+/.nitro
 
 # Docker extra
 docker/*
 !docker/console.bashrc
-frontend
 .editorconfig
-.eslintrc.cjs
 .git
 .gitignore
 README.md
-.pnpm-store
-tmp-logs
-plans
+docs
+/.pnpm-store
+/tmp-logs
+/plans

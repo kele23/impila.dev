@@ -1,5 +1,5 @@
 ⚠️⚠️⚠️ Since we do not accept all types of pull requests and do not want to waste your time. Please be sure that you have read pull request rules:
-https://github.com/louislam/dockge/blob/master/CONTRIBUTING.md
+https://github.com/louislam/dockge/blob/master/docs/CONTRIBUTING.md
 
 Tick the checkbox if you understand [x]: 
 - [ ] I have read and understand the pull request rules.
@@ -22,7 +22,7 @@ Please delete any options that are not relevant.
 ## Checklist
 
 - [ ] My code follows the style guidelines of this project
-- [ ] I ran ESLint and other linters for modified files
+- [ ] I ran oxlint/oxfmt and other linters for modified files
 - [ ] I have performed a self-review of my own code and tested it
 - [ ] I have commented my code, particularly in hard-to-understand areas
   (including JSDoc for methods)
