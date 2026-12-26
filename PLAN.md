@@ -16,7 +16,7 @@ the issue backlog; tracking moves to GitHub Issues once a fork remote exists.
 | Frontend rewrite — core screens | plans/frontend-rewrite.md | **core done (2026-12-26)**: new Vue app (Direction A, dark+light), dashboard, stacks workspace/detail, compose editor, terminal/logs; remaining screens are follow-up |
 | Backend on Nitro v3 + folder restructure | plans/backend-nitro-restructure.md | approved; after frontend core, before MCP (single Vite entry via Nitro plugin, native WebSocket replacing Socket.IO) |
 | MCP backend + client auth | plans/mcp-server.md | backlog; after Nitro migration (PAT first, then OAuth 2.1; read/write/admin scopes) |
-| Rebranding (name + logo + rename) | plans/rebranding.md | last phase (after Nitro + MCP); name/logo proposals in progress; "ComposeIt" already used (PyPI/GitHub) and .com/.dev/.app taken |
+| Rebranding (name + logo + rename) | plans/rebranding.md | **decided**: name `impila`, domain `impila.dev`, logo Offset Panes; identity kit in progress; implementation last (after Nitro + MCP) |
 | P5 quality | plans/p5-quality.md | bootstrap done (vitest); coverage pending |
 | Security hardening (pentest + 2FA review) | plans/security-hardening.md | backlog, owner-requested after feature work |
 
