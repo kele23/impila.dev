@@ -9,7 +9,7 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
 [impila.dev](https://impila.dev) · Built on [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
 
 > [!NOTE]
-> The Docker image is published as `ghcr.io/kele23/impila.dev`; some on-disk names still use the upstream Dockge names (`DOCKGE_*` env vars, `data/dockge.db`, `x-dockge` YAML key) so existing deployments and stacks keep working.
+> The Docker image is published as `ghcr.io/kele23/impila.dev`. Environment variables use the `IMPILA_` prefix (renamed from the upstream `DOCKGE_` names, with no fallback); some on-disk and protocol names still use the upstream Dockge names (`data/dockge.db`, `x-dockge` YAML key, `isManagedByDockge`) so existing stacks keep working.
 
 ## Brand
 
@@ -79,17 +79,17 @@ docker run -d --name impila --restart unless-stopped \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v impila-data:/app/data \
   -v /opt/stacks:/opt/stacks \
-  -e DOCKGE_STACKS_DIR=/opt/stacks \
+  -e IMPILA_STACKS_DIR=/opt/stacks \
   ghcr.io/kele23/impila.dev:latest
 ```
 
 ### Configuration
 
-- **Stacks directory**: the host path and the container path must be identical (for example `/opt/stacks:/opt/stacks`) and `DOCKGE_STACKS_DIR` must match. Never map different paths (e.g. `/docker:/my-stacks`).
+- **Stacks directory**: the host path and the container path must be identical (for example `/opt/stacks:/opt/stacks`) and `IMPILA_STACKS_DIR` must match. Never map different paths (e.g. `/docker:/my-stacks`).
 - **Data**: `./data:/app/data` stores the SQLite database (`dockge.db`) and settings.
-- **Host console**: `DOCKGE_ENABLE_CONSOLE=true` enables the web console (a root shell inside the container with the mounted Docker socket — use with care).
-- **Port and host**: `DOCKGE_PORT` (default `5001`) and `DOCKGE_HOSTNAME`; the container exposes port `5001`.
-- **HTTPS/WSS**: `DOCKGE_SSL_KEY`, `DOCKGE_SSL_CERT` and `DOCKGE_SSL_KEY_PASSPHRASE` (for an encrypted private key).
+- **Host console**: `IMPILA_ENABLE_CONSOLE=true` enables the web console (a root shell inside the container with the mounted Docker socket — use with care).
+- **Port and host**: `IMPILA_PORT` (default `5001`) and `IMPILA_HOSTNAME`; the container exposes port `5001`.
+- **HTTPS/WSS**: `IMPILA_SSL_KEY`, `IMPILA_SSL_CERT` and `IMPILA_SSL_KEY_PASSPHRASE` (for an encrypted private key).
 - **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila.
 - **Private registries**: mount `/root/.docker/:/root/.docker`.
 
@@ -107,8 +107,8 @@ services:
       - ./data:/app/data
       - /opt/stacks:/opt/stacks
     environment:
-      - DOCKGE_STACKS_DIR=/opt/stacks
-      # - DOCKGE_ENABLE_CONSOLE=true
+      - IMPILA_STACKS_DIR=/opt/stacks
+      # - IMPILA_ENABLE_CONSOLE=true
       # - PUID=1000
       # - PGID=1000
 ```
@@ -159,26 +159,26 @@ on `main` and `v*` tags.
 Backend notes:
 
 - The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The
-  database file is `<DOCKGE_DATA_DIR>/dockge.db` and schema migrations in
+  database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in
   `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
 - Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`,
-  envelope and dispatch in `server/ws/`). Remote Dockge agents must use the same protocol;
+  envelope and dispatch in `server/ws/`). Remote impila agents must use the same protocol;
   old Socket.IO remote agents are not supported and all instances should be upgraded together.
 - Runtime configuration (environment variables; the built server also accepts the matching
   `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`,
   `--sslKeyPassphrase` and `--enableConsole` CLI flags):
-  - `DOCKGE_PORT` / `DOCKGE_HOSTNAME` — listen port/host (mapped to Nitro's `PORT`/`HOST`;
+  - `IMPILA_PORT` / `IMPILA_HOSTNAME` — listen port/host (mapped to Nitro's `PORT`/`HOST`;
     defaults `5001` and all interfaces). `PORT`, `HOST`, `NITRO_PORT` and `NITRO_HOST` are
     honoured too.
-  - `DOCKGE_DATA_DIR` — SQLite data directory (default `./data`)
-  - `DOCKGE_STACKS_DIR` — stacks directory (default `/opt/stacks`, `./stacks` on Windows)
-  - `DOCKGE_ENABLE_CONSOLE=true` — enable the host console (also gated by the
+  - `IMPILA_DATA_DIR` — SQLite data directory (default `./data`)
+  - `IMPILA_STACKS_DIR` — stacks directory (default `/opt/stacks`, `./stacks` on Windows)
+  - `IMPILA_ENABLE_CONSOLE=true` — enable the host console (also gated by the
     `consoleAllow` setting)
-  - `DOCKGE_SSL_KEY` + `DOCKGE_SSL_CERT` — serve HTTPS/WSS;
-    `DOCKGE_SSL_KEY_PASSPHRASE` decrypts an encrypted private key at startup
+  - `IMPILA_SSL_KEY` + `IMPILA_SSL_CERT` — serve HTTPS/WSS;
+    `IMPILA_SSL_KEY_PASSPHRASE` decrypts an encrypted private key at startup
     (applied by the built server with `pnpm start`; the Vite dev/preview server stays HTTP
     unless TLS is configured in Vite)
-  - `DOCKGE_IS_CONTAINER=1`, `DOCKGE_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`,
+  - `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`,
     `TEST_CHECK_VERSION=1` — existing compatibility flags
 - `pnpm reset-password` works directly against the SQLite database (no running Socket.IO
   server is needed): it resets the first user's password and the JWT secret and, when the

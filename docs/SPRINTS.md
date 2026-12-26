@@ -169,7 +169,7 @@ Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-ni
 - [x] Server on Nitro v3: `nitro/vite` plugin, node-server preset, `server/plugins/` runtime
       init/cleanup (idempotent on dev reload), extracted services (auth, settings, files,
       stacks, terminals, agents, console audit, composerize, version), background timers,
-      graceful shutdown, `DOCKGE_*` env/CLI mapping (HOST/PORT, data/stacks dirs, console flag,
+      graceful shutdown, `IMPILA_*` env/CLI mapping (HOST/PORT, data/stacks dirs, console flag,
       TLS with encrypted-key passphrase).
 - [x] Realtime: Socket.IO removed; native WebSocket `/ws` with a JSON RPC envelope
       (`call`/`callAgent`/`ack`/`event`/`agentEvent`), all events/acks/pushes preserved; remote
@@ -221,8 +221,11 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       `impila` (keys/namespaces unchanged).
 - [x] Backend display strings applied to the Nitro server (`server/runtime.ts`,
       `server/services/auth.ts`, `server/services/agent-manager.ts`): welcome log, setup/auth/
-      agent errors, support URL. Compatibility kept: `DOCKGE_*` env vars, `data/dockge.db`,
-      `x-dockge` YAML key, `isManagedByDockge` API field, socket event names, URL paths.
+      agent errors, support URL. Compatibility kept: `data/dockge.db`, `x-dockge` YAML key,
+      `isManagedByDockge` API field, socket event names, URL paths.
+- [x] Environment variables renamed from `DOCKGE_*` to `IMPILA_*` across server config/logger/
+      runtime, healthcheck, Docker/compose examples, README/docs, locale hints and tests (clean
+      break: `DOCKGE_*` variables are no longer read).
 - [x] `package.json`: name `impila`, description, homepage `https://impila.dev`, keywords;
       README/DESIGN/PLAN/SPRINTS/CONTRIBUTING brand presentation + upstream attribution.
 - [x] Verified: independent Playwright E2E 187/187 on the native WS mock (brand, login/setup,

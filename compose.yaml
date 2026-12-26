@@ -17,9 +17,9 @@ services:
       - /opt/stacks:/opt/stacks
     environment:
       # Tell impila where your stacks directory is (must match the volume above)
-      - DOCKGE_STACKS_DIR=/opt/stacks
+      - IMPILA_STACKS_DIR=/opt/stacks
       # Host console (optional; root shell in the container with the Docker socket)
-      # - DOCKGE_ENABLE_CONSOLE=true
+      # - IMPILA_ENABLE_CONSOLE=true
       # Ownership of stack files created by impila (optional)
       # - PUID=1000
       # - PGID=1000

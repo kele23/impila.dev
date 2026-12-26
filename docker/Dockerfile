@@ -70,7 +70,7 @@ RUN mkdir ./data
 # It is just for safety, as by default it is disabled in the latest Node.js now.
 # See https://github.com/microsoft/node-pty/issues/630#issuecomment-1987212447
 ENV UV_USE_IO_URING=0
-# Nitro listens on HOST/PORT; DOCKGE_HOSTNAME/DOCKGE_PORT and DOCKGE_SSL_* are mapped onto them at runtime.
+# Nitro listens on HOST/PORT; IMPILA_HOSTNAME/IMPILA_PORT and IMPILA_SSL_* are mapped onto them at runtime.
 ENV HOST=0.0.0.0
 ENV PORT=5001
 

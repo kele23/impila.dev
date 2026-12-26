@@ -1,0 +1,122 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadConfig } from "./config";
+
+const ENV_KEYS = [
+    "IMPILA_PORT",
+    "IMPILA_HOSTNAME",
+    "IMPILA_DATA_DIR",
+    "IMPILA_STACKS_DIR",
+    "IMPILA_ENABLE_CONSOLE",
+    "IMPILA_SSL_KEY",
+    "IMPILA_SSL_CERT",
+    "IMPILA_SSL_KEY_PASSPHRASE",
+    "DOCKGE_PORT",
+    "DOCKGE_HOSTNAME",
+    "DOCKGE_DATA_DIR",
+    "DOCKGE_STACKS_DIR",
+    "DOCKGE_ENABLE_CONSOLE",
+    "DOCKGE_SSL_KEY",
+    "DOCKGE_SSL_CERT",
+    "DOCKGE_SSL_KEY_PASSPHRASE",
+    "PORT",
+    "HOST",
+    "NITRO_PORT",
+    "NITRO_HOST",
+] as const;
+
+const defaultStacksDir = process.platform === "win32" ? "./stacks" : "/opt/stacks";
+
+let snapshot: Record<string, string | undefined>;
+
+beforeEach(() => {
+    snapshot = {};
+    for (const key of ENV_KEYS) {
+        snapshot[key] = process.env[key];
+        delete process.env[key];
+    }
+});
+
+afterEach(() => {
+    for (const key of ENV_KEYS) {
+        if (snapshot[key] === undefined) {
+            delete process.env[key];
+        } else {
+            process.env[key] = snapshot[key];
+        }
+    }
+});
+
+describe("loadConfig", () => {
+    it("uses defaults with an empty environment", () => {
+        const config = loadConfig([]);
+        expect(config).toEqual({
+            sslKey: undefined,
+            sslCert: undefined,
+            sslKeyPassphrase: undefined,
+            port: 5001,
+            hostname: undefined,
+            dataDir: "./data/",
+            stacksDir: defaultStacksDir,
+            enableConsole: false,
+        });
+    });
+
+    it("reads the IMPILA_* variables", () => {
+        process.env.IMPILA_PORT = "6001";
+        process.env.IMPILA_HOSTNAME = "127.0.0.2";
+        process.env.IMPILA_DATA_DIR = "/data";
+        process.env.IMPILA_STACKS_DIR = "/stacks";
+        process.env.IMPILA_ENABLE_CONSOLE = "true";
+        process.env.IMPILA_SSL_KEY = "key.pem";
+        process.env.IMPILA_SSL_CERT = "cert.pem";
+        process.env.IMPILA_SSL_KEY_PASSPHRASE = "secret";
+
+        expect(loadConfig([])).toEqual({
+            sslKey: "key.pem",
+            sslCert: "cert.pem",
+            sslKeyPassphrase: "secret",
+            port: 6001,
+            hostname: "127.0.0.2",
+            dataDir: "/data",
+            stacksDir: "/stacks",
+            enableConsole: true,
+        });
+    });
+
+    it("ignores the old DOCKGE_* names", () => {
+        process.env.DOCKGE_PORT = "7001";
+        process.env.DOCKGE_HOSTNAME = "127.0.0.3";
+        process.env.DOCKGE_DATA_DIR = "/old-data";
+        process.env.DOCKGE_STACKS_DIR = "/old-stacks";
+        process.env.DOCKGE_ENABLE_CONSOLE = "true";
+        process.env.DOCKGE_SSL_KEY = "old-key.pem";
+
+        const config = loadConfig([]);
+        expect(config.port).toBe(5001);
+        expect(config.hostname).toBeUndefined();
+        expect(config.dataDir).toBe("./data/");
+        expect(config.stacksDir).toBe(defaultStacksDir);
+        expect(config.enableConsole).toBe(false);
+        expect(config.sslKey).toBeUndefined();
+    });
+
+    it("prefers CLI flags and IMPILA_* over Nitro/PORT fallbacks", () => {
+        process.env.IMPILA_PORT = "6001";
+        process.env.IMPILA_HOSTNAME = "127.0.0.2";
+        process.env.PORT = "8001";
+        process.env.HOST = "0.0.0.0";
+
+        expect(loadConfig(["--port", "9001", "--hostname", "127.0.0.4"])).toMatchObject({
+            port: 9001,
+            hostname: "127.0.0.4",
+        });
+        expect(loadConfig([])).toMatchObject({ port: 6001, hostname: "127.0.0.2" });
+    });
+
+    it("falls back to Nitro/PORT variables when IMPILA_* are absent", () => {
+        process.env.NITRO_PORT = "8101";
+        process.env.NITRO_HOST = "127.0.0.5";
+
+        expect(loadConfig([])).toMatchObject({ port: 8101, hostname: "127.0.0.5" });
+    });
+});

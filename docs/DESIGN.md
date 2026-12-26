@@ -110,6 +110,6 @@ preflight is imported in the app entry only.
   (16/24/32/48), `favicon-32.png`, `apple-touch-icon.png` (180),
   `icon-192x192.png`/`icon-512x512.png`, and the impila `manifest.json`
   (`theme_color`/`background_color` #0b0f14).
-- **Site:** https://impila.dev. Open items: outline the wordmark before public release; rename
-  the Docker image/registry. Compatibility identifiers kept: `DOCKGE_*` env vars, `data/dockge.db`,
-  `x-dockge` YAML key and `isManagedByDockge` API field.
+- **Site:** https://impila.dev. Open items: outline the wordmark before public release.
+  Environment variables use the `IMPILA_*` prefix. Compatibility identifiers kept:
+  `data/dockge.db`, `x-dockge` YAML key and `isManagedByDockge` API field.

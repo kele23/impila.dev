@@ -95,30 +95,31 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
     return args;
 }
 
-/** Resolve configuration from CLI flags, DOCKGE_* env vars, Nitro env vars and defaults. */
+/** Resolve configuration from CLI flags, IMPILA_* env vars, Nitro env vars and defaults. */
 export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
     const args = parseCliArguments(argv);
 
-    const port = Number(args.port ?? process.env.DOCKGE_PORT ?? process.env.NITRO_PORT ?? process.env.PORT) || 5001;
-    const hostname = args.hostname ?? process.env.DOCKGE_HOSTNAME ?? process.env.NITRO_HOST ?? process.env.HOST ?? undefined;
+    const port = Number(args.port ?? process.env.IMPILA_PORT ?? process.env.NITRO_PORT ?? process.env.PORT) || 5001;
+    const hostname = args.hostname ?? process.env.IMPILA_HOSTNAME ?? process.env.NITRO_HOST ?? process.env.HOST ?? undefined;
 
     return {
-        sslKey: args.sslKey ?? process.env.DOCKGE_SSL_KEY ?? undefined,
-        sslCert: args.sslCert ?? process.env.DOCKGE_SSL_CERT ?? undefined,
-        sslKeyPassphrase: args.sslKeyPassphrase ?? process.env.DOCKGE_SSL_KEY_PASSPHRASE ?? undefined,
+        sslKey: args.sslKey ?? process.env.IMPILA_SSL_KEY ?? undefined,
+        sslCert: args.sslCert ?? process.env.IMPILA_SSL_CERT ?? undefined,
+        sslKeyPassphrase: args.sslKeyPassphrase ?? process.env.IMPILA_SSL_KEY_PASSPHRASE ?? undefined,
         port,
         hostname,
-        dataDir: args.dataDir ?? process.env.DOCKGE_DATA_DIR ?? "./data/",
-        stacksDir: args.stacksDir ?? process.env.DOCKGE_STACKS_DIR ?? defaultStacksDir(),
-        enableConsole: args.enableConsole ?? process.env.DOCKGE_ENABLE_CONSOLE === "true",
+        dataDir: args.dataDir ?? process.env.IMPILA_DATA_DIR ?? "./data/",
+        stacksDir: args.stacksDir ?? process.env.IMPILA_STACKS_DIR ?? defaultStacksDir(),
+        enableConsole: args.enableConsole ?? process.env.IMPILA_ENABLE_CONSOLE === "true",
     };
 }
 
 /**
  * Nitro's node-server entry reads PORT/HOST and NITRO_SSL_CERT/NITRO_SSL_KEY
  * from process.env. This runs at plugin module load time (before the server
- * starts listening) so DOCKGE_* keeps its legacy meaning. An encrypted TLS
- * key is decrypted with DOCKGE_SSL_KEY_PASSPHRASE into PEM for Nitro.
+ * starts listening), so the IMPILA_* variables map onto Nitro's own environment.
+ * Only IMPILA_* names are read (no legacy DOCKGE_* fallback). An encrypted TLS
+ * key is decrypted with IMPILA_SSL_KEY_PASSPHRASE into PEM for Nitro.
  */
 export function applyNitroEnvMapping(argv: string[] = process.argv.slice(2)) {
     // Legacy boot imported "dotenv/config"; Node 24 can load .env natively

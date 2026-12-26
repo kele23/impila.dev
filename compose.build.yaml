@@ -13,7 +13,7 @@ services:
       - ./data:/app/data
       - /opt/stacks:/opt/stacks
     environment:
-      - DOCKGE_STACKS_DIR=/opt/stacks
-      # - DOCKGE_ENABLE_CONSOLE=true
+      - IMPILA_STACKS_DIR=/opt/stacks
+      # - IMPILA_ENABLE_CONSOLE=true
       # - PUID=1000
       # - PGID=1000

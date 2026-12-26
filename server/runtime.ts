@@ -380,7 +380,7 @@ export class Runtime {
         if (!hideVersion) {
             versionProperty = this.packageVersion;
             latestVersionProperty = this.checkVersion.latestVersion;
-            isContainer = process.env.DOCKGE_IS_CONTAINER === "1";
+            isContainer = process.env.IMPILA_IS_CONTAINER === "1";
         }
 
         session.sendEvent("info", {

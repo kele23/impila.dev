@@ -1,7 +1,7 @@
 {
     "consoleSettings": {
         "title": "Host Console Access",
-        "envDisabledHint": "The console is disabled at deployment level (DOCKGE_ENABLE_CONSOLE); the setting has no effect until it is turned on in the environment.",
+        "envDisabledHint": "The console is disabled at deployment level (IMPILA_ENABLE_CONSOLE); the setting has no effect until it is turned on in the environment.",
         "allow": "Allow the privileged host console",
         "allowHint": "When the Docker socket is mounted, this console is effectively a root shell on the host. Turning it off here applies to newly opened terminals immediately.",
         "audit": "Record console audit trail",
@@ -180,7 +180,7 @@
     "dockerCode": "docker",
     "rmCode": "rm",
     "rmRfCode": "rm -rf",
-    "envVarCode": "DOCKGE_ENABLE_CONSOLE=true",
+    "envVarCode": "IMPILA_ENABLE_CONSOLE=true",
     "confirmLeaveStack": "You are currently editing a stack. Are you sure you want to leave?",
     "composeDiag": {
         "parseError": "YAML error: {message}",

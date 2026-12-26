@@ -24,9 +24,9 @@ func envOr(names ...string) string {
 }
 
 func main() {
-	// Is K8S + "dockge" as the container name
+	// Is K8S + "impila" as the container name
 	// See https://github.com/louislam/uptime-kuma/pull/2083
-	isK8s := strings.HasPrefix(os.Getenv("DOCKGE_PORT"), "tcp://")
+	isK8s := strings.HasPrefix(os.Getenv("IMPILA_PORT"), "tcp://")
 
 	// process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
 	http.DefaultTransport.(*http.Transport).TLSClientConfig = &tls.Config{
@@ -37,20 +37,20 @@ func main() {
 		Timeout: 28 * time.Second,
 	}
 
-	sslKey := envOr("DOCKGE_SSL_KEY", "NITRO_SSL_KEY")
-	sslCert := envOr("DOCKGE_SSL_CERT", "NITRO_SSL_CERT")
+	sslKey := envOr("IMPILA_SSL_KEY", "NITRO_SSL_KEY")
+	sslCert := envOr("IMPILA_SSL_CERT", "NITRO_SSL_CERT")
 
-	hostname := envOr("DOCKGE_HOST")
+	hostname := envOr("IMPILA_HOSTNAME")
 	if len(hostname) == 0 {
 		hostname = "127.0.0.1"
 	}
 
 	port := ""
-	// DOCKGE_PORT is override by K8S unexpectedly,
+	// IMPILA_PORT is overridden by K8S unexpectedly,
 	if !isK8s {
-		port = envOr("DOCKGE_PORT")
+		port = envOr("IMPILA_PORT")
 	}
-	// The Nitro server listens on PORT (DOCKGE_PORT is mapped to it by the app).
+	// The Nitro server listens on PORT (IMPILA_PORT is mapped to it by the app).
 	if len(port) == 0 {
 		port = envOr("NITRO_PORT", "PORT")
 	}
