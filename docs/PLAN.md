@@ -3,8 +3,8 @@
 Durable scope lives here; working micro-plans live in untracked
 `../plans/<scope>-<topic>.md` — one file per unit of work, atomic `- [ ]`
 steps with a status line when done, deleted once complete and summarized in
-SPRINTS.md. No pushable remote is configured yet, so these files double as
-the issue backlog; tracking moves to GitHub Issues once a fork remote exists.
+SPRINTS.md. The public repository is https://github.com/kele23/impila.dev and issues are
+tracked there; untracked plans stay as working notes.
 
 | Scope | Working plan (untracked) | Status |
 |---|---|---|

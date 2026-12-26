@@ -223,7 +223,7 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       shell, stacks, actions, editor, logs/terminal, mobile 390/360) and 40/40 on the real Nitro
       production server (setup/login, real file API + mtime conflict, host PTY, restart);
       screenshots in /tmp/verify-impila/shots (not committed).
-- [ ] Follow-ups (owner): Docker image/registry and repository URLs; outlined wordmark before
+- [ ] Follow-ups (owner): Docker image/registry and image publishing workflow (nightly workflow removed until decided); outlined wordmark before
       launch (lockups use live text); register `impila.dev`/`impila.app` (RDAP free at decision
       time); refreshed UI screenshots; version-check
       endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.

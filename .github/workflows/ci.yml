@@ -2,11 +2,11 @@ name: Node.js CI - impila
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths-ignore:
       - '*.md'
   pull_request:
-    branches: [master]
+    branches: [main]
     paths-ignore:
       - '*.md'
 
@@ -14,7 +14,7 @@ jobs:
   ci:
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest, ARM, ARM64]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         node: [24] # Can be changed
     runs-on: ${{ matrix.os }}
     steps:

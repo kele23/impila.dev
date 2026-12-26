@@ -9,7 +9,7 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
 [impila.dev](https://impila.dev) · Built on [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
 
 > [!NOTE]
-> The Docker image (`louislam/dockge`), repository links and some on-disk names still use the upstream Dockge names so existing deployments keep working. Renaming them is tracked separately.
+> The Docker image (`louislam/dockge`) and some on-disk names still use the upstream Dockge names so existing deployments keep working. Publishing an `impila.dev` image is tracked separately.
 
 ## Brand
 
@@ -212,10 +212,10 @@ If you love this project, please consider giving it a ⭐.
 ## 🗣️ Community and Contribution
 
 ### Bug Report
-Upstream Dockge tracker (until impila has its own): https://github.com/louislam/dockge/issues
+Issue tracker: https://github.com/kele23/impila.dev/issues
 
 ### Ask for Help / Discussions
-Upstream Dockge discussions: https://github.com/louislam/dockge/discussions
+Discussions: https://github.com/kele23/impila.dev/discussions
 
 ### Translation
 If you want to translate impila into your language, please read the [Translation Guide](./src/lang/README.md)

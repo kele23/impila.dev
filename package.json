@@ -2,6 +2,13 @@
     "name": "impila",
     "description": "Self-hosted Docker Compose stack manager.",
     "homepage": "https://impila.dev",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/kele23/impila.dev.git"
+    },
+    "bugs": {
+        "url": "https://github.com/kele23/impila.dev/issues"
+    },
     "keywords": [
         "docker",
         "compose",
