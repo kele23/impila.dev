@@ -1,0 +1,117 @@
+import { checkLogin } from "../../util";
+import type { RpcHandler } from "../context";
+import { FileService } from "../../services/files";
+import { log } from "../../log";
+
+function fail(reply: (...args: unknown[]) => void, error: unknown) {
+    const e = error as { code?: string; message?: string };
+    const payload = {
+        ok: false,
+        code: e?.code ?? (error instanceof Error ? FileService.errorCode(error) : "error"),
+        message: String(e?.message ?? error),
+    };
+    reply(payload);
+    if (e?.message) {
+        log.debug("file", "Failure: " + payload.message);
+    }
+}
+
+const listStackDir: RpcHandler = async (ctx, args, reply) => {
+    const [ stackName, subPath ] = args;
+    try {
+        checkLogin(ctx.session);
+        const res = await ctx.runtime.fileService.listDir(stackName as string, subPath);
+        reply({
+            ok: true,
+            entries: res.entries,
+            truncated: res.truncated,
+        });
+    } catch (err) {
+        fail(reply, err);
+    }
+};
+
+const readStackFile: RpcHandler = async (ctx, args, reply) => {
+    const [ stackName, relPath ] = args;
+    try {
+        checkLogin(ctx.session);
+        const res = await ctx.runtime.fileService.read(stackName as string, relPath);
+        reply({
+            ok: true,
+            content: res.content,
+            size: res.size,
+            mtimeMs: res.mtimeMs,
+        });
+    } catch (err) {
+        fail(reply, err);
+    }
+};
+
+const writeStackFile: RpcHandler = async (ctx, args, reply) => {
+    const [ stackName, relPath, content, expectedMtimeMs ] = args;
+    try {
+        checkLogin(ctx.session);
+        const res = await ctx.runtime.fileService.write(
+            stackName as string,
+            relPath,
+            content,
+            expectedMtimeMs,
+            { userId: ctx.session.userID },
+        );
+        if (res.canonical) {
+            // Same notification saveStack emits, so dashboards refresh now.
+            void ctx.runtime.sendStackList().catch((error) => {
+                log.error("server", error);
+            });
+        }
+        reply({
+            ok: true,
+            mtimeMs: res.mtimeMs,
+            size: res.size,
+        });
+    } catch (err) {
+        fail(reply, err);
+    }
+};
+
+const createStackFile: RpcHandler = async (ctx, args, reply) => {
+    const [ stackName, relPath ] = args;
+    try {
+        checkLogin(ctx.session);
+        await ctx.runtime.fileService.create(stackName as string, relPath, { userId: ctx.session.userID });
+        reply({ ok: true });
+    } catch (err) {
+        fail(reply, err);
+    }
+};
+
+const renameStackFile: RpcHandler = async (ctx, args, reply) => {
+    const [ stackName, fromRel, toRel ] = args;
+    try {
+        checkLogin(ctx.session);
+        await ctx.runtime.fileService.rename(stackName as string, fromRel, toRel, { userId: ctx.session.userID });
+        reply({ ok: true });
+    } catch (err) {
+        fail(reply, err);
+    }
+};
+
+const deleteStackFile: RpcHandler = async (ctx, args, reply) => {
+    const [ stackName, relPath ] = args;
+    try {
+        checkLogin(ctx.session);
+        await ctx.runtime.fileService.delete(stackName as string, relPath, { userId: ctx.session.userID });
+        reply({ ok: true });
+    } catch (err) {
+        fail(reply, err);
+    }
+};
+
+export const fileHandlers: Record<string, RpcHandler> = {
+    listStackDir,
+    readStackFile,
+    writeStackFile,
+    createStackFile,
+    renameStackFile,
+    deleteStackFile,
+};

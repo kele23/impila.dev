@@ -139,10 +139,10 @@ docker compose pull && docker compose up -d
 Project layout (single package at the repository root):
 
 - `src/` — Vue 3 client (`src/app/` is the active app)
-- `server/` — Nitro v3 backend (`server/routes/` is scanned by Nitro)
+- `server/` — Nitro v3 backend (`server/routes/` HTTP + `/ws` routes, `server/plugins/` startup/close hooks, `server/services/` auth/settings/stacks/files/terminals/agents, `server/db/` node:sqlite schema + migrations, `server/ws/` WebSocket RPC dispatch)
 - `common/` — shared code and tests
 - `public/` — static assets (favicons, manifest, `robots.txt`)
-- `scripts/` — build, release and maintenance helpers
+- `scripts/` — build, release and maintenance helpers (including `reset-password.ts` and the Go healthcheck)
 - `docs/` — design, planning and contribution documents
 
 Requirements: Node.js >= 24 and pnpm 11.
@@ -164,9 +164,33 @@ with `HOST=0.0.0.0` and `PORT=5001`, and keeps the console tooling from the base
 Build it with `pnpm run build:image-local` (base image first) or
 `docker build -f docker/Dockerfile .`.
 
-The Nitro migration is in progress: the SPA, `/api/health`, `/robots.txt` and the API 404
-fallback are served by Nitro; the remaining HTTP routes, database and realtime handlers are
-still being ported from the legacy Express + Socket.IO server under `server/`.
+Backend notes:
+
+- The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The
+  database file is `<DOCKGE_DATA_DIR>/dockge.db` and schema migrations in
+  `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
+- Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`,
+  envelope and dispatch in `server/ws/`). Remote Dockge agents must use the same protocol;
+  old Socket.IO remote agents are not supported and all instances should be upgraded together.
+- Runtime configuration (environment variables; the built server also accepts the matching
+  `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`,
+  `--sslKeyPassphrase` and `--enableConsole` CLI flags):
+  - `DOCKGE_PORT` / `DOCKGE_HOSTNAME` — listen port/host (mapped to Nitro's `PORT`/`HOST`;
+    defaults `5001` and all interfaces). `PORT`, `HOST`, `NITRO_PORT` and `NITRO_HOST` are
+    honoured too.
+  - `DOCKGE_DATA_DIR` — SQLite data directory (default `./data`)
+  - `DOCKGE_STACKS_DIR` — stacks directory (default `/opt/stacks`, `./stacks` on Windows)
+  - `DOCKGE_ENABLE_CONSOLE=true` — enable the host console (also gated by the
+    `consoleAllow` setting)
+  - `DOCKGE_SSL_KEY` + `DOCKGE_SSL_CERT` — serve HTTPS/WSS;
+    `DOCKGE_SSL_KEY_PASSPHRASE` decrypts an encrypted private key at startup
+    (applied by the built server with `pnpm start`; the Vite dev/preview server stays HTTP
+    unless TLS is configured in Vite)
+  - `DOCKGE_IS_CONTAINER=1`, `DOCKGE_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`,
+    `TEST_CHECK_VERSION=1` — existing compatibility flags
+- `pnpm reset-password` works directly against the SQLite database (no running Socket.IO
+  server is needed): it resets the first user's password and the JWT secret and, when the
+  server is reachable, disconnects existing browser sessions over `/ws`.
 
 ## Screenshots
 

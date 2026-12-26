@@ -2,7 +2,8 @@
  * Common utilities for backend and frontend
  */
 import yaml, { Document, Pair, Scalar } from "yaml";
-import { DotenvParseOutput } from "dotenv";
+
+type EnvMap = Record<string, string | undefined>;
 
 // Init dayjs
 import dayjs from "dayjs";
@@ -26,21 +27,29 @@ export interface BaseRes {
     msg?: string;
 }
 
-let randomBytes : (numBytes: number) => Uint8Array;
-initRandomBytes();
+type RandomBytesFn = (numBytes: number) => Uint8Array;
 
-async function initRandomBytes() {
-    if (typeof window !== "undefined" && window.crypto) {
-        randomBytes = function randomBytes(numBytes: number) {
-            const bytes = new Uint8Array(numBytes);
-            for (let i = 0; i < numBytes; i += 65536) {
-                window.crypto.getRandomValues(bytes.subarray(i, i + Math.min(numBytes - i, 65536)));
-            }
-            return bytes;
-        };
-    } else {
-        randomBytes = (await import("node:crypto")).randomBytes;
+function webCryptoRandomBytes(numBytes: number): Uint8Array {
+    const bytes = new Uint8Array(numBytes);
+    for (let i = 0; i < numBytes; i += 65536) {
+        globalThis.crypto.getRandomValues(bytes.subarray(i, i + Math.min(numBytes - i, 65536)));
     }
+    return bytes;
+}
+
+let randomBytes : RandomBytesFn;
+if (typeof globalThis.crypto?.getRandomValues === "function") {
+    // Browsers and Node 24 both expose Web Crypto synchronously.
+    randomBytes = webCryptoRandomBytes;
+} else {
+    randomBytes = () => {
+        throw new Error("A cryptographically secure random generator is not available");
+    };
+    void import("node:crypto").then((cryptoModule) => {
+        randomBytes = cryptoModule.randomBytes;
+    }).catch(() => {
+        // keep the throwing fallback
+    });
 }
 
 export const ALL_ENDPOINTS = "##ALL_DOCKGE_ENDPOINTS##";
@@ -390,7 +399,7 @@ export function envsubst(string : string, variables : LooseObject) : string {
  * @param env Environment variables
  * @returns string Yaml string with environment variables replaced
  */
-export function envsubstYAML(content : string, env : DotenvParseOutput) : string {
+export function envsubstYAML(content : string, env : EnvMap) : string {
     const doc = yaml.parseDocument(content);
     if (doc.contents) {
         // @ts-ignore
@@ -406,7 +415,7 @@ export function envsubstYAML(content : string, env : DotenvParseOutput) : string
  * @param pair
  * @param env
  */
-function traverseYAML(pair : Pair, env : DotenvParseOutput) : void {
+function traverseYAML(pair : Pair, env : EnvMap) : void {
     // @ts-ignore
     if (pair.value && pair.value.items) {
         // @ts-ignore

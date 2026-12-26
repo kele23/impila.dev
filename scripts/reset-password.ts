@@ -1,26 +1,27 @@
-import { Database } from "../server/database";
-import { R } from "redbean-node";
-import readline from "readline";
-import { User } from "../server/models/user";
-import { DockgeServer } from "../server/dockge-server";
+import readline from "node:readline";
+import { loadConfig } from "../server/config";
+import { Database } from "../server/db/database";
+import { SettingRepository, UserRepository } from "../server/db/repositories";
+import { generatePasswordHash } from "../server/password-hash";
+import { genSecret } from "../common/util-common";
 import { log } from "../server/log";
-import { io } from "socket.io-client";
-import { BaseRes } from "../common/util-common";
 
 console.log("== Dockge Reset Password Tool ==");
 
 const rl = readline.createInterface({
     input: process.stdin,
-    output: process.stdout
+    output: process.stdout,
 });
 
-const server = new DockgeServer();
+const config = loadConfig();
+const database = new Database(config.dataDir);
+const userRepo = new UserRepository(database);
+const settingRepo = new SettingRepository(database);
 
 export const main = async () => {
-    // Check if
     console.log("Connecting the database");
     try {
-        await Database.init(server);
+        database.open();
     } catch (e) {
         if (e instanceof Error) {
             log.error("server", "Failed to connect to your database: " + e.message);
@@ -31,22 +32,22 @@ export const main = async () => {
     try {
         // No need to actually reset the password for testing, just make sure no connection problem. It is ok for now.
         if (!process.env.TEST_BACKEND) {
-            const user = await R.findOne("user");
-            if (! user) {
+            const user = userRepo.findFirst();
+            if (!user) {
                 throw new Error("user not found, have you installed?");
             }
 
             console.log("Found user: " + user.username);
 
             while (true) {
-                let password = await question("New Password: ");
-                let confirmPassword = await question("Confirm New Password: ");
+                const password = await question("New Password: ");
+                const confirmPassword = await question("Confirm New Password: ");
 
                 if (password === confirmPassword) {
-                    await User.resetPassword(user.id, password);
+                    userRepo.updatePassword(user.id, generatePasswordHash(password));
 
-                    // Reset all sessions by reset jwt secret
-                    await server.initJWTSecret();
+                    // Reset all sessions by resetting the jwt secret
+                    resetJwtSecret();
 
                     console.log("Password reset successfully.");
 
@@ -65,61 +66,128 @@ export const main = async () => {
         }
     }
 
-    await Database.close();
+    database.close();
     rl.close();
 
     console.log("Finished.");
 };
+
+function resetJwtSecret() {
+    const value = generatePasswordHash(genSecret());
+    const existing = settingRepo.findByKey("jwtSecret");
+    if (existing) {
+        settingRepo.updateValueByKey("jwtSecret", value);
+    } else {
+        settingRepo.insert("jwtSecret", value, null);
+    }
+}
 
 /**
  * Ask question of user
  * @param question Question to ask
  * @returns Users response
  */
-function question(question : string) : Promise<string> {
+function question(promptText: string): Promise<string> {
     return new Promise((resolve) => {
-        rl.question(question, (answer) => {
+        rl.question(promptText, (answer) => {
             resolve(answer);
         });
     });
 }
 
-function disconnectAllSocketClients(username : string, password : string) : Promise<void> {
+function getLocalWebSocketURL(): string {
+    const protocol = config.sslKey && config.sslCert ? "wss" : "ws";
+    let host = config.hostname || "localhost";
+    if (host === "0.0.0.0" || host === "::") {
+        host = "127.0.0.1";
+    }
+    return `${protocol}://${host}:${config.port}/ws`;
+}
+
+function disconnectAllSocketClients(username: string, password: string): Promise<void> {
     return new Promise((resolve) => {
-        const url = server.getLocalWebSocketURL();
+        const url = getLocalWebSocketURL();
 
         console.log("Connecting to " + url + " to disconnect all other socket clients");
 
-        // Disconnect all socket connections
-        const socket = io(url, {
-            reconnection: false,
-            timeout: 5000,
-        });
-        socket.on("connect", () => {
-            socket.emit("login", {
-                username,
-                password,
-            }, (res : BaseRes) => {
-                if (res.ok) {
-                    console.log("Logged in.");
-                    socket.emit("disconnectOtherSocketClients");
-                } else {
-                    console.warn("Login failed.");
-                    console.warn("Please restart the server to disconnect all sessions.");
-                }
-                socket.close();
-            });
-        });
+        let settled = false;
+        let ws: WebSocket | undefined;
+        let timer: ReturnType<typeof setTimeout> | undefined;
 
-        socket.on("connect_error", function () {
-            // The localWebSocketURL is not guaranteed to be working for some complicated Uptime Kuma setup
-            // Ask the user to restart the server manually
+        const finish = () => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            if (timer) {
+                clearTimeout(timer);
+            }
+            try {
+                ws?.close();
+            } catch {
+                // ignore
+            }
+            resolve();
+        };
+
+        try {
+            ws = new WebSocket(url);
+        } catch {
             console.warn("Failed to connect to " + url);
             console.warn("Please restart the server to disconnect all sessions manually.");
             resolve();
+            return;
+        }
+
+        timer = setTimeout(() => {
+            console.warn("Failed to connect to " + url);
+            console.warn("Please restart the server to disconnect all sessions manually.");
+            finish();
+        }, 5000);
+
+        ws.addEventListener("open", () => {
+            ws?.send(JSON.stringify({
+                t: "call",
+                id: 1,
+                event: "login",
+                args: [ { username, password } ],
+            }));
         });
-        socket.on("disconnect", () => {
-            resolve();
+
+        ws.addEventListener("message", (event) => {
+            let frame: { t?: string; id?: number; args?: Array<Record<string, unknown>> };
+            try {
+                frame = JSON.parse(String(event.data));
+            } catch {
+                return;
+            }
+            if (frame.t !== "ack" || frame.id !== 1) {
+                return;
+            }
+            const res = frame.args?.[0];
+            if (res?.ok) {
+                console.log("Logged in.");
+                ws?.send(JSON.stringify({
+                    t: "call",
+                    id: 2,
+                    event: "disconnectOtherSocketClients",
+                    args: [],
+                }));
+            } else {
+                console.warn("Login failed.");
+                console.warn("Please restart the server to disconnect all sessions.");
+            }
+            finish();
+        });
+
+        ws.addEventListener("error", () => {
+            console.warn("Failed to connect to " + url);
+            console.warn("Please restart the server to disconnect all sessions manually.");
+            finish();
+        });
+
+        ws.addEventListener("close", () => {
+            finish();
         });
     });
 }

@@ -23,7 +23,7 @@ RUN if ! command -v pnpm >/dev/null 2>&1; then \
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # pnpm reads pnpm-workspace.yaml (allowBuilds) to run native install scripts.
-# node-pty and @louislam/sqlite3 ship prebuilds for node 24; no toolchain needed.
+# node-pty ships prebuilds for node 24; no toolchain needed (SQLite is built into Node).
 # Development dependencies are required by the Vite + Nitro build.
 RUN pnpm install --frozen-lockfile --store-dir /tmp/pnpm-store
 COPY index.html ./
@@ -51,6 +51,8 @@ RUN mkdir ./data
 # - https://github.com/sagemathinc/cocalc/issues/6963
 # - https://github.com/microsoft/node-pty/issues/630#issuecomment-1987212447
 ENV UV_USE_IO_URING=0
+# Nitro listens on HOST/PORT; the runtime maps DOCKGE_HOSTNAME/DOCKGE_PORT
+# (and DOCKGE_SSL_*) onto them so the legacy environment keeps working.
 ENV HOST=0.0.0.0
 ENV PORT=5001
 

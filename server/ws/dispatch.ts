@@ -1,0 +1,175 @@
+import { ALL_ENDPOINTS } from "../../common/util-common";
+import { checkLogin } from "../util";
+import { log } from "../log";
+import type { ClientSession } from "./session";
+import type { RpcHandler, RpcReply } from "./context";
+import { mainHandlers } from "./handlers/auth-settings";
+import { agentCrudHandlers } from "./handlers/agent-crud";
+import { fileHandlers } from "./handlers/files";
+import { stackHandlers } from "./handlers/stacks";
+import { terminalHandlers } from "./handlers/terminals";
+
+export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
+
+/** Top-level C->S events (old socket.emit(event, ...args)). */
+const topHandlers: Record<string, RpcHandler> = {
+    ...mainHandlers,
+    ...agentCrudHandlers,
+    ...fileHandlers,
+};
+
+/** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
+const agentHandlers: Record<string, RpcHandler> = {
+    ...stackHandlers,
+    ...terminalHandlers,
+};
+
+function makeReply(session: ClientSession, id: number | undefined): RpcReply {
+    let replied = false;
+    return (...args: unknown[]) => {
+        if (replied) {
+            return;
+        }
+        replied = true;
+        if (typeof id === "number") {
+            session.sendAck(id, args);
+        }
+    };
+}
+
+async function invoke(
+    table: Record<string, RpcHandler>,
+    event: string,
+    ctx: { runtime: ClientSession["runtime"]; session: ClientSession },
+    args: unknown[],
+    reply: RpcReply,
+) {
+    const handler = table[event];
+    if (!handler) {
+        log.debug("ws", "Unknown event: " + event);
+        return;
+    }
+    try {
+        await handler(ctx, args, reply);
+    } catch (error) {
+        if (error instanceof Error) {
+            log.error("ws", `Event ${event} failed: ${error.stack ?? error.message}`);
+        } else {
+            log.error("ws", `Event ${event} failed: ${String(error)}`);
+        }
+    }
+}
+
+export async function dispatchCall(session: ClientSession, event: string, args: unknown[], id?: number) {
+    const ctx = { runtime: session.runtime, session };
+    const reply = makeReply(session, id);
+    await invoke(topHandlers, event, ctx, args, reply);
+}
+
+export async function dispatchCallAgent(
+    session: ClientSession,
+    endpoint: string,
+    eventName: string,
+    args: unknown[],
+    id?: number,
+) {
+    const ctx = { runtime: session.runtime, session };
+    const reply = makeReply(session, id);
+
+    try {
+        checkLogin(session);
+
+        // Check Type
+        if (typeof endpoint !== "string") {
+            throw new Error("Endpoint must be a string: " + endpoint);
+        }
+        if (typeof eventName !== "string") {
+            throw new Error("Event name must be a string");
+        }
+
+        if (endpoint === ALL_ENDPOINTS) {
+            // Send to all endpoints (remote only; never local)
+            log.debug("agent", "Sending to all endpoints: " + eventName);
+            session.agentManager.emitToAllEndpoints(eventName, args);
+        } else if (!endpoint || endpoint === session.endpoint) {
+            // Direct connection or matching endpoint
+            log.debug("agent", "Matched endpoint: " + eventName);
+            await invoke(agentHandlers, eventName, ctx, args, reply);
+        } else {
+            log.debug("agent", "Proxying request to " + endpoint + " for " + eventName);
+            await session.agentManager.emitToEndpoint(endpoint, eventName, args, (...ackArgs) => {
+                reply(...ackArgs);
+            });
+        }
+    } catch (e) {
+        if (e instanceof Error) {
+            log.warn("agent", e.message);
+        }
+    }
+}
+
+/**
+ * Process one WebSocket text frame according to the WS RPC envelope.
+ * Binary frames close 1003, malformed JSON closes 1003 and frames above
+ * 16 MiB close 1009.
+ */
+export function handleClientMessage(session: ClientSession, rawData: unknown) {
+    if (typeof rawData !== "string") {
+        session.close(1003, "Binary frames are not supported");
+        return;
+    }
+
+    if (Buffer.byteLength(rawData, "utf8") > MAX_FRAME_BYTES) {
+        session.close(1009, "Message too big");
+        return;
+    }
+
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(rawData);
+    } catch {
+        session.close(1003, "Malformed JSON");
+        return;
+    }
+
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        session.close(1003, "Malformed frame");
+        return;
+    }
+
+    const frame = parsed as Record<string, unknown>;
+
+    switch (frame.t) {
+        case "ping":
+            session.sendPong();
+            return;
+        case "call": {
+            if (typeof frame.event !== "string") {
+                log.debug("ws", "Ignoring call without event");
+                return;
+            }
+            const args = Array.isArray(frame.args) ? frame.args : [];
+            const id = typeof frame.id === "number" ? frame.id : undefined;
+            void dispatchCall(session, frame.event, args, id);
+            return;
+        }
+        case "callAgent": {
+            const endpoint = frame.endpoint;
+            const eventName = frame.event;
+            if (typeof endpoint !== "string") {
+                log.warn("agent", "Endpoint must be a string: " + endpoint);
+                return;
+            }
+            if (typeof eventName !== "string") {
+                log.warn("agent", "Event name must be a string");
+                return;
+            }
+            const args = Array.isArray(frame.args) ? frame.args : [];
+            const id = typeof frame.id === "number" ? frame.id : undefined;
+            void dispatchCallAgent(session, endpoint, eventName, args, id);
+            return;
+        }
+        default:
+            log.debug("ws", "Unknown frame type: " + String(frame.t));
+    }
+}

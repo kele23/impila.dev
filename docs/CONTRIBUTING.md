@@ -93,7 +93,11 @@ Project layout: `src/` Vue client, `server/` Nitro backend, `common/` shared cod
 
 ## Database Migration
 
-TODO
+The backend uses Node 24's built-in `node:sqlite`. Schema migrations are ordered entries in
+`server/db/migrations.ts` and run automatically on startup; the applied version is stored in
+`PRAGMA user_version`. Add new migrations at the end of the list; do not edit migrations that
+have already shipped. To back up a running instance, copy `<dataDir>/dockge.db` together with
+its `-wal`/`-shm` files (the DB is checkpointed and closed on shutdown).
 
 ## Dependencies
 
@@ -102,7 +106,8 @@ Both frontend and backend share the same package.json. However, the frontend dep
 - Frontend dependencies = "devDependencies"
     - Examples: vue, tailwindcss
 - Backend dependencies = "dependencies"
-    - Examples: nitro, sqlite3
+    - Examples: nitro, jsonwebtoken
+    - The SQLite driver is Node's built-in `node:sqlite` (no dependency; no native sqlite build)
 - Development dependencies = "devDependencies"
     - Examples: oxlint, oxfmt, vite
 

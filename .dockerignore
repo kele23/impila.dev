@@ -20,3 +20,4 @@ docs
 /.pnpm-store
 /tmp-logs
 /plans
+/.agents

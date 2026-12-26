@@ -1,0 +1,198 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { isDev } from "../../common/util-common";
+import { checkOrigin } from "./origin";
+import { handleClientMessage, MAX_FRAME_BYTES } from "./dispatch";
+import type { ClientSession } from "./session";
+
+class FakeSession {
+    id = "session-1";
+    endpoint = "";
+    userID?: number;
+    runtime: unknown = {};
+    closed?: { code?: number; reason?: string };
+    acks: Array<{ id: number; args: unknown[] }> = [];
+    pongs = 0;
+    events: Array<{ event: string; args: unknown[] }> = [];
+    agentEvents: Array<{ event: string; args: unknown[] }> = [];
+    agentManager = {
+        emitToEndpoint: vi.fn(),
+        emitToAllEndpoints: vi.fn(),
+    };
+
+    isConnected() {
+        return true;
+    }
+
+    sendAck(id: number, args: unknown[]) {
+        this.acks.push({ id, args });
+    }
+
+    sendPong() {
+        this.pongs += 1;
+    }
+
+    sendEvent(event: string, ...args: unknown[]) {
+        this.events.push({ event, args });
+    }
+
+    sendAgentEvent(event: string, ...args: unknown[]) {
+        this.agentEvents.push({ event, args });
+    }
+
+    close(code?: number, reason?: string) {
+        this.closed = { code, reason };
+    }
+}
+
+function asSession(fake: FakeSession): ClientSession {
+    return fake as unknown as ClientSession;
+}
+
+function send(fake: FakeSession, frame: unknown) {
+    handleClientMessage(asSession(fake), typeof frame === "string" ? frame : JSON.stringify(frame));
+}
+
+async function flush() {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+afterEach(() => {
+    vi.unstubAllEnvs();
+});
+
+describe("WS envelope handling", () => {
+    it("answers ping with pong and accepts repeated frames", () => {
+        const session = new FakeSession();
+        send(session, { t: "ping" });
+        send(session, { t: "ping" });
+        expect(session.pongs).toBe(2);
+        expect(session.closed).toBeUndefined();
+        expect(session.acks).toEqual([]);
+    });
+
+    it("closes 1003 for malformed JSON, binary frames and non-object frames", () => {
+        for (const input of [ "{bad", new Uint8Array([ 1, 2, 3 ]), "[]", "null" ]) {
+            const session = new FakeSession();
+            handleClientMessage(asSession(session), input);
+            expect(session.closed?.code).toBe(1003);
+        }
+    });
+
+    it("closes 1009 for frames above 16 MiB", () => {
+        const session = new FakeSession();
+        handleClientMessage(asSession(session), "x".repeat(MAX_FRAME_BYTES + 1));
+        expect(session.closed?.code).toBe(1009);
+        expect(MAX_FRAME_BYTES).toBe(16 * 1024 * 1024);
+    });
+
+    it("ignores unknown events and malformed call frames without ack", async () => {
+        const session = new FakeSession();
+        send(session, { t: "call", id: 1, event: "totallyUnknown", args: [] });
+        send(session, { t: "wat", id: 2 });
+        send(session, { t: "call", id: 3, args: [] });
+        send(session, { t: "callAgent", id: 4, event: "x", args: [] });
+        send(session, { t: "callAgent", id: 5, endpoint: 42, event: "x", args: [] });
+        await flush();
+        expect(session.acks).toEqual([]);
+        expect(session.closed).toBeUndefined();
+    });
+
+    it("dispatches top-level handlers and maps callback errors", async () => {
+        const session = new FakeSession();
+        send(session, { t: "call", id: 7, event: "getSettings", args: [] });
+        await flush();
+        expect(session.acks).toEqual([ { id: 7, args: [ { ok: false, msg: "You are not logged in." } ] } ]);
+        // 'setup' is unauthenticated and reaches the auth service; without a
+        // user repository in the fake runtime it fails before replying.
+        send(session, { t: "call", id: 8, event: "composerize", args: [ "docker run nginx" ] });
+        await flush();
+        expect(session.acks).toEqual([
+            { id: 7, args: [ { ok: false, msg: "You are not logged in." } ] },
+            { id: 8, args: [ { ok: false, msg: "You are not logged in.", msgi18n: true } ] },
+        ]);
+    });
+
+    it("drops unauthenticated callAgent requests without ack", async () => {
+        const session = new FakeSession();
+        send(session, { t: "callAgent", id: 9, endpoint: "", event: "getStack", args: [ "demo" ] });
+        send(session, { t: "callAgent", id: 10, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
+        await flush();
+        expect(session.acks).toEqual([]);
+        expect(session.agentManager.emitToAllEndpoints).not.toHaveBeenCalled();
+    });
+
+    it("proxies remote callAgent requests and forwards the remote ack", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        session.agentManager.emitToEndpoint = vi.fn(async (_endpoint, _event, _args, onAck?: (payload: unknown) => void) => {
+            onAck?.({ ok: true, msg: "remote" });
+        });
+        send(session, { t: "callAgent", id: 11, endpoint: "agent:5001", event: "requestStackList", args: [] });
+        await flush();
+        expect(session.agentManager.emitToEndpoint).toHaveBeenCalledTimes(1);
+        const call = session.agentManager.emitToEndpoint.mock.calls[0];
+        expect(call[0]).toBe("agent:5001");
+        expect(call[1]).toBe("requestStackList");
+        expect(call[2]).toEqual([]);
+        expect(session.acks).toEqual([ { id: 11, args: [ { ok: true, msg: "remote" } ] } ]);
+    });
+
+    it("dispatches ALL_ENDPOINTS to remotes only and does not ack", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        send(session, { t: "callAgent", id: 12, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
+        await flush();
+        expect(session.agentManager.emitToAllEndpoints).toHaveBeenCalledWith("requestStackList", []);
+        expect(session.agentManager.emitToEndpoint).not.toHaveBeenCalled();
+        expect(session.acks).toEqual([]);
+    });
+
+    it("dispatches local callAgent events against the runtime", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        session.runtime = {
+            stackService: {
+                getStack: vi.fn(async () => ({ getOperation: () => null })),
+            },
+        };
+        send(session, { t: "callAgent", id: 13, endpoint: "", event: "getStackOperation", args: [ "demo" ] });
+        await flush();
+        expect(session.acks).toEqual([ { id: 13, args: [ { ok: true, operation: null } ] } ]);
+    });
+});
+
+describe("origin check", () => {
+    it.skipIf(isDev)("rejects mismatching or invalid origins and allows matching/missing ones", () => {
+        vi.stubEnv("UPTIME_KUMA_WS_ORIGIN_CHECK", "");
+        const mismatch = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
+            headers: {
+                host: "127.0.0.1:5000",
+                origin: "http://evil.example",
+            },
+        }));
+        expect(mismatch).toEqual({ ok: false, status: 403 });
+
+        const invalid = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
+            headers: {
+                host: "127.0.0.1:5000",
+                origin: "not a url",
+            },
+        }));
+        expect(invalid).toEqual({ ok: false, status: 403 });
+
+        const matching = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
+            headers: {
+                host: "127.0.0.1:5000",
+                origin: "http://127.0.0.1:5000",
+            },
+        }));
+        expect(matching).toEqual({ ok: true });
+
+        const missing = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
+            headers: {
+                host: "127.0.0.1:5000",
+            },
+        }));
+        expect(missing).toEqual({ ok: true });
+    });
+});

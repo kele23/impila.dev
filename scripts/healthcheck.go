@@ -6,13 +6,22 @@ package main
 
 import (
 	"crypto/tls"
-	"io/ioutil"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"strings"
 	"time"
 )
+
+func envOr(names ...string) string {
+	for _, name := range names {
+		if value := os.Getenv(name); len(value) != 0 {
+			return value
+		}
+	}
+	return ""
+}
 
 func main() {
 	// Is K8S + "dockge" as the container name
@@ -28,10 +37,10 @@ func main() {
 		Timeout: 28 * time.Second,
 	}
 
-	sslKey := os.Getenv("DOCKGE_SSL_KEY")
-	sslCert := os.Getenv("DOCKGE_SSL_CERT")
+	sslKey := envOr("DOCKGE_SSL_KEY", "NITRO_SSL_KEY")
+	sslCert := envOr("DOCKGE_SSL_CERT", "NITRO_SSL_CERT")
 
-	hostname := os.Getenv("DOCKGE_HOST")
+	hostname := envOr("DOCKGE_HOST")
 	if len(hostname) == 0 {
 		hostname = "127.0.0.1"
 	}
@@ -39,7 +48,11 @@ func main() {
 	port := ""
 	// DOCKGE_PORT is override by K8S unexpectedly,
 	if !isK8s {
-		port = os.Getenv("DOCKGE_PORT")
+		port = envOr("DOCKGE_PORT")
+	}
+	// The Nitro server listens on PORT (DOCKGE_PORT is mapped to it by the app).
+	if len(port) == 0 {
+		port = envOr("NITRO_PORT", "PORT")
 	}
 	if len(port) == 0 {
 		port = "5001"
@@ -52,7 +65,7 @@ func main() {
 		protocol = "http"
 	}
 
-	url := protocol + "://" + hostname + ":" + port
+	url := protocol + "://" + hostname + ":" + port + "/api/health"
 
 	log.Println("Checking " + url)
 	resp, err := client.Get(url)
@@ -63,7 +76,7 @@ func main() {
 
 	defer resp.Body.Close()
 
-	_, err = ioutil.ReadAll(resp.Body)
+	_, err = io.ReadAll(resp.Body)
 
 	if err != nil {
 		log.Fatalln(err)

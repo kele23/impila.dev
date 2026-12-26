@@ -1,10 +1,5 @@
 allowBuilds:
-  '@fortawesome/fontawesome-common-types': true
-  '@fortawesome/fontawesome-svg-core': true
-  '@fortawesome/free-regular-svg-icons': true
-  '@fortawesome/free-solid-svg-icons': true
   '@homebridge/node-pty-prebuilt-multiarch': true
-  '@louislam/sqlite3': true
   '@parcel/watcher': true
   core-js: true
   esbuild: true
