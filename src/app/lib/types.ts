@@ -1,4 +1,5 @@
 import type { DockerStatsEntry as HostDockerStatsEntry } from "../../util-hoststats";
+import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
 
 /** Normal ack envelope used by the backend socket handlers. */
 export interface BaseRes {
@@ -75,6 +76,76 @@ export interface RedeemInviteRes extends BaseRes {
     username?: string;
 }
 
+export interface PasskeyInfo {
+    id: number;
+    label: string;
+    createdAt: string;
+    lastUsedAt: string | null;
+}
+
+export interface PasskeyStatusRes extends BaseRes {
+    passkeys?: PasskeyInfo[];
+    passwordLoginEnabled?: boolean;
+    hasPassword?: boolean;
+    recoveryCodesRemaining?: number;
+    recoveryBypass?: boolean;
+}
+
+export interface PasskeyRegistrationStartRes extends BaseRes {
+    flowId?: string;
+    options?: PublicKeyCredentialCreationOptionsJSON;
+}
+
+export interface PasskeyRegistrationFinishRes extends BaseRes {
+    credential?: PasskeyInfo;
+    recoveryCodes?: string[] | null;
+    firstPasskey?: boolean;
+    token?: string;
+    user?: SessionUser;
+}
+
+export interface PasskeyStepUpStartRes extends BaseRes {
+    flowId?: string;
+    options?: PublicKeyCredentialRequestOptionsJSON;
+}
+
+export interface PasskeyStepUpFinishRes extends BaseRes {
+    stepUpToken?: string;
+    expiresAt?: string;
+}
+
+export interface PasskeyRemoveRes extends BaseRes {
+    token?: string;
+    remaining?: number;
+    user?: SessionUser;
+}
+
+export interface PasskeyAuthenticationStartRes extends BaseRes {
+    flowId?: string;
+    options?: PublicKeyCredentialRequestOptionsJSON;
+}
+
+export interface PasskeyAuthenticationFinishRes extends BaseRes {
+    token?: string;
+    user?: SessionUser;
+}
+
+export interface RecoveryLoginRes extends BaseRes {
+    token?: string;
+    user?: SessionUser;
+}
+
+export interface PasskeyRegistrationInput {
+    currentPassword?: string;
+    stepUpToken?: string;
+    label?: string;
+}
+
+export interface PasskeyRemoveInput {
+    id: number;
+    currentPassword?: string;
+    stepUpToken?: string;
+}
 export type ApiTokenScope = "read" | "write" | "admin";
 
 /** Metadata for a personal access token; the plaintext secret is only returned at creation. */

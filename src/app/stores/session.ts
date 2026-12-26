@@ -1,7 +1,7 @@
 import { reactive } from "vue";
 import { jwtDecode } from "jwt-decode";
 import { connection, connectSocket, emitTopAck, initSocket, onEvent, resetSocket } from "../lib/socket";
-import type { BaseRes, LoginByTokenRes, LoginRes, UserRole } from "../lib/types";
+import type { BaseRes, LoginByTokenRes, LoginRes, SessionUser, UserRole } from "../lib/types";
 import { getCurrentUser, readInviteTokenFromLocation } from "../lib/users";
 import { resetNodes } from "./nodes";
 import { resetStacks } from "./stacks";
@@ -104,6 +104,18 @@ export async function refreshCurrentUser(): Promise<void> {
         session.username = res.user.username;
         session.role = res.user.role;
     }
+}
+
+/** Finish a login whose RPC already returned a JWT and user (passkey or recovery code). */
+export function completeLogin(token: string, user?: SessionUser | null): void {
+    storage().token = token;
+    applyLoggedIn(token, user?.username ?? readUsername(token), user?.role ?? null);
+}
+
+/** Replace the stored JWT after an action bumps auth_version (first passkey, passkey removal). */
+export function updateSessionToken(token: string): void {
+    storage().token = token;
+    session.token = token;
 }
 
 /** Drop the invite query parameter so reloads or logouts do not reopen the invite page. */

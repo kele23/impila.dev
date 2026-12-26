@@ -1,5 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { UserInviteRepository, UserRepository, UserRow, UserRole } from "../db/repositories";
+import type {
+    RecoveryCodeRepository,
+    UserInviteRepository,
+    UserRepository,
+    UserRow,
+    UserRole,
+    WebAuthnCredentialRepository,
+} from "../db/repositories";
 import { isUserRole } from "../db/repositories";
 import { generatePasswordHash } from "../password-hash";
 import { ADMIN_REQUIRED_MESSAGE } from "./authz";
@@ -98,6 +105,8 @@ export class UserService {
         private users: UserRepository,
         private invites: UserInviteRepository,
         private now: () => Date = () => new Date(),
+        private credentials?: WebAuthnCredentialRepository,
+        private recoveryCodes?: RecoveryCodeRepository,
     ) {}
 
     private nowIso(): string {
@@ -269,6 +278,8 @@ export class UserService {
         if (target.id === actor.id) {
             throw new Error("Use change password for your own account.");
         }
+        this.credentials?.deleteByUser(target.id);
+        this.recoveryCodes?.deleteByUser(target.id);
         this.users.updatePassword(target.id, null);
         this.users.setPasswordLoginEnabled(target.id, true);
         this.users.bumpAuthVersion(target.id);

@@ -10,6 +10,7 @@ import { stackHandlers } from "./handlers/stacks";
 import { terminalHandlers } from "./handlers/terminals";
 import { tokenHandlers } from "./handlers/tokens";
 import { userHandlers } from "./handlers/users";
+import { passkeyHandlers } from "./handlers/passkeys";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -20,6 +21,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...fileHandlers,
     ...tokenHandlers,
     ...userHandlers,
+    ...passkeyHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
@@ -28,9 +30,29 @@ const agentHandlers: Record<string, RpcHandler> = {
     ...terminalHandlers,
 };
 
-const PUBLIC_TOP_EVENTS = new Set(["setup", "login", "loginByToken", "getInviteInfo", "redeemInvite"]);
+const PUBLIC_TOP_EVENTS = new Set([
+    "setup",
+    "login",
+    "loginByToken",
+    "getInviteInfo",
+    "redeemInvite",
+    "startPasskeyAuthentication",
+    "finishPasskeyAuthentication",
+    "loginWithRecoveryCode",
+]);
 
-const SELF_SERVICE_TOP_EVENTS = new Set(["changePassword", "getCurrentUser", "disconnectOtherSocketClients", "composerize"]);
+const SELF_SERVICE_TOP_EVENTS = new Set([
+    "changePassword",
+    "getCurrentUser",
+    "disconnectOtherSocketClients",
+    "composerize",
+    "getPasskeyStatus",
+    "startPasskeyRegistration",
+    "finishPasskeyRegistration",
+    "startPasskeyStepUp",
+    "finishPasskeyStepUp",
+    "removePasskey",
+]);
 
 /**
  * Coarse Phase 1 authorization gate for top-level events: any active user may

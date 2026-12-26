@@ -130,7 +130,7 @@ export const migrations: Migration[] = [
     },
     {
         version: 4,
-        name: "multi-user-roles-and-invites",
+        name: "multi-user-auth",
         up(db: DatabaseSync) {
             db.exec(`
                 ALTER TABLE \`user\` ADD COLUMN role TEXT NOT NULL DEFAULT 'admin' CHECK(role IN ('admin', 'user'));
@@ -150,6 +150,33 @@ export const migrations: Migration[] = [
 
                 CREATE INDEX IF NOT EXISTS index_user_invite_user_id ON user_invite(user_id);
                 CREATE INDEX IF NOT EXISTS index_user_invite_token_hash ON user_invite(token_hash);
+
+                CREATE TABLE IF NOT EXISTS webauthn_credential (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    credential_id TEXT NOT NULL UNIQUE,
+                    public_key TEXT NOT NULL,
+                    counter INTEGER NOT NULL DEFAULT 0,
+                    transports TEXT,
+                    aaguid TEXT,
+                    label TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT,
+                    FOREIGN KEY (user_id) REFERENCES \`user\`(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS index_webauthn_credential_user_id ON webauthn_credential(user_id);
+
+                CREATE TABLE IF NOT EXISTS recovery_code (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    code_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    used_at TEXT,
+                    FOREIGN KEY (user_id) REFERENCES \`user\`(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS index_recovery_code_user_id ON recovery_code(user_id);
             `);
         },
     },

@@ -91,6 +91,7 @@ docker run -d --name impila --restart unless-stopped \
 - **Host console**: `IMPILA_ENABLE_CONSOLE=true` enables the web console (a root shell inside the container with the mounted Docker socket — use with care).
 - **Port and host**: `IMPILA_PORT` (default `5001`) and `IMPILA_HOSTNAME`; the container exposes port `5001`.
 - **HTTPS/WSS**: `IMPILA_SSL_KEY`, `IMPILA_SSL_CERT` and `IMPILA_SSL_KEY_PASSPHRASE` (for an encrypted private key).
+- **Passkeys**: passkey sign-in requires a secure context (HTTPS or localhost). By default the RP ID is the request hostname and only the same origin is accepted; behind a reverse proxy set `IMPILA_WEBAUTHN_ORIGINS` (comma-separated, e.g. `https://impila.example.com`), optionally `IMPILA_WEBAUTHN_RP_ID` (e.g. `example.com`) and `IMPILA_WEBAUTHN_RP_NAME`. After the first passkey is enrolled, password login is disabled until an admin resets the credentials; recovery codes and the CLI `pnpm reset-password` are the fallbacks.
 - **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila.
 - **Private registries**: mount `/root/.docker/:/root/.docker`.
 

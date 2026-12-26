@@ -266,7 +266,8 @@
         "twoFactorUnsupported": "Two-factor authentication is not supported in this version.",
         "login": {
             "title": "Sign in to impila",
-            "subtitle": "Manage your compose stacks from one place."
+            "subtitle": "Manage your compose stacks from one place.",
+            "failed": "Could not sign in. Try again."
         },
         "setup": {
             "title": "Set up impila",
@@ -282,6 +283,24 @@
             "backToLogin": "Back to sign in",
             "invalid": "This invite link is invalid or has expired.",
             "redeemFailed": "Could not set the password. Try again."
+        },
+        "passkey": {
+            "divider": "or",
+            "button": "Sign in with passkey",
+            "hint": "Leave the username empty to choose any passkey saved for impila.",
+            "cancelled": "Passkey sign-in was cancelled.",
+            "unsupported": "Passkeys are not available in this browser or context. They require HTTPS or localhost.",
+            "failed": "Passkey sign-in failed. Try again."
+        },
+        "recovery": {
+            "link": "Use a recovery code",
+            "title": "Sign in with a recovery code",
+            "hint": "Enter your username and one of the one-time recovery codes you saved when you added a passkey.",
+            "code": "Recovery code",
+            "placeholder": "XXXX-XXXX-XXXX",
+            "button": "Sign in with recovery code",
+            "back": "Use password or passkey instead",
+            "failed": "Could not sign in with that recovery code."
         }
     },
     "dashboard": {
@@ -860,7 +879,7 @@
             "disableMessage": "Disabling {username} ends their sessions. They cannot sign in until re-enabled.",
             "disableConfirm": "Disable",
             "resetTitle": "Reset credentials?",
-            "resetMessage": "Resetting {username} clears their password and ends their sessions. A new invite link will be created.",
+            "resetMessage": "Resetting {username} clears their password and passkeys and ends their sessions. A new invite link will be created.",
             "resetConfirm": "Reset credentials"
         },
         "created": "User {username} created.",
@@ -872,6 +891,70 @@
             "timeout": "The server did not respond. Try again.",
             "generic": "The request failed. Try again.",
             "loadFailed": "Could not load users."
+        }
+    },
+    "passkeys": {
+        "title": "Security & passkeys",
+        "menu": "Security & passkeys",
+        "description": "Sign in without a password using a passkey on this device or a security key.",
+        "loading": "Loading security settings…",
+        "retry": "Retry",
+        "list": {
+            "title": "Your passkeys"
+        },
+        "empty": {
+            "title": "No passkeys yet",
+            "description": "Add a passkey to sign in without a password."
+        },
+        "meta": {
+            "created": "Added {date}",
+            "lastUsed": "Last used {date}",
+            "neverUsed": "Never used"
+        },
+        "add": {
+            "title": "Add a passkey",
+            "label": "Name",
+            "labelPlaceholder": "e.g. Laptop",
+            "labelHint": "Optional name to recognize this passkey.",
+            "password": "Current password",
+            "passwordHint": "Required while password login is still enabled.",
+            "passwordRequired": "Enter your current password to manage passkeys.",
+            "button": "Add passkey",
+            "success": "Passkey added.",
+            "cancelled": "Passkey creation was cancelled.",
+            "failed": "Could not add the passkey. Try again."
+        },
+        "remove": {
+            "action": "Remove",
+            "confirmTitle": "Remove passkey?",
+            "confirmMessage": "Remove the passkey \"{label}\"? It will no longer be able to sign in.",
+            "lastMessage": "Remove the passkey \"{label}\"? It is your last passkey: password login will be re-enabled and recovery codes will be deleted.",
+            "confirmButton": "Remove passkey",
+            "success": "Passkey removed."
+        },
+        "recovery": {
+            "title": "Save your recovery codes",
+            "warning": "Each code signs in once if you lose your passkey. Copy them now: they will not be shown again.",
+            "remaining": "{count} recovery codes remaining",
+            "note": "Recovery codes are created with your first passkey. If you lose them, an admin can reset your credentials.",
+            "copy": "Copy codes",
+            "copied": "Recovery codes copied.",
+            "copyFailed": "Could not copy the codes. Select and copy them manually.",
+            "done": "Done"
+        },
+        "password": {
+            "enabled": "Password login is enabled. It is disabled automatically after you add your first passkey.",
+            "disabled": "Password login is disabled for this account. Use your passkey, a recovery code, or ask an admin to reset your credentials."
+        },
+        "errors": {
+            "offline": "Connection lost. Security settings are unavailable until the connection is restored.",
+            "timeout": "The server did not respond. Try again.",
+            "generic": "The request failed. Try again.",
+            "loadFailed": "Could not load security settings.",
+            "notSupported": "Passkeys are not available in this browser or context. They require HTTPS or localhost.",
+            "stepUp": "Confirm with an existing passkey to continue.",
+            "stepUpCancelled": "Re-authentication with a passkey was cancelled.",
+            "stepUpFailed": "Re-authentication with a passkey failed. Try again."
         }
     }
 }

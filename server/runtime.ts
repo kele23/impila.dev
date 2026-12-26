@@ -1,3 +1,4 @@
+import "reflect-metadata";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import packageJSON from "../package.json";
@@ -10,14 +11,17 @@ import {
     NodeIdentityRepository,
     PeerInviteRepository,
     PeerRepository,
+    RecoveryCodeRepository,
     SettingRepository,
     UserInviteRepository,
     UserRepository,
+    WebAuthnCredentialRepository,
 } from "./db/repositories";
 import { SettingsService } from "./services/settings";
 import { AuthService } from "./services/auth";
 import { AuthzService } from "./services/authz";
 import { UserService } from "./services/users";
+import { PasskeyService } from "./services/passkeys";
 import { ApiTokenService } from "./services/api-tokens";
 import { ConsoleAuditService } from "./services/console-audit";
 import { FileService } from "./services/files";
@@ -87,6 +91,8 @@ export class Runtime {
     readonly peerRepo: PeerRepository;
     readonly peerInviteRepo: PeerInviteRepository;
     readonly inviteRepo: UserInviteRepository;
+    readonly credentialRepo: WebAuthnCredentialRepository;
+    readonly recoveryCodeRepo: RecoveryCodeRepository;
     readonly settingRepo: SettingRepository;
     readonly auditRepo: ConsoleAuditRepository;
     readonly apiTokenRepo: ApiTokenRepository;
@@ -95,6 +101,7 @@ export class Runtime {
     readonly auth: AuthService;
     readonly authz: AuthzService;
     readonly users: UserService;
+    readonly passkeys: PasskeyService;
     readonly apiTokens: ApiTokenService;
     readonly consoleAudit: ConsoleAuditService;
     readonly mcpAudit: McpAuditService;
@@ -121,6 +128,8 @@ export class Runtime {
         this.database = new Database(config.dataDir);
         this.userRepo = new UserRepository(this.database);
         this.inviteRepo = new UserInviteRepository(this.database);
+        this.credentialRepo = new WebAuthnCredentialRepository(this.database);
+        this.recoveryCodeRepo = new RecoveryCodeRepository(this.database);
         this.settingRepo = new SettingRepository(this.database);
         this.nodeIdentityRepo = new NodeIdentityRepository(this.database);
         this.peerRepo = new PeerRepository(this.database);
@@ -132,7 +141,8 @@ export class Runtime {
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo);
         this.authz = new AuthzService(this.userRepo);
-        this.users = new UserService(this.userRepo, this.inviteRepo);
+        this.users = new UserService(this.userRepo, this.inviteRepo, () => new Date(), this.credentialRepo, this.recoveryCodeRepo);
+        this.passkeys = new PasskeyService(this.userRepo, this.credentialRepo, this.recoveryCodeRepo);
         this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
         this.consoleAudit = new ConsoleAuditService(this.auditRepo, this.settings);
         this.mcpAudit = new McpAuditService(this.mcpAuditRepo);
@@ -301,6 +311,7 @@ export class Runtime {
             remoteAddress: peer.remoteAddress,
             forwardedFor: headers?.get("x-forwarded-for") ?? undefined,
             realIp: headers?.get("x-real-ip") ?? undefined,
+            origin: headers?.get("origin") ?? undefined,
         });
 
         this.sessions.set(session.id, session);

@@ -1,3 +1,5 @@
+// Required before @simplewebauthn/server loads its X.509 metadata dependencies.
+import "reflect-metadata";
 import { definePlugin } from "nitro";
 import { applyNitroEnvMapping } from "../config";
 import { disposeRuntime, initRuntime } from "../runtime-singleton";

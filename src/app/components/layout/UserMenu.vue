@@ -40,6 +40,10 @@
                 <Icon name="nodes" :size="15" />
                 <span>{{ t("nodes.menu") }}</span>
             </RouterLink>
+            <button type="button" class="menu-item security-item" role="menuitem" @click="openSecurity">
+                <Icon name="shield" :size="15" />
+                <span>{{ t("passkeys.menu") }}</span>
+            </button>
             <button v-if="isAdmin" type="button" class="menu-item users-item" role="menuitem" @click="openUsers">
                 <Icon name="user" :size="15" />
                 <span>{{ t("users.menu") }}</span>
@@ -55,6 +59,7 @@
             </button>
         </div>
         <ApiTokensModal :open="tokensOpen" @close="tokensOpen = false" />
+        <PasskeyModal :open="securityOpen" @close="securityOpen = false" />
     </div>
 </template>
 
@@ -63,6 +68,7 @@ import { computed, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import Icon from "../ui/Icon.vue";
 import ApiTokensModal from "../account/ApiTokensModal.vue";
+import PasskeyModal from "../account/PasskeyModal.vue";
 import { useI18n } from "../../lib/i18n";
 import { useDismiss } from "../../lib/dom";
 import { initialOf } from "../../lib/format";
@@ -74,6 +80,7 @@ const { t } = useI18n();
 const router = useRouter();
 const menuOpen = ref(false);
 const tokensOpen = ref(false);
+const securityOpen = ref(false);
 const root = ref<HTMLElement | null>(null);
 
 useDismiss(root, () => {
@@ -115,6 +122,11 @@ function chooseTheme(mode: ThemeMode): void {
 function openTokens(): void {
     menuOpen.value = false;
     tokensOpen.value = true;
+}
+
+function openSecurity(): void {
+    menuOpen.value = false;
+    securityOpen.value = true;
 }
 
 function openUsers(): void {

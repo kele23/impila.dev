@@ -47,7 +47,17 @@ describe("greenfield node:sqlite database", () => {
         const { db } = openTemp();
 
         expect(tableNames(db)).toEqual(
-            expect.arrayContaining(["setting", "user", "user_invite", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
+            expect.arrayContaining([
+                "setting",
+                "user",
+                "user_invite",
+                "webauthn_credential",
+                "recovery_code",
+                "console_audit",
+                "api_token",
+                "mcp_audit",
+                ...MESH_TABLES,
+            ]),
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
@@ -63,7 +73,14 @@ describe("greenfield node:sqlite database", () => {
                 "index_peer_invite_secret_hash",
             ]),
         );
-        expect(indexes).toEqual(expect.arrayContaining(["index_user_invite_user_id", "index_user_invite_token_hash"]));
+        expect(indexes).toEqual(
+            expect.arrayContaining([
+                "index_user_invite_user_id",
+                "index_user_invite_token_hash",
+                "index_webauthn_credential_user_id",
+                "index_recovery_code_user_id",
+            ]),
+        );
 
         db.close();
     });
@@ -98,7 +115,17 @@ describe("greenfield node:sqlite database", () => {
         const db = new Database(dir);
         db.open();
         expect(tableNames(db)).toEqual(
-            expect.arrayContaining(["setting", "user", "user_invite", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
+            expect.arrayContaining([
+                "setting",
+                "user",
+                "user_invite",
+                "webauthn_credential",
+                "recovery_code",
+                "console_audit",
+                "api_token",
+                "mcp_audit",
+                ...MESH_TABLES,
+            ]),
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
@@ -130,7 +157,16 @@ describe("greenfield node:sqlite database", () => {
         const db = new Database(dir);
         db.open();
         expect(tableNames(db)).toEqual(
-            expect.arrayContaining(["setting", "user", "user_invite", "api_token", "mcp_audit", ...MESH_TABLES]),
+            expect.arrayContaining([
+                "setting",
+                "user",
+                "user_invite",
+                "webauthn_credential",
+                "recovery_code",
+                "api_token",
+                "mcp_audit",
+                ...MESH_TABLES,
+            ]),
         );
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
         const user = db.get<{ username: string; role: string; auth_version: number; password_login_enabled: number }>(

@@ -17,7 +17,7 @@
                     <span v-if="connection.error">{{ $t("Cannot connect to the socket server.") }} {{ $t("reconnecting...") }}</span>
                     <span v-else>{{ $t("connecting...") }}</span>
                 </div>
-                <form class="auth-form" @submit.prevent="submit">
+                <form v-if="!recoveryMode" class="auth-form" @submit.prevent="submit">
                     <BaseField id="login-username" :label="$t('Username')">
                         <BaseInput
                             id="login-username"
@@ -54,6 +54,57 @@
                         {{ $t("Login") }}
                     </BaseButton>
                 </form>
+                <div v-if="!recoveryMode" class="auth-alternatives">
+                    <div class="auth-divider" aria-hidden="true">
+                        <span>{{ $t("auth.passkey.divider") }}</span>
+                    </div>
+                    <BaseButton
+                        variant="secondary"
+                        block
+                        icon="key"
+                        :loading="passkeyBusy"
+                        :disabled="!connection.connected || !passkeySupported || session.processing"
+                        data-cy="passkey-login"
+                        @click="submitPasskey"
+                    >
+                        {{ $t("auth.passkey.button") }}
+                    </BaseButton>
+                    <p class="passkey-hint" :class="{ 'passkey-hint-warn': !passkeySupported }">
+                        {{ passkeySupported ? $t("auth.passkey.hint") : $t("auth.passkey.unsupported") }}
+                    </p>
+                    <button type="button" class="link-btn" data-cy="recovery-toggle" @click="toggleRecovery">
+                        {{ $t("auth.recovery.link") }}
+                    </button>
+                </div>
+                <form v-else class="auth-form" data-cy="recovery-form" @submit.prevent="submitRecovery">
+                    <BaseField id="recovery-username" :label="$t('Username')">
+                        <BaseInput
+                            id="recovery-username"
+                            v-model="username"
+                            autocomplete="username"
+                            :placeholder="$t('Username')"
+                            :invalid="hasError"
+                            required
+                        />
+                    </BaseField>
+                    <BaseField id="recovery-code" :label="$t('auth.recovery.code')" :hint="$t('auth.recovery.hint')">
+                        <BaseInput
+                            id="recovery-code"
+                            v-model="recoveryCode"
+                            autocomplete="one-time-code"
+                            :placeholder="$t('auth.recovery.placeholder')"
+                            :invalid="hasError"
+                            required
+                        />
+                    </BaseField>
+                    <p v-if="errorText" class="auth-error" role="alert">{{ errorText }}</p>
+                    <BaseButton class="auth-submit" variant="primary" type="submit" block :loading="recoveryBusy" data-cy="recovery-submit">
+                        {{ $t("auth.recovery.button") }}
+                    </BaseButton>
+                    <button type="button" class="link-btn" data-cy="recovery-back" @click="toggleRecovery">
+                        {{ $t("auth.recovery.back") }}
+                    </button>
+                </form>
             </div>
         </main>
     </div>
@@ -61,18 +112,26 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
 import BaseButton from "../components/ui/BaseButton.vue";
 import BaseField from "../components/ui/BaseField.vue";
 import BaseInput from "../components/ui/BaseInput.vue";
 import BrandLockup from "../components/ui/BrandLockup.vue";
 import Icon from "../components/ui/Icon.vue";
 import ThemeSwitch from "../components/ui/ThemeSwitch.vue";
-import { translate } from "../lib/i18n";
+import { translate, translateMessage } from "../lib/i18n";
+import { finishPasskeyAuthentication, loginWithRecoveryCode, startPasskeyAuthentication } from "../lib/passkeys";
 import { connection } from "../lib/socket";
-import { clearError, login, session, setRemember } from "../stores/session";
+import type { BaseRes } from "../lib/types";
+import { clearError, completeLogin, login, session, setRemember } from "../stores/session";
 
 const username = ref("");
 const password = ref("");
+const recoveryCode = ref("");
+const recoveryMode = ref(false);
+const passkeyBusy = ref(false);
+const recoveryBusy = ref(false);
+const passkeySupported = browserSupportsWebAuthn();
 
 const hasError = computed(() => session.error !== null);
 const errorText = computed(() => {
@@ -82,7 +141,7 @@ const errorText = computed(() => {
     return session.errorI18n ? translate(session.error) : session.error;
 });
 
-watch([username, password], () => {
+watch([username, password, recoveryCode], () => {
     if (session.error) {
         clearError();
     }
@@ -102,6 +161,73 @@ async function submit(): Promise<void> {
         return;
     }
     await login(user, password.value, session.remember);
+}
+
+function setLoginError(message: string): void {
+    session.error = message;
+    session.errorI18n = false;
+}
+
+function errorFromResponse(res: BaseRes): string {
+    return translateMessage(res.msg, res.msgi18n === true) || translate("auth.login.failed");
+}
+
+function toggleRecovery(): void {
+    recoveryMode.value = !recoveryMode.value;
+    clearError();
+}
+
+async function submitPasskey(): Promise<void> {
+    if (passkeyBusy.value || session.processing) {
+        return;
+    }
+    clearError();
+    passkeyBusy.value = true;
+    try {
+        const start = await startPasskeyAuthentication(username.value.trim() || undefined);
+        if (!start.ok || !start.flowId || !start.options) {
+            setLoginError(errorFromResponse(start));
+            return;
+        }
+        let assertion;
+        try {
+            assertion = await startAuthentication({ optionsJSON: start.options });
+        } catch {
+            setLoginError(translate("auth.passkey.cancelled"));
+            return;
+        }
+        const finish = await finishPasskeyAuthentication(start.flowId, assertion);
+        if (finish.ok && finish.token) {
+            completeLogin(finish.token, finish.user);
+        } else {
+            setLoginError(errorFromResponse(finish));
+        }
+    } finally {
+        passkeyBusy.value = false;
+    }
+}
+
+async function submitRecovery(): Promise<void> {
+    if (recoveryBusy.value) {
+        return;
+    }
+    const user = username.value.trim();
+    const code = recoveryCode.value.trim();
+    if (!user || !code) {
+        return;
+    }
+    clearError();
+    recoveryBusy.value = true;
+    try {
+        const res = await loginWithRecoveryCode(user, code);
+        if (res.ok && res.token) {
+            completeLogin(res.token, res.user);
+        } else {
+            setLoginError(errorFromResponse(res));
+        }
+    } finally {
+        recoveryBusy.value = false;
+    }
 }
 </script>
 
@@ -168,6 +294,57 @@ async function submit(): Promise<void> {
 .auth-submit {
     height: 32px;
     margin-top: 2px;
+}
+
+.auth-alternatives {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 14px;
+}
+
+.auth-divider {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--subtle);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+.auth-divider::before,
+.auth-divider::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--line);
+}
+
+.passkey-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.passkey-hint-warn {
+    color: var(--warn);
+}
+
+.link-btn {
+    align-self: center;
+    padding: 2px 4px;
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.link-btn:hover {
+    color: var(--accent-hover);
+    text-decoration: underline;
 }
 
 .remember-row {

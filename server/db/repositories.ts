@@ -32,6 +32,27 @@ export interface UserInviteRow {
     used_at: string | null;
 }
 
+export interface WebAuthnCredentialRow {
+    id: number;
+    user_id: number;
+    credential_id: string;
+    public_key: string;
+    counter: number;
+    transports: string | null;
+    aaguid: string | null;
+    label: string;
+    created_at: string;
+    last_used_at: string | null;
+}
+
+export interface RecoveryCodeRow {
+    id: number;
+    user_id: number;
+    code_hash: string;
+    created_at: string;
+    used_at: string | null;
+}
+
 export interface SettingRow {
     id: number;
     key: string;
@@ -220,6 +241,92 @@ export class UserInviteRepository {
     markUsed(id: number, usedAt: string): boolean {
         const result = this.db.run("UPDATE user_invite SET used_at = ? WHERE id = ? AND used_at IS NULL", [usedAt, id]);
         return result.changes > 0;
+    }
+}
+
+export class WebAuthnCredentialRepository {
+    constructor(private db: Database) {}
+
+    findById(id: number): WebAuthnCredentialRow | undefined {
+        return this.db.get<WebAuthnCredentialRow>("SELECT * FROM webauthn_credential WHERE id = ?", [id]);
+    }
+
+    findByUser(userId: number): WebAuthnCredentialRow[] {
+        return this.db.all<WebAuthnCredentialRow>("SELECT * FROM webauthn_credential WHERE user_id = ? ORDER BY id", [userId]);
+    }
+
+    findByCredentialId(credentialId: string): WebAuthnCredentialRow | undefined {
+        return this.db.get<WebAuthnCredentialRow>("SELECT * FROM webauthn_credential WHERE credential_id = ?", [credentialId]);
+    }
+
+    countByUser(userId: number): number {
+        const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM webauthn_credential WHERE user_id = ?", [userId]);
+        return Number(row?.count ?? 0);
+    }
+
+    insert(row: {
+        userId: number;
+        credentialId: string;
+        publicKey: string;
+        counter: number;
+        transports: string | null;
+        aaguid: string | null;
+        label: string;
+        createdAt: string;
+    }): WebAuthnCredentialRow {
+        const result = this.db.run(
+            "INSERT INTO webauthn_credential (user_id, credential_id, public_key, counter, transports, aaguid, label, created_at, last_used_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+            [row.userId, row.credentialId, row.publicKey, row.counter, row.transports, row.aaguid, row.label, row.createdAt],
+        );
+        return this.findById(result.lastInsertRowid) as WebAuthnCredentialRow;
+    }
+
+    updateUsage(id: number, counter: number, lastUsedAt: string) {
+        this.db.run("UPDATE webauthn_credential SET counter = ?, last_used_at = ? WHERE id = ?", [counter, lastUsedAt, id]);
+    }
+
+    deleteByIdForUser(id: number, userId: number): boolean {
+        const result = this.db.run("DELETE FROM webauthn_credential WHERE id = ? AND user_id = ?", [id, userId]);
+        return result.changes > 0;
+    }
+
+    deleteByUser(userId: number) {
+        this.db.run("DELETE FROM webauthn_credential WHERE user_id = ?", [userId]);
+    }
+}
+
+export class RecoveryCodeRepository {
+    constructor(private db: Database) {}
+
+    insertMany(userId: number, codeHashes: string[], createdAt: string) {
+        for (const codeHash of codeHashes) {
+            this.db.run("INSERT INTO recovery_code (user_id, code_hash, created_at, used_at) VALUES (?, ?, ?, NULL)", [
+                userId,
+                codeHash,
+                createdAt,
+            ]);
+        }
+    }
+
+    listUnusedByUser(userId: number): RecoveryCodeRow[] {
+        return this.db.all<RecoveryCodeRow>("SELECT * FROM recovery_code WHERE user_id = ? AND used_at IS NULL ORDER BY id", [userId]);
+    }
+
+    countUnused(userId: number): number {
+        const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM recovery_code WHERE user_id = ? AND used_at IS NULL", [
+            userId,
+        ]);
+        return Number(row?.count ?? 0);
+    }
+
+    markUsed(id: number, usedAt: string): boolean {
+        const result = this.db.run("UPDATE recovery_code SET used_at = ? WHERE id = ? AND used_at IS NULL", [usedAt, id]);
+        return result.changes > 0;
+    }
+
+    deleteByUser(userId: number) {
+        this.db.run("DELETE FROM recovery_code WHERE user_id = ?", [userId]);
     }
 }
 

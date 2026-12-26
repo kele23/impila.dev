@@ -1,7 +1,7 @@
 import readline from "node:readline";
 import { loadConfig } from "../server/config";
 import { Database } from "../server/db/database";
-import { SettingRepository, UserRepository } from "../server/db/repositories";
+import { RecoveryCodeRepository, SettingRepository, UserRepository, WebAuthnCredentialRepository } from "../server/db/repositories";
 import { generatePasswordHash } from "../server/password-hash";
 import { genSecret } from "../common/util-common";
 import { log } from "../server/log";
@@ -17,6 +17,8 @@ const config = loadConfig();
 const database = new Database(config.dataDir);
 const userRepo = new UserRepository(database);
 const settingRepo = new SettingRepository(database);
+const credentialRepo = new WebAuthnCredentialRepository(database);
+const recoveryCodeRepo = new RecoveryCodeRepository(database);
 
 export const main = async () => {
     console.log("Connecting the database");
@@ -45,6 +47,11 @@ export const main = async () => {
 
                 if (password === confirmPassword) {
                     userRepo.updatePassword(user.id, generatePasswordHash(password));
+                    userRepo.setPasswordLoginEnabled(user.id, true);
+                    userRepo.bumpAuthVersion(user.id);
+                    // A forgotten passkey must not survive a break-glass password reset.
+                    credentialRepo.deleteByUser(user.id);
+                    recoveryCodeRepo.deleteByUser(user.id);
 
                     // Reset all sessions by resetting the jwt secret
                     resetJwtSecret();

@@ -5,5 +5,5 @@ export default defineConfig({
     serverDir: "server",
     features: { websocket: true },
     compressPublicAssets: true,
-    traceDeps: ["@homebridge/node-pty-prebuilt-multiarch"],
+    traceDeps: ["@homebridge/node-pty-prebuilt-multiarch", "reflect-metadata"],
 });

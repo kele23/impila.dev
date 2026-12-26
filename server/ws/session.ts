@@ -17,6 +17,7 @@ export interface SessionOptions {
     remoteAddress?: string;
     forwardedFor?: string;
     realIp?: string;
+    origin?: string;
 }
 
 /**
@@ -29,7 +30,10 @@ export class ClientSession implements TerminalSink {
     readonly remoteAddress: string;
     readonly forwardedFor?: string;
     readonly realIp?: string;
+    readonly origin?: string;
     userID?: number;
+    /** Set after a recovery-code login so the user can enroll a replacement passkey. */
+    recoverySetupUntil?: number;
     connected = true;
 
     constructor(
@@ -42,6 +46,7 @@ export class ClientSession implements TerminalSink {
         this.remoteAddress = options.remoteAddress ?? peer.remoteAddress ?? "";
         this.forwardedFor = options.forwardedFor;
         this.realIp = options.realIp;
+        this.origin = options.origin;
     }
 
     isConnected(): boolean {
