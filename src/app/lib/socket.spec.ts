@@ -191,6 +191,25 @@ describe("frontend WebSocket adapter", () => {
         expect(events.some((item) => item.event === "unknown")).toBe(false);
     });
 
+    it("accepts legacy trailing callbacks on emitTop and agent", async () => {
+        const socket = await loadSocket();
+        socket.initSocket();
+        socket.connectSocket();
+        const ws = MockWebSocket.instances[0];
+        ws.open();
+        const results: unknown[] = [];
+
+        socket.emitTop("hello", 1, (res: unknown) => results.push(res));
+        expect(ws.sent[0]).toMatchObject({ t: "call", event: "hello", args: [1] });
+        ws.message({ t: "ack", id: ws.sent[0].id, args: [{ ok: true }] });
+
+        socket.agent("", "terminalJoin", "console", (res: unknown) => results.push(res));
+        expect(ws.sent[1]).toMatchObject({ t: "callAgent", endpoint: "", event: "terminalJoin", args: ["console"] });
+        ws.message({ t: "ack", id: ws.sent[1].id, args: [{ ok: true, buffer: "x" }] });
+
+        expect(results).toEqual([{ ok: true }, { ok: true, buffer: "x" }]);
+    });
+
     it("emits lifecycle events, reconnects with backoff and resets on logout", async () => {
         const socket = await loadSocket();
         const seen: string[] = [];

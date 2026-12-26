@@ -127,6 +127,35 @@ function sendFrame(frame: Record<string, unknown>): boolean {
     }
 }
 
+/**
+ * Register an ack resolver. Events whose handler never acks (e.g. successful `terminalInput`) would
+ * otherwise keep an entry forever, so stale entries are dropped after a while; the promise just
+ * stays unresolved, matching the previous Socket.IO behaviour.
+ */
+function registerPending(id: number, handler: (ackArgs: unknown[]) => void): void {
+    pending.set(id, handler);
+    setTimeout(() => {
+        if (pending.get(id) === handler) {
+            pending.delete(id);
+        }
+    }, 60_000);
+}
+
+/** Pop a trailing callback argument (legacy Socket.IO style) and return it with the remaining args. */
+function takeCallback(args: unknown[]): { args: unknown[]; callback: Listener | null } {
+    const last = args[args.length - 1];
+    if (typeof last === "function") {
+        return {
+            args: args.slice(0, -1),
+            callback: last as Listener,
+        };
+    }
+    return {
+        args,
+        callback: null,
+    };
+}
+
 function handleFrame(data: unknown): void {
     if (typeof data !== "string") {
         return;
@@ -373,15 +402,19 @@ export function onAgentEvent(event: string, cb: Listener): () => void {
     return addListener(agentListeners, event, cb);
 }
 
-/** Raw top-level emit (no ack handling). */
+/** Raw top-level emit. An optional trailing callback receives the ack args (legacy Socket.IO style). */
 export function emitTop(event: string, ...args: unknown[]): void {
     getSocket();
     const id = nextId++;
+    const { args: payload, callback } = takeCallback(args);
+    if (callback) {
+        registerPending(id, (ackArgs) => callback(...ackArgs));
+    }
     sendFrame({
         t: "call",
         id,
         event,
-        args,
+        args: payload,
     });
 }
 
@@ -389,7 +422,7 @@ export function emitTop(event: string, ...args: unknown[]): void {
 export function emitTopAck<T extends BaseRes = BaseRes>(event: string, ...args: unknown[]): Promise<T> {
     const id = nextId++;
     return new Promise<T>((resolve) => {
-        pending.set(id, (ackArgs: unknown[]) => {
+        registerPending(id, (ackArgs: unknown[]) => {
             resolve(ackArgs[0] as T);
         });
         sendFrame({
@@ -402,18 +435,22 @@ export function emitTopAck<T extends BaseRes = BaseRes>(event: string, ...args: 
 }
 
 /**
- * Agent wrapper matching the backend contract: agent(endpoint, event, ...args).
- * Use agentAck when an ack is needed.
+ * Agent wrapper matching the backend contract: agent(endpoint, event, ...args). An optional trailing
+ * callback receives the ack args (legacy Socket.IO style); use agentAck for a typed promise.
  */
 export function agent(endpoint: string, event: string, ...args: unknown[]): void {
     getSocket();
     const id = nextId++;
+    const { args: payload, callback } = takeCallback(args);
+    if (callback) {
+        registerPending(id, (ackArgs) => callback(...ackArgs));
+    }
     sendFrame({
         t: "callAgent",
         id,
         endpoint,
         event,
-        args,
+        args: payload,
     });
 }
 
@@ -421,7 +458,7 @@ export function agent(endpoint: string, event: string, ...args: unknown[]): void
 export function agentAck<T extends BaseRes = BaseRes>(endpoint: string, event: string, ...args: unknown[]): Promise<T> {
     const id = nextId++;
     return new Promise<T>((resolve) => {
-        pending.set(id, (ackArgs: unknown[]) => {
+        registerPending(id, (ackArgs: unknown[]) => {
             resolve(ackArgs[0] as T);
         });
         sendFrame({

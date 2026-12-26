@@ -28,7 +28,7 @@ import { copyText } from "./clipboard";
 import { getTerminalTheme } from "./terminal-theme";
 import type { SearchPayload, TerminalJoinRes, TerminalMode, TerminalState } from "./terminal-types";
 import { translateMessage, useI18n } from "../../lib/i18n";
-import { agent, connection, onAgentEvent, onEvent } from "../../lib/socket";
+import { agent, agentAck, connection, onAgentEvent, onEvent } from "../../lib/socket";
 import { notifyAck } from "../../stores/toasts";
 import { theme } from "../../stores/theme";
 import type { BaseRes } from "../../lib/types";
@@ -144,13 +144,13 @@ function ackWithTimeout<T extends BaseRes>(endpoint: string, event: string, args
             settled = true;
             resolve(null);
         }, timeoutMs);
-        agent(endpoint, event, ...args, (res: T) => {
+        void agentAck<T>(endpoint, event, ...args).then((res) => {
             if (settled) {
                 return;
             }
             settled = true;
             window.clearTimeout(timer);
-            resolve(res);
+            resolve(res ?? null);
         });
     });
 }
@@ -214,7 +214,8 @@ function sendInput(data: string): void {
     if (!active || !connection.connected || !data) {
         return;
     }
-    agent(props.endpoint, "terminalInput", props.name, data, (res: BaseRes) => {
+    // A successful terminalInput has no ack by contract; only error acks resolve.
+    void agentAck<BaseRes>(props.endpoint, "terminalInput", props.name, data).then((res) => {
         if (res && !res.ok) {
             const now = Date.now();
             if (now - lastInputErrorAt > 2000) {
@@ -328,7 +329,7 @@ function leaveLogs(): void {
         return;
     }
     if (connection.connected) {
-        agent(joinedLogs.endpoint, "leaveCombinedTerminal", joinedLogs.stackName, () => {});
+        void agentAck(joinedLogs.endpoint, "leaveCombinedTerminal", joinedLogs.stackName);
     }
     joinedLogs = null;
 }
