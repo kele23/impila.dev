@@ -1,0 +1,64 @@
+/* impila — final identity kit (brand sheet), built on the proposal tokens. */
+.bs-cover .wrap { padding-bottom: 0; }
+.bs-hero { display: grid; grid-template-columns: minmax(0, 1fr) 348px; gap: 56px; align-items: center; padding: 50px 0 58px; }
+.bs-hero-lockup { display: flex; align-items: center; gap: 28px; margin: 28px 0 0; font-weight: 400; line-height: 1; color: var(--d-ink); }
+.bs-hero-word .wm { font-size: 176px; line-height: .86; letter-spacing: -.04em; color: var(--d-ink); }
+.bs-hero-domain { display: flex; align-items: center; flex-wrap: wrap; gap: 14px; margin-top: 28px; }
+.bs-domain { font-family: var(--mono); font-size: 13px; font-weight: 500; letter-spacing: 0; color: var(--d-accent); }
+.bs-domain-note { font-size: 13.5px; line-height: 1.4; color: var(--d-muted); }
+.bs-lede { margin: 18px 0 0; max-width: 680px; font-size: 16px; line-height: 1.62; color: var(--d-muted); }
+.bs-lede strong { color: var(--d-ink); font-weight: 600; }
+.bs-hero-card { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 28px 24px 20px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-surface); }
+.bs-hero-tile { display: grid; place-items: center; padding: 4px 0 6px; }
+.bs-hero-card .mini-label { text-align: center; }
+.bs-hero-card .mini-label .accent { color: var(--d-accent); }
+.bs-band { padding: 70px 0 84px; border-top: 1px solid var(--d-line); }
+.bs-section-head { margin-bottom: 26px; }
+.section-main .section-intro strong { color: var(--d-ink); font-weight: 600; }
+.bs-fineprint { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; margin: 14px 0 0; font-family: var(--mono); font-size: 9px; line-height: 1.6; letter-spacing: .04em; color: #6f8092; font-variant-ligatures: none; }
+.bs-fineprint code { font-family: var(--mono); font-size: 9px; color: var(--d-muted); }
+.bs-lock-board .stage, .bs-icon-board .stage { height: 142px; }
+.bs-center { justify-content: center; }
+.bs-lock-h .wm { font-size: 40px; }
+.bs-stacked { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.bs-stacked .wm { font-size: 36px; }
+.bs-mono-row { display: flex; align-items: center; gap: 18px; }
+.bs-lock-mono { display: flex; align-items: center; gap: 9px; }
+.bs-lock-mono .wm { font-size: 28px; }
+.bs-icon-stage { position: relative; justify-content: center; }
+.bs-rec { position: absolute; top: 4px; right: 0; padding: 3px 6px; border: 1px solid var(--mark-accent); border-radius: 4px; font-family: var(--mono); font-size: 8.5px; line-height: 1; font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--mark-accent); background: transparent; white-space: nowrap; }
+.bs-favicons { display: flex; align-items: center; justify-content: center; gap: 28px; }
+.bs-favicons .small-item { gap: 8px; }
+.bs-callout { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 26px; align-items: start; margin-top: 20px; padding: 20px 24px; border: 1px solid var(--d-line); border-radius: 10px; background: var(--d-surface); }
+.bs-callout-kicker { display: flex; align-items: center; gap: 9px; font-family: var(--mono); font-size: 10px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--d-accent); font-variant-ligatures: none; }
+.bs-callout-kicker .dot { width: 7px; height: 7px; border-radius: 2px; background: var(--d-accent); flex: none; }
+.bs-callout-body { font-size: 13.5px; line-height: 1.62; color: var(--d-muted); }
+.bs-callout-body strong { color: var(--d-ink); font-weight: 600; }
+.bs-rules { display: grid; grid-template-columns: 560px minmax(0, 1fr); gap: 20px; align-items: stretch; }
+.bs-clear-card, .bs-usage-card { min-width: 0; }
+.bs-clear-stage { display: grid; place-items: center; margin-top: 4px; padding: 12px 14px; border: 1px solid var(--d-line); border-radius: 8px; background-color: var(--d-canvas); background-image: radial-gradient(rgba(139, 155, 173, .2) 1px, transparent 1.2px); background-size: 14px 14px; }
+.bs-clear-diagram { width: 100%; max-width: 330px; height: auto; }
+.cs-label { font-family: var(--mono); font-size: 10px; font-weight: 500; fill: #8b9bad; letter-spacing: .08em; }
+.bs-clear-note { margin-top: 16px; }
+.bs-dodont { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 30px; }
+.bs-list-head { margin-bottom: 11px; font-family: var(--mono); font-size: 10px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; font-variant-ligatures: none; }
+.bs-list-head.do { color: var(--d-accent); }
+.bs-list-head.dont { color: var(--d-muted); }
+.bs-dodont ul { display: flex; flex-direction: column; gap: 11px; margin: 0; padding: 0; list-style: none; }
+.bs-dodont li { position: relative; padding-left: 15px; font-size: 13px; line-height: 1.56; color: #c2ccd7; }
+.bs-dodont li::before { content: ""; position: absolute; left: 0; top: .62em; width: 5px; height: 5px; border-radius: 1px; background: var(--d-accent); }
+.bs-dodont .dont li::before { background: #6f8092; }
+.bs-usage-foot { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--d-line); }
+.bs-usage-foot .mini-label { margin-bottom: 8px; }
+.bs-usage-foot p { margin: 0; font-size: 12.5px; line-height: 1.55; color: var(--d-muted); }
+.bs-type-card { margin-top: 20px; }
+.bs-type-grid { display: grid; grid-template-columns: 380px minmax(0, 1fr); gap: 36px; align-items: center; }
+.bs-type-sample { display: grid; grid-template-columns: 1fr 1fr; overflow: hidden; border: 1px solid var(--d-line); border-radius: 8px; }
+.bs-type-half { display: grid; place-items: center; min-height: 132px; padding: 16px 18px; }
+.bs-type-half.dark { background: var(--d-canvas); color: var(--d-ink); --mark-accent: var(--d-accent); }
+.bs-type-half.light { background: var(--l-canvas); color: var(--l-ink); --mark-accent: var(--l-accent); border-left: 1px solid var(--l-line); }
+.bs-type-half .wm { font-size: 48px; }
+.bs-type-spec { margin-top: 11px; font-family: var(--mono); font-size: 9.5px; line-height: 1.5; color: var(--d-muted); letter-spacing: .03em; font-variant-ligatures: none; }
+.bs-type-notes h3 { margin: 0 0 12px; }
+.bs-type-notes p + p { margin-top: 10px; }
+.handoff-card p strong { color: var(--d-ink); font-weight: 600; }

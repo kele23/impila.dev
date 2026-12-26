@@ -86,6 +86,7 @@
         "tmp-logs/**",
         ".pnpm-store/**",
         "pnpm-lock.yaml",
-        "scripts/templates/**"
+        "scripts/templates/**",
+        "docs/brand/**"
     ]
 }

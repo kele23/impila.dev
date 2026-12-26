@@ -6,7 +6,7 @@
 
 A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive manager for your `compose.yaml` stacks.
 
-[impila.dev](https://impila.dev) · Built on the [Dockge](https://github.com/louislam/dockge) fork by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
+[impila.dev](https://impila.dev) · Built on [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
 
 > [!NOTE]
 > The Docker image (`louislam/dockge`), repository links and some on-disk names still use the upstream Dockge names so existing deployments keep working. Renaming them is tracked separately.
@@ -16,8 +16,8 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
 - **Name:** `impila`, always lowercase — from the Italian *impilare*, "to stack".
 - **Mark:** Offset Panes — three 27 × 14 panes stepping 6 × 10 on a 48-unit grid with 2.4-unit cut gaps; the front pane is accent.
 - **Wordmark:** lowercase system sans, `impil` at 500 and `a` at 700, tracking -0.035em.
-- **Palette:** Direction A Console (`--canvas #0b0f14`, `--surface #101720`, `--ink #e6edf3`, `--accent #4cc2ff`; light theme in [DESIGN.md](./DESIGN.md)).
-- **Kit:** the [brand sheet](./docs/brand/impila/brand-sheet.png), SVG lockups/marks, favicon PNGs and icon sources live in [`docs/brand/impila/`](./docs/brand/impila/). Runtime assets are in [`frontend/public/`](./public/).
+- **Palette:** Direction A Console (`--canvas #0b0f14`, `--surface #101720`, `--ink #e6edf3`, `--accent #4cc2ff`; light theme in [DESIGN.md](./docs/DESIGN.md)).
+- **Kit:** the [brand sheet](./docs/brand/impila/brand-sheet.png), SVG lockups/marks, favicon PNGs and icon sources live in [`docs/brand/impila/`](./docs/brand/impila/). Runtime assets are in [`public/`](./public/).
 
 ## ⭐ Features
 

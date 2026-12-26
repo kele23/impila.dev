@@ -156,26 +156,66 @@ screen (which cannot be reopened), no way to deploy with `--build`.
   via Nitro plugin, native WebSocket replacing Socket.IO), then MCP server (PAT then OAuth 2.1,
   read/write/admin scopes), then rebranding, then the remaining screens.
 
-## Rebranding — impila (2026-12-26) — IN PROGRESS
-Branch `feat/rebranding-impila`; owner-locked identity: name `impila`, site `impila.dev`, mark
-Offset Panes. Brand kit in `plans/rebranding-proposals/impila/`.
-- [x] Static assets (`frontend/public/`): `icon.svg` (rounded accent tile), `favicon.ico`
+## Backend on Nitro v3 + native WebSocket + node:sqlite (2026-12-26) ✅
+Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-nitro-restructure.md`.
+- [x] Tooling refresh: Vite 8.4.6, Vue 3.5.48, Vue Router 5, vue-i18n 11, Vitest 5.1.2, Tailwind
+      4.3.5, TypeScript 6.0.3 + vue-tsc (TS 7.1.2 rejected by vue-tsc 3.4.5), xterm 6 stable,
+      node-pty 0.15.0 for Node 24; engines Node >=24. ESLint replaced by oxlint 1.99 + oxfmt
+      0.84; legacy frontend tree and dead dependencies removed.
+- [x] Root single-package layout: `index.html`, `src/` (Vue app + kept pure modules), `server/`
+      (Nitro), `public/`, `common/`, `docker/`, `scripts/`, `docs/`. Single entry: `pnpm dev` =
+      Vite + Nitro (UI, `/api`, `/ws` same-origin); `pnpm build` -> `.output/`; `pnpm preview`;
+      `pnpm start`.
+- [x] Server on Nitro v3: `nitro/vite` plugin, node-server preset, `server/plugins/` runtime
+      init/cleanup (idempotent on dev reload), extracted services (auth, settings, files,
+      stacks, terminals, agents, console audit, composerize, version), background timers,
+      graceful shutdown, `DOCKGE_*` env/CLI mapping (HOST/PORT, data/stacks dirs, console flag,
+      TLS with encrypted-key passphrase).
+- [x] Realtime: Socket.IO removed; native WebSocket `/ws` with a JSON RPC envelope
+      (`call`/`callAgent`/`ack`/`event`/`agentEvent`), all events/acks/pushes preserved; remote
+      agents rewritten as WS clients (proxy acks, reconnect, version guard, ALL_ENDPOINTS);
+      origin check, 16 MiB frame limit. Spec: `plans/nitro-ws-protocol.md`.
+- [x] Database: redbean-node + knex + @louislam/sqlite3 + mysql2 replaced by Node 24
+      `node:sqlite`; fresh SQL schema (user, setting, agent, console_audit) with a PRAGMA
+      `user_version` migration runner, WAL and pragmas; `CREATE TABLE IF NOT EXISTS` adopts
+      existing data files.
+- [x] Frontend transport: `src/app/lib/socket.ts` rewritten to native WebSocket (same
+      exports/lifecycle/reconnect); stores/screens unchanged.
+- [x] Docker/scripts/CI: Node 24 multi-stage build -> `.output` + `node .output/server/index.mjs`,
+      healthcheck on `/api/health`, `reset-password` on node:sqlite, CI Node 24 + pnpm +
+      oxlint/oxfmt; obsolete Socket.IO e2e scripts removed.
+- [x] Verified: oxlint 0 errors/0 warnings, tsc + vue-tsc, vitest 9 files/68 tests, vite build;
+      built-server WS smoke (setup/login/rate limit/settings/global.env/files/composerize/
+      agents/stacks), console PTY smoke, fake-docker action smoke, protocol frame tests,
+      two-instance remote-agent proxy + reconnect, TLS HTTPS+WSS, SIGTERM cleanup, dev reload;
+      native WS mock smoke 182/182 and browser-check 16/16.
+- [ ] Not verified here (no Docker/Go toolchain): real Docker engine compose actions, Docker
+      image build, Go healthcheck rebuild. Remote agents must run the same protocol version
+      (Socket.IO agents are no longer supported).
+
+## Rebranding — impila (2026-12-26) ✅
+Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked identity: name
+`impila`, site `impila.dev`, mark Offset Panes. Identity kit tracked in `docs/brand/impila/`
+(proposals in `plans/rebranding-proposals/impila/`).
+- [x] Static assets (`public/`): `icon.svg` (rounded accent tile), `favicon.ico`
       (16/24/32/48 PNG entries), `favicon-32.png`, `icon-192x192.png`/`icon-512x512.png`
       (full-bleed accent square), `apple-touch-icon.png` (180), impila `manifest.json`
       (`theme_color`/`background_color` `#0b0f14`, 192/512 any+maskable).
-- [x] `frontend/index.html`: title `impila`, description, apple touch/favicon/manifest links,
+- [x] `index.html`: title `impila`, description, apple touch/favicon/manifest links,
       `apple-mobile-web-app-title`, unchanged `#theme-color` store hook; `main.ts` sets
       `impila - <host>`.
 - [x] In-app brand: `BrandMark` (Offset Panes geometry from the kit, ink + accent via tokens,
       unique mask ids), new `BrandLockup` (lowercase wordmark: system sans, 500 `impil` + 700
       `a`, -0.035em), TopBar, Login/Setup; boot screen keeps the mark alone.
-- [x] i18n: brand copy updated in `frontend/src/lang/en.json` (auth, appShell, agent, console,
+- [x] i18n: brand copy updated in `src/lang/en.json` (auth, appShell, agent, console,
       update, stack notice); keys/namespaces unchanged, other locales still fall back to en.
-- [x] Backend display strings: welcome log, DB migration warning, setup/auth/agent errors,
-      support URL. Env vars `DOCKGE_*`, data dir, DB filename, `x-dockge` YAML key, cookie/token
-      formats, socket events and URL paths unchanged for compatibility.
-- [x] `package.json`: name `impila`, description, homepage `https://impila.dev`, keywords only
-      (no dependency/script/version changes). README/DESIGN brand presentation + fork attribution.
-- [ ] Follow-ups (owner): Docker image/registry and repository URLs; outlined wordmark; cookie/DB
-      rename; other-locale strings; refreshed UI screenshots; version-check endpoint still
-      upstream (dockge.kuma.pet).
+- [x] Backend display strings applied to the Nitro server (`server/runtime.ts`,
+      `server/services/auth.ts`, `server/services/agent-manager.ts`): welcome log, setup/auth/
+      agent errors, support URL. Compatibility kept: `DOCKGE_*` env vars, `data/dockge.db`,
+      `x-dockge` YAML key, `isManagedByDockge` API field, socket event names, URL paths.
+- [x] `package.json`: name `impila`, description, homepage `https://impila.dev`, keywords;
+      README/DESIGN/PLAN/SPRINTS/CONTRIBUTING brand presentation + upstream attribution.
+- [ ] Follow-ups (owner): Docker image/registry and repository URLs; outlined wordmark before
+      launch (lockups use live text); register `impila.dev`/`impila.app` (RDAP free at decision
+      time); other locale files still say Dockge; refreshed UI screenshots; version-check
+      endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.
