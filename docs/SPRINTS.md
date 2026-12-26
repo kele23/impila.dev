@@ -192,9 +192,15 @@ Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-ni
       final branch: 187/187 Playwright checks against the native WS mock and 40/40 against the
       real Nitro production server (setup/login, real file API + mtime conflict, host PTY over
       /ws, restart/reconnect, 0 console/page errors).
-- [ ] Not verified here (no Docker/Go toolchain): real Docker engine compose actions, Docker
-      image build, Go healthcheck rebuild. Remote agents must run the same protocol version
-      (Socket.IO agents are no longer supported).
+- [x] Docker: self-contained multi-stage `docker/Dockerfile` (Node 24 base with Docker CLI
+      and console tooling, Go healthcheck build, `pnpm install` + `pnpm build`, release from
+      `.output`), `compose.yaml` for the published image, `compose.build.yaml` for source
+      builds, README install/update/configuration docs, and `.github/workflows/docker.yml`
+      publishing `linux/amd64` + `linux/arm64` images to `ghcr.io/kele23/impila.dev` on `main`
+      and `v*` tags (verified: image built and published publicly; `latest`/`main`/`sha-*` tags).
+- [ ] Not verified here (no Docker daemon in the dev sandbox): real Docker engine compose
+      actions (covered by fake-docker and the mock). Remote agents must run the same protocol
+      version (Socket.IO agents are no longer supported).
 
 ## Rebranding — impila (2026-12-26) ✅
 Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked identity: name
@@ -223,7 +229,7 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       shell, stacks, actions, editor, logs/terminal, mobile 390/360) and 40/40 on the real Nitro
       production server (setup/login, real file API + mtime conflict, host PTY, restart);
       screenshots in /tmp/verify-impila/shots (not committed).
-- [ ] Follow-ups (owner): Docker image/registry and image publishing workflow (nightly workflow removed until decided); outlined wordmark before
+- [ ] Follow-ups (owner): outlined wordmark before
       launch (lockups use live text); register `impila.dev`/`impila.app` (RDAP free at decision
       time); refreshed UI screenshots; version-check
       endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.
