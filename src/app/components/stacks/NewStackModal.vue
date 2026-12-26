@@ -245,15 +245,18 @@ const deployTerminalName = ref("");
 const deployingStackName = ref("");
 const availableTags = ref<AccessTag[]>([]);
 const selectedTags = ref<string[]>([]);
+const allowedInstances = ref<string[]>([]);
 
 const processing = computed(() => saving.value || deploying.value);
 
 const endpointOptions = computed<SelectOption[]>(() =>
-    endpoints.value.map((item) => ({
-        value: item.endpoint,
-        label: item.isLocal ? t("appShell.nodes.local") : item.name,
-        disabled: item.status !== "online",
-    })),
+    endpoints.value
+        .filter((item) => allowedInstances.value.includes(item.endpoint))
+        .map((item) => ({
+            value: item.endpoint,
+            label: item.isLocal ? t("appShell.nodes.local") : item.name,
+            disabled: item.status !== "online",
+        })),
 );
 
 const restartOptions = computed<SelectOption[]>(() => [
@@ -350,10 +353,20 @@ async function loadAccess(): Promise<void> {
     const res = await getMyAccess();
     if (!res.ok) {
         availableTags.value = [];
+        // Fail closed: never offer endpoints the user has not been granted.
+        allowedInstances.value = [""];
+        if (!allowedInstances.value.includes(selectedEndpoint.value)) {
+            selectedEndpoint.value = "";
+        }
         return;
     }
     availableTags.value = (res.tags ?? []).filter((tag) => tag.canCreate);
     selectedTags.value = selectedTags.value.filter((tagName) => availableTags.value.some((tag) => tag.name === tagName));
+    allowedInstances.value = (res.instances ?? []).map((item) => item.endpoint);
+    if (!allowedInstances.value.includes(selectedEndpoint.value)) {
+        const current = nodes.currentEndpoint;
+        selectedEndpoint.value = allowedInstances.value.includes(current) ? current : (allowedInstances.value[0] ?? "");
+    }
 }
 
 function toggleTag(tagName: string): void {

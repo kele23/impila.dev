@@ -236,6 +236,33 @@ describe("WS envelope handling", () => {
         expect(session.acks).toEqual([{ id: 13, args: [{ ok: true, operation: null }] }]);
     });
 
+    it("denies remote callAgent requests when the user has no instance grant for the peer", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const call = vi.fn();
+        const broadcast = vi.fn();
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            authz: {
+                requireUser: () => ({ id: 2, username: "bob", role: "user" }),
+                requireAdmin: () => {
+                    throw new Error("Administrator access required");
+                },
+                canAccessInstance: (_user: unknown, endpoint: string) => endpoint === "",
+                requireStackAccess: () => undefined,
+                requireStackCreate: () => undefined,
+                canViewStack: () => true,
+                getStackTags: () => [],
+            },
+            peerManager: { hasPeer: () => true, call, broadcast },
+        };
+        send(session, { t: "callAgent", id: 16, endpoint: "node-b", event: "requestStackList", args: [] });
+        await flush();
+        expect(call).not.toHaveBeenCalled();
+        expect(broadcast).not.toHaveBeenCalled();
+        expect(session.acks).toEqual([{ id: 16, args: [{ ok: false, msg: "You do not have access to this instance.", msgi18n: true }] }]);
+    });
+
     it("strips creation tags before proxying stack creation to a remote instance", async () => {
         const session = new FakeSession();
         session.userID = 1;

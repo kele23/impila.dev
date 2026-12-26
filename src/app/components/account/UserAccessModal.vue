@@ -33,7 +33,7 @@
                                 :data-cy="'user-access-instance-' + (instance.endpoint || 'local')"
                                 @change="toggleInstance(instance.endpoint)"
                             />
-                            <span>{{ instance.isLocal ? t("appShell.agent.local") : instance.name }}</span>
+                            <span>{{ instance.isLocal ? t("appShell.nodes.local") : instance.name }}</span>
                             <span class="mono user-access-endpoint">{{ instance.isLocal ? "local" : instance.endpoint }}</span>
                         </label>
                     </div>

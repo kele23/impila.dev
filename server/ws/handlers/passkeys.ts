@@ -2,19 +2,29 @@ import { log } from "../../log";
 import { loginRateLimiter } from "../../rate-limiter";
 import { callbackError, ValidationError } from "../../util";
 import type { RpcContext, RpcHandler } from "../context";
+import type { ClientSession } from "../session";
+
+/**
+ * Passkey, step-up and recovery RPCs are browser-only top-level events; peer
+ * tunnels only dispatch stack/terminal handlers, so the session is always a
+ * browser ClientSession here.
+ */
+function clientSession(ctx: RpcContext): ClientSession {
+    return ctx.session as ClientSession;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function recoverySessionActive(ctx: RpcContext): boolean {
-    return (ctx.session.recoverySetupUntil ?? 0) > Date.now();
+    return (clientSession(ctx).recoverySetupUntil ?? 0) > Date.now();
 }
 
 async function allowPublicAttempt(ctx: RpcContext, reply: (res: object) => void): Promise<boolean> {
     const allowed = await loginRateLimiter.pass(reply as (err: object) => void);
     if (!allowed) {
-        const clientIP = await ctx.runtime.getClientIP(ctx.session);
+        const clientIP = await ctx.runtime.getClientIP(clientSession(ctx));
         log.info("auth", `Too many passkey/recovery attempts. IP=${clientIP}`);
     }
     return allowed;
@@ -46,7 +56,7 @@ const startPasskeyRegistration: RpcHandler = async (ctx, args, reply) => {
                 label: data.label,
                 recoveryBypass: recoverySessionActive(ctx),
             },
-            ctx.session.origin,
+            clientSession(ctx).origin,
         );
         reply({
             ok: true,
@@ -62,11 +72,11 @@ const finishPasskeyRegistration: RpcHandler = async (ctx, args, reply) => {
     const [flowId, response] = args;
     try {
         ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.finishRegistration(flowId, response, ctx.session.origin);
+        const result = await ctx.runtime.passkeys.finishRegistration(flowId, response, clientSession(ctx).origin);
         const token = result.firstPasskey ? ctx.runtime.auth.createJWT(result.user, ctx.runtime.jwtSecret) : undefined;
         if (result.firstPasskey) {
             // The newly passwordless account may have other live sessions; drop them.
-            ctx.runtime.disconnectAllSocketClients(result.user.id, ctx.session.id);
+            ctx.runtime.disconnectAllSocketClients(result.user.id, clientSession(ctx).id);
         }
         log.info("auth", `Passkey registered for ${result.user.username} (first=${result.firstPasskey})`);
         reply({
@@ -85,7 +95,7 @@ const finishPasskeyRegistration: RpcHandler = async (ctx, args, reply) => {
 const startPasskeyStepUp: RpcHandler = async (ctx, args, reply) => {
     try {
         const user = ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.startStepUp(user.id, ctx.session.origin);
+        const result = await ctx.runtime.passkeys.startStepUp(user.id, clientSession(ctx).origin);
         reply({
             ok: true,
             flowId: result.flowId,
@@ -100,7 +110,7 @@ const finishPasskeyStepUp: RpcHandler = async (ctx, args, reply) => {
     const [flowId, response] = args;
     try {
         ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.finishStepUp(flowId, response, ctx.session.origin);
+        const result = await ctx.runtime.passkeys.finishStepUp(flowId, response, clientSession(ctx).origin);
         reply({
             ok: true,
             stepUpToken: result.stepUpToken,
@@ -124,7 +134,7 @@ const removePasskey: RpcHandler = async (ctx, args, reply) => {
             recoveryBypass: recoverySessionActive(ctx),
         });
         const token = ctx.runtime.auth.createJWT(result.user, ctx.runtime.jwtSecret);
-        ctx.runtime.disconnectAllSocketClients(result.user.id, ctx.session.id);
+        ctx.runtime.disconnectAllSocketClients(result.user.id, clientSession(ctx).id);
         log.info("auth", `Passkey ${String(rawData.id)} removed for ${result.user.username}`);
         reply({
             ok: true,
@@ -148,7 +158,7 @@ const startPasskeyAuthentication: RpcHandler = async (ctx, args, reply) => {
         }
         const result = await ctx.runtime.passkeys.startAuthentication(
             typeof rawUsername === "string" ? rawUsername : undefined,
-            ctx.session.origin,
+            clientSession(ctx).origin,
         );
         reply({
             ok: true,
@@ -166,10 +176,10 @@ const finishPasskeyAuthentication: RpcHandler = async (ctx, args, reply) => {
         if (!(await allowPublicAttempt(ctx, reply as (res: object) => void))) {
             return;
         }
-        const user = await ctx.runtime.passkeys.finishAuthentication(flowId, response, ctx.session.origin);
-        await ctx.runtime.afterLogin(ctx.session, user);
+        const user = await ctx.runtime.passkeys.finishAuthentication(flowId, response, clientSession(ctx).origin);
+        await ctx.runtime.afterLogin(clientSession(ctx), user);
         const token = ctx.runtime.auth.createJWT(user, ctx.runtime.jwtSecret);
-        const clientIP = await ctx.runtime.getClientIP(ctx.session);
+        const clientIP = await ctx.runtime.getClientIP(clientSession(ctx));
         log.info("auth", `Passkey login for ${user.username}. IP=${clientIP}`);
         reply({
             ok: true,
@@ -191,11 +201,11 @@ const loginWithRecoveryCode: RpcHandler = async (ctx, args, reply) => {
             throw new ValidationError("Recovery options must be an object");
         }
         const user = ctx.runtime.passkeys.loginWithRecoveryCode(rawData.username, rawData.code);
-        ctx.session.recoverySetupUntil = Date.now() + 15 * 60 * 1000;
-        await ctx.runtime.afterLogin(ctx.session, user);
-        ctx.runtime.disconnectAllSocketClients(user.id, ctx.session.id);
+        clientSession(ctx).recoverySetupUntil = Date.now() + 15 * 60 * 1000;
+        await ctx.runtime.afterLogin(clientSession(ctx), user);
+        ctx.runtime.disconnectAllSocketClients(user.id, clientSession(ctx).id);
         const token = ctx.runtime.auth.createJWT(user, ctx.runtime.jwtSecret);
-        const clientIP = await ctx.runtime.getClientIP(ctx.session);
+        const clientIP = await ctx.runtime.getClientIP(clientSession(ctx));
         log.info("auth", `Recovery-code login for ${user.username}. IP=${clientIP}`);
         reply({
             ok: true,

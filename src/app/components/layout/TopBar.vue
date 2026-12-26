@@ -64,7 +64,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import BrandLockup from "../ui/BrandLockup.vue";
 import Icon from "../ui/Icon.vue";
@@ -72,8 +72,10 @@ import ThemeSwitch from "../ui/ThemeSwitch.vue";
 import UserMenu from "./UserMenu.vue";
 import { useI18n } from "../../lib/i18n";
 import { useDismiss } from "../../lib/dom";
+import { getMyAccess } from "../../lib/access";
 import { endpoints, nodes, setCurrentEndpoint } from "../../stores/nodes";
 import { appInfo, hasNewVersion } from "../../stores/app-info";
+import { session } from "../../stores/session";
 import type { PeerStatus } from "../../lib/types";
 
 interface NodeChoice {
@@ -94,6 +96,31 @@ const releasesUrl = "https://github.com/kele23/impila.dev/releases";
 
 const nodeMenuOpen = ref(false);
 const nodeRoot = ref<HTMLElement | null>(null);
+/** Granted instance endpoints for non-admins; null means every node is visible. */
+const allowedInstances = ref<string[] | null>(null);
+
+async function refreshAllowedInstances(): Promise<void> {
+    if (!session.loggedIn || session.role === "admin") {
+        allowedInstances.value = null;
+        return;
+    }
+    const res = await getMyAccess();
+    allowedInstances.value = res.ok ? (res.instances ?? []).map((item) => item.endpoint) : [];
+}
+
+watch(
+    () => [session.loggedIn, session.role, session.username],
+    () => {
+        void refreshAllowedInstances();
+    },
+    { immediate: true },
+);
+
+watch(allowedInstances, (list) => {
+    if (list && !list.includes(nodes.currentEndpoint)) {
+        setCurrentEndpoint(list[0] ?? "");
+    }
+});
 
 useDismiss(nodeRoot, () => {
     nodeMenuOpen.value = false;
@@ -138,14 +165,18 @@ function statusLabel(status: PeerStatus): string {
     return t("nodes.status.connecting");
 }
 
-const nodeChoices = computed<NodeChoice[]>(() =>
-    endpoints.value.map((item) => ({
+const nodeChoices = computed<NodeChoice[]>(() => {
+    const allowed = allowedInstances.value;
+    const visible = allowed ? endpoints.value.filter((item) => allowed.includes(item.endpoint)) : endpoints.value;
+    // Keep the selector usable even when a user has no instance grants yet.
+    const list = visible.length > 0 ? visible : endpoints.value.slice(0, 1);
+    return list.map((item) => ({
         endpoint: item.endpoint,
         label: item.isLocal ? t("appShell.nodes.local") : item.name,
         status: item.status,
         statusLabel: statusLabel(item.status),
-    })),
-);
+    }));
+});
 
 const currentChoice = computed<NodeChoice>(() => {
     const found = nodeChoices.value.find((item) => item.endpoint === nodes.currentEndpoint);

@@ -177,6 +177,7 @@ interface FakeRuntime {
     terminalService: { leaveAllSink: ReturnType<typeof vi.fn> };
     stackService: { getStack: ReturnType<typeof vi.fn> };
     sendStackList: ReturnType<typeof vi.fn>;
+    accessControl: { cleanupEndpoint: ReturnType<typeof vi.fn> };
     peerManager: PeerManager;
 }
 
@@ -204,6 +205,7 @@ function setupNode(nodeId: string): TestNode {
         terminalService: { leaveAllSink: vi.fn() },
         stackService: { getStack: vi.fn(async () => stack) },
         sendStackList: vi.fn(async () => {}),
+        accessControl: { cleanupEndpoint: vi.fn() },
         peerManager: undefined as unknown as PeerManager,
     };
     const manager = new PeerManager(runtime as unknown as Runtime, {
@@ -665,6 +667,7 @@ describe("PeerManager", () => {
         expect(a.peerService.get("node-b")).toBeUndefined();
         expect(a.manager.hasPeer("node-b")).toBe(false);
         expect(a.runtime.terminalService.leaveAllSink).toHaveBeenCalledWith("peer:node-b");
+        expect(a.runtime.accessControl.cleanupEndpoint).toHaveBeenCalledWith("node-b");
         await waitFor(() => peerListPayload(browser)?.peers.length === 0);
     });
 

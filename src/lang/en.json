@@ -709,6 +709,7 @@
         "menu": "Nodes",
         "title": "Nodes",
         "subtitle": "This node and the other impila nodes paired with it.",
+        "adminOnly": "Node management is limited to administrators.",
         "loading": "Loading node information…",
         "refresh": "Refresh",
         "status": {

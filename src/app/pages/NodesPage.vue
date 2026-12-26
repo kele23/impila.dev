@@ -23,6 +23,11 @@
             <span>{{ $t("nodes.errors.offline") }}</span>
         </div>
 
+        <div v-if="!isAdmin" class="offline-banner read-only-banner" role="status">
+            <Icon name="shield" :size="14" />
+            <span>{{ $t("nodes.adminOnly") }}</span>
+        </div>
+
         <section v-if="sasBanner" class="sas-banner" role="status" aria-live="polite">
             <Icon name="link" :size="18" class="sas-icon" />
             <div class="sas-body">
@@ -50,11 +55,11 @@
                 <div class="local-name">
                     <div v-if="!editingLocalName" class="local-name-view">
                         <span class="local-name-value">{{ local.name }}</span>
-                        <BaseButton size="sm" variant="ghost" icon="edit" :disabled="!online" @click="startEditLocal">
+                        <BaseButton v-if="isAdmin" size="sm" variant="ghost" icon="edit" :disabled="!online" @click="startEditLocal">
                             {{ $t("nodes.local.editName") }}
                         </BaseButton>
                     </div>
-                    <form v-else class="local-name-edit" @submit.prevent="saveLocalName">
+                    <form v-else-if="isAdmin" class="local-name-edit" @submit.prevent="saveLocalName">
                         <BaseInput
                             v-model="localNameDraft"
                             :aria-label="$t('nodes.local.name')"
@@ -104,7 +109,7 @@
             </template>
         </BaseCard>
 
-        <div class="pair-grid">
+        <div v-if="isAdmin" class="pair-grid">
             <BaseCard class="invite-card">
                 <div class="card-head">
                     <h2 class="section-label card-title">
@@ -243,7 +248,7 @@
                             <h3 class="peer-name">{{ peer.name || peer.nodeId }}</h3>
                             <BaseBadge :tone="statusTone(peer.status)">{{ statusLabel(peer.status) }}</BaseBadge>
                         </div>
-                        <div class="peer-actions">
+                        <div v-if="isAdmin" class="peer-actions">
                             <span v-if="pingLatency[peer.nodeId] !== undefined" class="ping-latency mono" role="status">
                                 {{ $t("nodes.peers.latency", { ms: pingLatency[peer.nodeId] }) }}
                             </span>
@@ -367,6 +372,7 @@ import type { ApiTokenScope, BaseRes, PairCredentialKind, PeerInfo, PeerInvite, 
 import { appInfo } from "../stores/app-info";
 import { confirm } from "../stores/confirm";
 import { applyPeerList, nodes } from "../stores/nodes";
+import { session } from "../stores/session";
 import { toastError, toastSuccess } from "../stores/toasts";
 
 interface SasBanner {
@@ -380,6 +386,7 @@ const SAS_RECENT_WINDOW_MS = 10 * 60 * 1000;
 const { t, locale } = useI18n();
 
 const online = computed(() => connection.connected);
+const isAdmin = computed(() => session.role === "admin");
 const localStatus = computed<PeerStatus>(() => (connection.connected ? "online" : "offline"));
 const local = computed(() => nodes.local);
 const peers = computed<PeerInfo[]>(() => Object.values(nodes.list).sort((a, b) => (a.name || a.nodeId).localeCompare(b.name || b.nodeId)));

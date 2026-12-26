@@ -204,6 +204,11 @@ describe("greenfield node:sqlite database", () => {
             "CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20))",
         );
         seed.exec(
+            "CREATE TABLE `user` (id INTEGER PRIMARY KEY AUTOINCREMENT, username VARCHAR(255) NOT NULL UNIQUE, " +
+                "password VARCHAR(255), active BOOLEAN NOT NULL DEFAULT 1, timezone VARCHAR(150), " +
+                "twofa_secret VARCHAR(64), twofa_status BOOLEAN NOT NULL DEFAULT 0, twofa_last_token VARCHAR(6))",
+        );
+        seed.exec(
             "CREATE TABLE agent (id INTEGER PRIMARY KEY AUTOINCREMENT, url VARCHAR(255) NOT NULL UNIQUE, " +
                 "username VARCHAR(255) NOT NULL, password VARCHAR(255) NOT NULL, name VARCHAR(255), active BOOLEAN NOT NULL DEFAULT 1)",
         );
