@@ -271,5 +271,330 @@
         "title": "Changes since the deployed file",
         "hint": "Left: on disk → right: pending editor text",
         "deploy": "Deploy anyway"
+    },
+    "auth": {
+        "twoFactorUnsupported": "Two-factor authentication is not supported in this version.",
+        "login": {
+            "title": "Sign in to Dockge",
+            "subtitle": "Manage your compose stacks from one place."
+        },
+        "setup": {
+            "title": "Set up Dockge",
+            "subtitle": "Create the admin account for this instance.",
+            "passwordHint": "At least 6 characters, mixing letters and numbers."
+        }
+    },
+    "dashboard": {
+        "subtitle": "Host health, stacks and agent status",
+        "updatedAgo": "updated {time} ago",
+        "refresh": "Refresh",
+        "hostSummary": "Host summary",
+        "loading": "Loading…",
+        "statsUnavailable": "Stats unavailable",
+        "stacksUnavailable": "Stacks unavailable",
+        "containers": "Containers",
+        "cpuSub": "container CPU total",
+        "memorySub": "{percent} used · {free} free",
+        "memoryUnavailable": "memory limit unavailable",
+        "containersSub": "tracked by the agent",
+        "noStacks": "no stacks",
+        "openWorkspace": "Open workspace",
+        "newStack": "New stack",
+        "quickActions": "Quick actions",
+        "loadingStacks": "Loading stacks…",
+        "stacksError": "Could not load the stack list.",
+        "retry": "Retry",
+        "emptyStacksTitle": "No stacks yet",
+        "emptyStacksDescription": "Create a compose stack to see it here.",
+        "status": {
+            "unknown": "unknown"
+        },
+        "agent": {
+            "title": "Agent",
+            "host": "Host",
+            "endpoint": "Endpoint",
+            "user": "User",
+            "connection": "Connection",
+            "connected": "connected",
+            "disconnected": "disconnected",
+            "connecting": "connecting",
+            "version": "Version"
+        },
+        "update": {
+            "chip": "update",
+            "text": "A new Dockge release is available. See the release notes for upgrade instructions.",
+            "action": "Release notes"
+        }
+    },
+    "editor": {
+        "explorer": "Explorer",
+        "outline": {
+            "title": "Outline",
+            "empty": "No services in this compose file.",
+            "volumes": "Volumes",
+            "networks": "Networks"
+        },
+        "remoteUnavailable": {
+            "title": "File editor unavailable",
+            "description": "Stack files can only be browsed and edited on the local Dockge server. Switch to the Local agent to edit this stack's compose files."
+        },
+        "fileActions": "File actions for {name}",
+        "editorAria": "Code editor for {name}",
+        "status": {
+            "valid": "YAML valid",
+            "saved": "Saved",
+            "unsaved": "Unsaved",
+            "saving": "Saving…"
+        },
+        "diagnostics": {
+            "errorOne": "{count} error",
+            "errorMany": "{count} errors",
+            "warningOne": "{count} warning",
+            "warningMany": "{count} warnings"
+        },
+        "problems": "Problems",
+        "problemJump": "Go to line {line}",
+        "lineColumn": "Ln {line}, Col {column}",
+        "spaces": "Spaces {count}",
+        "encoding": "UTF-8",
+        "eol": "LF",
+        "conflict": {
+            "title": "File changed on disk",
+            "body": "{name} changed on disk since you opened it. Reload the file from disk, or overwrite the disk version with your editor buffer.",
+            "reload": "Reload from disk",
+            "overwrite": "Overwrite",
+            "keepEditing": "Keep editing"
+        },
+        "reloaded": "Reloaded {name} from disk.",
+        "formatFailed": "Cannot format while the YAML is invalid.",
+        "formatUnchanged": "The document is already formatted.",
+        "leaveAnyway": "Leave",
+        "stay": "Stay",
+        "discardClose": "Discard",
+        "errors": {
+            "validation": "The file content is not valid.",
+            "validationDetail": "Invalid content: {message}",
+            "invalidContent": "The file content must be text.",
+            "conflict": "The file changed on disk.",
+            "timeout": "The server did not respond. Check the connection and try again."
+        },
+        "tabs": "Open files",
+        "breadcrumb": "File path",
+        "emptyHint": "Choose a file in the explorer to start editing.",
+        "leaveUnsavedOne": "1 file has unsaved changes. Leave without saving?",
+        "leaveUnsavedMany": "{count} files have unsaved changes. Leave without saving?",
+        "problemLine": "L{line}"
+    },
+    "appShell": {
+        "brandHome": "Dockge home",
+        "skipToContent": "Skip to content",
+        "actionFailed": "The action failed.",
+        "breadcrumb": {
+            "label": "Breadcrumb"
+        },
+        "nav": {
+            "dashboard": "Dashboard",
+            "stacks": "Stacks"
+        },
+        "agent": {
+            "local": "Local",
+            "select": "Select agent",
+            "online": "Agent online",
+            "offline": "Agent offline",
+            "connecting": "Agent connecting"
+        },
+        "theme": {
+            "label": "Color theme",
+            "dark": "Dark",
+            "light": "Light",
+            "system": "System",
+            "useDark": "Use dark theme",
+            "useLight": "Use light theme",
+            "useSystem": "Use system theme",
+            "toggle": "Switch theme"
+        },
+        "update": {
+            "available": "Update v{version}",
+            "label": "Dockge {version} is available"
+        },
+        "user": {
+            "menu": "Account menu",
+            "signedIn": "Signed in as {username}",
+            "theme": "Theme"
+        },
+        "confirm": {
+            "confirm": "Confirm"
+        },
+        "toast": {
+            "dismiss": "Dismiss notification"
+        }
+    },
+    "stacks": {
+        "explorer": {
+            "title": "Stacks",
+            "search": "Search stacks",
+            "clear": "Clear search",
+            "refresh": "Refresh stack list",
+            "listLabel": "Stack list",
+            "newStack": "New stack",
+            "loading": "Loading stacks…",
+            "empty": "No stacks yet",
+            "emptyBody": "Compose your first stack to get started.",
+            "noResults": "No matching stacks",
+            "rootTitle": "Stacks folder",
+            "select": "Select a stack from the explorer to view it."
+        },
+        "serviceCount": "{count} service | {count} services",
+        "containerCount": "{count} container | {count} containers",
+        "stackCount": "{count} stack | {count} stacks",
+        "loading": "Loading stack…",
+        "status": {
+            "running": "running",
+            "unknown": "unknown",
+            "healthy": "healthy",
+            "unhealthy": "unhealthy",
+            "created": "created",
+            "restarting": "restarting",
+            "paused": "paused",
+            "dead": "dead",
+            "removing": "removing",
+            "starting": "starting",
+            "stopped": "stopped"
+        },
+        "tabs": {
+            "label": "Stack sections",
+            "services": "Services",
+            "logs": "Logs",
+            "liveUpdated": "Live updated {seconds}s ago",
+            "liveUpdatedNow": "Live updated just now"
+        },
+        "services": {
+            "tableLabel": "Services",
+            "colService": "Service",
+            "colImage": "Image",
+            "colState": "State",
+            "colPort": "Port",
+            "colCpu": "CPU",
+            "colMemory": "Memory",
+            "actions": "Service actions",
+            "actionsFor": "Actions for {name}",
+            "empty": "No services",
+            "emptyHint": "This compose file does not define any services.",
+            "project": "Project",
+            "composeFile": "Compose file",
+            "network": "Network",
+            "volumes": "Volumes",
+            "envFile": "Env file"
+        },
+        "operation": {
+            "title": "Operation",
+            "running": "Running…",
+            "finished": "Finished",
+            "waiting": "Waiting for output…",
+            "output": "Command output"
+        },
+        "header": {
+            "more": "More actions",
+            "actions": "Stack actions"
+        },
+        "confirm": {
+            "deleteTitle": "Delete stack",
+            "deleteBody": "Delete {name}? This stops its containers and removes the stack folder. This cannot be undone.",
+            "downTitle": "Stop & Inactive",
+            "downBody": "Stop and remove the containers of {name}? Volumes and files stay on disk."
+        },
+        "new": {
+            "title": "New stack",
+            "nameHint": "Lowercase letters, numbers, - and _ only. Leave empty to use the first service name.",
+            "namePlaceholder": "my-stack",
+            "endpoint": "Agent",
+            "services": "Services",
+            "serviceNamePlaceholder": "New service name...",
+            "addService": "Add service",
+            "removeService": "Remove service {name}",
+            "noServices": "Add at least one service.",
+            "emptyServiceName": "Service name cannot be empty.",
+            "duplicateService": "A service with this name already exists.",
+            "invalidName": "Stack names may only contain lowercase letters, numbers, - and _.",
+            "nameExists": "A stack with this name already exists.",
+            "imagePlaceholder": "nginx:latest",
+            "ports": "Ports",
+            "portPlaceholder": "HOST:CONTAINER",
+            "addPort": "Add port",
+            "volumes": "Volumes",
+            "volumePlaceholder": "HOST:CONTAINER",
+            "addVolume": "Add volume",
+            "environment": "Environment variables",
+            "environmentPlaceholder": "KEY=VALUE",
+            "addEnvironment": "Add variable",
+            "networks": "Networks",
+            "networkPlaceholder": "Network name",
+            "addNetwork": "Add network",
+            "dependsOn": "Depends on",
+            "dependsOnPlaceholder": "Service name",
+            "addDependency": "Add dependency",
+            "urls": "URLs",
+            "urlPlaceholder": "https://",
+            "addUrl": "Add URL",
+            "removeItem": "Remove item"
+        },
+        "host": {
+            "title": "Host",
+            "online": "online",
+            "offline": "offline",
+            "connecting": "connecting"
+        },
+        "error": {
+            "loadFailed": "Could not load the stack.",
+            "notFound": "Stack not found",
+            "notFoundBody": "No stack named {name} exists on this agent.",
+            "retry": "Retry",
+            "back": "Back to stacks",
+            "noCompose": "No compose file found for this stack to deploy."
+        }
+    },
+    "terminalView": {
+        "actions": {
+            "copy": "Copy",
+            "copied": "Copied",
+            "copyFailed": "Could not copy the terminal output.",
+            "clear": "Clear",
+            "reconnect": "Reconnect"
+        },
+        "logs": {
+            "title": "Logs",
+            "follow": "Follow",
+            "stopFollowing": "Stop following logs",
+            "search": "Search logs",
+            "outputLabel": "Log output"
+        },
+        "tab": {
+            "title": "Terminal",
+            "service": "Service",
+            "shell": "Shell",
+            "loadingServices": "Loading services…",
+            "noServices": "No services found in this stack.",
+            "search": "Search terminal output",
+            "outputLabel": "Terminal output"
+        },
+        "dock": {
+            "title": "Terminal",
+            "collapse": "Collapse terminal",
+            "expand": "Expand terminal",
+            "clear": "Clear terminal"
+        },
+        "status": {
+            "connecting": "Connecting…",
+            "ended": "Session ended.",
+            "endedWithCode": "Session ended (exit code {code}).",
+            "logsEnded": "Log stream ended.",
+            "joinFailed": "Could not open the terminal.",
+            "logsJoinFailed": "Could not open the log stream.",
+            "connectionFailed": "Could not connect to the terminal."
+        },
+        "shells": {
+            "bash": "bash",
+            "sh": "sh"
+        }
     }
 }

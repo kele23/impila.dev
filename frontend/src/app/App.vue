@@ -1,0 +1,50 @@
+<template>
+    <SetupPage v-if="session.needsSetup" />
+    <AppShell v-else-if="session.loggedIn" />
+    <LoginPage v-else-if="session.allowLoginDialog" />
+    <div v-else class="boot-screen">
+        <BrandMark :size="40" />
+        <BaseSpinner size="md" :label="$t('connecting...')" />
+        <p class="boot-text">{{ $t("connecting...") }}</p>
+    </div>
+    <BaseConfirmHost />
+    <BaseToastHost />
+</template>
+
+<script setup lang="ts">
+import AppShell from "./components/layout/AppShell.vue";
+import BaseConfirmHost from "./components/ui/BaseConfirmHost.vue";
+import BaseSpinner from "./components/ui/BaseSpinner.vue";
+import BaseToastHost from "./components/ui/BaseToastHost.vue";
+import BrandMark from "./components/ui/BrandMark.vue";
+import LoginPage from "./pages/LoginPage.vue";
+import SetupPage from "./pages/SetupPage.vue";
+import { initAgents } from "./stores/agents";
+import { initAppInfo } from "./stores/app-info";
+import { initSession, session } from "./stores/session";
+import { initStacks } from "./stores/stacks";
+
+// Register all socket listeners before the session store opens the connection.
+initAppInfo();
+initAgents();
+initStacks();
+initSession();
+</script>
+
+<style scoped>
+.boot-screen {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: 24px;
+}
+
+.boot-text {
+    color: var(--muted);
+    font-size: 12.5px;
+}
+</style>

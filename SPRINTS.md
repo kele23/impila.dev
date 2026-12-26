@@ -123,3 +123,35 @@ screen (which cannot be reopened), no way to deploy with `--build`.
 - Checks: vitest 66/66, `tsc --noEmit`, eslint 0 errors, `vite build` green.
   `e2e-file-api` was not runnable on the dev host (no docker, native node
   modules unavailable); rerun it inside a scratch container before promote.
+
+## Frontend rewrite — Direction A core screens (2026-12-26) ✅
+- Owner chose Direction A ("Console") between two mockups; the new Vue 3 + Vite app lives in
+  `frontend/src/app/` with the entry switched in `frontend/index.html`. Legacy frontend sources
+  stay untouched for rollback and are not imported.
+- Foundation: Direction A dark + light tokens (flat hairlines, 4-6px radii, cyan accent),
+  persisted theme switch (dark/light/system), typed Socket.IO adapter isolated in
+  `lib/socket.ts` (single transport boundary for the planned Nitro WebSocket swap), stores
+  (session/theme/agents/stacks/toasts/confirm/app-info), base UI, 44px top bar + breadcrumb
+  shell, minimal Login/Setup screens, routes.
+- Core screens: Dashboard (host stats via dockerStats + util-hoststats 5s poll, stacks overview,
+  agent/update info); Stacks workspace/detail (264px explorer, services table + project strip,
+  mobile cards + sticky actions, structured new-stack form, deploy/start/stop/restart/update/
+  down/delete with operation panel and confirms, `?tab=` and `?new=1`); Compose editor (lazy
+  file tree, Monaco, Ctrl+S save with expectedMtimeMs conflict modal, CRUD, diagnostics/format,
+  outline, unsaved guards, mobile drawer); Logs/Terminal (xterm 6 dark/light themes, combined
+  logs, interactive compose terminal, docked Services terminal, follow/copy/clear/search,
+  reconnect re-join).
+- i18n: new keys merged into `frontend/src/lang/en.json` (namespaces appShell, auth, dashboard,
+  stacks, editor, terminalView); existing `terminal` string preserved; no app-local fragments.
+- Verification: `pnpm run lint` 0 errors (69 legacy warnings), `pnpm run check-ts`, vitest
+  66/66, `pnpm run build:frontend`; independent Playwright E2E against the in-memory Socket.IO
+  mock: 136/136 checks (auth, theme, dashboard, stacks, actions, editor, logs/terminal, mobile
+  390/360, production preview), 0 console/page errors; screenshots desktop 1440×900 and mobile
+  390×844 dark/light in /tmp/final-shots. No Docker here: real backend, JWT, remote agents,
+  builds/pulls and the Docker image were not exercised end-to-end.
+- Follow-ups: settings/setup polish, 2FA, console, container terminal; deploy-time compose
+  visual diff and Ctrl+P quick-open not ported; uptime/stacksDir/exposed-only ports/disk not
+  exposed by the backend; legacy agent CRUD UI not rebuilt yet (agent selector only).
+- Next (owner-approved, see PLAN.md): Nitro v3 backend + folder restructure (single Vite entry
+  via Nitro plugin, native WebSocket replacing Socket.IO), then MCP server (PAT then OAuth 2.1,
+  read/write/admin scopes), then rebranding, then the remaining screens.

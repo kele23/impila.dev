@@ -1,61 +1,88 @@
-# DESIGN.md — Design system (v0 draft, pending owner review)
+# DESIGN.md — Design system (Direction A: Console)
 
-Dark-first single theme for the Dockge fork. Tokens are declared once in
-`frontend/src/style.css` under Tailwind v4 `@theme` and consumed everywhere else
-via utilities or CSS variables. No arbitrary values in components.
+Refined ops console (VS Code-like): dense, technical, flat and sharp. One cyan accent used
+sparingly, 1px hairlines, small radii, no soft shadows. Dark-first with a real light theme.
+The new app lives in `frontend/src/app/`; tokens are CSS custom properties switched through
+`html[data-theme="dark"|"light"]` (dark default) and mapped to Tailwind v4 utilities with
+`@theme inline` in `frontend/src/app/styles.css`. The legacy app is rollback-only and is not
+imported by the new entry.
 
-## Principles
-1. **Dark-first**: `color-scheme: dark` globally; light mode is deferred and out of scope for now.
-2. **Density**: this is an ops tool; compact spacing, monospace for anything machine-facing (stack paths, container ids, YAML, terminal).
-3. **One accent**: sky/cyan family (keeps brand affinity with upstream). Semantic colors are reserved for state, never decoration.
-4. **Terminal parity**: the xterm theme is derived from the same tokens — the console must not look like a foreign app.
+## Tokens (`frontend/src/app/styles.css`)
 
-## Color tokens (@theme)
+| Token | Dark | Light | Usage |
+|---|---|---|---|
+| `--canvas` | `#0b0f14` | `#f5f7fa` | page background |
+| `--surface` | `#101720` | `#ffffff` | panels, top bar, tables, cards |
+| `--raised` | `#16202b` | `#eef2f6` | hover, quiet chips, raised controls |
+| `--line` | `#23303d` | `#d9e1ea` | 1px hairlines, borders, dividers |
+| `--ink` | `#e6edf3` | `#0f1720` | primary text |
+| `--muted` | `#8b9bad` | `#5b6b7d` | secondary text, labels |
+| `--subtle` | `#7c8da2` | `#5f6d7e` | hints, tertiary text, separators |
+| `--accent` | `#4cc2ff` | `#0a7ea4` | brand, links, focus, active, primary button |
+| `--accent-hover` | `#6fd3ff` | `#096a8a` | primary button hover |
+| `--on-accent` | `#052031` | `#ffffff` | text/icons on accent fills |
+| `--accent-soft` | `rgba(76,194,255,.12)` | `rgba(10,126,164,.10)` | soft accent/selection fills |
+| `--ok` / `--ok-soft` | `#3fb950` / `rgba(63,185,80,.14)` | `#1a7f37` / `rgba(26,127,55,.12)` | running/healthy/success |
+| `--warn` / `--warn-soft` | `#d29922` / `rgba(210,153,34,.14)` | `#9a6700` / `rgba(154,103,0,.12)` | warnings/update/stopped |
+| `--err` / `--err-soft` | `#f85149` / `rgba(248,81,73,.14)` | `#cf222e` / `rgba(207,34,46,.10)` | errors/destructive/exited |
+| `--field` | `#0d1522` | `#f8fafc` | input background |
 
-| Token | Value | Usage |
-|---|---|---|
-| `--color-canvas` | `oklch(17.8% 0.02 250)` ≈ #0b0f14 | page background |
-| `--color-surface` | `oklch(21.4% 0.022 250)` | cards, shadow-box, panels |
-| `--color-raised` | `oklch(25.6% 0.024 250)` | hover states, inputs, modals |
-| `--color-line` | `oklch(31% 0.028 250)` | borders, dividers |
-| `--color-ink` | `oklch(93% 0.01 250)` | primary text |
-| `--color-ink-muted` | `oklch(68% 0.02 250)` | secondary text, icons |
-| `--color-accent` | `oklch(78% 0.13 225)` | links, focus rings, active nav |
-| `--color-accent-strong` | `oklch(68% 0.15 225)` | primary buttons |
-| `--color-ok` | `oklch(77% 0.16 165)` | running/healthy |
-| `--color-warn` | `oklch(82% 0.16 85)` | exited/degraded |
-| `--color-err` | `oklch(66% 0.2 20)` | stopped/errors, destructive |
-| `--color-danger` | `#f43f5e` | destructive fills, lost-connection banner |
-| `--color-hover` | `#18222f` | row hover (between surface and raised) |
-| `--color-field` | `#0d1522` | inputs, port chips |
-| `--color-subtle` | `#6b7c91` | tertiary text, section labels |
-| `--color-on-accent` | `#052031` | text/icon placed on accent fills |
+Derived helpers: `--raised-2` (active), `--line-soft` (row dividers), `--accent-line` /
+`--ok-line` / `--warn-line` / `--err-line` (chip hairlines), `--sel` (selected explorer row),
+`--backdrop` (modal overlay), `--shadow-dropdown` (dropdown/modal minimum only).
 
-xterm palette (16 ANSI slots) maps to the same families; terminal background =
-`--color-canvas`, selection = accent @ 30%.
+Radii: panels/cards/tables `0.375rem` (6px), controls/fields/rows/chips `0.25rem` (4px),
+`999px` pills only for top-bar agent/update pills. Shadows: none on panels/rows; only dropdowns
+and modals use `--shadow-dropdown`.
 
-## Typography
-- UI: system sans stack (`-apple-system, "Segoe UI", Roboto, sans-serif`).
-- Mono: JetBrains Mono (already bundled via `@fontsource/jetbrains-mono`).
-- Scale: 12 / 13 (body) / 14 (terminal default) / 16 / 20 / 28 px.
-- Units: rem for anything that scales (sizes, spacing, radii), em for font-relative
-  padding (chip/button), px only for hairline borders/focus rings and the pill
-  radius, with the reason stated at the declaration. Tailwind scale utilities
-  preferred; arbitrary values stay on the rem scale (`w-[20rem]`, not px).
+Fonts: system sans UI (`--font-sans`) + JetBrains Mono (`--font-mono`, `@fontsource/jetbrains-mono`)
+for machine values (paths, images, ports, YAML, terminal). Base UI 13px, line-height 1.45;
+stack title 18px semibold; dashboard title ~24px; section labels 11px uppercase letter-spaced muted.
 
-## Spacing & radii
-- Spacing: Tailwind default 4px scale; page gutter 16px, card padding 20px, terminal padding 8px.
-- Radii: `--radius-card: 0.75rem`, `--radius-control: 0.5rem`, `--radius-pill: 999px` (intentional pill), `--radius-row: 0.375rem` (list rows/nav pills), `--radius-menu: 0.625rem` (dropdowns), `--radius-tab: 0.25rem` (badges inside titles).
+Theme persistence: `localStorage.theme` = `dark` | `light` | `system` (legacy `auto` migrates to
+`system`); `system` follows `prefers-color-scheme` and reacts to changes. `#theme-color` meta
+(dark `#0b0f14`, light `#f5f7fa`) and `color-scheme` update on every change. `initTheme()` runs
+before mount (`stores/theme.ts`). Top-bar control: segmented sun/moon desktop, compact icon
+toggle at <=900px; the user menu exposes Dark/Light/System.
 
-## Bootstrap migration policy
-Tailwind v4 `@import "tailwindcss"` includes Preflight, which would reset every
-Bootstrap component still in place. During the transition the entry CSS imports
-only `theme` and `utilities` layers (no preflight). Legacy pages keep Bootstrap
-classes; migrated pages use Tailwind utilities only. Never mix token-based
-styling into a Bootstrap component; replace it wholesale instead.
+## Layout / IA (Direction A)
+- Top bar: 44px (48px mobile), flat `surface` with a 1px bottom hairline. Left: brand mark +
+  `Dockge` wordmark (links to Dashboard) and a breadcrumb (`Dashboard`, or `Stacks / <stack>`
+  with `Stacks` linking to `/stacks`). No nav pills and no mobile bottom nav. Right cluster:
+  agent status pill (opens agent selector), update pill (desktop only), segmented theme switch
+  (icon toggle on mobile), avatar menu.
+- Mobile (<768px for layout, top bar compacts at <=900px): brand + agent pill + theme icon +
+  avatar; breadcrumb and update pill are hidden. Content gutters 20–24px desktop, 12–14px mobile.
+- Stacks workspace keeps the 264px explorer inside `StacksLayout` (stacks worker), not in the shell.
+- Routes: `/` dashboard, `/stacks` index, `/stacks/:name` detail (query `tab` worker-owned);
+  catch-all redirects to `/`. Auth/setup gating is state-based in `App.vue` (no router guards);
+  `/setup` is not a route. Dashboard provides a link to `/stacks`.
+- User menu: signed-in label, theme mode (Dark/Light/System), Logout. No dead links.
 
-## Interaction
-- All destructive actions (down, delete stack) go through the Confirm dialog and keep an
-  explicit disabled state while in-flight.
-- Keyboard: `Ctrl+K` command palette (Sprint 3+), `Ctrl+F` search inside terminal output,
-  `Esc` closes overlays. Tab = shell completion in the console (server-side readline).
+## Components (`frontend/src/app/components/ui`)
+`BaseButton` (4px radius; 30px desktop / 40px mobile; variants primary|secondary|ghost|danger;
+`size`, `loading`, `block`, `icon`), `BaseIconButton` (30–32px desktop, 40px mobile),
+`BaseCard` (flat 6px panel; `padding`; `.panel` alias class), `BaseBadge` (4px soft-tinted chip
+with 6px dot; tones neutral|ok|warn|err|accent; `mono`), `BaseInput` / `BaseSelect` (4px radius,
+field background, accent focus ring), `BaseField`, `BaseTabs` (2px accent underline, count chip),
+`BaseModal` (flat 6px panel, minimal overlay), `BaseConfirmHost`, `BaseToastHost` (flat bottom
+center), `BaseSpinner`, `BaseEmptyState`, `ThemeSwitch`, `Icon` (inline SVG from `icons.ts`),
+`BrandMark` (rounded square cube mark). Buttons/badges/fields/rows use 4px radii; tables/panels
+use 6px. Section labels use `.label` / `.section-label`; machine values use `.mono`.
+
+Interaction: destructive actions use `confirm()` (promise-based) with a disabled/loading state;
+`Esc` closes overlays; focus-visible rings use accent; semantic buttons/labels/aria-labels.
+
+## i18n
+All static UI strings go through vue-i18n keys (`$t` in templates; `useI18n`/`translate` in
+scripts). New strings live in `frontend/src/lang/en.json` under the app namespaces
+(`appShell`, `auth`, `dashboard`, `stacks`, `editor`, `terminalView`); the former app-local
+fragments were merged into that catalogue, and the pre-existing `terminal` key (label
+"Terminal") is preserved. Locale comes from `localStorage.locale` / `navigator.language`,
+loaded from `frontend/src/lang/<locale>.json`, fallback `en`.
+
+## Migration note
+Legacy components/mixins/styles are not imported. Reused modules: `common/*`,
+`util-hoststats.ts`, `util-fuzzy.ts`, `frontend/src/lang/*.json` and the new
+`frontend/src/app/` subtree. Tailwind v4 with preflight is imported in the new entry only
+(no Bootstrap).

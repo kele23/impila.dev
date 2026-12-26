@@ -1,0 +1,274 @@
+/* Direction A terminal surfaces shared by the Logs tab, Terminal tab and docked terminal. */
+:root,
+html[data-theme="dark"] {
+    --term-bg: #080c11;
+    --term-line: #1a2531;
+}
+
+html[data-theme="light"] {
+    --term-bg: #f8fafc;
+    --term-line: #e3e9f0;
+}
+
+.term-tab {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    height: 100%;
+    min-height: clamp(360px, 58vh, 720px);
+}
+
+.term-panel {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--term-bg);
+    overflow: hidden;
+}
+
+.term-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    flex: none;
+    min-height: 40px;
+    padding: 5px 8px 5px 12px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--line);
+}
+
+.term-bar-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 0 1 auto;
+}
+
+.term-bar-fields {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.term-bar-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: none;
+    margin-left: auto;
+}
+
+.term-spacer {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.term-target {
+    display: inline-block;
+    max-width: 190px;
+    padding: 2px 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--canvas);
+    color: var(--muted);
+    font-size: 10.5px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.term-meta {
+    color: var(--subtle);
+    font-size: 10.5px;
+    white-space: nowrap;
+}
+
+.term-status-text {
+    min-width: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.35;
+    overflow-wrap: anywhere;
+}
+
+.term-bar .term-select {
+    display: block;
+    width: auto;
+    min-width: 0;
+    height: 30px;
+    padding: 0 24px 0 8px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    text-overflow: ellipsis;
+}
+
+.term-bar .term-select-service {
+    flex: 1 1 130px;
+    max-width: 220px;
+}
+
+.term-bar .term-select-shell {
+    flex: 0 0 88px;
+    width: 88px;
+}
+
+.term-bar .term-select-sm {
+    flex: 0 1 190px;
+    width: auto;
+    min-width: 84px;
+    height: 26px;
+    padding: 0 20px 0 6px;
+    border-radius: var(--radius-control);
+    background: var(--canvas);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.2;
+    text-overflow: ellipsis;
+}
+
+.term-follow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background 0.16s ease, color 0.16s ease;
+}
+
+.term-follow:hover {
+    background: var(--raised);
+    color: var(--ink);
+}
+
+.term-follow:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
+.term-follow:disabled:hover {
+    background: transparent;
+    color: var(--muted);
+}
+
+.term-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--subtle);
+}
+
+.term-follow.is-on {
+    color: var(--ink);
+}
+
+.term-follow.is-on .term-dot {
+    background: var(--ok);
+}
+
+.term-dock {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    height: 240px;
+    min-width: 0;
+    min-height: 0;
+    border-top: 1px solid var(--line);
+    background: var(--term-bg);
+    overflow: hidden;
+}
+
+.term-dock.is-collapsed {
+    height: auto;
+}
+
+.term-dock > .term-bar {
+    min-height: 36px;
+    padding-left: 14px;
+}
+
+.term-dock-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+}
+
+.term-body-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-height: 84px;
+    padding: 16px;
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+@media (max-width: 767px) {
+    .term-tab {
+        min-height: clamp(360px, 55vh, 620px);
+    }
+
+    .term-bar {
+        min-height: 48px;
+        padding: 6px 8px;
+    }
+
+    .term-bar-fields {
+        flex-basis: 100%;
+    }
+
+    .term-follow {
+        height: 40px;
+        padding: 0 6px;
+    }
+
+    .term-bar .term-select {
+        height: 40px;
+        font-size: 12px;
+    }
+
+    .term-bar .term-select-shell {
+        flex: 0 0 96px;
+        width: 96px;
+    }
+
+    .term-bar .term-select-sm {
+        height: 40px;
+        font-size: 11px;
+    }
+
+    .term-stack-chip {
+        display: none;
+    }
+
+    .term-dock {
+        height: 220px;
+    }
+}
