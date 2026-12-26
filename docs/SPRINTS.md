@@ -188,7 +188,10 @@ Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-ni
       built-server WS smoke (setup/login/rate limit/settings/global.env/files/composerize/
       agents/stacks), console PTY smoke, fake-docker action smoke, protocol frame tests,
       two-instance remote-agent proxy + reconnect, TLS HTTPS+WSS, SIGTERM cleanup, dev reload;
-      native WS mock smoke 182/182 and browser-check 16/16.
+      native WS mock smoke 182/182 and updated browser-check 17/17; independent E2E on the
+      final branch: 187/187 Playwright checks against the native WS mock and 40/40 against the
+      real Nitro production server (setup/login, real file API + mtime conflict, host PTY over
+      /ws, restart/reconnect, 0 console/page errors).
 - [ ] Not verified here (no Docker/Go toolchain): real Docker engine compose actions, Docker
       image build, Go healthcheck rebuild. Remote agents must run the same protocol version
       (Socket.IO agents are no longer supported).
@@ -208,14 +211,19 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       unique mask ids), new `BrandLockup` (lowercase wordmark: system sans, 500 `impil` + 700
       `a`, -0.035em), TopBar, Login/Setup; boot screen keeps the mark alone.
 - [x] i18n: brand copy updated in `src/lang/en.json` (auth, appShell, agent, console,
-      update, stack notice); keys/namespaces unchanged, other locales still fall back to en.
+      update, stack notice); brand string values in all 32 other locale files replaced with
+      `impila` (keys/namespaces unchanged).
 - [x] Backend display strings applied to the Nitro server (`server/runtime.ts`,
       `server/services/auth.ts`, `server/services/agent-manager.ts`): welcome log, setup/auth/
       agent errors, support URL. Compatibility kept: `DOCKGE_*` env vars, `data/dockge.db`,
       `x-dockge` YAML key, `isManagedByDockge` API field, socket event names, URL paths.
 - [x] `package.json`: name `impila`, description, homepage `https://impila.dev`, keywords;
       README/DESIGN/PLAN/SPRINTS/CONTRIBUTING brand presentation + upstream attribution.
+- [x] Verified: independent Playwright E2E 187/187 on the native WS mock (brand, login/setup,
+      shell, stacks, actions, editor, logs/terminal, mobile 390/360) and 40/40 on the real Nitro
+      production server (setup/login, real file API + mtime conflict, host PTY, restart);
+      screenshots in /tmp/verify-impila/shots (not committed).
 - [ ] Follow-ups (owner): Docker image/registry and repository URLs; outlined wordmark before
       launch (lockups use live text); register `impila.dev`/`impila.app` (RDAP free at decision
-      time); other locale files still say Dockge; refreshed UI screenshots; version-check
+      time); refreshed UI screenshots; version-check
       endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.
