@@ -1,0 +1,19 @@
+# Build impila from this source tree: docker compose -f compose.build.yaml up -d --build
+services:
+  impila:
+    image: ghcr.io/kele23/impila.dev:latest
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/app/data
+      - /opt/stacks:/opt/stacks
+    environment:
+      - DOCKGE_STACKS_DIR=/opt/stacks
+      # - DOCKGE_ENABLE_CONSOLE=true
+      # - PUID=1000
+      # - PGID=1000

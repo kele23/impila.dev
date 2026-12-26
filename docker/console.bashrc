@@ -1,6 +1,6 @@
-# Dockge web console defaults
+# impila web console defaults
 # Sourced from /etc/bash.bashrc for interactive shells started by the
-# MainTerminal (see docker/Base.Dockerfile).
+# MainTerminal (see docker/Dockerfile).
 
 # Line editing + programmable completion are only meaningful in an
 # interactive shell; guard the rest of the file accordingly.

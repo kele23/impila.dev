@@ -9,7 +9,7 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
 [impila.dev](https://impila.dev) · Built on [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
 
 > [!NOTE]
-> The Docker image (`louislam/dockge`) and some on-disk names still use the upstream Dockge names so existing deployments keep working. Publishing an `impila.dev` image is tracked separately.
+> The Docker image is published as `ghcr.io/kele23/impila.dev`; some on-disk names still use the upstream Dockge names (`DOCKGE_*` env vars, `data/dockge.db`, `x-dockge` YAML key) so existing deployments and stacks keep working.
 
 ## Brand
 
@@ -38,96 +38,79 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
 Requirements:
 - [Docker](https://docs.docker.com/engine/install/) 20+ / Podman
 - (Podman only) podman-docker (Debian: `apt install podman-docker`)
-- OS:
-  - Major Linux distros that can run Docker/Podman such as:
-     - ✅ Ubuntu
-     - ✅ Debian (Bullseye or newer)
-     - ✅ Raspbian (Bullseye or newer)
-     - ✅ CentOS
-     - ✅ Fedora
-     - ✅ ArchLinux
-  - ❌ Debian/Raspbian Buster or lower is not supported
-  - ❌ Windows (Will be supported later)
-- Arch: armv7, arm64, amd64 (a.k.a x86_64)
+- OS: major Linux distros able to run Docker/Podman (Ubuntu, Debian Bullseye or newer, Raspbian, CentOS, Fedora, ArchLinux); Docker Desktop on Windows/macOS works for the web UI, but impila needs access to the Docker socket
+- Arch: amd64, arm64
 
-### Basic
+### Docker Compose (published image)
 
-- Default Stacks Directory: `/opt/stacks`
-- Default Port: 5001
+- Default stacks directory: `/opt/stacks`
+- Default port: `5001`
 
-```
-# Create directories for your stacks and for impila's app data
+```bash
 mkdir -p /opt/stacks /opt/impila
 cd /opt/impila
 
-# Download the compose.yaml
-curl https://raw.githubusercontent.com/louislam/dockge/master/compose.yaml --output compose.yaml
+# Download the compose file (or copy compose.yaml from this repository)
+curl -fsSL https://raw.githubusercontent.com/kele23/impila.dev/main/compose.yaml -o compose.yaml
 
-# Start the server
+# Start impila (pulls ghcr.io/kele23/impila.dev:latest)
 docker compose up -d
-
-# If you are using docker-compose V1 or Podman
-# docker-compose up -d
 ```
 
-impila is now running on http://localhost:5001
+Open http://localhost:5001 and create the admin account on the first run.
 
-### Advanced
+### Build from source with Docker
 
-If you want to store your stacks in another directory, you can generate your compose.yaml file by using the following URL with custom query strings.
+```bash
+git clone https://github.com/kele23/impila.dev.git
+cd impila.dev
 
-```
-# Download your compose.yaml
-curl "https://dockge.kuma.pet/compose.yaml?port=5001&stacksPath=/opt/stacks" --output compose.yaml
-```
-
-- port=`5001`
-- stacksPath=`/opt/stacks`
-
-Also, once compose is generated/downloaded, add the `PUID` and `PGID` section below to your compose `environment:` section to set stack ownership, otherwise default is `root`
-
-```
-      # Both PUID and PGID must be set for it to do anything
-      - PUID=1000 # Set the stack file/dir ownership to this user
-      - PGID=1000 # Set the stack file/dir ownership to this group
+# Build the image from docker/Dockerfile and start it
+docker compose -f compose.build.yaml up -d --build
 ```
 
-Interactive compose.yaml generator is available on the upstream Dockge service (an impila.dev generator is planned):
-https://dockge.kuma.pet
+Published images support `linux/amd64` and `linux/arm64`.
 
-### -OR-
-Copy and paste your compose from the following:
+### docker run
 
-If you want to store your stacks in another directory, you can change the `DOCKGE_STACKS_DIR` environment variable and volumes.
-
-compose:
+```bash
+docker run -d --name impila --restart unless-stopped \
+  -p 5001:5001 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v impila-data:/app/data \
+  -v /opt/stacks:/opt/stacks \
+  -e DOCKGE_STACKS_DIR=/opt/stacks \
+  ghcr.io/kele23/impila.dev:latest
 ```
+
+### Configuration
+
+- **Stacks directory**: the host path and the container path must be identical (for example `/opt/stacks:/opt/stacks`) and `DOCKGE_STACKS_DIR` must match. Never map different paths (e.g. `/docker:/my-stacks`).
+- **Data**: `./data:/app/data` stores the SQLite database (`dockge.db`) and settings.
+- **Host console**: `DOCKGE_ENABLE_CONSOLE=true` enables the web console (a root shell inside the container with the mounted Docker socket — use with care).
+- **Port and host**: `DOCKGE_PORT` (default `5001`) and `DOCKGE_HOSTNAME`; the container exposes port `5001`.
+- **HTTPS/WSS**: `DOCKGE_SSL_KEY`, `DOCKGE_SSL_CERT` and `DOCKGE_SSL_KEY_PASSPHRASE` (for an encrypted private key).
+- **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila.
+- **Private registries**: mount `/root/.docker/:/root/.docker`.
+
+Example `compose.yaml`:
+
+```yaml
 services:
-  dockge:
-    image: louislam/dockge:1
+  impila:
+    image: ghcr.io/kele23/impila.dev:latest
     restart: unless-stopped
     ports:
-      # Host Port:Container Port
-      - 5001:5001
+      - "5001:5001"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/app/data
-        
-      # If you want to use private registries, you need to share the auth file with impila:
-      # - /root/.docker/:/root/.docker
-
-      # Stacks Directory
-      # Your stacks directory in the host (The paths inside container must be the same as the host)
-      # ⚠️ If you did it wrong, your data could end up be written into a wrong path.
-      # ✔️ CORRECT EXAMPLE: - /my-stacks:/my-stacks (Both paths match)
-      # ❌ WRONG EXAMPLE: - /docker:/my-stacks (Both paths do not match)
       - /opt/stacks:/opt/stacks
     environment:
-      # Tell impila where your stacks directory is
       - DOCKGE_STACKS_DIR=/opt/stacks
-      # Both PUID and PGID must be set for it to do anything
-      - PUID=1000 # Set the stack file/dir ownership to this user
-      - PGID=1000 # Set the stack file/dir ownership to this group
+      # - DOCKGE_ENABLE_CONSOLE=true
+      # - PUID=1000
+      # - PGID=1000
 ```
 
 ## How to Update
@@ -136,6 +119,8 @@ services:
 cd /opt/impila
 docker compose pull && docker compose up -d
 ```
+
+For a source build: `git pull && docker compose -f compose.build.yaml up -d --build`.
 
 ## Development
 
@@ -161,11 +146,15 @@ pnpm preview    # serve the production build
 pnpm start      # run the production server: node .output/server/index.mjs
 ```
 
-The Docker image is multi-stage: the build stage runs `pnpm install --frozen-lockfile` and
-`pnpm build`; the runtime image copies `.output/`, starts `node .output/server/index.mjs`
-with `HOST=0.0.0.0` and `PORT=5001`, and keeps the console tooling from the base image.
-Build it with `pnpm run build:image-local` (base image first) or
-`docker build -f docker/Dockerfile .`.
+The Docker image is self-contained in `docker/Dockerfile` (multi-stage: Node 24 base with the
+Docker CLI and console tooling, a Go healthcheck binary, the `pnpm install` + `pnpm build`
+stage, and a release stage that copies `.output/` and starts `node .output/server/index.mjs`
+with `HOST=0.0.0.0` and `PORT=5001`). Build it with
+`docker build -f docker/Dockerfile -t ghcr.io/kele23/impila.dev:latest .` (or
+`pnpm run build:image-local`), then run `docker compose up -d`; or build and run from source
+with `docker compose -f compose.build.yaml up -d --build`. Images for `linux/amd64` and
+`linux/arm64` are published to `ghcr.io/kele23/impila.dev` by `.github/workflows/docker.yml`
+on `main` and `v*` tags.
 
 Backend notes:
 

@@ -10,8 +10,6 @@
 /.nitro
 
 # Docker extra
-docker/*
-!docker/console.bashrc
 .editorconfig
 .git
 .gitignore
