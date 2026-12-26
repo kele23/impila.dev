@@ -95,6 +95,10 @@ docker run -d --name impila --restart unless-stopped \
 - **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila.
 - **Private registries**: mount `/root/.docker/:/root/.docker`.
 
+### Users, roles and tags
+
+Admins manage accounts, one-time invite links, tags and per-user permissions from the **Users** page. Only admins create tags or change a stack's tags. A regular user only sees stacks on assigned instances whose tags have a **View** grant; stack operations, file edits and terminals require **Manage**, and creating a stack requires every chosen tag to have **Create**. The same grants scope personal API tokens/MCP tools, and MCP token scopes can only narrow access. Grant **View** if a user should inspect a stack without operating it.
+
 Example `compose.yaml`:
 
 ```yaml

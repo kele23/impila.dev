@@ -21,6 +21,24 @@
                 </div>
 
                 <section class="new-section">
+                    <h3 class="section-label">{{ t("stacks.new.tags") }}</h3>
+                    <p class="new-tags-hint">{{ t("stacks.new.tagsHint") }}</p>
+                    <div v-if="availableTags.length > 0" class="new-tags">
+                        <label v-for="tag in availableTags" :key="tag.id" class="new-tag">
+                            <input
+                                type="checkbox"
+                                :checked="selectedTags.includes(tag.name)"
+                                :disabled="processing"
+                                data-cy="new-stack-tag"
+                                @change="toggleTag(tag.name)"
+                            />
+                            <BaseBadge tone="neutral">{{ tag.name }}</BaseBadge>
+                        </label>
+                    </div>
+                    <p v-else-if="session.role === 'user'" class="new-empty">{{ t("stacks.new.noTags") }}</p>
+                </section>
+
+                <section class="new-section">
                     <div class="new-section-head">
                         <h3 class="section-label">{{ t("stacks.new.services") }}</h3>
                         <span class="new-count">{{ t("stacks.serviceCount", services.length) }}</span>
@@ -158,7 +176,10 @@ import { onAgentEvent } from "../../lib/socket";
 import { useI18n } from "../../lib/i18n";
 import { endpoints, nodes } from "../../stores/nodes";
 import { deployStack, getStackEntry, saveStack, stopStackOperation } from "../../stores/stacks";
+import { getMyAccess } from "../../lib/access";
+import { session } from "../../stores/session";
 import { toastError } from "../../stores/toasts";
+import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import BaseField from "../ui/BaseField.vue";
 import BaseIconButton from "../ui/BaseIconButton.vue";
@@ -167,7 +188,7 @@ import BaseModal from "../ui/BaseModal.vue";
 import BaseSelect from "../ui/BaseSelect.vue";
 import StackOperationPanel from "./StackOperationPanel.vue";
 import { stripAnsi } from "./stackWorkspace";
-import type { SelectOption } from "../../lib/types";
+import type { AccessTag, SelectOption } from "../../lib/types";
 
 type ArrayFieldKey = "ports" | "volumes" | "environment" | "networks" | "dependsOn";
 
@@ -222,6 +243,8 @@ const stopping = ref(false);
 const deployOutput = ref("");
 const deployTerminalName = ref("");
 const deployingStackName = ref("");
+const availableTags = ref<AccessTag[]>([]);
+const selectedTags = ref<string[]>([]);
 
 const processing = computed(() => saving.value || deploying.value);
 
@@ -319,6 +342,27 @@ function resetForm(): void {
     deployTerminalName.value = "";
     deployingStackName.value = "";
     stopping.value = false;
+    availableTags.value = [];
+    selectedTags.value = [];
+}
+
+async function loadAccess(): Promise<void> {
+    const res = await getMyAccess();
+    if (!res.ok) {
+        availableTags.value = [];
+        return;
+    }
+    availableTags.value = (res.tags ?? []).filter((tag) => tag.canCreate);
+    selectedTags.value = selectedTags.value.filter((tagName) => availableTags.value.some((tag) => tag.name === tagName));
+}
+
+function toggleTag(tagName: string): void {
+    const index = selectedTags.value.indexOf(tagName);
+    if (index === -1) {
+        selectedTags.value = [...selectedTags.value, tagName];
+    } else {
+        selectedTags.value = selectedTags.value.filter((item) => item !== tagName);
+    }
 }
 
 watch(
@@ -326,6 +370,7 @@ watch(
     (open) => {
         if (open) {
             resetForm();
+            void loadAccess();
         }
     },
     {
@@ -452,6 +497,10 @@ function buildPayload(): { name: string; yaml: string } | null {
         toastError(error);
         return null;
     }
+    if (session.role !== "admin" && selectedTags.value.length === 0) {
+        toastError(t("stacks.new.tagsRequired"));
+        return null;
+    }
     let targetName = name.value.trim().toLowerCase();
     if (!targetName) {
         targetName = services.value[0].name;
@@ -479,7 +528,7 @@ async function onSave(): Promise<void> {
     }
     saving.value = true;
     try {
-        const res = await saveStack(payload.name, payload.yaml, defaultEnv, true, selectedEndpoint.value);
+        const res = await saveStack(payload.name, payload.yaml, defaultEnv, true, selectedEndpoint.value, selectedTags.value);
         if (res.ok) {
             emit("created", {
                 name: payload.name,
@@ -505,7 +554,7 @@ async function onDeploy(build: boolean): Promise<void> {
     deployTerminalName.value = getComposeTerminalName(selectedEndpoint.value, payload.name);
     deployingStackName.value = payload.name;
     try {
-        const res = await deployStack(payload.name, payload.yaml, defaultEnv, true, build, selectedEndpoint.value);
+        const res = await deployStack(payload.name, payload.yaml, defaultEnv, true, build, selectedEndpoint.value, selectedTags.value);
         if (res.ok) {
             emit("created", {
                 name: payload.name,
@@ -750,5 +799,24 @@ onBeforeUnmount(() => {
         flex: 1 1 40%;
         height: 40px;
     }
+}
+.new-tags-hint {
+    margin: 4px 0 8px;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.new-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.new-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
 }
 </style>

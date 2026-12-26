@@ -13,13 +13,18 @@ import {
     PeerRepository,
     RecoveryCodeRepository,
     SettingRepository,
+    StackTagRepository,
+    TagRepository,
     UserInviteRepository,
+    UserInstanceRepository,
     UserRepository,
+    UserTagGrantRepository,
     WebAuthnCredentialRepository,
 } from "./db/repositories";
 import { SettingsService } from "./services/settings";
 import { AuthService } from "./services/auth";
 import { AuthzService } from "./services/authz";
+import { AccessControlService } from "./services/access-control";
 import { UserService } from "./services/users";
 import { PasskeyService } from "./services/passkeys";
 import { ApiTokenService } from "./services/api-tokens";
@@ -93,6 +98,10 @@ export class Runtime {
     readonly inviteRepo: UserInviteRepository;
     readonly credentialRepo: WebAuthnCredentialRepository;
     readonly recoveryCodeRepo: RecoveryCodeRepository;
+    readonly tagRepo: TagRepository;
+    readonly userTagGrantRepo: UserTagGrantRepository;
+    readonly userInstanceRepo: UserInstanceRepository;
+    readonly stackTagRepo: StackTagRepository;
     readonly settingRepo: SettingRepository;
     readonly auditRepo: ConsoleAuditRepository;
     readonly apiTokenRepo: ApiTokenRepository;
@@ -100,6 +109,7 @@ export class Runtime {
     readonly settings: SettingsService;
     readonly auth: AuthService;
     readonly authz: AuthzService;
+    readonly accessControl: AccessControlService;
     readonly users: UserService;
     readonly passkeys: PasskeyService;
     readonly apiTokens: ApiTokenService;
@@ -114,6 +124,8 @@ export class Runtime {
     readonly peerManager: PeerManager;
     readonly checkVersion: CheckVersion;
     readonly sessions = new Map<string, ClientSession>();
+    /** terminalName -> owning endpoint/stack for cross-instance terminal authorization. */
+    readonly terminalStacks = new Map<string, { endpoint: string; stackName: string }>();
 
     jwtSecret = "";
     needSetup = false;
@@ -130,6 +142,10 @@ export class Runtime {
         this.inviteRepo = new UserInviteRepository(this.database);
         this.credentialRepo = new WebAuthnCredentialRepository(this.database);
         this.recoveryCodeRepo = new RecoveryCodeRepository(this.database);
+        this.tagRepo = new TagRepository(this.database);
+        this.userTagGrantRepo = new UserTagGrantRepository(this.database);
+        this.userInstanceRepo = new UserInstanceRepository(this.database);
+        this.stackTagRepo = new StackTagRepository(this.database);
         this.settingRepo = new SettingRepository(this.database);
         this.nodeIdentityRepo = new NodeIdentityRepository(this.database);
         this.peerRepo = new PeerRepository(this.database);
@@ -140,7 +156,14 @@ export class Runtime {
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo);
-        this.authz = new AuthzService(this.userRepo);
+        this.authz = new AuthzService(this.userRepo, this.tagRepo, this.userTagGrantRepo, this.userInstanceRepo, this.stackTagRepo);
+        this.accessControl = new AccessControlService(
+            this.userRepo,
+            this.tagRepo,
+            this.userTagGrantRepo,
+            this.userInstanceRepo,
+            this.stackTagRepo,
+        );
         this.users = new UserService(this.userRepo, this.inviteRepo, () => new Date(), this.credentialRepo, this.recoveryCodeRepo);
         this.passkeys = new PasskeyService(this.userRepo, this.credentialRepo, this.recoveryCodeRepo);
         this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
@@ -162,6 +185,14 @@ export class Runtime {
 
     get stackDirFullPath() {
         return path.resolve(this.config.stacksDir);
+    }
+
+    registerTerminalStack(terminalName: string, endpoint: string, stackName: string) {
+        this.terminalStacks.set(terminalName, { endpoint, stackName });
+    }
+
+    getTerminalStack(terminalName: string): { endpoint: string; stackName: string } | undefined {
+        return this.terminalStacks.get(terminalName);
     }
 
     init() {

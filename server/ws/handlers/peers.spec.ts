@@ -122,7 +122,21 @@ function createHarness() {
         isConnected: () => true,
         close: () => {},
     };
-    const runtime = { peerManager: manager, peers, pairing, nodeIdentity };
+    const accessControl = {
+        cleanupEndpoint: vi.fn(),
+    };
+    const authz = {
+        requireAdmin(userId?: number) {
+            if (!userId) {
+                throw new Error("You are not logged in.");
+            }
+            if (userId !== 1) {
+                throw new Error("Administrator access required");
+            }
+            return { id: userId, username: "admin", role: "admin" };
+        },
+    };
+    const runtime = { peerManager: manager, peers, pairing, nodeIdentity, accessControl, authz };
     const ctx = { runtime, session } as unknown as RpcContext;
 
     return { rows, local, peers, manager, pairing, nodeIdentity, session, ctx };
@@ -156,6 +170,23 @@ describe("peer RPC handlers", () => {
             local: { nodeId: "node-a", name: "Node A" },
             peers: [{ nodeId: "node-b", status: "online", scopes: ["read", "write", "admin"] }],
         });
+    });
+
+    it("keeps peerList readable for users but limits peer management to admins", async () => {
+        const harness = createHarness();
+        harness.session.userID = 2;
+        const res = await call("peerList", [], harness.ctx);
+        expect(res).toMatchObject({ ok: true, local: { nodeId: "node-a" } });
+        for (const handler of ["createPeerInvite", "consumePeerInvite", "updatePeer", "revokePeer", "pingPeer", "updateLocalNode"]) {
+            const denied = await call(
+                handler,
+                [{ nodeId: "node-b", name: "x", scopes: ["read"], baseUrl: "http://node-a:5001", link: "http://node-a:5001/pair#secret" }],
+                harness.ctx,
+            );
+            expect(denied, handler).toEqual({ ok: false, msg: "Administrator access required", msgi18n: true });
+        }
+        expect(harness.manager.removePeer).not.toHaveBeenCalled();
+        expect(harness.pairing.createInvite).not.toHaveBeenCalled();
     });
 
     describe("createPeerInvite", () => {

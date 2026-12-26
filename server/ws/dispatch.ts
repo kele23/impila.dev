@@ -1,6 +1,7 @@
-import { ALL_ENDPOINTS } from "../../common/util-common";
+import { ALL_ENDPOINTS, getCombinedTerminalName, getComposeTerminalName, getContainerExecTerminalName } from "../../common/util-common";
 import { callbackError } from "../util";
 import { log } from "../log";
+import type { UserRow } from "../db/repositories";
 import type { ClientSession } from "./session";
 import type { RpcContext, RpcHandler, RpcReply } from "./context";
 import { mainHandlers } from "./handlers/auth-settings";
@@ -11,6 +12,7 @@ import { terminalHandlers } from "./handlers/terminals";
 import { tokenHandlers } from "./handlers/tokens";
 import { userHandlers } from "./handlers/users";
 import { passkeyHandlers } from "./handlers/passkeys";
+import { accessHandlers } from "./handlers/access";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -22,6 +24,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...tokenHandlers,
     ...userHandlers,
     ...passkeyHandlers,
+    ...accessHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
@@ -42,6 +45,9 @@ const PUBLIC_TOP_EVENTS = new Set([
 ]);
 
 const SELF_SERVICE_TOP_EVENTS = new Set([
+    // Peer list is readable by any logged-in user; every peer management RPC
+    // (invite, pair, update, revoke, ping, rename) stays admin-only by default.
+    "peerList",
     "changePassword",
     "getCurrentUser",
     "disconnectOtherSocketClients",
@@ -52,13 +58,66 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "startPasskeyStepUp",
     "finishPasskeyStepUp",
     "removePasskey",
+    "getMyAccess",
+    // File handlers enforce per-stack view/manage grants inside the handler.
+    "listStackDir",
+    "readStackFile",
+    "writeStackFile",
+    "createStackFile",
+    "renameStackFile",
+    "deleteStackFile",
+    // Token handlers scope every operation to the logged-in user's own tokens.
+    "listApiTokens",
+    "createApiToken",
+    "revokeApiToken",
 ]);
 
-/**
- * Coarse Phase 1 authorization gate for top-level events: any active user may
- * call self-service events, only admins may call everything else. Stack-level
- * grants (Phase 3) replace the agent-handler gate with per-stack checks.
- */
+type StackAccessMode = "view" | "manage";
+
+type AgentRule =
+    | { kind: "stack"; stackArg: number; mode: StackAccessMode; interactive?: boolean }
+    | { kind: "create" }
+    | { kind: "terminal"; mode: StackAccessMode }
+    | { kind: "list" }
+    | { kind: "admin" };
+
+/** Per-event rules for agent handlers; unknown events stay admin-only by default. */
+const AGENT_RULES: Record<string, AgentRule> = {
+    deployStack: { kind: "create" },
+    saveStack: { kind: "create" },
+    deleteStack: { kind: "stack", stackArg: 0, mode: "manage" },
+    getStack: { kind: "stack", stackArg: 0, mode: "view" },
+    getStackOperation: { kind: "stack", stackArg: 0, mode: "view" },
+    requestStackList: { kind: "list" },
+    startStack: { kind: "stack", stackArg: 0, mode: "manage" },
+    stopStack: { kind: "stack", stackArg: 0, mode: "manage" },
+    restartStack: { kind: "stack", stackArg: 0, mode: "manage" },
+    updateStack: { kind: "stack", stackArg: 0, mode: "manage" },
+    downStack: { kind: "stack", stackArg: 0, mode: "manage" },
+    stopStackOperation: { kind: "stack", stackArg: 0, mode: "manage" },
+    serviceStatusList: { kind: "stack", stackArg: 0, mode: "view" },
+    dockerStats: { kind: "admin" },
+    startService: { kind: "stack", stackArg: 0, mode: "manage" },
+    stopService: { kind: "stack", stackArg: 0, mode: "manage" },
+    restartService: { kind: "stack", stackArg: 0, mode: "manage" },
+    getDockerNetworkList: { kind: "admin" },
+    interactiveTerminal: { kind: "stack", stackArg: 0, mode: "manage", interactive: true },
+    mainTerminal: { kind: "admin" },
+    checkMainTerminal: { kind: "admin" },
+    terminalInput: { kind: "terminal", mode: "manage" },
+    terminalJoin: { kind: "terminal", mode: "view" },
+    terminalResize: { kind: "terminal", mode: "manage" },
+    leaveCombinedTerminal: { kind: "stack", stackArg: 0, mode: "view" },
+};
+
+interface AgentCallInfo {
+    stackName?: string;
+    isAdd?: boolean;
+    tags?: unknown;
+    terminal?: { endpoint: string; stackName: string };
+}
+
+/** Top-level events: self-service for active users, admin for everything else. */
 function authorizeTopEvent(session: ClientSession, event: string) {
     if (PUBLIC_TOP_EVENTS.has(event)) {
         return;
@@ -66,6 +125,104 @@ function authorizeTopEvent(session: ClientSession, event: string) {
     session.runtime.authz.requireUser(session.userID);
     if (!SELF_SERVICE_TOP_EVENTS.has(event)) {
         session.runtime.authz.requireAdmin(session.userID);
+    }
+}
+
+function registerStackTerminals(session: ClientSession, endpoint: string, stackName: string) {
+    session.runtime.registerTerminalStack(getComposeTerminalName(endpoint, stackName), endpoint, stackName);
+    session.runtime.registerTerminalStack(getCombinedTerminalName(endpoint, stackName), endpoint, stackName);
+}
+
+function prepareAgentCall(session: ClientSession, user: UserRow, endpoint: string, event: string, args: unknown[]): AgentCallInfo {
+    const runtime = session.runtime;
+    // Instance grants constrain every endpoint a non-admin can address, including
+    // paired peers (endpoint = peer nodeId) and the local node (endpoint = "").
+    if (!runtime.authz.canAccessInstance(user, endpoint)) {
+        throw new Error("You do not have access to this instance.");
+    }
+    const rule = AGENT_RULES[event];
+    if (!rule) {
+        runtime.authz.requireAdmin(user.id);
+        return {};
+    }
+    if (rule.kind === "admin") {
+        runtime.authz.requireAdmin(user.id);
+        return {};
+    }
+    if (rule.kind === "list") {
+        return {};
+    }
+    if (rule.kind === "create") {
+        const name = args[0];
+        if (typeof name !== "string") {
+            throw new Error("Name must be a string");
+        }
+        const isAdd = args[3];
+        if (typeof isAdd !== "boolean") {
+            throw new Error("isAdd must be a boolean");
+        }
+        if (isAdd) {
+            const tags = event === "deployStack" ? args[5] : args[4];
+            runtime.authz.requireStackCreate(user.id, endpoint, tags);
+            registerStackTerminals(session, endpoint, name);
+            return { stackName: name, isAdd: true, tags };
+        }
+        runtime.authz.requireStackAccess(user.id, endpoint, name, "manage");
+        registerStackTerminals(session, endpoint, name);
+        return { stackName: name, isAdd: false };
+    }
+    if (rule.kind === "stack") {
+        const name = args[rule.stackArg];
+        if (typeof name !== "string") {
+            throw new Error("Stack name must be a string");
+        }
+        runtime.authz.requireStackAccess(user.id, endpoint, name, rule.mode);
+        registerStackTerminals(session, endpoint, name);
+        if (rule.interactive) {
+            const serviceName = args[1];
+            if (typeof serviceName === "string" && serviceName.length > 0) {
+                runtime.registerTerminalStack(getContainerExecTerminalName(endpoint, name, serviceName, 0), endpoint, name);
+            }
+        }
+        return { stackName: name };
+    }
+    const terminalName = args[0];
+    if (typeof terminalName !== "string") {
+        throw new Error("Terminal name must be a string");
+    }
+    const context = runtime.getTerminalStack(terminalName);
+    if (user.role === "admin") {
+        return { terminal: context };
+    }
+    if (!context || context.endpoint !== endpoint) {
+        throw new Error("You do not have access to this terminal.");
+    }
+    runtime.authz.requireStackAccess(user.id, endpoint, context.stackName, rule.mode);
+    return { terminal: context };
+}
+
+function applyAgentSuccess(
+    session: ClientSession,
+    endpoint: string,
+    event: string,
+    info: AgentCallInfo,
+    response: Record<string, unknown>,
+) {
+    if (!info.stackName) {
+        return;
+    }
+    const runtime = session.runtime;
+    if ((event === "saveStack" || event === "deployStack") && info.isAdd && info.tags !== undefined) {
+        runtime.accessControl.setStackTagsInternal(session.userID ?? null, endpoint, info.stackName, info.tags);
+    }
+    if (event === "deleteStack") {
+        runtime.accessControl.clearStackTags(endpoint, info.stackName);
+    }
+    if (event === "getStack") {
+        const stack = response.stack;
+        if (stack && typeof stack === "object" && !Array.isArray(stack)) {
+            (stack as { tags?: unknown }).tags = runtime.authz.getStackTags(endpoint, info.stackName);
+        }
     }
 }
 
@@ -79,6 +236,28 @@ function makeReply(session: ClientSession, id: number | undefined): RpcReply {
         if (typeof id === "number") {
             session.sendAck(id, args);
         }
+    };
+}
+
+function makeAgentReply(session: ClientSession, endpoint: string, event: string, info: AgentCallInfo, reply: RpcReply): RpcReply {
+    let replied = false;
+    return (...ackArgs: unknown[]) => {
+        if (replied) {
+            return;
+        }
+        replied = true;
+        const response = ackArgs[0];
+        if (response && typeof response === "object" && !Array.isArray(response)) {
+            const typed = response as Record<string, unknown>;
+            if (typed.ok === true) {
+                try {
+                    applyAgentSuccess(session, endpoint, event, info, typed);
+                } catch (error) {
+                    log.error("access", error instanceof Error ? error.message : String(error));
+                }
+            }
+        }
+        reply(...ackArgs);
     };
 }
 
@@ -119,15 +298,10 @@ export async function dispatchCall(session: ClientSession, event: string, args: 
 }
 
 export async function dispatchCallAgent(session: ClientSession, endpoint: string, eventName: string, args: unknown[], id?: number) {
-    const ctx = { runtime: session.runtime, session };
+    const ctx: RpcContext = { runtime: session.runtime, session };
     const reply = makeReply(session, id);
 
     try {
-        // Phase 1: all stack/terminal agent events are admin-only. Phase 3
-        // replaces this with per-endpoint/per-tag stack authorization.
-        session.runtime.authz.requireAdmin(session.userID);
-
-        // Check Type
         if (typeof endpoint !== "string") {
             throw new Error("Endpoint must be a string: " + endpoint);
         }
@@ -135,18 +309,35 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
             throw new Error("Event name must be a string");
         }
 
+        const user = session.runtime.authz.requireUser(session.userID);
+
         if (endpoint === ALL_ENDPOINTS) {
-            // Send to all endpoints (remote only; never local)
+            if (eventName !== "requestStackList") {
+                session.runtime.authz.requireAdmin(user.id);
+            }
             log.debug("peer", "Sending to all endpoints: " + eventName);
             session.runtime.peerManager.broadcast(eventName, args);
-        } else if (!endpoint || endpoint === session.endpoint) {
-            // Direct connection or matching endpoint
+            return;
+        }
+
+        const info = prepareAgentCall(session, user, endpoint, eventName, args);
+        const wrappedReply = makeAgentReply(session, endpoint, eventName, info, reply);
+
+        if (!endpoint || endpoint === session.endpoint) {
             log.debug("peer", "Matched endpoint: " + eventName);
-            await invoke(agentHandlers, eventName, ctx, args, reply);
+            await invoke(agentHandlers, eventName, ctx, args, wrappedReply);
         } else if (session.runtime.peerManager.hasPeer(endpoint)) {
             log.debug("peer", "Proxying request to " + endpoint + " for " + eventName);
-            session.runtime.peerManager.call(endpoint, eventName, args, (replyArgs) => {
-                reply(...replyArgs);
+            // Tags live in the primary database; the remote instance's catalog may
+            // not contain them, so strip them before forwarding and persist them here
+            // after the remote confirms the creation.
+            let forwardArgs = args;
+            if ((eventName === "saveStack" || eventName === "deployStack") && args[3] === true) {
+                forwardArgs = [...args];
+                forwardArgs[eventName === "deployStack" ? 5 : 4] = null;
+            }
+            session.runtime.peerManager.call(endpoint, eventName, forwardArgs, (replyArgs) => {
+                wrappedReply(...replyArgs);
             });
         } else {
             log.debug("peer", "Unknown node: " + endpoint);
@@ -155,6 +346,9 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
     } catch (e) {
         if (e instanceof Error) {
             log.warn("agent", e.message);
+        }
+        if (session.userID) {
+            callbackError(e, reply);
         }
     }
 }

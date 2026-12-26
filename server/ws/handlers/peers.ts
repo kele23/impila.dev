@@ -72,7 +72,7 @@ const peerList: RpcHandler = async (ctx, _args, reply) => {
 
 const createPeerInvite: RpcHandler = async (ctx, args, reply) => {
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const data = asObject(args[0]);
         const scopes = validateScopesInput(data.scopes);
         let baseUrl: string;
@@ -98,7 +98,7 @@ const createPeerInvite: RpcHandler = async (ctx, args, reply) => {
 
 const consumePeerInvite: RpcHandler = async (ctx, args, reply) => {
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const data = asObject(args[0]);
         if (typeof data.url !== "string" || data.url.trim() === "") {
             throw new ValidationError("Peer URL must be a string");
@@ -142,7 +142,7 @@ const consumePeerInvite: RpcHandler = async (ctx, args, reply) => {
 
 const updatePeer: RpcHandler = async (ctx, args, reply) => {
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const data = asObject(args[0]);
         if (typeof data.nodeId !== "string" || data.nodeId.trim() === "") {
             throw new ValidationError("Node id is required");
@@ -175,7 +175,7 @@ const updatePeer: RpcHandler = async (ctx, args, reply) => {
 
 const revokePeer: RpcHandler = async (ctx, args, reply) => {
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const data = asObject(args[0]);
         if (typeof data.nodeId !== "string" || data.nodeId.trim() === "") {
             throw new ValidationError("Node id is required");
@@ -192,7 +192,7 @@ const revokePeer: RpcHandler = async (ctx, args, reply) => {
 
 const pingPeer: RpcHandler = async (ctx, args, reply) => {
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const data = asObject(args[0]);
         if (typeof data.nodeId !== "string" || data.nodeId.trim() === "") {
             throw new ValidationError("Node id is required");
@@ -209,7 +209,7 @@ const pingPeer: RpcHandler = async (ctx, args, reply) => {
 
 const updateLocalNode: RpcHandler = async (ctx, args, reply) => {
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const data = asObject(args[0]);
         const name = validateName(data.name, "Node name");
         ctx.runtime.nodeIdentity.updateName(name);

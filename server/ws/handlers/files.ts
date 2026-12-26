@@ -1,7 +1,7 @@
-import { checkLogin } from "../../util";
 import type { RpcHandler } from "../context";
 import { FileService } from "../../services/files";
 import { log } from "../../log";
+import type { RpcContext } from "../context";
 
 function fail(reply: (...args: unknown[]) => void, error: unknown) {
     const e = error as { code?: string; message?: string };
@@ -16,10 +16,18 @@ function fail(reply: (...args: unknown[]) => void, error: unknown) {
     }
 }
 
+function requireStack(ctx: RpcContext, stackName: unknown, mode: "view" | "manage"): void {
+    if (typeof stackName !== "string" || stackName.length === 0) {
+        throw new Error("Stack name must be a string");
+    }
+    // File RPCs always operate on the local stacks directory.
+    ctx.runtime.authz.requireStackAccess(ctx.session.userID, "", stackName, mode);
+}
+
 const listStackDir: RpcHandler = async (ctx, args, reply) => {
     const [stackName, subPath] = args;
     try {
-        checkLogin(ctx.session);
+        requireStack(ctx, stackName, "view");
         const res = await ctx.runtime.fileService.listDir(stackName as string, subPath);
         reply({
             ok: true,
@@ -34,7 +42,7 @@ const listStackDir: RpcHandler = async (ctx, args, reply) => {
 const readStackFile: RpcHandler = async (ctx, args, reply) => {
     const [stackName, relPath] = args;
     try {
-        checkLogin(ctx.session);
+        requireStack(ctx, stackName, "view");
         const res = await ctx.runtime.fileService.read(stackName as string, relPath);
         reply({
             ok: true,
@@ -50,7 +58,7 @@ const readStackFile: RpcHandler = async (ctx, args, reply) => {
 const writeStackFile: RpcHandler = async (ctx, args, reply) => {
     const [stackName, relPath, content, expectedMtimeMs] = args;
     try {
-        checkLogin(ctx.session);
+        requireStack(ctx, stackName, "manage");
         const res = await ctx.runtime.fileService.write(stackName as string, relPath, content, expectedMtimeMs, {
             userId: ctx.session.userID,
         });
@@ -73,7 +81,7 @@ const writeStackFile: RpcHandler = async (ctx, args, reply) => {
 const createStackFile: RpcHandler = async (ctx, args, reply) => {
     const [stackName, relPath] = args;
     try {
-        checkLogin(ctx.session);
+        requireStack(ctx, stackName, "manage");
         await ctx.runtime.fileService.create(stackName as string, relPath, { userId: ctx.session.userID });
         reply({ ok: true });
     } catch (err) {
@@ -84,7 +92,7 @@ const createStackFile: RpcHandler = async (ctx, args, reply) => {
 const renameStackFile: RpcHandler = async (ctx, args, reply) => {
     const [stackName, fromRel, toRel] = args;
     try {
-        checkLogin(ctx.session);
+        requireStack(ctx, stackName, "manage");
         await ctx.runtime.fileService.rename(stackName as string, fromRel, toRel, { userId: ctx.session.userID });
         reply({ ok: true });
     } catch (err) {
@@ -95,7 +103,7 @@ const renameStackFile: RpcHandler = async (ctx, args, reply) => {
 const deleteStackFile: RpcHandler = async (ctx, args, reply) => {
     const [stackName, relPath] = args;
     try {
-        checkLogin(ctx.session);
+        requireStack(ctx, stackName, "manage");
         await ctx.runtime.fileService.delete(stackName as string, relPath, { userId: ctx.session.userID });
         reply({ ok: true });
     } catch (err) {

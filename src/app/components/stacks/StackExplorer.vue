@@ -51,6 +51,9 @@
                 >
                     <span class="status-dot" :class="'tone-' + toneFor(stack.status)" aria-hidden="true"></span>
                     <span class="s-name">{{ stack.name }}</span>
+                    <span v-if="stack.tags?.length" class="s-tags">
+                        <span v-for="tag in stack.tags" :key="tag" class="s-tag">{{ tag }}</span>
+                    </span>
                     <BaseSpinner v-if="stack.operation" size="sm" :label="$t('operationRunning')" />
                     <span class="s-count">{{ countLabel(stack) }}</span>
                 </RouterLink>
@@ -456,5 +459,20 @@ watch(
     height: 5px;
     border-radius: 50%;
     background: var(--subtle);
+}
+.s-tags {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 3px;
+    min-width: 0;
+}
+
+.s-tag {
+    padding: 1px 4px;
+    border: 1px solid var(--line);
+    border-radius: 3px;
+    color: var(--muted);
+    font-size: 9.5px;
+    line-height: 1.3;
 }
 </style>

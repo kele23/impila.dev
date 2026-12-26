@@ -146,6 +146,50 @@ export interface PasskeyRemoveInput {
     currentPassword?: string;
     stepUpToken?: string;
 }
+
+export interface AccessTag {
+    id: number;
+    name: string;
+    canView: boolean;
+    canManage: boolean;
+    canCreate: boolean;
+}
+
+export interface InstanceOption {
+    endpoint: string;
+    name: string;
+    isLocal: boolean;
+}
+
+export interface MyAccessRes extends BaseRes {
+    role?: UserRole;
+    tags?: AccessTag[];
+    instances?: InstanceOption[];
+}
+
+export interface AccessGrant {
+    tagId: number;
+    canView: boolean;
+    canManage: boolean;
+    canCreate: boolean;
+}
+
+export interface UserAccessRes extends BaseRes {
+    userId?: number;
+    instances?: string[];
+    grants?: AccessGrant[];
+}
+
+export interface CreateTagRes extends BaseRes {
+    tag?: {
+        id: number;
+        name: string;
+    };
+}
+
+export interface SetStackTagsRes extends BaseRes {
+    tags?: string[];
+}
 export type ApiTokenScope = "read" | "write" | "admin";
 
 /** Metadata for a personal access token; the plaintext secret is only returned at creation. */

@@ -53,6 +53,41 @@ export interface RecoveryCodeRow {
     used_at: string | null;
 }
 
+export interface TagRow {
+    id: number;
+    name: string;
+    created_by: number | null;
+    created_at: string;
+}
+
+export interface UserTagGrantRow {
+    user_id: number;
+    tag_id: number;
+    can_view: number;
+    can_manage: number;
+    can_create: number;
+}
+
+export interface UserInstanceRow {
+    user_id: number;
+    endpoint: string;
+}
+
+export interface StackTagRow {
+    endpoint: string;
+    stack_name: string;
+    tag_id: number;
+    assigned_by: number | null;
+    assigned_at: string;
+}
+
+export interface StackTagNameRow {
+    endpoint: string;
+    stack_name: string;
+    tag_id: number;
+    tag_name: string;
+}
+
 export interface SettingRow {
     id: number;
     key: string;
@@ -327,6 +362,151 @@ export class RecoveryCodeRepository {
 
     deleteByUser(userId: number) {
         this.db.run("DELETE FROM recovery_code WHERE user_id = ?", [userId]);
+    }
+}
+
+export class TagRepository {
+    constructor(private db: Database) {}
+
+    list(): TagRow[] {
+        return this.db.all<TagRow>("SELECT * FROM tag ORDER BY name COLLATE NOCASE");
+    }
+
+    findById(id: number): TagRow | undefined {
+        return this.db.get<TagRow>("SELECT * FROM tag WHERE id = ?", [id]);
+    }
+
+    findByName(name: string): TagRow | undefined {
+        return this.db.get<TagRow>("SELECT * FROM tag WHERE name = ?", [name]);
+    }
+
+    insert(name: string, createdBy: number | null, createdAt: string): TagRow {
+        const result = this.db.run("INSERT INTO tag (name, created_by, created_at) VALUES (?, ?, ?)", [name, createdBy, createdAt]);
+        return this.findById(result.lastInsertRowid) as TagRow;
+    }
+
+    deleteById(id: number): boolean {
+        const result = this.db.run("DELETE FROM tag WHERE id = ?", [id]);
+        return result.changes > 0;
+    }
+}
+
+export class UserTagGrantRepository {
+    constructor(private db: Database) {}
+
+    listByUser(userId: number): UserTagGrantRow[] {
+        return this.db.all<UserTagGrantRow>("SELECT * FROM user_tag_grant WHERE user_id = ? ORDER BY tag_id", [userId]);
+    }
+
+    find(userId: number, tagId: number): UserTagGrantRow | undefined {
+        return this.db.get<UserTagGrantRow>("SELECT * FROM user_tag_grant WHERE user_id = ? AND tag_id = ?", [userId, tagId]);
+    }
+
+    replaceForUser(userId: number, grants: Array<{ tagId: number; canView: boolean; canManage: boolean; canCreate: boolean }>) {
+        this.db.run("DELETE FROM user_tag_grant WHERE user_id = ?", [userId]);
+        for (const grant of grants) {
+            this.db.run("INSERT INTO user_tag_grant (user_id, tag_id, can_view, can_manage, can_create) VALUES (?, ?, ?, ?, ?)", [
+                userId,
+                grant.tagId,
+                grant.canView ? 1 : 0,
+                grant.canManage ? 1 : 0,
+                grant.canCreate ? 1 : 0,
+            ]);
+        }
+    }
+}
+
+export class UserInstanceRepository {
+    constructor(private db: Database) {}
+
+    listByUser(userId: number): UserInstanceRow[] {
+        return this.db.all<UserInstanceRow>("SELECT * FROM user_instance WHERE user_id = ? ORDER BY endpoint", [userId]);
+    }
+
+    hasAccess(userId: number, endpoint: string): boolean {
+        return (
+            this.db.get<{ ok: number }>("SELECT 1 AS ok FROM user_instance WHERE user_id = ? AND endpoint = ?", [userId, endpoint]) !==
+            undefined
+        );
+    }
+
+    replaceForUser(userId: number, endpoints: string[]) {
+        this.db.run("DELETE FROM user_instance WHERE user_id = ?", [userId]);
+        for (const endpoint of endpoints) {
+            this.db.run("INSERT INTO user_instance (user_id, endpoint) VALUES (?, ?)", [userId, endpoint]);
+        }
+    }
+
+    deleteByEndpoint(endpoint: string) {
+        this.db.run("DELETE FROM user_instance WHERE endpoint = ?", [endpoint]);
+    }
+}
+
+export class StackTagRepository {
+    constructor(private db: Database) {}
+
+    listByStack(endpoint: string, stackName: string): StackTagRow[] {
+        return this.db.all<StackTagRow>("SELECT * FROM stack_tag WHERE endpoint = ? AND stack_name = ? ORDER BY tag_id", [
+            endpoint,
+            stackName,
+        ]);
+    }
+
+    tagNamesForStack(endpoint: string, stackName: string): string[] {
+        return this.db
+            .all<{ name: string }>(
+                "SELECT t.name AS name FROM stack_tag st JOIN tag t ON t.id = st.tag_id " +
+                    "WHERE st.endpoint = ? AND st.stack_name = ? ORDER BY t.name COLLATE NOCASE",
+                [endpoint, stackName],
+            )
+            .map((row) => row.name);
+    }
+
+    listByEndpoint(endpoint: string): StackTagNameRow[] {
+        return this.db.all<StackTagNameRow>(
+            "SELECT st.endpoint, st.stack_name, st.tag_id, t.name AS tag_name FROM stack_tag st " +
+                "JOIN tag t ON t.id = st.tag_id WHERE st.endpoint = ? ORDER BY st.stack_name, t.name COLLATE NOCASE",
+            [endpoint],
+        );
+    }
+
+    distinctStackNames(endpoint: string): string[] {
+        return this.db
+            .all<{ stack_name: string }>("SELECT DISTINCT stack_name FROM stack_tag WHERE endpoint = ?", [endpoint])
+            .map((row) => row.stack_name);
+    }
+
+    replaceForStack(endpoint: string, stackName: string, tagIds: number[], assignedBy: number | null, assignedAt: string) {
+        this.db.run("DELETE FROM stack_tag WHERE endpoint = ? AND stack_name = ?", [endpoint, stackName]);
+        for (const tagId of tagIds) {
+            this.db.run("INSERT INTO stack_tag (endpoint, stack_name, tag_id, assigned_by, assigned_at) VALUES (?, ?, ?, ?, ?)", [
+                endpoint,
+                stackName,
+                tagId,
+                assignedBy,
+                assignedAt,
+            ]);
+        }
+    }
+
+    deleteForStack(endpoint: string, stackName: string) {
+        this.db.run("DELETE FROM stack_tag WHERE endpoint = ? AND stack_name = ?", [endpoint, stackName]);
+    }
+
+    deleteByEndpoint(endpoint: string) {
+        this.db.run("DELETE FROM stack_tag WHERE endpoint = ?", [endpoint]);
+    }
+
+    canAccessStack(userId: number, endpoint: string, stackName: string, permission: "can_view" | "can_manage" | "can_create"): boolean {
+        const row = this.db.get<{ ok: number }>(
+            "SELECT 1 AS ok FROM stack_tag st " +
+                "JOIN user_tag_grant g ON g.tag_id = st.tag_id " +
+                "WHERE st.endpoint = ? AND st.stack_name = ? AND g.user_id = ? AND g." +
+                permission +
+                " = 1 LIMIT 1",
+            [endpoint, stackName, userId],
+        );
+        return row !== undefined;
     }
 }
 

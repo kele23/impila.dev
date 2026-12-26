@@ -14,6 +14,7 @@ class FakeSession {
                 if (!userId) {
                     throw new Error("You are not logged in.");
                 }
+                return { id: userId, username: "user", role: userId === 1 ? "admin" : "user" };
             },
             requireAdmin(userId?: number) {
                 if (!userId) {
@@ -22,10 +23,26 @@ class FakeSession {
                 if (userId !== 1) {
                     throw new Error("Administrator access required");
                 }
+                return { id: userId, username: "admin", role: "admin" };
+            },
+            requireStackAccess(_userId?: number) {},
+            requireStackCreate(_userId?: number) {},
+            canAccessInstance() {
+                return true;
+            },
+            canViewStack() {
+                return true;
+            },
+            getStackTags() {
+                return [];
             },
             isAdmin(userId?: number) {
                 return userId === 1;
             },
+        },
+        registerTerminalStack() {},
+        getTerminalStack() {
+            return undefined;
         },
     };
     closed?: { code?: number; reason?: string };
@@ -137,7 +154,10 @@ describe("WS envelope handling", () => {
         const session = new FakeSession();
         const broadcast = vi.fn();
         const call = vi.fn();
-        session.runtime = { peerManager: { broadcast, call, hasPeer: () => true } };
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { broadcast, call, hasPeer: () => true },
+        };
         send(session, { t: "callAgent", id: 9, endpoint: "", event: "getStack", args: ["demo"] });
         send(session, { t: "callAgent", id: 10, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
         await flush();
@@ -152,7 +172,10 @@ describe("WS envelope handling", () => {
         const call = vi.fn((_endpoint: string, _event: string, _args: unknown[], onReply: (replyArgs: unknown[]) => void) => {
             onReply([{ ok: true, msg: "remote" }]);
         });
-        session.runtime = { peerManager: { hasPeer: (nodeId: string) => nodeId === "agent:5001", call, broadcast: vi.fn() } };
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { hasPeer: (nodeId: string) => nodeId === "agent:5001", call, broadcast: vi.fn() },
+        };
         send(session, { t: "callAgent", id: 11, endpoint: "agent:5001", event: "requestStackList", args: [] });
         await flush();
         expect(call).toHaveBeenCalledTimes(1);
@@ -167,7 +190,10 @@ describe("WS envelope handling", () => {
         session.userID = 1;
         const broadcast = vi.fn();
         const call = vi.fn();
-        session.runtime = { peerManager: { broadcast, call, hasPeer: () => true } };
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { broadcast, call, hasPeer: () => true },
+        };
         send(session, { t: "callAgent", id: 12, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
         await flush();
         expect(broadcast).toHaveBeenCalledWith("requestStackList", []);
@@ -179,7 +205,10 @@ describe("WS envelope handling", () => {
         const session = new FakeSession();
         session.userID = 1;
         const call = vi.fn();
-        session.runtime = { peerManager: { hasPeer: () => false, call, broadcast: vi.fn() } };
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { hasPeer: () => false, call, broadcast: vi.fn() },
+        };
         send(session, { t: "callAgent", id: 14, endpoint: "missing-node", event: "getStack", args: ["demo"] });
         await flush();
         expect(call).not.toHaveBeenCalled();
@@ -197,7 +226,7 @@ describe("WS envelope handling", () => {
         const session = new FakeSession();
         session.userID = 1;
         session.runtime = {
-            authz: { requireAdmin: () => undefined },
+            ...(session.runtime as Record<string, unknown>),
             stackService: {
                 getStack: vi.fn(async () => ({ getOperation: () => null })),
             },
@@ -205,6 +234,74 @@ describe("WS envelope handling", () => {
         send(session, { t: "callAgent", id: 13, endpoint: "", event: "getStackOperation", args: ["demo"] });
         await flush();
         expect(session.acks).toEqual([{ id: 13, args: [{ ok: true, operation: null }] }]);
+    });
+
+    it("strips creation tags before proxying stack creation to a remote instance", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        const call = vi.fn();
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { hasPeer: (nodeId: string) => nodeId === "agent:5001", call, broadcast: vi.fn() },
+        };
+        send(session, {
+            t: "callAgent",
+            id: 15,
+            endpoint: "agent:5001",
+            event: "saveStack",
+            args: ["demo", "services: {}", "", true, ["media"]],
+        });
+        await flush();
+        expect(call).toHaveBeenCalledTimes(1);
+        const forwarded = call.mock.calls[0];
+        expect(forwarded[0]).toBe("agent:5001");
+        expect(forwarded[1]).toBe("saveStack");
+        expect(forwarded[2][4]).toBeNull();
+    });
+
+    it("authorizes terminal input through the registered stack context", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const write = vi.fn();
+        const contexts: Record<string, string> = {
+            "compose--allowed": "allowed",
+            "compose--denied": "denied",
+        };
+        session.runtime = {
+            authz: {
+                requireUser: () => ({ id: 2, username: "bob", role: "user" }),
+                requireAdmin: () => {
+                    throw new Error("Administrator access required");
+                },
+                requireStackAccess: (_userId: number, _endpoint: string, stack: string) => {
+                    if (stack !== "allowed") {
+                        throw new Error("You do not have access to this stack.");
+                    }
+                    return { id: 2, username: "bob", role: "user" };
+                },
+                requireStackCreate: () => undefined,
+                canAccessInstance: () => true,
+                canViewStack: () => true,
+                getStackTags: () => [],
+            },
+            registerTerminalStack: () => undefined,
+            getTerminalStack: (name: string) => (contexts[name] ? { endpoint: "", stackName: contexts[name] } : undefined),
+            terminalService: { getTerminal: () => ({ acceptsInput: true, write }) },
+        };
+        send(session, { t: "callAgent", id: 20, endpoint: "", event: "terminalInput", args: ["compose--allowed", "ls"] });
+        await flush();
+        expect(write).toHaveBeenCalledWith("ls");
+        expect(session.acks).toEqual([]);
+
+        send(session, { t: "callAgent", id: 21, endpoint: "", event: "terminalInput", args: ["compose--denied", "ls"] });
+        await flush();
+        expect(write).toHaveBeenCalledTimes(1);
+        expect(session.acks).toEqual([
+            {
+                id: 21,
+                args: [{ ok: false, msg: "You do not have access to this stack.", msgi18n: true }],
+            },
+        ]);
     });
 });
 

@@ -560,7 +560,11 @@
             "urls": "URLs",
             "urlPlaceholder": "https://",
             "addUrl": "Add URL",
-            "removeItem": "Remove item"
+            "removeItem": "Remove item",
+            "tags": "Tags",
+            "tagsHint": "Choose the tags for this stack. You can only use tags you are allowed to create.",
+            "tagsRequired": "Choose at least one tag.",
+            "noTags": "You do not have permission to create stacks with any tag."
         },
         "host": {
             "title": "Host",
@@ -882,6 +886,24 @@
             "resetMessage": "Resetting {username} clears their password and passkeys and ends their sessions. A new invite link will be created.",
             "resetConfirm": "Reset credentials"
         },
+        "access": {
+            "action": "Access",
+            "title": "Access for {username}",
+            "description": "Choose the instances and tag permissions for this user.",
+            "instances": "Instances",
+            "instancesHint": "The user can only connect to the checked instances.",
+            "tags": "Tag permissions",
+            "tagsHint": "View shows matching stacks; Manage runs stack operations and terminals; Create allows making new stacks with the tag.",
+            "noTags": "No tags defined yet. Create tags from the Users page first.",
+            "view": "View",
+            "manage": "Manage",
+            "create": "Create",
+            "save": "Save access",
+            "saved": "Access updated.",
+            "noInstances": "No instances available.",
+            "loading": "Loading access…",
+            "retry": "Retry"
+        },
         "created": "User {username} created.",
         "roleChanged": "Role updated.",
         "userEnabled": "User enabled.",
@@ -892,6 +914,40 @@
             "generic": "The request failed. Try again.",
             "loadFailed": "Could not load users."
         }
+    },
+    "access": {
+        "errors": {
+            "offline": "Connection lost. Access settings are unavailable until the connection is restored.",
+            "timeout": "The server did not respond. Try again.",
+            "generic": "The request failed. Try again.",
+            "loadFailed": "Could not load access settings.",
+            "saveFailed": "Could not save access settings."
+        },
+        "tags": {
+            "title": "Tags",
+            "description": "Tags group stacks by team or competence. Only admins create tags or change a stack's tags.",
+            "namePlaceholder": "e.g. media",
+            "nameHint": "Lowercase letters, digits, dot, underscore or dash, up to 64 characters.",
+            "add": "Add tag",
+            "delete": "Delete tag {name}",
+            "empty": "No tags yet.",
+            "nameRequired": "Enter a tag name.",
+            "created": "Tag created.",
+            "deleted": "Tag deleted.",
+            "confirmDeleteTitle": "Delete tag?",
+            "confirmDeleteMessage": "Delete the tag \"{name}\"? It will be removed from every stack and every user.",
+            "confirmDeleteButton": "Delete tag"
+        }
+    },
+    "stackTags": {
+        "edit": "Edit tags",
+        "title": "Stack tags",
+        "description": "Choose the tags that classify this stack. Users only see and manage stacks matching their tag grants.",
+        "empty": "No tags defined yet. Create tags from the Users page first.",
+        "hint": "Select every tag that applies.",
+        "save": "Save tags",
+        "saved": "Stack tags saved.",
+        "loadFailed": "Could not load stack tags."
     },
     "passkeys": {
         "title": "Security & passkeys",

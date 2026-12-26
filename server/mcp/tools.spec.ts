@@ -26,6 +26,18 @@ function principal(scopes: ApiScope[]): ApiTokenPrincipal {
 
 function makeRuntime(overrides: Record<string, unknown> = {}) {
     const mcpAudit = { record: vi.fn() };
+    const authz = {
+        requireUser: vi.fn((userId: number) => ({ id: userId, username: "alice", role: "admin" })),
+        requireAdmin: vi.fn(),
+        requireStackAccess: vi.fn(),
+        requireStackCreate: vi.fn(),
+        canViewStack: vi.fn(() => true),
+        getStackTags: vi.fn(() => []),
+    };
+    const accessControl = {
+        setStackTagsInternal: vi.fn(),
+        clearStackTags: vi.fn(),
+    };
     const runtime = {
         packageVersion: "1.5.0",
         mcpAudit,
@@ -44,6 +56,8 @@ function makeRuntime(overrides: Record<string, unknown> = {}) {
             delete: vi.fn(),
         },
         terminalService: { getTerminal: vi.fn() },
+        authz,
+        accessControl,
         ...overrides,
     };
     return { runtime: runtime as unknown as Runtime, mcpAudit, sendStackList: runtime.sendStackList as ReturnType<typeof vi.fn> };
@@ -56,6 +70,18 @@ function realFileRuntime() {
     const fileService = new FileService(dir, stackService);
     const sendStackList = vi.fn(async () => undefined);
     const mcpAudit = { record: vi.fn() };
+    const authz = {
+        requireUser: vi.fn((userId: number) => ({ id: userId, username: "alice", role: "admin" })),
+        requireAdmin: vi.fn(),
+        requireStackAccess: vi.fn(),
+        requireStackCreate: vi.fn(),
+        canViewStack: vi.fn(() => true),
+        getStackTags: vi.fn(() => []),
+    };
+    const accessControl = {
+        setStackTagsInternal: vi.fn(),
+        clearStackTags: vi.fn(),
+    };
     const runtime = {
         packageVersion: "1.5.0",
         stacksDir: dir,
@@ -64,6 +90,8 @@ function realFileRuntime() {
         stackService,
         fileService,
         terminalService: { getTerminal: vi.fn() },
+        authz,
+        accessControl,
     } as unknown as Runtime;
     return { dir, runtime, sendStackList, mcpAudit };
 }
@@ -518,5 +546,72 @@ describe("stack_save through the real file service", () => {
         );
         expect(saved.isError).not.toBe(true);
         expect(fs.readFileSync(composePath, "utf8")).toContain("nginx:latest");
+    });
+});
+
+describe("MCP scoped access", () => {
+    it("intersects token scopes with the user's stack grants", async () => {
+        const allowedStack = { name: "allowed", toSimpleJSON: () => ({ name: "allowed", tags: [] }) };
+        const deniedStack = { name: "denied", toSimpleJSON: () => ({ name: "denied", tags: [] }) };
+        const user = { id: 7, username: "alice", role: "user" };
+        const authz = {
+            requireUser: vi.fn(() => user),
+            requireAdmin: vi.fn(() => {
+                throw new Error("Administrator access required");
+            }),
+            requireStackAccess: vi.fn((_userId: number, _endpoint: string, stack: string) => {
+                if (stack === "allowed") {
+                    return user;
+                }
+                throw new Error("You do not have access to this stack.");
+            }),
+            requireStackCreate: vi.fn(() => {
+                throw new Error("Choose at least one tag you are allowed to use.");
+            }),
+            canViewStack: vi.fn((_user: unknown, _endpoint: string, stack: string) => stack === "allowed"),
+            getStackTags: vi.fn(() => ["media"]),
+        };
+        const { runtime } = makeRuntime({
+            authz,
+            stackService: {
+                getStack: vi.fn(),
+                getStackList: vi.fn(
+                    async () =>
+                        new Map([
+                            ["allowed", allowedStack],
+                            ["denied", deniedStack],
+                        ]),
+                ),
+                validateCanonicalWrite: vi.fn(() => true),
+            },
+        });
+        const who = { ...principal(["read", "write", "admin"]), role: "user" as const };
+
+        await withClient(runtime, who, async (client) => {
+            const list = parseText(await client.callTool({ name: "stacks_list", arguments: {} }));
+            expect((list.stacks as Array<{ name: string; tags: string[] }>).map((stack) => stack.name)).toEqual(["allowed"]);
+            expect((list.stacks as Array<{ name: string; tags: string[] }>)[0].tags).toEqual(["media"]);
+
+            const denied = await client.callTool({ name: "stack_get", arguments: { stack: "denied" } });
+            expect(denied.isError).toBe(true);
+            expect(parseText(denied)).toMatchObject({
+                ok: false,
+                error: { code: "forbidden", message: "You do not have access to this stack." },
+            });
+
+            const stats = await client.callTool({ name: "docker_stats", arguments: {} });
+            expect(stats.isError).toBe(true);
+            expect(parseText(stats)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+
+            const save = await client.callTool({
+                name: "stack_save",
+                arguments: { stack: "new-stack", compose: "services: {}" },
+            });
+            expect(save.isError).toBe(true);
+            expect(parseText(save)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+        });
+        expect(authz.requireStackAccess).toHaveBeenCalledTimes(1);
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "", "denied", "view");
+        expect(authz.requireStackCreate).toHaveBeenCalledWith(7, "", undefined);
     });
 });

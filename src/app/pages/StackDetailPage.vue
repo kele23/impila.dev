@@ -12,9 +12,10 @@
                             <div class="m-detail-top">
                                 <h1>{{ stackName }}</h1>
                                 <StackStatusChip :status="stack.status" />
+                                <BaseBadge v-for="tag in stack.tags ?? []" :key="tag" tone="neutral">{{ tag }}</BaseBadge>
                                 <span class="m-head-spacer"></span>
                                 <StackOverflowMenu
-                                    v-if="canManage"
+                                    v-if="canOperate"
                                     :disabled="busy"
                                     @deploy-build="onDeploy(true)"
                                     @update="onUpdate"
@@ -29,6 +30,16 @@
                                     <span class="m-meta-sep" aria-hidden="true">·</span>
                                     <span>{{ endpointLabel }}</span>
                                 </template>
+                                <BaseButton
+                                    v-if="isAdmin"
+                                    size="sm"
+                                    variant="ghost"
+                                    icon="edit"
+                                    data-cy="edit-stack-tags"
+                                    @click="tagsOpen = true"
+                                >
+                                    {{ $t("stackTags.edit") }}
+                                </BaseButton>
                             </p>
                         </header>
                         <template v-if="canManage">
@@ -60,7 +71,7 @@
                                     :stack="stack"
                                     :services="serviceStatusMap"
                                     :docker-stats="stats"
-                                    :busy="busy"
+                                    :busy="busy || !canOperate"
                                     :loading="loading && serviceCount === 0"
                                     @start-service="onServiceAction('start', $event)"
                                     @stop-service="onServiceAction('stop', $event)"
@@ -92,7 +103,7 @@
                         </template>
                     </div>
                 </div>
-                <div v-if="stack && canManage" class="m-actionbar" role="group" :aria-label="$t('stacks.header.actions')">
+                <div v-if="stack && canOperate" class="m-actionbar" role="group" :aria-label="$t('stacks.header.actions')">
                     <BaseButton
                         class="m-action"
                         variant="primary"
@@ -148,6 +159,17 @@
                                 <h1>{{ stackName }}</h1>
                                 <StackStatusChip :status="stack.status" />
                                 <BaseBadge v-if="endpointLabel" tone="neutral">{{ endpointLabel }}</BaseBadge>
+                                <BaseBadge v-for="tag in stack.tags ?? []" :key="tag" tone="neutral">{{ tag }}</BaseBadge>
+                                <BaseButton
+                                    v-if="isAdmin"
+                                    size="sm"
+                                    variant="ghost"
+                                    icon="edit"
+                                    data-cy="edit-stack-tags"
+                                    @click="tagsOpen = true"
+                                >
+                                    {{ $t("stackTags.edit") }}
+                                </BaseButton>
                             </div>
                             <div class="sh-meta">
                                 <span class="mono sh-path" :title="composePath">{{ composePath }}</span>
@@ -161,7 +183,7 @@
                                 </template>
                             </div>
                         </div>
-                        <div v-if="canManage" class="sh-actions">
+                        <div v-if="canOperate" class="sh-actions">
                             <BaseButton variant="primary" icon="play" :loading="deploying" :disabled="busy" @click="onDeploy(false)">
                                 {{ $t("deployStack") }}
                             </BaseButton>
@@ -235,7 +257,7 @@
                                 :stack="stack"
                                 :services="serviceStatusMap"
                                 :docker-stats="stats"
-                                :busy="busy"
+                                :busy="busy || !canOperate"
                                 :loading="loading && serviceCount === 0"
                                 @start-service="onServiceAction('start', $event)"
                                 @stop-service="onServiceAction('stop', $event)"
@@ -277,6 +299,14 @@
                 </div>
             </div>
         </template>
+        <StackTagsModal
+            :open="tagsOpen"
+            :endpoint="endpoint"
+            :stack-name="stackName"
+            :current-tags="stack?.tags ?? []"
+            @close="tagsOpen = false"
+            @saved="onTagsSaved"
+        />
     </div>
 </template>
 
@@ -285,6 +315,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { RUNNING, getComposeTerminalName } from "../../../common/util-common";
 import { translateMessage, useI18n } from "../lib/i18n";
+import { canManageStack, getMyAccess } from "../lib/access";
 import { agentAck, onAgentEvent } from "../lib/socket";
 import { nodeLabel, nodes } from "../stores/nodes";
 import { confirm } from "../stores/confirm";
@@ -297,6 +328,7 @@ import {
     getStackOperation,
     restartStack,
     restartService,
+    requestStackList,
     serviceStatusList,
     stackListUpdatedAt,
     stacks,
@@ -320,6 +352,7 @@ import StackOverflowMenu from "../components/stacks/StackOverflowMenu.vue";
 import StackServicesTab from "../components/stacks/StackServicesTab.vue";
 import StackStatusChip from "../components/stacks/StackStatusChip.vue";
 import StackTerminalTab from "../components/stacks/StackTerminalTab.vue";
+import StackTagsModal from "../components/stacks/StackTagsModal.vue";
 import TerminalDock from "../components/terminal/TerminalDock.vue";
 import { useMobile } from "../components/stacks/useMobile";
 import {
@@ -332,7 +365,7 @@ import {
     suppressNextIndexAutoSelect,
 } from "../components/stacks/stackWorkspace";
 import type { LocalComposeInput } from "../components/stacks/stackWorkspace";
-import type { BaseRes, ServiceStatusMap, StackInfo, TabItem } from "../lib/types";
+import type { BaseRes, MyAccessRes, ServiceStatusMap, StackInfo, TabItem } from "../lib/types";
 
 type TabKey = "services" | "compose" | "logs" | "terminal";
 type ServiceActionKind = "start" | "stop" | "restart";
@@ -366,6 +399,8 @@ const loading = ref(true);
 const loaded = ref(false);
 const loadError = ref("");
 const serviceStatusMap = ref<ServiceStatusMap>({});
+const myAccess = ref<MyAccessRes | null>(null);
+const tagsOpen = ref(false);
 const activeTab = computed<TabKey>(() => {
     const raw = route.query.tab;
     const value = Array.isArray(raw) ? raw[0] : raw;
@@ -390,30 +425,35 @@ const composePath = computed(() => (stack.value ? composeFilePath(stack.value) :
 const endpointLabel = computed(() => (endpoint.value ? nodeLabel(endpoint.value) : ""));
 const isActive = computed(() => stack.value?.status === RUNNING);
 const canManage = computed(() => stack.value?.isManagedByDockge === true);
+const isAdmin = computed(() => myAccess.value?.role === "admin");
+const canOperate = computed(() => canManage.value && canManageStack(myAccess.value, stack.value?.tags));
 
-const tabs = computed<TabItem[]>(() => [
-    {
-        key: "services",
-        label: t("stacks.tabs.services"),
-        count: loaded.value || serviceCount.value > 0 ? serviceCount.value : undefined,
-        icon: "grid",
-    },
-    {
-        key: "compose",
-        label: t("compose"),
-        icon: "code",
-    },
-    {
-        key: "logs",
-        label: t("stacks.tabs.logs"),
-        icon: "list",
-    },
-    {
-        key: "terminal",
-        label: t("terminal"),
-        icon: "terminal",
-    },
-]);
+const tabs = computed<TabItem[]>(() => {
+    const all: TabItem[] = [
+        {
+            key: "services",
+            label: t("stacks.tabs.services"),
+            count: loaded.value || serviceCount.value > 0 ? serviceCount.value : undefined,
+            icon: "grid",
+        },
+        {
+            key: "compose",
+            label: t("compose"),
+            icon: "code",
+        },
+        {
+            key: "logs",
+            label: t("stacks.tabs.logs"),
+            icon: "list",
+        },
+        {
+            key: "terminal",
+            label: t("terminal"),
+            icon: "terminal",
+        },
+    ];
+    return canOperate.value ? all : all.filter((tab) => tab.key !== "terminal");
+});
 
 const now = ref(Date.now());
 const updatedAt = computed(() => stackListUpdatedAt[endpoint.value] ?? 0);
@@ -911,9 +951,21 @@ onMounted(() => {
     offTerminalWrite = onAgentEvent("terminalWrite", onTerminalWrite);
     offTerminalExit = onAgentEvent("terminalExit", onTerminalExit);
     void loadStackData();
+    void loadAccess();
     void pollDockerStats();
     scheduleDockerStats();
 });
+
+async function loadAccess(): Promise<void> {
+    const res = await getMyAccess();
+    if (res.ok) {
+        myAccess.value = res;
+    }
+}
+
+function onTagsSaved(): void {
+    void requestStackList(endpoint.value, { silent: true });
+}
 
 onBeforeUnmount(() => {
     disposed = true;

@@ -74,11 +74,6 @@ export async function handleMcpRequest(request: Request, options: McpHandlerOpti
             }
             return unauthorized();
         }
-        // Phase 1 keeps MCP tools admin-only until per-stack grants land; a
-        // demoted or non-admin user's existing tokens must not retain access.
-        if (principal.role !== "admin") {
-            return jsonResponse({ error: "Forbidden" }, 403);
-        }
 
         const tokenLimit = rateLimits.token.hit("token:" + principal.tokenId, now());
         if (!tokenLimit.allowed) {

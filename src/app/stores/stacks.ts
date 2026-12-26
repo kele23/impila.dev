@@ -168,12 +168,20 @@ export function deployStack(
     isAdd: boolean,
     build = false,
     endpoint = "",
+    tags?: string[],
 ): Promise<BaseRes> {
-    return mutate(endpoint, "deployStack", name, composeYAML, composeENV, isAdd, build);
+    return mutate(endpoint, "deployStack", name, composeYAML, composeENV, isAdd, build, tags);
 }
 
-export function saveStack(name: string, composeYAML: string, composeENV: string, isAdd: boolean, endpoint = ""): Promise<BaseRes> {
-    return mutate(endpoint, "saveStack", name, composeYAML, composeENV, isAdd);
+export function saveStack(
+    name: string,
+    composeYAML: string,
+    composeENV: string,
+    isAdd: boolean,
+    endpoint = "",
+    tags?: string[],
+): Promise<BaseRes> {
+    return mutate(endpoint, "saveStack", name, composeYAML, composeENV, isAdd, tags);
 }
 
 export function startStack(stackName: string, endpoint = ""): Promise<BaseRes> {

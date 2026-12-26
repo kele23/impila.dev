@@ -180,4 +180,51 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 5,
+        name: "tags-grants-and-instances",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS tag (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                    created_by INTEGER,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS user_tag_grant (
+                    user_id INTEGER NOT NULL,
+                    tag_id INTEGER NOT NULL,
+                    can_view BOOLEAN NOT NULL DEFAULT 0,
+                    can_manage BOOLEAN NOT NULL DEFAULT 0,
+                    can_create BOOLEAN NOT NULL DEFAULT 0,
+                    PRIMARY KEY (user_id, tag_id),
+                    FOREIGN KEY (user_id) REFERENCES \`user\`(id) ON DELETE CASCADE,
+                    FOREIGN KEY (tag_id) REFERENCES tag(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS index_user_tag_grant_tag_id ON user_tag_grant(tag_id);
+
+                CREATE TABLE IF NOT EXISTS user_instance (
+                    user_id INTEGER NOT NULL,
+                    endpoint TEXT NOT NULL,
+                    PRIMARY KEY (user_id, endpoint),
+                    FOREIGN KEY (user_id) REFERENCES \`user\`(id) ON DELETE CASCADE
+                );
+
+                CREATE TABLE IF NOT EXISTS stack_tag (
+                    endpoint TEXT NOT NULL,
+                    stack_name TEXT NOT NULL,
+                    tag_id INTEGER NOT NULL,
+                    assigned_by INTEGER,
+                    assigned_at TEXT NOT NULL,
+                    PRIMARY KEY (endpoint, stack_name, tag_id),
+                    FOREIGN KEY (tag_id) REFERENCES tag(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS index_stack_tag_endpoint_stack ON stack_tag(endpoint, stack_name);
+                CREATE INDEX IF NOT EXISTS index_stack_tag_tag_id ON stack_tag(tag_id);
+            `);
+        },
+    },
 ];

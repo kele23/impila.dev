@@ -29,6 +29,41 @@
                 <span>{{ t("users.errors.offline") }}</span>
             </div>
 
+            <section class="users-card card">
+                <div class="users-head">
+                    <h2 class="section-label">{{ t("access.tags.title") }}</h2>
+                </div>
+                <p class="users-tag-desc">{{ t("access.tags.description") }}</p>
+                <div v-if="tagsCatalog.length === 0" class="users-tag-empty">{{ t("access.tags.empty") }}</div>
+                <ul v-else class="users-tag-list">
+                    <li v-for="tag in tagsCatalog" :key="tag.id" class="users-tag-chip">
+                        <BaseBadge tone="neutral">{{ tag.name }}</BaseBadge>
+                        <button
+                            type="button"
+                            class="users-tag-delete"
+                            :aria-label="t('access.tags.delete', { name: tag.name })"
+                            :disabled="tagBusy || offline"
+                            @click="removeTag(tag)"
+                        >
+                            <Icon name="x" :size="11" />
+                        </button>
+                    </li>
+                </ul>
+                <form class="users-tag-form" @submit.prevent="addTag">
+                    <BaseInput
+                        v-model="tagName"
+                        :placeholder="t('access.tags.namePlaceholder')"
+                        :disabled="tagBusy || offline"
+                        data-cy="new-tag-name"
+                    />
+                    <BaseButton variant="secondary" icon="plus" type="submit" :loading="tagBusy" :disabled="offline" data-cy="new-tag-add">
+                        {{ t("access.tags.add") }}
+                    </BaseButton>
+                </form>
+                <p class="users-tag-hint">{{ t("access.tags.nameHint") }}</p>
+                <p v-if="tagError" class="users-tag-error" role="alert">{{ tagError }}</p>
+            </section>
+
             <section class="users-card card" :aria-busy="loading ? 'true' : undefined">
                 <div class="users-head">
                     <h2 class="section-label">{{ t("users.list.title") }}</h2>
@@ -71,6 +106,17 @@
                             </p>
                         </div>
                         <div class="user-actions">
+                            <BaseButton
+                                v-if="!isSelf(user)"
+                                size="sm"
+                                variant="secondary"
+                                icon="shield"
+                                :disabled="busyId === user.id || offline"
+                                data-cy="user-access-open"
+                                @click="openAccess(user)"
+                            >
+                                {{ t("users.access.action") }}
+                            </BaseButton>
                             <BaseSelect
                                 class="role-select"
                                 :aria-label="t('users.role.label') + ' ' + user.username"
@@ -182,6 +228,8 @@
                 </BaseButton>
             </template>
         </BaseModal>
+
+        <UserAccessModal :open="accessOpen" :user="accessUser" @close="accessOpen = false" />
     </div>
 </template>
 
@@ -196,11 +244,13 @@ import BaseModal from "../components/ui/BaseModal.vue";
 import BaseSelect from "../components/ui/BaseSelect.vue";
 import BaseSpinner from "../components/ui/BaseSpinner.vue";
 import Icon from "../components/ui/Icon.vue";
+import UserAccessModal from "../components/account/UserAccessModal.vue";
 import { copyText } from "../components/terminal/clipboard";
 import { formatDateTime, initialOf } from "../lib/format";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { connection } from "../lib/socket";
-import type { InviteSecret, SelectOption, SessionUser, UserRole } from "../lib/types";
+import type { AccessTag, BaseRes, InviteSecret, SelectOption, SessionUser, UserRole } from "../lib/types";
+import { createTag, deleteTag, getMyAccess } from "../lib/access";
 import { buildInviteUrl, createUser, listUsers, resetUserCredentials, setUserActive, setUserRole } from "../lib/users";
 import { confirm } from "../stores/confirm";
 import { session } from "../stores/session";
@@ -227,6 +277,12 @@ const inviteUrl = ref("");
 const inviteExpiresAt = ref<string | null>(null);
 const inviteUsername = ref("");
 const copied = ref(false);
+const tagsCatalog = ref<AccessTag[]>([]);
+const tagName = ref("");
+const tagBusy = ref(false);
+const tagError = ref("");
+const accessOpen = ref(false);
+const accessUser = ref<SessionUser | null>(null);
 
 const roleOptions = computed<SelectOption[]>(() => [
     { value: "user", label: t("users.role.user") },
@@ -249,6 +305,72 @@ function replaceUser(updated: SessionUser): void {
     users.value = users.value.map((user) => (user.id === updated.id ? updated : user));
 }
 
+function accessMessage(res: BaseRes, fallbackKey: string): string {
+    return translateMessage(res.msg, res.msgi18n === true) || t(fallbackKey);
+}
+
+async function loadTags(): Promise<void> {
+    if (!isAdmin.value || !connection.connected) {
+        return;
+    }
+    const res = await getMyAccess();
+    if (res.ok) {
+        tagsCatalog.value = res.tags ?? [];
+    }
+}
+
+async function addTag(): Promise<void> {
+    if (tagBusy.value) {
+        return;
+    }
+    const name = tagName.value.trim();
+    if (!name) {
+        tagError.value = t("access.tags.nameRequired");
+        return;
+    }
+    tagBusy.value = true;
+    tagError.value = "";
+    const res = await createTag(name);
+    tagBusy.value = false;
+    if (!res.ok) {
+        tagError.value = accessMessage(res, "access.errors.saveFailed");
+        return;
+    }
+    tagName.value = "";
+    await loadTags();
+    toastSuccess(t("access.tags.created"));
+}
+
+async function removeTag(tag: AccessTag): Promise<void> {
+    if (tagBusy.value) {
+        return;
+    }
+    const confirmed = await confirm({
+        title: t("access.tags.confirmDeleteTitle"),
+        message: t("access.tags.confirmDeleteMessage", { name: tag.name }),
+        confirmLabel: t("access.tags.confirmDeleteButton"),
+        danger: true,
+    });
+    if (!confirmed) {
+        return;
+    }
+    tagBusy.value = true;
+    tagError.value = "";
+    const res = await deleteTag(tag.id);
+    tagBusy.value = false;
+    if (!res.ok) {
+        tagError.value = accessMessage(res, "access.errors.saveFailed");
+        return;
+    }
+    await loadTags();
+    toastSuccess(t("access.tags.deleted"));
+}
+
+function openAccess(user: SessionUser): void {
+    accessUser.value = user;
+    accessOpen.value = true;
+}
+
 async function loadUsers(): Promise<void> {
     if (!isAdmin.value || !connection.connected) {
         return;
@@ -269,6 +391,7 @@ watch(
     ([role, connected]) => {
         if (role === "admin" && connected) {
             void loadUsers();
+            void loadTags();
         }
     },
     { immediate: true },
@@ -628,5 +751,71 @@ async function resetCredentials(user: SessionUser): Promise<void> {
     .role-select {
         width: 110px;
     }
+}
+.users-tag-desc {
+    margin: 0 0 8px;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.users-tag-empty {
+    padding: 4px 0 8px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.users-tag-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 10px;
+    padding: 0;
+    list-style: none;
+}
+
+.users-tag-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+}
+
+.users-tag-delete {
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.users-tag-delete:hover {
+    background: var(--raised);
+    color: var(--err);
+}
+
+.users-tag-form {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.users-tag-form .field-input {
+    flex: 1;
+}
+
+.users-tag-hint {
+    margin: 6px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.users-tag-error {
+    margin: 6px 0 0;
+    color: var(--err);
+    font-size: 12px;
 }
 </style>

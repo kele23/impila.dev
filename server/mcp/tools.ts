@@ -232,9 +232,13 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         description: "List Docker Compose stacks and their current status.",
         inputSchema: {},
         annotations: READ,
-        run: async (runtime) => {
+        run: async (runtime, principal) => {
             const stacks = await runtime.stackService.getStackList();
-            return { ok: true, stacks: Array.from(stacks.values()).map((stack) => stack.toSimpleJSON("")) };
+            const user = runtime.authz.requireUser(principal.userId);
+            const visible = Array.from(stacks.values())
+                .filter((stack) => runtime.authz.canViewStack(user, "", stack.name))
+                .map((stack) => ({ ...stack.toSimpleJSON(""), tags: runtime.authz.getStackTags("", stack.name) }));
+            return { ok: true, stacks: visible };
         },
     },
     {
@@ -246,7 +250,8 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         run: async (runtime, _principal, args) => {
             const stack = await runtime.stackService.getStack(args.stack);
             await stack.updateStatus();
-            return { ok: true, stack: await stack.toJSON("") };
+            const payload = { ...(await stack.toJSON("")) };
+            return { ok: true, stack: { ...payload, tags: runtime.authz.getStackTags("", args.stack) } };
         },
     },
     {
@@ -331,6 +336,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             env: z.string().optional(),
             expectedMtimeMs: z.number().optional(),
             envExpectedMtimeMs: z.number().optional(),
+            tags: z.array(z.string()).optional(),
         },
         annotations: OVERWRITE,
         run: stackSave,
@@ -544,6 +550,59 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
 ];
 
+const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
+    stack_get: "view",
+    stack_services_status: "view",
+    stack_logs: "view",
+    stack_operation_status: "view",
+    files_list: "view",
+    file_read: "view",
+    stack_deploy: "manage",
+    stack_start: "manage",
+    stack_stop: "manage",
+    stack_restart: "manage",
+    stack_update: "manage",
+    stack_operation_stop: "manage",
+    service_start: "manage",
+    service_stop: "manage",
+    service_restart: "manage",
+    file_write: "manage",
+    file_create: "manage",
+    file_rename: "manage",
+    file_delete: "manage",
+    stack_down: "manage",
+    stack_delete: "manage",
+    stack_exec: "manage",
+};
+
+function forbidden(error: unknown): McpToolError {
+    return new McpToolError("forbidden", error instanceof Error ? error.message : String(error));
+}
+
+function requireMcpStack(runtime: Runtime, userId: number, stack: string, mode: "view" | "manage") {
+    try {
+        runtime.authz.requireStackAccess(userId, "", stack, mode);
+    } catch (error) {
+        throw forbidden(error);
+    }
+}
+
+function requireMcpCreate(runtime: Runtime, userId: number, tags: unknown) {
+    try {
+        runtime.authz.requireStackCreate(userId, "", tags);
+    } catch (error) {
+        throw forbidden(error);
+    }
+}
+
+function requireMcpAdmin(runtime: Runtime, userId: number) {
+    try {
+        runtime.authz.requireAdmin(userId);
+    } catch (error) {
+        throw forbidden(error);
+    }
+}
+
 async function executeTool(
     tool: McpToolDefinition,
     runtime: Runtime,
@@ -557,7 +616,37 @@ async function executeTool(
         if (!hasScope(principal.scopes, tool.scope)) {
             throw new McpToolError("forbidden", "Token lacks required scope: " + tool.scope);
         }
+        let createdStack: string | null = null;
+        let createdTags: unknown;
+        if (tool.name === "stack_save") {
+            const stackName = typeof args.stack === "string" ? args.stack : "";
+            if (!STACK_NAME_RE.test(stackName)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            const exists = typeof runtime.stacksDir === "string" && fs.existsSync(path.join(runtime.stacksDir, stackName));
+            if (exists) {
+                requireMcpStack(runtime, principal.userId, stackName, "manage");
+            } else {
+                requireMcpCreate(runtime, principal.userId, args.tags);
+                createdStack = stackName;
+                createdTags = args.tags;
+            }
+        } else if (tool.name === "docker_stats") {
+            requireMcpAdmin(runtime, principal.userId);
+        } else if (tool.name in MCP_STACK_ACCESS) {
+            const stackName = typeof args.stack === "string" ? args.stack : "";
+            if (!STACK_NAME_RE.test(stackName)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            requireMcpStack(runtime, principal.userId, stackName, MCP_STACK_ACCESS[tool.name]);
+        }
         const payload = await tool.run(runtime, principal, args);
+        if (createdStack && createdTags !== undefined) {
+            runtime.accessControl.setStackTagsInternal(principal.userId, "", createdStack, createdTags);
+        }
+        if (tool.name === "stack_delete" && typeof args.stack === "string") {
+            runtime.accessControl.clearStackTags("", args.stack);
+        }
         return { content: [{ type: "text", text: JSON.stringify(payload) }] };
     } catch (error) {
         const toolError = toToolError(error);

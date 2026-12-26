@@ -259,6 +259,13 @@ export class PeerManager {
             log.error("peer", "Failed to remove peer: " + (error instanceof Error ? error.message : String(error)));
         }
         try {
+            // Drop per-user instance grants and stack tags that referenced the
+            // revoked peer so they cannot resurface if the node is re-paired.
+            this.runtime.accessControl?.cleanupEndpoint(nodeId);
+        } catch (error) {
+            log.error("peer", "Failed to clean access grants: " + (error instanceof Error ? error.message : String(error)));
+        }
+        try {
             this.runtime.terminalService.leaveAllSink("peer:" + nodeId);
         } catch (error) {
             log.debug("peer", "Failed to clean terminal sinks: " + (error instanceof Error ? error.message : String(error)));

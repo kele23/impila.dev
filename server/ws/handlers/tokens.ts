@@ -5,7 +5,6 @@ import type { LooseObject } from "../../../common/util-common";
 const listApiTokens: RpcHandler = async (ctx, args, reply) => {
     try {
         checkLogin(ctx.session);
-        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const tokens = await ctx.runtime.apiTokens.list(ctx.session.userID as number);
         reply({
             ok: true,
@@ -20,7 +19,6 @@ const createApiToken: RpcHandler = async (ctx, args, reply) => {
     const [rawData] = args;
     try {
         checkLogin(ctx.session);
-        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         if (!rawData || typeof rawData !== "object" || Array.isArray(rawData)) {
             throw new ValidationError("Token options must be an object");
         }
@@ -44,7 +42,6 @@ const revokeApiToken: RpcHandler = async (ctx, args, reply) => {
     const [id] = args;
     try {
         checkLogin(ctx.session);
-        ctx.runtime.authz.requireAdmin(ctx.session.userID);
         await ctx.runtime.apiTokens.revoke(ctx.session.userID as number, id);
         reply({ ok: true });
     } catch (e) {

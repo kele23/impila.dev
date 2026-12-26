@@ -87,7 +87,43 @@ export class ClientSession implements TerminalSink {
 
     /** Agent-wrapped server push (old socket.emit("agent", event, ...args)). */
     sendAgentEvent(event: string, ...args: unknown[]) {
+        if (event === "stackList") {
+            const filtered = this.filterStackListArgs(args);
+            if (!filtered) {
+                return;
+            }
+            args = filtered;
+        }
         this.sendRaw({ t: "agentEvent", event, args });
+    }
+
+    /**
+     * Apply the logged-in user's instance and tag grants to local and relayed
+     * stack lists, and inject the tag names owned by this instance's database.
+     */
+    private filterStackListArgs(args: unknown[]): unknown[] | null {
+        const raw = args[0];
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+            return args;
+        }
+        const payload = raw as { endpoint?: unknown; stackList?: unknown };
+        if (!payload.stackList || typeof payload.stackList !== "object" || Array.isArray(payload.stackList)) {
+            return args;
+        }
+        const endpoint = typeof payload.endpoint === "string" ? payload.endpoint : this.endpoint;
+        const user = this.runtime.authz.findActiveUser(this.userID);
+        if (!user) {
+            return null;
+        }
+        const filtered: Record<string, unknown> = {};
+        for (const [name, stack] of Object.entries(payload.stackList as Record<string, unknown>)) {
+            if (!this.runtime.authz.canViewStack(user, endpoint, name)) {
+                continue;
+            }
+            const tags = this.runtime.authz.getStackTags(endpoint, name);
+            filtered[name] = stack && typeof stack === "object" ? { ...(stack as object), tags } : stack;
+        }
+        return [{ ...payload, endpoint, stackList: filtered }, ...args.slice(1)];
     }
 
     sendAck(id: number, args: unknown[]) {
