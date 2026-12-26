@@ -584,6 +584,8 @@ function createTerminal(): void {
         scrollback: 1000,
         disableStdin: !interactive,
         scrollOnUserInput: true,
+        // Search decorations (match overview ruler) use the proposed decorations API.
+        allowProposedApi: true,
         theme: getTerminalTheme(theme.resolvedMode, !interactive),
     });
     terminal = instance;
