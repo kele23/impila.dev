@@ -128,4 +128,29 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 4,
+        name: "multi-user-roles-and-invites",
+        up(db: DatabaseSync) {
+            db.exec(`
+                ALTER TABLE \`user\` ADD COLUMN role TEXT NOT NULL DEFAULT 'admin' CHECK(role IN ('admin', 'user'));
+                ALTER TABLE \`user\` ADD COLUMN auth_version INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE \`user\` ADD COLUMN password_login_enabled BOOLEAN NOT NULL DEFAULT 1;
+
+                CREATE TABLE IF NOT EXISTS user_invite (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    created_by INTEGER,
+                    created_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used_at TEXT,
+                    FOREIGN KEY (user_id) REFERENCES \`user\`(id) ON DELETE CASCADE
+                );
+
+                CREATE INDEX IF NOT EXISTS index_user_invite_user_id ON user_invite(user_id);
+                CREATE INDEX IF NOT EXISTS index_user_invite_token_hash ON user_invite(token_hash);
+            `);
+        },
+    },
 ];

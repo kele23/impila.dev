@@ -133,6 +133,7 @@ describe("ApiTokenService", () => {
             tokenId: created.meta.id,
             userId: alice.id,
             username: "alice",
+            role: "admin",
             scopes: ["read", "write"],
         });
         expect(tokens.findById(created.meta.id)?.last_used_at).toBe(new Date(nowMs()).toISOString());

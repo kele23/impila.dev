@@ -1,7 +1,8 @@
 import { reactive } from "vue";
 import { jwtDecode } from "jwt-decode";
 import { connection, connectSocket, emitTopAck, initSocket, onEvent, resetSocket } from "../lib/socket";
-import type { BaseRes, LoginByTokenRes, LoginRes } from "../lib/types";
+import type { BaseRes, LoginByTokenRes, LoginRes, UserRole } from "../lib/types";
+import { getCurrentUser, readInviteTokenFromLocation } from "../lib/users";
 import { resetNodes } from "./nodes";
 import { resetStacks } from "./stacks";
 
@@ -13,6 +14,8 @@ export interface SessionState {
     loggedIn: boolean;
     token: string | null;
     username: string | null;
+    role: UserRole | null;
+    inviteToken: string | null;
     needsSetup: boolean;
     allowLoginDialog: boolean;
     remember: boolean;
@@ -25,6 +28,8 @@ export const session = reactive<SessionState>({
     loggedIn: false,
     token: null,
     username: null,
+    role: null,
+    inviteToken: readInviteTokenFromLocation(),
     needsSetup: false,
     allowLoginDialog: false,
     remember: localStorage.remember !== "0",
@@ -78,14 +83,42 @@ export function clearError(): void {
     setError(null);
 }
 
-function applyLoggedIn(token: string, username: string | null): void {
+function applyLoggedIn(token: string, username: string | null, role: UserRole | null = null): void {
     clearAutoLoginTimer();
     session.loggedIn = true;
     session.token = token;
     session.username = username;
+    session.role = role;
     session.needsSetup = false;
     session.allowLoginDialog = false;
     setError(null);
+}
+
+/** Re-read the current user (role included) for sessions that had no login reply, e.g. autoLogin. */
+export async function refreshCurrentUser(): Promise<void> {
+    if (!connection.connected || !session.loggedIn) {
+        return;
+    }
+    const res = await getCurrentUser();
+    if (res.ok && res.user) {
+        session.username = res.user.username;
+        session.role = res.user.role;
+    }
+}
+
+/** Drop the invite query parameter so reloads or logouts do not reopen the invite page. */
+export function clearInviteToken(): void {
+    session.inviteToken = null;
+    if (typeof window === "undefined") {
+        return;
+    }
+    try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("invite");
+        window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    } catch {
+        // ignore malformed history URLs
+    }
 }
 
 /** Log in with a stored token (called on every socket connect). */
@@ -99,7 +132,7 @@ export async function loginByToken(token: string): Promise<LoginByTokenRes> {
     }
     const res = await emitTopAck<LoginByTokenRes>("loginByToken", token);
     if (res.ok) {
-        applyLoggedIn(token, readUsername(token));
+        applyLoggedIn(token, res.user?.username ?? readUsername(token), res.user?.role ?? null);
     } else {
         removeToken();
         clearAutoLoginTimer();
@@ -163,7 +196,7 @@ export async function login(username: string, password: string, remember: boolea
     }
     if (res.ok && res.token) {
         storage().token = res.token;
-        applyLoggedIn(res.token, readUsername(res.token) ?? username);
+        applyLoggedIn(res.token, res.user?.username ?? readUsername(res.token) ?? username, res.user?.role ?? null);
     } else if (!res.ok) {
         if (res.msg) {
             setError(res.msg, res.msgi18n === true);
@@ -181,6 +214,7 @@ export function logout(): void {
     session.loggedIn = false;
     session.token = null;
     session.username = null;
+    session.role = null;
     session.processing = false;
     session.allowLoginDialog = true;
     setError(null);
@@ -235,6 +269,7 @@ export function initSession(): void {
         clearAutoLoginTimer();
         storage().token = AUTO_LOGIN_TOKEN;
         applyLoggedIn(AUTO_LOGIN_TOKEN, null);
+        void refreshCurrentUser();
     });
     onEvent("setup", () => {
         clearAutoLoginTimer();
@@ -243,6 +278,7 @@ export function initSession(): void {
         session.loggedIn = false;
         session.token = null;
         session.username = null;
+        session.role = null;
         session.allowLoginDialog = false;
         setError(null);
     });

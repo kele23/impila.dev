@@ -7,12 +7,73 @@ export interface BaseRes {
     msgi18n?: boolean;
 }
 
+export type UserRole = "admin" | "user";
+
+export interface SessionUser {
+    id: number;
+    username: string;
+    role: UserRole;
+    active: boolean;
+    hasPassword: boolean;
+    pendingInvite: boolean;
+    inviteExpiresAt: string | null;
+}
+
 export interface LoginRes extends BaseRes {
     token?: string;
     tokenRequired?: boolean;
+    user?: SessionUser;
 }
 
-export type LoginByTokenRes = BaseRes;
+export interface LoginByTokenRes extends BaseRes {
+    user?: SessionUser;
+}
+
+export interface CurrentUserRes extends BaseRes {
+    user?: SessionUser;
+}
+
+export interface UserListRes extends BaseRes {
+    users?: SessionUser[];
+}
+
+export interface InviteSecret {
+    token: string;
+    expiresAt: string;
+}
+
+export interface CreateUserInput {
+    username: string;
+    role: UserRole;
+    expiresInHours?: number;
+}
+
+export interface CreateUserRes extends BaseRes {
+    user?: SessionUser;
+    invite?: InviteSecret;
+}
+
+export interface SetUserRoleRes extends BaseRes {
+    user?: SessionUser;
+}
+
+export interface SetUserActiveRes extends BaseRes {
+    user?: SessionUser;
+}
+
+export interface ResetUserCredentialsRes extends BaseRes {
+    user?: SessionUser;
+    invite?: InviteSecret;
+}
+
+export interface InviteInfoRes extends BaseRes {
+    username?: string;
+    expiresAt?: string;
+}
+
+export interface RedeemInviteRes extends BaseRes {
+    username?: string;
+}
 
 export type ApiTokenScope = "read" | "write" | "admin";
 

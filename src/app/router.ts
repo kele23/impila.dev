@@ -4,6 +4,7 @@ import NodesPage from "./pages/NodesPage.vue";
 import StackDetailPage from "./pages/StackDetailPage.vue";
 import StacksIndexPage from "./pages/StacksIndexPage.vue";
 import StacksLayout from "./pages/StacksLayout.vue";
+import UsersPage from "./pages/UsersPage.vue";
 
 export const router = createRouter({
     history: createWebHistory(),
@@ -33,6 +34,11 @@ export const router = createRouter({
             path: "/nodes",
             name: "nodes",
             component: NodesPage,
+        },
+        {
+            path: "/users",
+            name: "users",
+            component: UsersPage,
         },
         {
             path: "/:pathMatch(.*)*",

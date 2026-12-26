@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 function principal(scopes: ApiScope[]): ApiTokenPrincipal {
-    return { tokenId: 11, userId: 7, username: "alice", scopes };
+    return { tokenId: 11, userId: 7, username: "alice", role: "admin", scopes };
 }
 
 function makeRuntime(overrides: Record<string, unknown> = {}) {

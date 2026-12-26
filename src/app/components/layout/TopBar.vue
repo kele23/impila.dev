@@ -109,6 +109,9 @@ const crumbs = computed<Crumb[]>(() => {
     if (route.path === "/nodes" || route.path === "/nodes/") {
         return [{ label: t("appShell.nav.nodes") }];
     }
+    if (route.path === "/users") {
+        return [{ label: t("appShell.nav.users") }];
+    }
     if (route.path.startsWith("/stacks/")) {
         const name = typeof route.params.name === "string" ? route.params.name : "";
         const result: Crumb[] = [

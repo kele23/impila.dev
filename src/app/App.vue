@@ -1,5 +1,6 @@
 <template>
-    <SetupPage v-if="session.needsSetup" />
+    <InvitePage v-if="session.inviteToken && !session.needsSetup" />
+    <SetupPage v-else-if="session.needsSetup" />
     <AppShell v-else-if="session.loggedIn" />
     <LoginPage v-else-if="session.allowLoginDialog" />
     <div v-else class="boot-screen">
@@ -17,6 +18,7 @@ import BaseConfirmHost from "./components/ui/BaseConfirmHost.vue";
 import BaseSpinner from "./components/ui/BaseSpinner.vue";
 import BaseToastHost from "./components/ui/BaseToastHost.vue";
 import BrandMark from "./components/ui/BrandMark.vue";
+import InvitePage from "./pages/InvitePage.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
 import { initNodes } from "./stores/nodes";

@@ -11,10 +11,13 @@ import {
     PeerInviteRepository,
     PeerRepository,
     SettingRepository,
+    UserInviteRepository,
     UserRepository,
 } from "./db/repositories";
 import { SettingsService } from "./services/settings";
 import { AuthService } from "./services/auth";
+import { AuthzService } from "./services/authz";
+import { UserService } from "./services/users";
 import { ApiTokenService } from "./services/api-tokens";
 import { ConsoleAuditService } from "./services/console-audit";
 import { FileService } from "./services/files";
@@ -83,12 +86,15 @@ export class Runtime {
     readonly nodeIdentityRepo: NodeIdentityRepository;
     readonly peerRepo: PeerRepository;
     readonly peerInviteRepo: PeerInviteRepository;
+    readonly inviteRepo: UserInviteRepository;
     readonly settingRepo: SettingRepository;
     readonly auditRepo: ConsoleAuditRepository;
     readonly apiTokenRepo: ApiTokenRepository;
     readonly mcpAuditRepo: McpAuditRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
+    readonly authz: AuthzService;
+    readonly users: UserService;
     readonly apiTokens: ApiTokenService;
     readonly consoleAudit: ConsoleAuditService;
     readonly mcpAudit: McpAuditService;
@@ -114,6 +120,7 @@ export class Runtime {
     constructor(readonly config: AppConfig) {
         this.database = new Database(config.dataDir);
         this.userRepo = new UserRepository(this.database);
+        this.inviteRepo = new UserInviteRepository(this.database);
         this.settingRepo = new SettingRepository(this.database);
         this.nodeIdentityRepo = new NodeIdentityRepository(this.database);
         this.peerRepo = new PeerRepository(this.database);
@@ -124,6 +131,8 @@ export class Runtime {
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo);
+        this.authz = new AuthzService(this.userRepo);
+        this.users = new UserService(this.userRepo, this.inviteRepo);
         this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
         this.consoleAudit = new ConsoleAuditService(this.auditRepo, this.settings);
         this.mcpAudit = new McpAuditService(this.mcpAuditRepo);
@@ -368,7 +377,11 @@ export class Runtime {
     async afterLogin(session: ClientSession, user: { id: number }) {
         // Must happen synchronously: the login ack is sent right after this
         // call and later events must already be authenticated.
-        session.userID = user.id;
+        const activeUser = this.userRepo.findByIdActive(user.id);
+        if (!activeUser) {
+            return;
+        }
+        session.userID = activeUser.id;
 
         await this.sendInfo(session);
 
@@ -430,12 +443,20 @@ export class Runtime {
                 continue;
             }
 
+            const user = this.authz.findActiveUser(session.userID);
+            if (!user) {
+                continue;
+            }
+
             if (!stackList) {
                 stackList = await this.stackService.getStackList(useCache);
             }
 
             const map: Record<string, object> = {};
             for (const [stackName, stack] of stackList) {
+                if (!this.authz.canViewStack(user, session.endpoint, stackName)) {
+                    continue;
+                }
                 map[stackName] = stack.toSimpleJSON(session.endpoint);
             }
 

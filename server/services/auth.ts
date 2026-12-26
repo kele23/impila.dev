@@ -1,15 +1,26 @@
 import jwt from "jsonwebtoken";
 import { passwordStrength } from "check-password-strength";
-import { generatePasswordHash, needRehashPassword, SHAKE256_LENGTH, shake256, verifyPassword } from "../password-hash";
+import { generatePasswordHash, needRehashPassword, verifyPassword } from "../password-hash";
 import type { UserRepository, UserRow } from "../db/repositories";
 
 export interface JWTDecoded {
-    username: string;
-    h?: string;
+    uid: number;
+    av: number;
+    username?: string;
 }
 
 export const WEAK_PASSWORD_MESSAGE =
     "Password is too weak. It should contain alphabetic and numeric characters. It must be at least 6 characters in length.";
+
+export function assertStrongPassword(password: unknown): string {
+    if (typeof password !== "string" || password.length === 0) {
+        throw new Error("Invalid new password");
+    }
+    if (passwordStrength(password).value === "Too weak") {
+        throw new Error(WEAK_PASSWORD_MESSAGE);
+    }
+    return password;
+}
 
 export interface TokenResult {
     user?: UserRow;
@@ -36,7 +47,11 @@ export class AuthService {
 
         const user = this.users.findByUsernameActive(username);
 
-        if (user && verifyPassword(password, user.password)) {
+        if (!user || !user.password || !user.password_login_enabled) {
+            return null;
+        }
+
+        if (verifyPassword(password, user.password)) {
             // Upgrade the hash to bcrypt (currently a no-op in legacy code).
             if (needRehashPassword(user.password)) {
                 this.users.updatePassword(user.id, generatePasswordHash(password));
@@ -50,8 +65,9 @@ export class AuthService {
     createJWT(user: UserRow, jwtSecret: string): string {
         return jwt.sign(
             {
+                uid: user.id,
+                av: user.auth_version,
                 username: user.username,
-                h: shake256(user.password, SHAKE256_LENGTH),
             },
             jwtSecret,
         );
@@ -60,13 +76,22 @@ export class AuthService {
     verifyToken(token: unknown, jwtSecret: string): TokenResult {
         try {
             const decoded = jwt.verify(String(token), jwtSecret) as JWTDecoded;
-            const user = this.users.findByUsernameActive(decoded.username);
-
-            if (!user) {
-                return { reason: "inactive", username: decoded.username };
+            if (typeof decoded.uid !== "number" || typeof decoded.av !== "number") {
+                return {
+                    reason: "invalid",
+                    message: "The token is invalid",
+                    username: decoded.username,
+                };
             }
 
-            if (decoded.h !== shake256(user.password, SHAKE256_LENGTH)) {
+            const user = this.users.findByIdActive(decoded.uid);
+
+            if (!user) {
+                const existing = this.users.findById(decoded.uid);
+                return { reason: "inactive", username: existing?.username ?? decoded.username };
+            }
+
+            if (decoded.av !== user.auth_version) {
                 return {
                     reason: "invalid",
                     message: "The token is invalid due to password change or old token",
@@ -74,7 +99,7 @@ export class AuthService {
                 };
             }
 
-            return { user, username: decoded.username };
+            return { user, username: user.username };
         } catch (error) {
             return {
                 reason: "invalid",
@@ -84,15 +109,13 @@ export class AuthService {
     }
 
     async setupAdmin(username: unknown, password: unknown): Promise<UserRow> {
-        if (passwordStrength(String(password)).value === "Too weak") {
-            throw new Error(WEAK_PASSWORD_MESSAGE);
-        }
+        const strongPassword = assertStrongPassword(password);
 
         if (this.users.count() !== 0) {
             throw new Error("impila has been initialized. If you want to run setup again, please delete the database.");
         }
 
-        return this.users.create(String(username), generatePasswordHash(String(password)));
+        return this.users.create(String(username), generatePasswordHash(strongPassword), "admin");
     }
 
     /** Verify the current password of a logged-in user (legacy doubleCheckPassword). */
@@ -103,7 +126,7 @@ export class AuthService {
 
         const user = this.users.findByIdActive(userId);
 
-        if (!user || !verifyPassword(currentPassword, user.password)) {
+        if (!user || !user.password || !verifyPassword(currentPassword, user.password)) {
             throw new Error("Incorrect current password");
         }
 
@@ -111,16 +134,11 @@ export class AuthService {
     }
 
     changePassword(userId: number, currentPassword: unknown, newPassword: unknown): UserRow {
-        if (!newPassword) {
-            throw new Error("Invalid new password");
-        }
-
-        if (passwordStrength(String(newPassword)).value === "Too weak") {
-            throw new Error(WEAK_PASSWORD_MESSAGE);
-        }
+        const strongPassword = assertStrongPassword(newPassword);
 
         const user = this.verifyCurrentPassword(userId, currentPassword);
-        this.users.updatePassword(user.id, generatePasswordHash(String(newPassword)));
-        return user;
+        this.users.updatePassword(user.id, generatePasswordHash(strongPassword));
+        this.users.bumpAuthVersion(user.id);
+        return this.users.findById(user.id) as UserRow;
     }
 }

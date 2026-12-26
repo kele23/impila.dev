@@ -1,14 +1,35 @@
 import type { Database, DbParams } from "./database";
 
+export type UserRole = "admin" | "user";
+
+export const USER_ROLES: readonly UserRole[] = ["admin", "user"];
+
+export function isUserRole(value: unknown): value is UserRole {
+    return value === "admin" || value === "user";
+}
+
 export interface UserRow {
     id: number;
     username: string;
-    password: string;
+    password: string | null;
     active: number;
     timezone: string | null;
     twofa_secret: string | null;
     twofa_status: number;
     twofa_last_token: string | null;
+    role: UserRole;
+    auth_version: number;
+    password_login_enabled: number;
+}
+
+export interface UserInviteRow {
+    id: number;
+    user_id: number;
+    token_hash: string;
+    created_by: number | null;
+    created_at: string;
+    expires_at: string;
+    used_at: string | null;
 }
 
 export interface SettingRow {
@@ -114,18 +135,91 @@ export class UserRepository {
         return this.db.get<UserRow>("SELECT * FROM `user` WHERE username = ? AND active = 1", [username]);
     }
 
+    findByUsername(username: string): UserRow | undefined {
+        return this.db.get<UserRow>("SELECT * FROM `user` WHERE username = ? COLLATE NOCASE", [username]);
+    }
+
+    list(): UserRow[] {
+        return this.db.all<UserRow>("SELECT * FROM `user` ORDER BY id");
+    }
+
     count(): number {
         const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM `user`");
         return Number(row?.count ?? 0);
     }
 
-    create(username: string, passwordHash: string): UserRow {
-        const result = this.db.run("INSERT INTO `user` (username, password, active) VALUES (?, ?, 1)", [username, passwordHash]);
+    countActiveAdmins(): number {
+        const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM `user` WHERE role = 'admin' AND active = 1");
+        return Number(row?.count ?? 0);
+    }
+
+    create(username: string, passwordHash: string | null, role: UserRole = "admin"): UserRow {
+        const result = this.db.run("INSERT INTO `user` (username, password, active, role) VALUES (?, ?, 1, ?)", [
+            username,
+            passwordHash,
+            role,
+        ]);
         return this.findById(result.lastInsertRowid) as UserRow;
     }
 
-    updatePassword(id: number, passwordHash: string) {
+    updatePassword(id: number, passwordHash: string | null) {
         this.db.run("UPDATE `user` SET password = ? WHERE id = ?", [passwordHash, id]);
+    }
+
+    updateRole(id: number, role: UserRole) {
+        this.db.run("UPDATE `user` SET role = ? WHERE id = ?", [role, id]);
+    }
+
+    setActive(id: number, active: boolean) {
+        this.db.run("UPDATE `user` SET active = ? WHERE id = ?", [active ? 1 : 0, id]);
+    }
+
+    setPasswordLoginEnabled(id: number, enabled: boolean) {
+        this.db.run("UPDATE `user` SET password_login_enabled = ? WHERE id = ?", [enabled ? 1 : 0, id]);
+    }
+
+    bumpAuthVersion(id: number): number {
+        this.db.run("UPDATE `user` SET auth_version = auth_version + 1 WHERE id = ?", [id]);
+        return this.findById(id)?.auth_version ?? 0;
+    }
+}
+
+export class UserInviteRepository {
+    constructor(private db: Database) {}
+
+    insert(row: { userId: number; tokenHash: string; createdBy: number; createdAt: string; expiresAt: string }): UserInviteRow {
+        const result = this.db.run(
+            "INSERT INTO user_invite (user_id, token_hash, created_by, created_at, expires_at, used_at) VALUES (?, ?, ?, ?, ?, NULL)",
+            [row.userId, row.tokenHash, row.createdBy, row.createdAt, row.expiresAt],
+        );
+        return this.findById(result.lastInsertRowid) as UserInviteRow;
+    }
+
+    findById(id: number): UserInviteRow | undefined {
+        return this.db.get<UserInviteRow>("SELECT * FROM user_invite WHERE id = ?", [id]);
+    }
+
+    findActiveByHash(tokenHash: string, nowIso: string): UserInviteRow | undefined {
+        return this.db.get<UserInviteRow>("SELECT * FROM user_invite WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?", [
+            tokenHash,
+            nowIso,
+        ]);
+    }
+
+    findActiveByUser(userId: number, nowIso: string): UserInviteRow | undefined {
+        return this.db.get<UserInviteRow>(
+            "SELECT * FROM user_invite WHERE user_id = ? AND used_at IS NULL AND expires_at > ? ORDER BY id DESC LIMIT 1",
+            [userId, nowIso],
+        );
+    }
+
+    deleteUnusedByUser(userId: number) {
+        this.db.run("DELETE FROM user_invite WHERE user_id = ? AND used_at IS NULL", [userId]);
+    }
+
+    markUsed(id: number, usedAt: string): boolean {
+        const result = this.db.run("UPDATE user_invite SET used_at = ? WHERE id = ? AND used_at IS NULL", [usedAt, id]);
+        return result.changes > 0;
     }
 }
 

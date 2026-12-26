@@ -8,7 +8,26 @@ class FakeSession {
     id = "session-1";
     endpoint = "";
     userID?: number;
-    runtime: unknown = {};
+    runtime: unknown = {
+        authz: {
+            requireUser(userId?: number) {
+                if (!userId) {
+                    throw new Error("You are not logged in.");
+                }
+            },
+            requireAdmin(userId?: number) {
+                if (!userId) {
+                    throw new Error("You are not logged in.");
+                }
+                if (userId !== 1) {
+                    throw new Error("Administrator access required");
+                }
+            },
+            isAdmin(userId?: number) {
+                return userId === 1;
+            },
+        },
+    };
     closed?: { code?: number; reason?: string };
     acks: Array<{ id: number; args: unknown[] }> = [];
     pongs = 0;
@@ -97,15 +116,21 @@ describe("WS envelope handling", () => {
         const session = new FakeSession();
         send(session, { t: "call", id: 7, event: "getSettings", args: [] });
         await flush();
-        expect(session.acks).toEqual([{ id: 7, args: [{ ok: false, msg: "You are not logged in." }] }]);
-        // 'setup' is unauthenticated and reaches the auth service; without a
-        // user repository in the fake runtime it fails before replying.
+        expect(session.acks).toEqual([{ id: 7, args: [{ ok: false, msg: "You are not logged in.", msgi18n: true }] }]);
         send(session, { t: "call", id: 8, event: "composerize", args: ["docker run nginx"] });
         await flush();
         expect(session.acks).toEqual([
-            { id: 7, args: [{ ok: false, msg: "You are not logged in." }] },
+            { id: 7, args: [{ ok: false, msg: "You are not logged in.", msgi18n: true }] },
             { id: 8, args: [{ ok: false, msg: "You are not logged in.", msgi18n: true }] },
         ]);
+    });
+
+    it("rejects admin-only top-level events for non-admin users", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        send(session, { t: "call", id: 14, event: "getSettings", args: [] });
+        await flush();
+        expect(session.acks).toEqual([{ id: 14, args: [{ ok: false, msg: "Administrator access required", msgi18n: true }] }]);
     });
 
     it("drops unauthenticated callAgent requests without ack", async () => {
@@ -172,6 +197,7 @@ describe("WS envelope handling", () => {
         const session = new FakeSession();
         session.userID = 1;
         session.runtime = {
+            authz: { requireAdmin: () => undefined },
             stackService: {
                 getStack: vi.fn(async () => ({ getOperation: () => null })),
             },

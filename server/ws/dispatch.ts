@@ -1,5 +1,5 @@
 import { ALL_ENDPOINTS } from "../../common/util-common";
-import { checkLogin } from "../util";
+import { callbackError } from "../util";
 import { log } from "../log";
 import type { ClientSession } from "./session";
 import type { RpcContext, RpcHandler, RpcReply } from "./context";
@@ -9,6 +9,7 @@ import { peerHandlers } from "./handlers/peers";
 import { stackHandlers } from "./handlers/stacks";
 import { terminalHandlers } from "./handlers/terminals";
 import { tokenHandlers } from "./handlers/tokens";
+import { userHandlers } from "./handlers/users";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -18,6 +19,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...peerHandlers,
     ...fileHandlers,
     ...tokenHandlers,
+    ...userHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
@@ -25,6 +27,25 @@ const agentHandlers: Record<string, RpcHandler> = {
     ...stackHandlers,
     ...terminalHandlers,
 };
+
+const PUBLIC_TOP_EVENTS = new Set(["setup", "login", "loginByToken", "getInviteInfo", "redeemInvite"]);
+
+const SELF_SERVICE_TOP_EVENTS = new Set(["changePassword", "getCurrentUser", "disconnectOtherSocketClients", "composerize"]);
+
+/**
+ * Coarse Phase 1 authorization gate for top-level events: any active user may
+ * call self-service events, only admins may call everything else. Stack-level
+ * grants (Phase 3) replace the agent-handler gate with per-stack checks.
+ */
+function authorizeTopEvent(session: ClientSession, event: string) {
+    if (PUBLIC_TOP_EVENTS.has(event)) {
+        return;
+    }
+    session.runtime.authz.requireUser(session.userID);
+    if (!SELF_SERVICE_TOP_EVENTS.has(event)) {
+        session.runtime.authz.requireAdmin(session.userID);
+    }
+}
 
 function makeReply(session: ClientSession, id: number | undefined): RpcReply {
     let replied = false;
@@ -57,8 +78,21 @@ async function invoke(table: Record<string, RpcHandler>, event: string, ctx: Rpc
 }
 
 export async function dispatchCall(session: ClientSession, event: string, args: unknown[], id?: number) {
+    if (!topHandlers[event]) {
+        log.debug("ws", "Unknown event: " + event);
+        return;
+    }
     const ctx = { runtime: session.runtime, session };
     const reply = makeReply(session, id);
+    try {
+        authorizeTopEvent(session, event);
+    } catch (error) {
+        if (error instanceof Error) {
+            log.warn("authz", `Denied event ${event}: ${error.message}`);
+        }
+        callbackError(error, reply);
+        return;
+    }
     await invoke(topHandlers, event, ctx, args, reply);
 }
 
@@ -67,7 +101,9 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
     const reply = makeReply(session, id);
 
     try {
-        checkLogin(session);
+        // Phase 1: all stack/terminal agent events are admin-only. Phase 3
+        // replaces this with per-endpoint/per-tag stack authorization.
+        session.runtime.authz.requireAdmin(session.userID);
 
         // Check Type
         if (typeof endpoint !== "string") {

@@ -8,11 +8,14 @@ function makeContext(userID?: number) {
         create: vi.fn(),
         revoke: vi.fn(),
     };
+    const authz = {
+        requireAdmin: vi.fn(),
+    };
     const ctx = {
-        runtime: { apiTokens },
+        runtime: { apiTokens, authz },
         session: { userID },
     } as unknown as RpcContext;
-    return { ctx, apiTokens };
+    return { ctx, apiTokens, authz };
 }
 
 async function call(handler: (typeof tokenHandlers)[string], ctx: RpcContext, args: unknown[] = []) {

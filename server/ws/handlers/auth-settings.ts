@@ -63,6 +63,7 @@ const login: RpcHandler = async (ctx, args, reply) => {
             reply({
                 ok: true,
                 token: runtime.auth.createJWT(user, runtime.jwtSecret),
+                user: runtime.users.getSessionUser(user.id),
             });
             return;
         }
@@ -120,6 +121,7 @@ const loginByToken: RpcHandler = async (ctx, args, reply) => {
 
             reply({
                 ok: true,
+                user: ctx.runtime.users.getSessionUser(result.user.id),
             });
         } else if (result.reason === "inactive") {
             log.info("auth", `Inactive or deleted user ${result.username ?? ""}. IP=${clientIP}`);

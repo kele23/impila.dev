@@ -40,7 +40,10 @@
                 <Icon name="nodes" :size="15" />
                 <span>{{ t("nodes.menu") }}</span>
             </RouterLink>
-            <div class="menu-divider" aria-hidden="true"></div>
+            <button v-if="isAdmin" type="button" class="menu-item users-item" role="menuitem" @click="openUsers">
+                <Icon name="user" :size="15" />
+                <span>{{ t("users.menu") }}</span>
+            </button>
             <button type="button" class="menu-item tokens-item" role="menuitem" @click="openTokens">
                 <Icon name="key" :size="15" />
                 <span>{{ t("apiTokens.menu") }}</span>
@@ -57,7 +60,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
-import { RouterLink } from "vue-router";
+import { RouterLink, useRouter } from "vue-router";
 import Icon from "../ui/Icon.vue";
 import ApiTokensModal from "../account/ApiTokensModal.vue";
 import { useI18n } from "../../lib/i18n";
@@ -68,6 +71,7 @@ import { setMode, theme } from "../../stores/theme";
 import type { ThemeMode } from "../../stores/theme";
 
 const { t } = useI18n();
+const router = useRouter();
 const menuOpen = ref(false);
 const tokensOpen = ref(false);
 const root = ref<HTMLElement | null>(null);
@@ -77,6 +81,7 @@ useDismiss(root, () => {
 });
 
 const initial = computed(() => initialOf(session.username, ""));
+const isAdmin = computed(() => session.role === "admin");
 const signedInLabel = computed(() => {
     if (session.username != null) {
         return t("appShell.user.signedIn", { username: session.username });
@@ -110,6 +115,11 @@ function chooseTheme(mode: ThemeMode): void {
 function openTokens(): void {
     menuOpen.value = false;
     tokensOpen.value = true;
+}
+
+function openUsers(): void {
+    menuOpen.value = false;
+    void router.push("/users");
 }
 
 function onLogout(): void {

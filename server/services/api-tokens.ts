@@ -1,5 +1,5 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import type { ApiTokenRepository, ApiTokenRow, UserRepository } from "../db/repositories";
+import type { ApiTokenRepository, ApiTokenRow, UserRepository, UserRole } from "../db/repositories";
 
 export const API_SCOPES = ["read", "write", "admin"] as const;
 export type ApiScope = (typeof API_SCOPES)[number];
@@ -27,6 +27,7 @@ export interface ApiTokenPrincipal {
     tokenId: number;
     userId: number;
     username: string;
+    role: UserRole;
     scopes: ApiScope[];
 }
 
@@ -243,6 +244,7 @@ export class ApiTokenService {
             tokenId: matched.id,
             userId: user.id,
             username: user.username,
+            role: user.role,
             scopes,
         };
     }

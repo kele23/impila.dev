@@ -47,10 +47,10 @@ describe("greenfield node:sqlite database", () => {
         const { db } = openTemp();
 
         expect(tableNames(db)).toEqual(
-            expect.arrayContaining(["setting", "user", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
+            expect.arrayContaining(["setting", "user", "user_invite", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -63,6 +63,7 @@ describe("greenfield node:sqlite database", () => {
                 "index_peer_invite_secret_hash",
             ]),
         );
+        expect(indexes).toEqual(expect.arrayContaining(["index_user_invite_user_id", "index_user_invite_token_hash"]));
 
         db.close();
     });
@@ -81,7 +82,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
         second.close();
     });
 
@@ -97,29 +98,51 @@ describe("greenfield node:sqlite database", () => {
         const db = new Database(dir);
         db.open();
         expect(tableNames(db)).toEqual(
-            expect.arrayContaining(["setting", "user", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
+            expect.arrayContaining(["setting", "user", "user_invite", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
         db.close();
     });
 
-    it("upgrades a version 1 database to version 3 without losing rows", () => {
+    it("upgrades a version 1 database to the latest version without losing rows", () => {
         const dir = makeTempDir();
         const seed = new DatabaseSync(path.join(dir, "dockge.db"));
-        seed.exec(
-            "CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20))",
-        );
+        seed.exec(`
+            CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20));
+            CREATE TABLE \`user\` (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username VARCHAR(255) NOT NULL UNIQUE,
+            password VARCHAR(255),
+            active BOOLEAN NOT NULL DEFAULT 1,
+            timezone VARCHAR(150),
+            twofa_secret VARCHAR(64),
+            twofa_status BOOLEAN NOT NULL DEFAULT 0,
+            twofa_last_token VARCHAR(6)
+            );
+        `);
         seed.prepare("INSERT INTO setting (key, value, type) VALUES ('legacy', '\"value\"', 'general')").run();
+        seed.prepare("INSERT INTO `user` (username, password, active) VALUES ('legacy', 'hash', 1)").run();
         seed.exec("PRAGMA user_version = 1");
         seed.close();
 
         const db = new Database(dir);
         db.open();
-        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "api_token", "mcp_audit", ...MESH_TABLES]));
+        expect(tableNames(db)).toEqual(
+            expect.arrayContaining(["setting", "user", "user_invite", "api_token", "mcp_audit", ...MESH_TABLES]),
+        );
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+        const user = db.get<{ username: string; role: string; auth_version: number; password_login_enabled: number }>(
+            "SELECT username, role, auth_version, password_login_enabled FROM `user` WHERE username = 'legacy'",
+        );
+        expect(user).toEqual({
+            username: "legacy",
+            role: "admin",
+            auth_version: 0,
+            password_login_enabled: 1,
+        });
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
         db.close();
     });
 
@@ -140,8 +163,8 @@ describe("greenfield node:sqlite database", () => {
         const db = new Database(dir);
         db.open();
         expect(tableNames(db)).not.toContain("agent");
-        expect(tableNames(db)).toEqual(expect.arrayContaining(MESH_TABLES));
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+        expect(tableNames(db)).toEqual(expect.arrayContaining([...MESH_TABLES, "user_invite"]));
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(4);
         db.close();
     });
 });

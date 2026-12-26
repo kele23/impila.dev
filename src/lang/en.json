@@ -272,6 +272,16 @@
             "title": "Set up impila",
             "subtitle": "Create the admin account for this instance.",
             "passwordHint": "At least 6 characters, mixing letters and numbers."
+        },
+        "invite": {
+            "title": "Set your password",
+            "subtitle": "You were invited to an impila account.",
+            "loading": "Checking invite…",
+            "account": "Account",
+            "submit": "Set password and sign in",
+            "backToLogin": "Back to sign in",
+            "invalid": "This invite link is invalid or has expired.",
+            "redeemFailed": "Could not set the password. Try again."
         }
     },
     "dashboard": {
@@ -388,7 +398,8 @@
         "nav": {
             "dashboard": "Dashboard",
             "stacks": "Stacks",
-            "nodes": "Nodes"
+            "nodes": "Nodes",
+            "users": "Users"
         },
         "nodes": {
             "local": "This node",
@@ -779,6 +790,88 @@
             "nameTooLong": "The node name must be 64 characters or fewer.",
             "scopesRequired": "Select at least one permission.",
             "copy": "Could not copy to the clipboard."
+        }
+    },
+    "users": {
+        "title": "Users",
+        "subtitle": "Manage who can sign in and what they can access.",
+        "menu": "Users",
+        "adminOnly": {
+            "title": "Administrator access required",
+            "description": "Only administrators can manage users."
+        },
+        "loading": "Loading users…",
+        "retry": "Retry",
+        "add": "Add user",
+        "list": {
+            "title": "All users"
+        },
+        "empty": {
+            "title": "No users yet",
+            "description": "Create a user to generate a one-time invite link."
+        },
+        "self": "You",
+        "role": {
+            "label": "Role",
+            "admin": "Admin",
+            "user": "User"
+        },
+        "status": {
+            "active": "Active",
+            "disabled": "Disabled"
+        },
+        "invitePending": "Invite pending",
+        "inviteExpires": "Invite expires {date}",
+        "actions": {
+            "reset": "Reset credentials",
+            "newInvite": "New invite",
+            "enable": "Enable",
+            "disable": "Disable",
+            "copy": "Copy",
+            "copiedShort": "Copied",
+            "copied": "Link copied.",
+            "copyFailed": "Could not copy the link. Select the field and copy it manually."
+        },
+        "create": {
+            "title": "Add user",
+            "username": "Username",
+            "usernamePlaceholder": "e.g. alice",
+            "usernameHint": "Up to 64 characters: letters, digits, dot, underscore or dash.",
+            "usernameRequired": "Enter a username.",
+            "role": "Role",
+            "roleHint": "Admins manage users, instances, settings and all stacks. Users only access stacks they are granted.",
+            "expiry": "Invite expires",
+            "expiry24": "24 hours",
+            "expiry72": "3 days",
+            "expiry168": "7 days",
+            "submit": "Create invite",
+            "cancel": "Cancel"
+        },
+        "invite": {
+            "title": "Invite link created",
+            "warning": "Copy this link now and share it with the user. It will not be shown again; if it is lost, reset their credentials to generate a new one.",
+            "label": "Invite link",
+            "forUser": "For {username}",
+            "expires": "Expires {date}",
+            "done": "Done"
+        },
+        "confirm": {
+            "disableTitle": "Disable user?",
+            "disableMessage": "Disabling {username} ends their sessions. They cannot sign in until re-enabled.",
+            "disableConfirm": "Disable",
+            "resetTitle": "Reset credentials?",
+            "resetMessage": "Resetting {username} clears their password and ends their sessions. A new invite link will be created.",
+            "resetConfirm": "Reset credentials"
+        },
+        "created": "User {username} created.",
+        "roleChanged": "Role updated.",
+        "userEnabled": "User enabled.",
+        "userDisabled": "User disabled.",
+        "errors": {
+            "offline": "Connection lost. User management is unavailable until the connection is restored.",
+            "timeout": "The server did not respond. Try again.",
+            "generic": "The request failed. Try again.",
+            "loadFailed": "Could not load users."
         }
     }
 }

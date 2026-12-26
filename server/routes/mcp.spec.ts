@@ -42,10 +42,10 @@ function request(options: FakeOptions = {}): Request {
 function fakeRuntime(
     authenticate = vi.fn(async (token: string) => {
         if (token === "valid-read") {
-            return { tokenId: 1, userId: 7, username: "alice", scopes: ["read"] as const };
+            return { tokenId: 1, userId: 7, username: "alice", role: "admin", scopes: ["read"] as const };
         }
         if (token === "valid-write") {
-            return { tokenId: 2, userId: 7, username: "alice", scopes: ["read", "write"] as const };
+            return { tokenId: 2, userId: 7, username: "alice", role: "admin", scopes: ["read", "write"] as const };
         }
         return null;
     }),
