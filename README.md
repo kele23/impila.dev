@@ -73,6 +73,8 @@ Open http://localhost:5001 and create the admin account on the first run. The sc
 
 Rootless limits to know about: publishing ports below 1024 requires additional configuration (publish higher ports); if container networking or port publishing fails, install `slirp4netns` or `pasta` for your distribution. Linger must stay enabled for the daemon to start at boot without an active login. Passkeys still require a secure context (HTTPS or localhost). The dashboard shows `rootless`, `rootful`, `unavailable` or `unknown` for the detected Docker daemon, and the server logs the same result at startup. For updates, use `docker compose --env-file .env.rootless -f compose.rootless.yaml pull` followed by `up -d` with the same `DOCKER_HOST`.
 
+Already running on rootful Docker? [Migrating from rootful to rootless Docker](./docs/ROOTLESS-MIGRATION.md) walks through adding a rootless node, pairing the nodes and moving stacks one at a time with rollback.
+
 ### Docker Compose (published image)
 
 - Default stacks directory: `/opt/stacks`
