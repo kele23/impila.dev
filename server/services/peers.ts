@@ -1,6 +1,7 @@
 import type { PeerRepository, PeerRow } from "../db/repositories";
 import { fingerprintOf } from "../peer/crypto";
 import { API_SCOPES, type ApiScope } from "./api-tokens";
+import type { AuthzService } from "./authz";
 
 export type PeerStatus = "online" | "connecting" | "offline";
 
@@ -23,6 +24,31 @@ export interface LocalNodeInfo {
     name: string;
     url: string | null;
     fingerprint: string;
+}
+
+export interface PeerListPayload {
+    local: LocalNodeInfo;
+    peers: PeerInfo[];
+}
+
+/**
+ * Restrict the paired-node catalog to the instances a user may use. The local
+ * node metadata stays visible because the browser needs it for local views;
+ * remote peer metadata (URLs, addresses, fingerprints, scopes) is only shown
+ * for granted instances. Anonymous or inactive users receive no peers.
+ */
+export function filterPeerListForUser(payload: PeerListPayload, authz: AuthzService, userId: number | undefined): PeerListPayload {
+    const user = authz.findActiveUser(userId);
+    if (!user) {
+        return { local: payload.local, peers: [] };
+    }
+    if (user.role === "admin") {
+        return payload;
+    }
+    return {
+        local: payload.local,
+        peers: payload.peers.filter((peer) => authz.canAccessInstance(user, peer.nodeId)),
+    };
 }
 
 const MAX_NAME_LENGTH = 64;

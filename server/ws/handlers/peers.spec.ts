@@ -135,11 +135,21 @@ function createHarness() {
             }
             return { id: userId, username: "admin", role: "admin" };
         },
+        findActiveUser(userId?: number) {
+            if (userId === 1) {
+                return { id: 1, username: "admin", role: "admin" };
+            }
+            if (userId === 2) {
+                return { id: 2, username: "user", role: "user" };
+            }
+            return undefined;
+        },
+        canAccessInstance: vi.fn(() => true),
     };
     const runtime = { peerManager: manager, peers, pairing, nodeIdentity, accessControl, authz };
     const ctx = { runtime, session } as unknown as RpcContext;
 
-    return { rows, local, peers, manager, pairing, nodeIdentity, session, ctx };
+    return { rows, local, peers, manager, pairing, nodeIdentity, session, ctx, authz };
 }
 
 async function call(handler: string, args: unknown[], ctx: RpcContext): Promise<unknown> {
@@ -177,6 +187,7 @@ describe("peer RPC handlers", () => {
         harness.session.userID = 2;
         const res = await call("peerList", [], harness.ctx);
         expect(res).toMatchObject({ ok: true, local: { nodeId: "node-a" } });
+        expect((res as { peers: unknown[] }).peers).toHaveLength(1);
         for (const handler of ["createPeerInvite", "consumePeerInvite", "updatePeer", "revokePeer", "pingPeer", "updateLocalNode"]) {
             const denied = await call(
                 handler,
@@ -187,6 +198,17 @@ describe("peer RPC handlers", () => {
         }
         expect(harness.manager.removePeer).not.toHaveBeenCalled();
         expect(harness.pairing.createInvite).not.toHaveBeenCalled();
+    });
+
+    it("filters paired-node metadata by the user's instance grants", async () => {
+        const harness = createHarness();
+        harness.session.userID = 2;
+        harness.authz.canAccessInstance.mockReturnValue(false);
+        const res = await call("peerList", [], harness.ctx);
+        expect(res).toMatchObject({ ok: true, local: { nodeId: "node-a" }, peers: [] });
+        harness.authz.canAccessInstance.mockReturnValue(true);
+        const allowed = await call("peerList", [], harness.ctx);
+        expect((allowed as { peers: Array<{ nodeId: string }> }).peers.map((peer) => peer.nodeId)).toEqual(["node-b"]);
     });
 
     describe("createPeerInvite", () => {

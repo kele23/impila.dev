@@ -87,12 +87,9 @@ export class ClientSession implements TerminalSink {
 
     /** Agent-wrapped server push (old socket.emit("agent", event, ...args)). */
     sendAgentEvent(event: string, ...args: unknown[]) {
-        // TODO(security): only stackList is filtered per user here. Other
-        // peer-relayed agent events (for example remote terminal output) are
-        // still forwarded to every logged-in session, and peerList exposes
-        // all paired-node metadata to any logged-in user; both need
-        // per-instance/tag filtering once the peer event model carries the
-        // owning stack context.
+        // Stack lists are filtered here with the user's instance and tag
+        // grants; peer terminal events are filtered in PeerManager before
+        // they reach a client session.
         if (event === "stackList") {
             const filtered = this.filterStackListArgs(args);
             if (!filtered) {

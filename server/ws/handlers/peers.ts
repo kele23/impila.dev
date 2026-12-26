@@ -3,6 +3,7 @@ import type { RpcHandler } from "../context";
 import { API_SCOPES, type ApiScope } from "../../services/api-tokens";
 import { normalizeBaseUrl } from "../../services/node-identity";
 import { PairingError } from "../../services/pairing";
+import { filterPeerListForUser } from "../../services/peers";
 
 function asObject(value: unknown): Record<string, unknown> {
     if (value === undefined || value === null) {
@@ -64,7 +65,10 @@ function pairingErrorMessage(error: PairingError): string {
 const peerList: RpcHandler = async (ctx, _args, reply) => {
     try {
         checkLogin(ctx.session);
-        reply({ ok: true, ...ctx.runtime.peerManager.listPayload() });
+        reply({
+            ok: true,
+            ...filterPeerListForUser(ctx.runtime.peerManager.listPayload(), ctx.runtime.authz, ctx.session.userID),
+        });
     } catch (e) {
         callbackError(e, reply);
     }

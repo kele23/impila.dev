@@ -6,6 +6,7 @@ import {
     parseStoredAddresses,
     parseStoredPeerScopes,
     validatePeerName,
+    filterPeerListForUser,
     type LocalNodeInfo,
     type PeerInfo,
     type PeerService,
@@ -355,10 +356,11 @@ export class PeerManager {
         if (targets.length === 0) {
             return;
         }
-        const payload = { ok: true, ...this.listPayload() };
+        const basePayload = this.listPayload();
         for (const session of targets) {
             try {
-                session.sendEvent("peerList", payload);
+                const payload = filterPeerListForUser(basePayload, this.runtime.authz, session.userID);
+                session.sendEvent("peerList", { ok: true, ...payload });
             } catch (error) {
                 log.debug("peer", "Failed to push peer list: " + (error instanceof Error ? error.message : String(error)));
             }
@@ -591,10 +593,10 @@ export class PeerManager {
                 this.handleAck(tunnel, frame);
                 return;
             case "agentEvent":
-                this.forwardPeerEvent(frame, true);
+                this.forwardPeerEvent(frame, true, peerNodeId);
                 return;
             case "event":
-                this.forwardPeerEvent(frame, false);
+                this.forwardPeerEvent(frame, false, peerNodeId);
                 return;
             case "info":
                 this.handleInfo(peerNodeId, frame);
@@ -697,7 +699,7 @@ export class PeerManager {
         }
     }
 
-    private forwardPeerEvent(frame: PeerRpcFrame, agentEvent: boolean): void {
+    private forwardPeerEvent(frame: PeerRpcFrame, agentEvent: boolean, peerNodeId: string): void {
         const event = frame.event;
         if (typeof event !== "string") {
             return;
@@ -705,6 +707,9 @@ export class PeerManager {
         const args = Array.isArray(frame.args) ? frame.args : [];
         for (const session of Array.from(this.runtime.sessions.values())) {
             if (!session.userID) {
+                continue;
+            }
+            if (agentEvent && !this.canDeliverPeerAgentEvent(session, peerNodeId, event, args)) {
                 continue;
             }
             try {
@@ -717,6 +722,42 @@ export class PeerManager {
                 log.debug("peer", "Failed to forward peer event: " + (error instanceof Error ? error.message : String(error)));
             }
         }
+    }
+
+    /**
+     * Peer terminal output is only for users who may manage the owning stack
+     * on the peer instance. Stack lists are still filtered by ClientSession,
+     * which injects tags and applies the same instance/tag grants.
+     */
+    private canDeliverPeerAgentEvent(session: ClientSession, peerNodeId: string, event: string, args: unknown[]): boolean {
+        if (event === "stackList") {
+            return true;
+        }
+        const authz = this.runtime.authz;
+        const user = authz.findActiveUser(session.userID);
+        if (!user) {
+            return false;
+        }
+        if (user.role === "admin") {
+            return true;
+        }
+        if (!authz.canAccessInstance(user, peerNodeId)) {
+            return false;
+        }
+        if (event === "terminalWrite" || event === "terminalExit") {
+            const terminalName = args[0];
+            if (typeof terminalName !== "string") {
+                return false;
+            }
+            const context = this.runtime.getTerminalStack(terminalName);
+            if (!context || context.endpoint !== peerNodeId) {
+                return false;
+            }
+            return authz.canManageStack(user, context.endpoint, context.stackName);
+        }
+        // Only stackList and terminal events are produced by the stack/terminal
+        // peer handlers today; fail closed for anything else.
+        return false;
     }
 
     private handleInfo(peerNodeId: string, frame: PeerRpcFrame): void {

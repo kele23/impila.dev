@@ -179,6 +179,13 @@ interface FakeRuntime {
     sendStackList: ReturnType<typeof vi.fn>;
     accessControl: { cleanupEndpoint: ReturnType<typeof vi.fn> };
     peerManager: PeerManager;
+    authz: {
+        findActiveUser: ReturnType<typeof vi.fn>;
+        canAccessInstance: ReturnType<typeof vi.fn>;
+        canManageStack: ReturnType<typeof vi.fn>;
+    };
+    getTerminalStack: ReturnType<typeof vi.fn>;
+    terminalContexts: Map<string, { endpoint: string; stackName: string }>;
 }
 
 interface TestNode {
@@ -187,11 +194,27 @@ interface TestNode {
     peerService: FakePeerService;
     runtime: FakeRuntime;
     manager: PeerManager;
+    authz: FakeRuntime["authz"];
+    terminalContexts: FakeRuntime["terminalContexts"];
 }
 
 function setupNode(nodeId: string): TestNode {
     const identity = makeIdentity(nodeId, "Name " + nodeId);
     const peerService = new FakePeerService();
+    const terminalContexts = new Map<string, { endpoint: string; stackName: string }>();
+    const authz = {
+        findActiveUser: vi.fn((id: number | undefined) => {
+            if (id === 1) {
+                return { id: 1, username: "admin", role: "admin" };
+            }
+            if (id === 2) {
+                return { id: 2, username: "user", role: "user" };
+            }
+            return undefined;
+        }),
+        canAccessInstance: vi.fn(() => true),
+        canManageStack: vi.fn(() => true),
+    };
     const stack = {
         isManagedByDockge: false,
         toJSON: vi.fn(async (endpoint: string) => ({ name: "demo", endpoint })),
@@ -207,6 +230,9 @@ function setupNode(nodeId: string): TestNode {
         sendStackList: vi.fn(async () => {}),
         accessControl: { cleanupEndpoint: vi.fn() },
         peerManager: undefined as unknown as PeerManager,
+        authz,
+        getTerminalStack: vi.fn((name: string) => terminalContexts.get(name)),
+        terminalContexts,
     };
     const manager = new PeerManager(runtime as unknown as Runtime, {
         peerService: peerService as unknown as PeerService,
@@ -214,7 +240,7 @@ function setupNode(nodeId: string): TestNode {
     });
     runtime.peerManager = manager;
     managers.push(manager);
-    return { nodeId, identity, peerService, runtime, manager };
+    return { nodeId, identity, peerService, runtime, manager, authz, terminalContexts };
 }
 
 function rowFor(
@@ -549,6 +575,7 @@ describe("PeerManager", () => {
         const browser = addBrowser(b);
         const anonymous = addBrowser(b, "browser-2");
         anonymous.userID = undefined;
+        const scoped = addBrowser(b, "browser-3", 2);
         b.manager.start();
 
         const raw = connectRawInitiator(b, a);
@@ -605,6 +632,21 @@ describe("PeerManager", () => {
         expect(browser.events.some((item) => item.event === "refresh")).toBe(true);
         expect(anonymous.agentEvents).toHaveLength(0);
         expect(anonymous.events.some((item) => item.event === "refresh")).toBe(false);
+
+        // Non-admin terminal output requires the peer instance grant and a manage
+        // grant for the terminal's stack; unregistered or ungranted terminals stay hidden.
+        b.terminalContexts.set("compose-node-a-demo", { endpoint: "node-a", stackName: "demo" });
+        raw.tunnel.sendFrame({ t: "agentEvent", event: "terminalWrite", args: ["compose-node-a-demo", "visible"] });
+        await waitFor(() => scoped.agentEvents.some((item) => item.args[1] === "visible"));
+        expect(scoped.agentEvents.some((item) => item.args[1] === "hi")).toBe(false);
+
+        b.authz.canManageStack.mockReturnValue(false);
+        raw.tunnel.sendFrame({ t: "agentEvent", event: "terminalWrite", args: ["compose-node-a-demo", "denied"] });
+        raw.tunnel.sendFrame({ t: "agentEvent", event: "terminalWrite", args: ["console", "admin-only"] });
+        await waitFor(() => browser.agentEvents.some((item) => item.args[1] === "admin-only"));
+        expect(scoped.agentEvents.some((item) => item.args[1] === "denied")).toBe(false);
+        expect(scoped.agentEvents.some((item) => item.args[1] === "admin-only")).toBe(false);
+        b.authz.canManageStack.mockReturnValue(true);
 
         // Info frames update the remote version and refresh the peer list.
         raw.tunnel.sendFrame({ t: "info", name: "A", version: "9.9.9", url: "http://node-a:5001" });

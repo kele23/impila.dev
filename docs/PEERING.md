@@ -124,7 +124,7 @@ On the inviter, `POST /api/peer/pair`:
 - Decrypts and validates the request, rejects a self node ID, derives the SAS, marks the
   invite used atomically (`used_at IS NULL`), stores the peer row with the invite scopes and
   returns the encrypted response.
-- The `PeerManager` adds the peer, pushes `peerList` to logged-in browsers and starts dialing.
+- The `PeerManager` adds the peer, pushes `peerList` to logged-in browsers (filtered to each user's granted instances) and starts dialing.
 - Other failures return `500 { "error": "pairing_failed" }` or `500 { "error": "internal_error" }`;
   secrets and payloads are never logged.
 
@@ -333,13 +333,15 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 
 Browser clients connect to `/ws` (login required for every handler below). Frames use the
 existing envelopes: `{ "t": "call", "id", "event", "args" }` → `{ "t": "ack", "id", "args" }`
-and server pushes `{ "t": "event", "event", "args" }`.
+and server pushes `{ "t": "event", "event", "args" }`. `peerList` is available to any
+logged-in user and lists only the local node plus paired nodes granted to that user; all
+other peer management handlers require an administrator.
 
 Top-level handlers (`server/ws/handlers/peers.ts`):
 
 | Handler | Arguments (`args[0]`) | Success reply |
 |---|---|---|
-| `peerList` | — | `{ ok: true, local: LocalNodeInfo, peers: PeerInfo[] }` |
+| `peerList` | — | `{ ok: true, local: LocalNodeInfo, peers: PeerInfo[] }` (peers limited to the caller's grants) |
 | `createPeerInvite` | `{ baseUrl?: string, scopes?: ApiScope[] }` | `{ ok: true, invite: { id, url, secret, code, expiresAt } }` |
 | `consumePeerInvite` | `{ url, kind: "secret" \| "code", credential, myUrl?, grantScopes? }` | `{ ok: true, peer: PeerInfo, sas, inviter: LocalNodeInfo }` |
 | `updatePeer` | `{ nodeId, name?, scopes? }` | `{ ok: true, peer: PeerInfo }` |
@@ -359,8 +361,8 @@ Top-level handlers (`server/ws/handlers/peers.ts`):
   the peer exists. `pingPeer` requires the peer to be online and rejects after 5 s.
 - Server push event: `peerList` with `{ ok: true, local, peers }`, debounced ~20 ms, sent on
   login, tunnel status change, pairing, update, revoke and `info` frames. It is also the reply
-  to the `peerList` handler. `updateLocalNode` re-sends the `info` frame to connected peers so
-  a rename propagates without reconnecting (custom local peer labels are never overwritten).
+  to the `peerList` handler. Each push is filtered per session to the user's granted instances.
+  `updateLocalNode` re-sends the `info` frame to connected peers so a rename propagates without reconnecting (custom local peer labels are never overwritten).
 - Removed legacy RPCs/pushes: `agentList`, `agentStatus`, `addAgent`, `removeAgent`,
   `updateAgent`. The internal `callAgent`/`agentEvent` frame names and client helper names
   remain.
@@ -472,9 +474,11 @@ with an explicit `baseUrl`; the Nodes page itself always uses the browser origin
 - **Identity compromise**: anyone with read access to `<IMPILA_DATA_DIR>/dockge.db` can
   impersonate the node. Protect the data volume; backups contain private keys. Losing the
   database creates a new identity; old peers reject it until re-paired.
-- **Browser authority**: peer management and peer calls require a logged-in browser session; any
-  logged-in user can manage peers and use paired nodes within the stored scopes. There is no
-  separate per-browser-user peer permission in phase 1.
+- **Browser authority**: administrators manage nodes and pairings; `peerList` is readable by any
+  logged-in user but is filtered to the local node and the paired nodes granted to that user.
+  Regular users can use paired nodes only through their per-user instance and tag grants
+  (Users page); inbound peer calls are still limited by the node-level scope this node grants
+  that peer. Peer scopes do not replace user grants on the side where the user is logged in.
 - **Tokens and MCP**: API tokens (`imp_…`, `api_token`) and the MCP endpoint are unaffected by
   pairing; MCP remains local-only. Peer scopes reuse the `read`/`write`/`admin` vocabulary but
   are not API tokens and cannot be used against `/mcp`.
