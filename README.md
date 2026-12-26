@@ -1,16 +1,23 @@
 <div align="center" width="100%">
-    <img src="./public/icon.svg" width="128" alt="" />
+    <img src="./public/icon.svg" width="128" alt="impila mark" />
 </div>
 
-# Dockge
+# impila
 
-A fancy, easy-to-use and reactive self-hosted docker compose.yaml stack-oriented manager.
+A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive manager for your `compose.yaml` stacks.
 
-[![GitHub Repo stars](https://img.shields.io/github/stars/louislam/dockge?logo=github&style=flat)](https://github.com/louislam/dockge) [![Docker Pulls](https://img.shields.io/docker/pulls/louislam/dockge?logo=docker)](https://hub.docker.com/r/louislam/dockge/tags) [![Docker Image Version (latest semver)](https://img.shields.io/docker/v/louislam/dockge/latest?label=docker%20image%20ver.)](https://hub.docker.com/r/louislam/dockge/tags) [![GitHub last commit (branch)](https://img.shields.io/github/last-commit/louislam/dockge/master?logo=github)](https://github.com/louislam/dockge/commits/master/)
+[impila.dev](https://impila.dev) · Built on the [Dockge](https://github.com/louislam/dockge) fork by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
 
-<img src="https://github.com/louislam/dockge/assets/1336778/26a583e1-ecb1-4a8d-aedf-76157d714ad7" width="900" alt="" />
+> [!NOTE]
+> The Docker image (`louislam/dockge`), repository links and some on-disk names still use the upstream Dockge names so existing deployments keep working. Renaming them is tracked separately.
 
-View Video: https://youtu.be/AWAlOQeNpgU?t=48
+## Brand
+
+- **Name:** `impila`, always lowercase — from the Italian *impilare*, "to stack".
+- **Mark:** Offset Panes — three 27 × 14 panes stepping 6 × 10 on a 48-unit grid with 2.4-unit cut gaps; the front pane is accent.
+- **Wordmark:** lowercase system sans, `impil` at 500 and `a` at 700, tracking -0.035em.
+- **Palette:** Direction A Console (`--canvas #0b0f14`, `--surface #101720`, `--ink #e6edf3`, `--accent #4cc2ff`; light theme in [DESIGN.md](./DESIGN.md)).
+- **Kit:** the [brand sheet](./docs/brand/impila/brand-sheet.png), SVG lockups/marks, favicon PNGs and icon sources live in [`docs/brand/impila/`](./docs/brand/impila/). Runtime assets are in [`frontend/public/`](./public/).
 
 ## ⭐ Features
 
@@ -21,14 +28,10 @@ View Video: https://youtu.be/AWAlOQeNpgU?t=48
 - 🦦 Interactive Web Terminal
 - 🕷️ (1.4.0 🆕) Multiple agents support - You can manage multiple stacks from different Docker hosts in one single interface
 - 🏪 Convert `docker run ...` commands into `compose.yaml`
-- 📙 File based structure - Dockge won't kidnap your compose files, they are stored on your drive as usual. You can interact with them using normal `docker compose` commands
-
-<img src="https://github.com/louislam/dockge/assets/1336778/cc071864-592e-4909-b73a-343a57494002" width=300 />
+- 📙 File based structure - impila won't kidnap your compose files, they are stored on your drive as usual. You can interact with them using normal `docker compose` commands
 
 - 🚄 Reactive - Everything is just responsive. Progress (Pull/Up/Down) and terminal output are in real-time
 - 🐣 Easy-to-use & fancy UI - If you love Uptime Kuma's UI/UX, you will love this one too
-
-![](https://github.com/louislam/dockge/assets/1336778/89fc1023-b069-42c0-a01c-918c495f1a6a)
 
 ## 🔧 How to Install
 
@@ -53,9 +56,9 @@ Requirements:
 - Default Port: 5001
 
 ```
-# Create directories that store your stacks and stores Dockge's stack
-mkdir -p /opt/stacks /opt/dockge
-cd /opt/dockge
+# Create directories for your stacks and for impila's app data
+mkdir -p /opt/stacks /opt/impila
+cd /opt/impila
 
 # Download the compose.yaml
 curl https://raw.githubusercontent.com/louislam/dockge/master/compose.yaml --output compose.yaml
@@ -67,7 +70,7 @@ docker compose up -d
 # docker-compose up -d
 ```
 
-Dockge is now running on http://localhost:5001
+impila is now running on http://localhost:5001
 
 ### Advanced
 
@@ -89,7 +92,7 @@ Also, once compose is generated/downloaded, add the `PUID` and `PGID` section be
       - PGID=1000 # Set the stack file/dir ownership to this group
 ```
 
-Interactive compose.yaml generator is available on: 
+Interactive compose.yaml generator is available on the upstream Dockge service (an impila.dev generator is planned):
 https://dockge.kuma.pet
 
 ### -OR-
@@ -110,7 +113,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
       - ./data:/app/data
         
-      # If you want to use private registries, you need to share the auth file with Dockge:
+      # If you want to use private registries, you need to share the auth file with impila:
       # - /root/.docker/:/root/.docker
 
       # Stacks Directory
@@ -120,7 +123,7 @@ services:
       # ❌ WRONG EXAMPLE: - /docker:/my-stacks (Both paths do not match)
       - /opt/stacks:/opt/stacks
     environment:
-      # Tell Dockge where your stacks directory is
+      # Tell impila where your stacks directory is
       - DOCKGE_STACKS_DIR=/opt/stacks
       # Both PUID and PGID must be set for it to do anything
       - PUID=1000 # Set the stack file/dir ownership to this user
@@ -130,7 +133,7 @@ services:
 ## How to Update
 
 ```bash
-cd /opt/dockge
+cd /opt/impila
 docker compose pull && docker compose up -d
 ```
 
@@ -194,15 +197,9 @@ Backend notes:
 
 ## Screenshots
 
-![](https://github.com/louislam/dockge/assets/1336778/e7ff0222-af2e-405c-b533-4eab04791b40)
+Fresh screenshots of the Direction A console UI will be added here once the redesign is released. The [impila brand sheet](./docs/brand/impila/brand-sheet.png) is the current visual reference; legacy Dockge screenshots remain in the [upstream repository](https://github.com/louislam/dockge#screenshots).
 
-
-![](https://github.com/louislam/dockge/assets/1336778/7139e88c-77ed-4d45-96e3-00b66d36d871)
-
-![](https://github.com/louislam/dockge/assets/1336778/f019944c-0e87-405b-a1b8-625b35de1eeb)
-
-![](https://github.com/louislam/dockge/assets/1336778/a4478d23-b1c4-4991-8768-1a7cad3472e3)
-
+<img src="./docs/brand/impila/brand-sheet.png" width="800" alt="impila brand sheet" />
 
 ## Motivations
 
@@ -215,29 +212,27 @@ If you love this project, please consider giving it a ⭐.
 ## 🗣️ Community and Contribution
 
 ### Bug Report
-https://github.com/louislam/dockge/issues
+Upstream Dockge tracker (until impila has its own): https://github.com/louislam/dockge/issues
 
 ### Ask for Help / Discussions
-https://github.com/louislam/dockge/discussions
+Upstream Dockge discussions: https://github.com/louislam/dockge/discussions
 
 ### Translation
-If you want to translate Dockge into your language, please read [Translation Guide](https://github.com/louislam/dockge/blob/master/src/lang/README.md)
+If you want to translate impila into your language, please read the [Translation Guide](./src/lang/README.md)
 
 ### Create a Pull Request
 
-Be sure to read the [guide](https://github.com/louislam/dockge/blob/master/docs/CONTRIBUTING.md), as we don't accept all types of pull requests and don't want to waste your time.
+Be sure to read the [guide](./docs/CONTRIBUTING.md), as we don't accept all types of pull requests and don't want to waste your time.
 
 ## FAQ
 
-#### "Dockge"?
+#### "impila"?
 
-"Dockge" is a coinage word which is created by myself. I originally hoped it sounds like `Dodge`, but apparently many people called it `Dockage`, it is also acceptable.
-
-The naming idea came from Twitch emotes like `sadge`, `bedge` or `wokege`. They all end in `-ge`.
+"impila" is the Italian imperative of *impilare*, "to stack", and it is always written in lowercase. The origin of the upstream name "Dockge" is described in the [upstream FAQ](https://github.com/louislam/dockge#faq).
 
 #### Can I manage a single container without `compose.yaml`?
 
-The main objective of Dockge is to try to use the docker `compose.yaml` for everything. If you want to manage a single container, you can just use Portainer or Docker CLI.
+The main objective of impila is to try to use the docker `compose.yaml` for everything. If you want to manage a single container, you can just use Portainer or Docker CLI.
 
 #### Can I manage existing stacks?
 
@@ -245,21 +240,21 @@ Yes, you can. However, you need to move your compose file into the stacks direct
 
 1. Stop your stack
 2. Move your compose file into `/opt/stacks/<stackName>/compose.yaml`
-3. In Dockge, click the " Scan Stacks Folder" button in the top-right corner's dropdown menu
+3. In impila, click the " Scan Stacks Folder" button in the top-right corner's dropdown menu
 4. Now you should see your stack in the list
 
-#### Is Dockge a Portainer replacement?
+#### Is impila a Portainer replacement?
 
-Yes or no. Portainer provides a lot of Docker features. While Dockge is currently only focusing on docker-compose with a better user interface and better user experience.
+Yes or no. Portainer provides a lot of Docker features. While impila is currently only focusing on docker-compose with a better user interface and better user experience.
 
 If you want to manage your container with docker-compose only, the answer may be yes.
 
 If you still need to manage something like docker networks, single containers, the answer may be no.
 
-#### Can I install both Dockge and Portainer?
+#### Can I install both impila and Portainer?
 
 Yes, you can.
 
 ## Others
 
-Dockge is built on top of [Compose V2](https://docs.docker.com/compose/migrate/). `compose.yaml`  also known as `docker-compose.yml`.
+impila is built on top of [Compose V2](https://docs.docker.com/compose/migrate/). `compose.yaml`  also known as `docker-compose.yml`.

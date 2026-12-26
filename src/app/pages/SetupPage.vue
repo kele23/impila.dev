@@ -6,8 +6,7 @@
         <main class="auth-main">
             <div class="auth-card card">
                 <div class="auth-brand">
-                    <BrandMark :size="32" />
-                    <span class="auth-brand-name">Dockge</span>
+                    <BrandLockup :size="32" />
                 </div>
                 <div class="auth-heading">
                     <h1 class="auth-title">{{ $t("auth.setup.title") }}</h1>
@@ -80,7 +79,7 @@ import BaseButton from "../components/ui/BaseButton.vue";
 import BaseField from "../components/ui/BaseField.vue";
 import BaseInput from "../components/ui/BaseInput.vue";
 import BaseSelect from "../components/ui/BaseSelect.vue";
-import BrandMark from "../components/ui/BrandMark.vue";
+import BrandLockup from "../components/ui/BrandLockup.vue";
 import Icon from "../components/ui/Icon.vue";
 import ThemeSwitch from "../components/ui/ThemeSwitch.vue";
 import { currentLocale, languageOptions, setLocale, translate, translateMessage } from "../lib/i18n";
@@ -173,13 +172,6 @@ async function submit(): Promise<void> {
     align-items: center;
     gap: 8px;
     margin-bottom: 18px;
-}
-
-.auth-brand-name {
-    font-size: 18px;
-    font-weight: 650;
-    letter-spacing: -0.012em;
-    line-height: 1;
 }
 
 .auth-heading {

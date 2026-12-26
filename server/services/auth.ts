@@ -92,7 +92,7 @@ export class AuthService {
         }
 
         if (this.users.count() !== 0) {
-            throw new Error("Dockge has been initialized. If you want to run setup again, please delete the database.");
+            throw new Error("impila has been initialized. If you want to run setup again, please delete the database.");
         }
 
         return this.users.create(String(username), generatePasswordHash(String(password)));

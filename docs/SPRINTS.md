@@ -155,3 +155,27 @@ screen (which cannot be reopened), no way to deploy with `--build`.
 - Next (owner-approved, see PLAN.md): Nitro v3 backend + folder restructure (single Vite entry
   via Nitro plugin, native WebSocket replacing Socket.IO), then MCP server (PAT then OAuth 2.1,
   read/write/admin scopes), then rebranding, then the remaining screens.
+
+## Rebranding — impila (2026-12-26) — IN PROGRESS
+Branch `feat/rebranding-impila`; owner-locked identity: name `impila`, site `impila.dev`, mark
+Offset Panes. Brand kit in `plans/rebranding-proposals/impila/`.
+- [x] Static assets (`frontend/public/`): `icon.svg` (rounded accent tile), `favicon.ico`
+      (16/24/32/48 PNG entries), `favicon-32.png`, `icon-192x192.png`/`icon-512x512.png`
+      (full-bleed accent square), `apple-touch-icon.png` (180), impila `manifest.json`
+      (`theme_color`/`background_color` `#0b0f14`, 192/512 any+maskable).
+- [x] `frontend/index.html`: title `impila`, description, apple touch/favicon/manifest links,
+      `apple-mobile-web-app-title`, unchanged `#theme-color` store hook; `main.ts` sets
+      `impila - <host>`.
+- [x] In-app brand: `BrandMark` (Offset Panes geometry from the kit, ink + accent via tokens,
+      unique mask ids), new `BrandLockup` (lowercase wordmark: system sans, 500 `impil` + 700
+      `a`, -0.035em), TopBar, Login/Setup; boot screen keeps the mark alone.
+- [x] i18n: brand copy updated in `frontend/src/lang/en.json` (auth, appShell, agent, console,
+      update, stack notice); keys/namespaces unchanged, other locales still fall back to en.
+- [x] Backend display strings: welcome log, DB migration warning, setup/auth/agent errors,
+      support URL. Env vars `DOCKGE_*`, data dir, DB filename, `x-dockge` YAML key, cookie/token
+      formats, socket events and URL paths unchanged for compatibility.
+- [x] `package.json`: name `impila`, description, homepage `https://impila.dev`, keywords only
+      (no dependency/script/version changes). README/DESIGN brand presentation + fork attribution.
+- [ ] Follow-ups (owner): Docker image/registry and repository URLs; outlined wordmark; cookie/DB
+      rename; other-locale strings; refreshed UI screenshots; version-check endpoint still
+      upstream (dockge.kuma.pet).

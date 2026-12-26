@@ -1,19 +1,36 @@
 {
-    "name": "Dockge",
-    "short_name": "Dockge",
+    "name": "impila",
+    "short_name": "impila",
+    "description": "Self-hosted Docker Compose stack manager",
     "start_url": "/",
-    "background_color": "#fff",
+    "scope": "/",
     "display": "standalone",
+    "theme_color": "#0b0f14",
+    "background_color": "#0b0f14",
     "icons": [
         {
             "src": "icon-192x192.png",
             "sizes": "192x192",
-            "type": "image/png"
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "icon-192x192.png",
+            "sizes": "192x192",
+            "type": "image/png",
+            "purpose": "maskable"
         },
         {
             "src": "icon-512x512.png",
             "sizes": "512x512",
-            "type": "image/png"
+            "type": "image/png",
+            "purpose": "any"
+        },
+        {
+            "src": "icon-512x512.png",
+            "sizes": "512x512",
+            "type": "image/png",
+            "purpose": "maskable"
         }
     ]
 }

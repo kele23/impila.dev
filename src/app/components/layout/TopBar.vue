@@ -2,8 +2,7 @@
     <header class="topbar">
         <div class="tb-left">
             <RouterLink to="/" class="brand" :aria-label="$t('appShell.brandHome')">
-                <BrandMark :size="22" />
-                <span class="brand-name">Dockge</span>
+                <BrandLockup :size="22" />
             </RouterLink>
             <nav v-if="crumbs.length > 0" class="crumbs" :aria-label="$t('appShell.breadcrumb.label')">
                 <template v-for="(crumb, index) in crumbs" :key="crumb.label">
@@ -67,7 +66,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { RouterLink, useRoute } from "vue-router";
-import BrandMark from "../ui/BrandMark.vue";
+import BrandLockup from "../ui/BrandLockup.vue";
 import Icon from "../ui/Icon.vue";
 import ThemeSwitch from "../ui/ThemeSwitch.vue";
 import UserMenu from "./UserMenu.vue";
@@ -200,14 +199,7 @@ function chooseAgent(endpoint: string): void {
 .brand {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
     flex: none;
-}
-
-.brand-name {
-    font-size: 14px;
-    font-weight: 650;
-    letter-spacing: -0.005em;
 }
 
 .crumbs {
@@ -401,10 +393,6 @@ a.crumb:hover {
     .brand {
         height: 40px;
         gap: 7px;
-    }
-
-    .brand-name {
-        font-size: 15px;
     }
 
     .crumbs,

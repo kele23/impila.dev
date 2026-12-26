@@ -2,6 +2,9 @@
 
 Refined ops console (VS Code-like): dense, technical, flat and sharp. One cyan accent used
 sparingly, 1px hairlines, small radii, no soft shadows. Dark-first with a real light theme.
+Brand: **impila** (always lowercase), site [impila.dev](https://impila.dev), mark **Offset
+Panes**. The identity kit (brand sheet, mark/lockup SVGs, favicon PNGs, icon sources) lives in
+[`docs/brand/impila/`](./brand/impila/) and is tracked with the repo.
 The new app lives in `src/app/`; tokens are CSS custom properties switched through
 `html[data-theme="dark"|"light"]` (dark default) and mapped to Tailwind v4 utilities with
 `@theme inline` in `src/app/styles.css`. The legacy frontend tree was removed in the Nitro
@@ -46,9 +49,10 @@ before mount (`stores/theme.ts`). Top-bar control: segmented sun/moon desktop, c
 toggle at <=900px; the user menu exposes Dark/Light/System.
 
 ## Layout / IA (Direction A)
-- Top bar: 44px (48px mobile), flat `surface` with a 1px bottom hairline. Left: brand mark +
-  `Dockge` wordmark (links to Dashboard) and a breadcrumb (`Dashboard`, or `Stacks / <stack>`
-  with `Stacks` linking to `/stacks`). No nav pills and no mobile bottom nav. Right cluster:
+- Top bar: 44px (48px mobile), flat `surface` with a 1px bottom hairline. Left: brand lockup
+  (Offset Panes mark + lowercase `impila` wordmark, links to Dashboard) and a breadcrumb
+  (`Dashboard`, or `Stacks / <stack>` with `Stacks` linking to `/stacks`). No nav pills and
+  no mobile bottom nav. Right cluster:
   agent status pill (opens agent selector), update pill (desktop only), segmented theme switch
   (icon toggle on mobile), avatar menu.
 - Mobile (<768px for layout, top bar compacts at <=900px): brand + agent pill + theme icon +
@@ -67,7 +71,11 @@ with 6px dot; tones neutral|ok|warn|err|accent; `mono`), `BaseInput` / `BaseSele
 field background, accent focus ring), `BaseField`, `BaseTabs` (2px accent underline, count chip),
 `BaseModal` (flat 6px panel, minimal overlay), `BaseConfirmHost`, `BaseToastHost` (flat bottom
 center), `BaseSpinner`, `BaseEmptyState`, `ThemeSwitch`, `Icon` (inline SVG from `icons.ts`),
-`BrandMark` (rounded square cube mark). Buttons/badges/fields/rows use 4px radii; tables/panels
+`BrandMark` (Offset Panes: three 27 × 14 panes stepping 6 × 10 on a 48-unit grid, 2.4-unit cut
+gaps, ink panes + accent front pane, theme-aware through `--ink`/`--accent`, unique mask ids
+per instance) and `BrandLockup` (mark + lowercase `impila` wordmark in the system sans:
+`impil` 500, `a` 700, tracking -0.035em, wordmark 0.95× the mark size, gap 0.27×). Mark-only
+is used below a 20px wordmark (boot screen). Buttons/badges/fields/rows use 4px radii; tables/panels
 use 6px. Section labels use `.label` / `.section-label`; machine values use `.mono`.
 
 Interaction: destructive actions use `confirm()` (promise-based) with a disabled/loading state;
@@ -87,3 +95,21 @@ modules kept outside the app subtree: `src/compose/{schema,diagnostics,format}.t
 `compose-spec.json`), `src/monaco-setup.ts` and `src/util-hoststats.ts`. Shared client/server
 code lives in `common/`. The legacy Bootstrap/SCSS frontend tree was removed; Tailwind v4 with
 preflight is imported in the app entry only.
+
+## Brand assets
+
+- **Mark:** Offset Panes — 48-unit grid, three 27 × 14 panes stepping 6 × 10, 2.4-unit cut
+  gaps. The front pane is always accent; it is never rotated, skewed or recomposed.
+- **Wordmark:** lowercase system sans stack (no web font), `impil` weight 500 + `a` weight 700,
+  letter-spacing -0.035em. Use the mark alone below a 20px wordmark.
+- **Colour:** mark ink = `--ink`, front pane = `--accent` (dark `#4cc2ff`, light `#0a7ea4`),
+  so the mark follows the theme without separate assets.
+- **Icons:** accent tile is the default favicon/PWA/app icon — `#4cc2ff` field with the mark
+  in `#052031`; 180/192/512 exports are full-bleed squares for Apple/PWA masking.
+  `public/` holds `icon.svg` (rounded accent tile), `favicon.ico`
+  (16/24/32/48), `favicon-32.png`, `apple-touch-icon.png` (180),
+  `icon-192x192.png`/`icon-512x512.png`, and the impila `manifest.json`
+  (`theme_color`/`background_color` #0b0f14).
+- **Site:** https://impila.dev. Open items: outline the wordmark before public release; rename
+  the Docker image/registry. Compatibility identifiers kept: `DOCKGE_*` env vars, `data/dockge.db`,
+  `x-dockge` YAML key and `isManagedByDockge` API field.

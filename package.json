@@ -1,5 +1,15 @@
 {
-    "name": "dockge",
+    "name": "impila",
+    "description": "Self-hosted Docker Compose stack manager.",
+    "homepage": "https://impila.dev",
+    "keywords": [
+        "docker",
+        "compose",
+        "self-hosted",
+        "stack",
+        "manager",
+        "impila"
+    ],
     "version": "1.5.0",
     "type": "module",
     "packageManager": "pnpm@11.28.5",

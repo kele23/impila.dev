@@ -185,7 +185,7 @@ describe("AuthService", () => {
         const admin = await auth.setupAdmin("admin", "testpass1");
         expect(admin.username).toBe("admin");
         expect(auth.countUsers()).toBe(1);
-        await expect(auth.setupAdmin("second", "testpass1")).rejects.toThrow("Dockge has been initialized.");
+        await expect(auth.setupAdmin("second", "testpass1")).rejects.toThrow("impila has been initialized.");
 
         expect(auth.login("admin", "wrong")).toBeNull();
         expect(auth.login("admin", "testpass1")?.id).toBe(admin.id);

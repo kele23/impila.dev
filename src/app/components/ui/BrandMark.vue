@@ -4,13 +4,24 @@
         xmlns="http://www.w3.org/2000/svg"
         :width="size"
         :height="size"
-        viewBox="0 0 24 24"
+        viewBox="0 0 48 48"
         aria-hidden="true"
         focusable="false"
     >
-        <rect x="1" y="1" width="22" height="22" rx="5" fill="var(--accent)" />
-        <path d="M12 5.1 17.5 8.2v6.3L12 17.6l-5.5-3.1V8.2L12 5.1Z" fill="none" stroke="var(--on-accent)" stroke-width="1.7" stroke-linejoin="round" />
-        <path d="M6.5 8.2 12 11.3l5.5-3.1M12 11.3v6.3" fill="none" stroke="var(--on-accent)" stroke-width="1.7" stroke-linejoin="round" />
+        <defs>
+            <mask :id="`${uid}-c1`">
+                <rect width="48" height="48" fill="#fff" />
+                <rect x="10.5" y="17" width="27" height="14" rx="4" fill="#000" stroke="#000" stroke-width="4.8" />
+                <rect x="16.5" y="27" width="27" height="14" rx="4" fill="#000" stroke="#000" stroke-width="4.8" />
+            </mask>
+            <mask :id="`${uid}-c2`">
+                <rect width="48" height="48" fill="#fff" />
+                <rect x="16.5" y="27" width="27" height="14" rx="4" fill="#000" stroke="#000" stroke-width="4.8" />
+            </mask>
+        </defs>
+        <rect class="pane" x="4.5" y="7" width="27" height="14" rx="4" :mask="`url(#${uid}-c1)`" />
+        <rect class="pane" x="10.5" y="17" width="27" height="14" rx="4" :mask="`url(#${uid}-c2)`" />
+        <rect class="pane pane-accent" x="16.5" y="27" width="27" height="14" rx="4" />
     </svg>
 </template>
 
@@ -18,4 +29,22 @@
 withDefaults(defineProps<{ size?: number }>(), {
     size: 22,
 });
+
+// Unique per instance so multiple marks on one page cannot share mask ids.
+const uid = `impila-mark-${Math.random().toString(36).slice(2, 9)}`;
 </script>
+
+<style scoped>
+.brand-mark {
+    display: block;
+    flex: none;
+}
+
+.pane {
+    fill: var(--ink);
+}
+
+.pane-accent {
+    fill: var(--accent);
+}
+</style>

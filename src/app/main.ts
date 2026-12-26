@@ -12,7 +12,7 @@ import { initTheme } from "./stores/theme";
 
 initTheme();
 void initLocale();
-document.title = "Dockge - " + location.host;
+document.title = "impila - " + location.host;
 
 const app = createApp(App);
 app.use(router);

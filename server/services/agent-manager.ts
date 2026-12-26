@@ -315,12 +315,12 @@ export class AgentManager {
             const endpoint = obj.host;
 
             if (!endpoint) {
-                reject(new Error("Invalid Dockge URL"));
+                reject(new Error("Invalid impila URL"));
                 return;
             }
 
             if (this.agentSocketList[endpoint]) {
-                reject(new Error("The Dockge URL already exists"));
+                reject(new Error("The impila URL already exists"));
                 return;
             }
 
@@ -351,12 +351,12 @@ export class AgentManager {
             try {
                 ws = new WebSocket(buildAgentWebSocketUrl(url, endpoint));
             } catch {
-                reject(new Error("Unable to connect to the Dockge instance"));
+                reject(new Error("Unable to connect to the impila instance"));
                 return;
             }
 
             timer = setTimeout(() => {
-                finish(new Error("Unable to connect to the Dockge instance"));
+                finish(new Error("Unable to connect to the impila instance"));
             }, 10000);
 
             ws.addEventListener("open", () => {
@@ -368,7 +368,7 @@ export class AgentManager {
                         args: [ { username, password } ],
                     }));
                 } catch {
-                    finish(new Error("Unable to connect to the Dockge instance"));
+                    finish(new Error("Unable to connect to the impila instance"));
                 }
             });
 
@@ -386,12 +386,12 @@ export class AgentManager {
             });
 
             ws.addEventListener("error", () => {
-                finish(new Error("Unable to connect to the Dockge instance"));
+                finish(new Error("Unable to connect to the impila instance"));
             });
 
             ws.addEventListener("close", () => {
                 if (!settled) {
-                    finish(new Error("Unable to connect to the Dockge instance"));
+                    finish(new Error("Unable to connect to the impila instance"));
                 }
             });
         });

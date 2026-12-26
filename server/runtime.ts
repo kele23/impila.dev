@@ -30,7 +30,7 @@ interface GlobalWithErrorHandlers {
 
 function unexpectedErrorHandler(error: unknown) {
     console.trace(error);
-    console.error("If you keep encountering errors, please report to https://github.com/louislam/dockge");
+    console.error("If you keep encountering errors, please report to https://impila.dev");
 }
 
 function installProcessErrorHandlers() {
@@ -124,7 +124,7 @@ export class Runtime {
         }
         this.initialized = true;
 
-        log.info("server", "Welcome to dockge!");
+        log.info("server", "Welcome to impila!");
         if (!process.env.NODE_ENV) {
             process.env.NODE_ENV = "production";
         }

@@ -14,9 +14,9 @@ the issue backlog; tracking moves to GitHub Issues once a fork remote exists.
 | P3 compose editor assist | ../plans/p3-compose-editor.md | step 1 done: schema completion (pure module, vitest 11/11) |
 | P4 UI restyle | ../plans/p4-ui-restyle.md | superseded by the frontend rewrite (core screens replaced in Direction A) |
 | Frontend rewrite — core screens | ../plans/frontend-rewrite.md | **core done (2026-12-26)**: new Vue app (Direction A, dark+light), dashboard, stacks workspace/detail, compose editor, terminal/logs; remaining screens are follow-up |
-| Backend on Nitro v3 + folder restructure | ../plans/backend-nitro-restructure.md | approved; after frontend core, before MCP (single Vite entry via Nitro plugin, native WebSocket replacing Socket.IO) |
+| Backend on Nitro v3 + folder restructure | ../plans/backend-nitro-restructure.md | **done (2026-12-26)**: Nitro v3 (Vite plugin, single entry, `.output`), native WebSocket RPC replacing Socket.IO, node:sqlite greenfield DB, root layout, legacy removed; see docs/SPRINTS.md |
 | MCP backend + client auth | ../plans/mcp-server.md | backlog; after Nitro migration (PAT first, then OAuth 2.1; read/write/admin scopes) |
-| Rebranding (name + logo + rename) | ../plans/rebranding.md | **decided**: name `impila`, domain `impila.dev`, logo Offset Panes; identity kit in progress; implementation last (after Nitro + MCP) |
+| Rebranding (name + logo + rename) | ../plans/rebranding.md | **implemented (2026-12-26)** on feat/rebranding-impila: name `impila`, domain `impila.dev`, mark Offset Panes; assets/UI/i18n/backend strings/docs done; Docker registry rename + outlined wordmark open |
 | P5 quality | ../plans/p5-quality.md | bootstrap done (vitest); coverage pending |
 | Security hardening (pentest + 2FA review) | ../plans/security-hardening.md | backlog, owner-requested after feature work |
 
