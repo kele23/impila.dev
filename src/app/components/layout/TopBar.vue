@@ -13,35 +13,35 @@
             </nav>
         </div>
         <div class="tb-right">
-            <div ref="agentRoot" class="agent-menu-root">
+            <div ref="nodeRoot" class="node-menu-root">
                 <button
                     type="button"
-                    class="tb-pill agent-trigger"
-                    :aria-label="$t('appShell.agent.select') + ': ' + pillLabel"
-                    :aria-expanded="agentMenuOpen ? 'true' : 'false'"
+                    class="tb-pill node-trigger"
+                    :aria-label="$t('appShell.nodes.select') + ': ' + pillLabel"
+                    :aria-expanded="nodeMenuOpen ? 'true' : 'false'"
                     aria-haspopup="menu"
-                    @click="agentMenuOpen = !agentMenuOpen"
+                    @click="nodeMenuOpen = !nodeMenuOpen"
                 >
                     <span class="status-dot" :class="'status-' + currentChoice.status"></span>
-                    <span class="agent-pill-label">{{ pillLabel }}</span>
-                    <Icon name="chevron-down" :size="12" class="agent-caret" />
+                    <span class="node-pill-label">{{ pillLabel }}</span>
+                    <Icon name="chevron-down" :size="12" class="node-caret" />
                 </button>
-                <div v-if="agentMenuOpen" class="popover agent-menu" role="menu">
-                    <p class="popover-title">{{ $t("appShell.agent.select") }}</p>
+                <div v-if="nodeMenuOpen" class="popover node-menu" role="menu">
+                    <p class="popover-title">{{ $t("appShell.nodes.select") }}</p>
                     <button
-                        v-for="choice in agentChoices"
+                        v-for="choice in nodeChoices"
                         :key="choice.endpoint"
                         type="button"
-                        class="menu-item agent-option"
-                        :class="{ 'is-active': choice.endpoint === agents.currentEndpoint }"
+                        class="menu-item node-option"
+                        :class="{ 'is-active': choice.endpoint === nodes.currentEndpoint }"
                         role="menuitemradio"
-                        :aria-checked="choice.endpoint === agents.currentEndpoint ? 'true' : 'false'"
-                        @click="chooseAgent(choice.endpoint)"
+                        :aria-checked="choice.endpoint === nodes.currentEndpoint ? 'true' : 'false'"
+                        @click="chooseNode(choice.endpoint)"
                     >
                         <span class="status-dot" :class="'status-' + choice.status"></span>
-                        <span class="agent-option-label">{{ choice.label }}</span>
-                        <span class="agent-option-status">{{ choice.statusLabel }}</span>
-                        <Icon v-if="choice.endpoint === agents.currentEndpoint" name="check" :size="14" class="menu-check" />
+                        <span class="node-option-label">{{ choice.label }}</span>
+                        <span class="node-option-status">{{ choice.statusLabel }}</span>
+                        <Icon v-if="choice.endpoint === nodes.currentEndpoint" name="check" :size="14" class="menu-check" />
                     </button>
                 </div>
             </div>
@@ -72,14 +72,14 @@ import ThemeSwitch from "../ui/ThemeSwitch.vue";
 import UserMenu from "./UserMenu.vue";
 import { useI18n } from "../../lib/i18n";
 import { useDismiss } from "../../lib/dom";
-import { agents, endpoints, setCurrentEndpoint } from "../../stores/agents";
+import { endpoints, nodes, setCurrentEndpoint } from "../../stores/nodes";
 import { appInfo, hasNewVersion } from "../../stores/app-info";
-import type { AgentStatusKind } from "../../lib/types";
+import type { PeerStatus } from "../../lib/types";
 
-interface AgentChoice {
+interface NodeChoice {
     endpoint: string;
     label: string;
-    status: AgentStatusKind;
+    status: PeerStatus;
     statusLabel: string;
 }
 
@@ -90,13 +90,13 @@ interface Crumb {
 
 const { t } = useI18n();
 const route = useRoute();
-const releasesUrl = "https://github.com/louislam/dockge/releases";
+const releasesUrl = "https://github.com/kele23/impila.dev/releases";
 
-const agentMenuOpen = ref(false);
-const agentRoot = ref<HTMLElement | null>(null);
+const nodeMenuOpen = ref(false);
+const nodeRoot = ref<HTMLElement | null>(null);
 
-useDismiss(agentRoot, () => {
-    agentMenuOpen.value = false;
+useDismiss(nodeRoot, () => {
+    nodeMenuOpen.value = false;
 });
 
 const crumbs = computed<Crumb[]>(() => {
@@ -105,6 +105,9 @@ const crumbs = computed<Crumb[]>(() => {
     }
     if (route.path === "/stacks" || route.path === "/stacks/") {
         return [{ label: t("appShell.nav.stacks") }];
+    }
+    if (route.path === "/nodes" || route.path === "/nodes/") {
+        return [{ label: t("appShell.nav.nodes") }];
     }
     if (route.path.startsWith("/stacks/")) {
         const name = typeof route.params.name === "string" ? route.params.name : "";
@@ -122,51 +125,41 @@ const crumbs = computed<Crumb[]>(() => {
     return [{ label: t("appShell.nav.dashboard") }];
 });
 
-function statusLabel(status: AgentStatusKind): string {
+function statusLabel(status: PeerStatus): string {
     if (status === "online") {
-        return t("agentOnline");
+        return t("nodes.status.online");
     }
     if (status === "offline") {
-        return t("agentOffline");
+        return t("nodes.status.offline");
     }
-    return t("connecting");
+    return t("nodes.status.connecting");
 }
 
-function pillStatusLabel(status: AgentStatusKind): string {
-    if (status === "online") {
-        return t("appShell.agent.online");
-    }
-    if (status === "offline") {
-        return t("appShell.agent.offline");
-    }
-    return t("appShell.agent.connecting");
-}
-
-const agentChoices = computed<AgentChoice[]>(() =>
+const nodeChoices = computed<NodeChoice[]>(() =>
     endpoints.value.map((item) => ({
         endpoint: item.endpoint,
-        label: item.isLocal ? t("appShell.agent.local") : item.name,
+        label: item.isLocal ? t("appShell.nodes.local") : item.name,
         status: item.status,
         statusLabel: statusLabel(item.status),
     })),
 );
 
-const currentChoice = computed<AgentChoice>(() => {
-    const found = agentChoices.value.find((item) => item.endpoint === agents.currentEndpoint);
-    return found ?? agentChoices.value[0];
+const currentChoice = computed<NodeChoice>(() => {
+    const found = nodeChoices.value.find((item) => item.endpoint === nodes.currentEndpoint);
+    return found ?? nodeChoices.value[0];
 });
 
 const pillLabel = computed<string>(() => {
     const choice = currentChoice.value;
     if (choice.endpoint === "") {
-        return pillStatusLabel(choice.status);
+        return choice.label;
     }
     return choice.label + " · " + choice.statusLabel;
 });
 
-function chooseAgent(endpoint: string): void {
+function chooseNode(endpoint: string): void {
     setCurrentEndpoint(endpoint);
-    agentMenuOpen.value = false;
+    nodeMenuOpen.value = false;
 }
 </script>
 
@@ -254,19 +247,19 @@ a.crumb:hover {
     white-space: nowrap;
 }
 
-.agent-menu-root {
+.node-menu-root {
     position: relative;
     flex: none;
 }
 
-.agent-trigger {
+.node-trigger {
     cursor: pointer;
     transition:
         border-color 0.16s ease,
         background 0.16s ease;
 }
 
-.agent-trigger:hover {
+.node-trigger:hover {
     border-color: var(--accent-line);
 }
 
@@ -290,13 +283,13 @@ a.crumb:hover {
     background: var(--warn);
 }
 
-.agent-pill-label {
+.node-pill-label {
     max-width: 160px;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.agent-caret {
+.node-caret {
     color: var(--muted);
 }
 
@@ -347,7 +340,7 @@ a.crumb:hover {
     background: var(--accent-soft);
 }
 
-.agent-option-label {
+.node-option-label {
     flex: 1;
     min-width: 0;
     overflow: hidden;
@@ -356,7 +349,7 @@ a.crumb:hover {
     white-space: nowrap;
 }
 
-.agent-option-status {
+.node-option-status {
     color: var(--muted);
     font-size: 11px;
 }
@@ -409,11 +402,11 @@ a.crumb:hover {
         font-size: 11px;
     }
 
-    .agent-pill-label {
+    .node-pill-label {
         max-width: 110px;
     }
 
-    .agent-caret {
+    .node-caret {
         display: none;
     }
 

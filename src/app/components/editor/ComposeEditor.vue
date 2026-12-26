@@ -380,7 +380,7 @@ const lineColumnLabel = computed(() =>
         column: cursorColumn.value,
     }),
 );
-const localLabel = computed(() => t("appShell.agent.local"));
+const localLabel = computed(() => t("appShell.nodes.local"));
 
 function modelFor(relPath: string): monaco.editor.ITextModel | null {
     if (!relPath) {

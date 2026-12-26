@@ -199,8 +199,8 @@ Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-ni
       publishing `linux/amd64` + `linux/arm64` images to `ghcr.io/kele23/impila.dev` on `main`
       and `v*` tags (verified: image built and published publicly; `latest`/`main`/`sha-*` tags).
 - [ ] Not verified here (no Docker daemon in the dev sandbox): real Docker engine compose
-      actions (covered by fake-docker and the mock). Remote agents must run the same protocol
-      version (Socket.IO agents are no longer supported).
+      actions (covered by fake-docker and the mock). Paired nodes must run the compatible peer
+      protocol version (v1); legacy Socket.IO agents are no longer supported.
 
 ## Rebranding — impila (2026-12-26) ✅
 Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked identity: name
@@ -270,3 +270,39 @@ tokens. Plan: `../plans/mcp-server.md`; user guide: `docs/MCP.md`.
       client (auth/scopes/tools/files/audit/rate limits/restart/migration), 38/38 targeted fix
       checks and 36/36 browser checks (token modal dark/light/mobile, one-time secret, revoke
       Cancel/Confirm clickable, 0 console errors); screenshots in /tmp/mcp-verify/shots.
+
+## Peer mesh (master-master) — phase 1
+
+Branch `feat/peer-mesh` (worktree `.agents/worktrees/feat/peer-mesh`); implementation contract:
+`../plans/peering-design.md` (untracked); plan: `../plans/peering.md`; user guide:
+[PEERING.md](./PEERING.md).
+- [x] Identity/storage: migration v3 `peer-mesh` adds `node_identity`, `peer` and `peer_invite` and
+      drops the legacy `agent` table; lazy local identity (UUID nodeId, Ed25519 signing + X25519
+      encryption keys, fingerprint) in `dockge.db`; invites store only SHA-256 hashes of the
+      secret/code.
+- [x] Pairing: 10-minute single-use invite (256-bit secret link + 16-char base32 code),
+      AEAD-encrypted request/response over `POST /api/peer/pair` with an invite-derived HKDF key,
+      SAS confirmation code, 10 failed attempts/minute/IP limit; no passwords or usernames.
+- [x] Tunnel: persistent bidirectional `/ws/peer`; signed `peer-hello` with pinned keys; 4-DH
+      transcript-bound HKDF-SHA256 key schedule; ChaCha20-Poly1305 frames with sequence/anti-replay,
+      16 MiB frame cap and rekey; exponential reconnect backoff; duplicate-tunnel dedupe keeps the
+      smaller-nodeId initiator.
+- [x] Routing/permissions: peer scope table (read/write/admin mapped to stack and terminal
+      events), `callAgent` routing by peer nodeId, ALL_ENDPOINTS remote broadcast, `peerList` push,
+      ping, immediate local revocation with best-effort notify, stack-list push to read-scoped peers.
+- [x] Browser RPC/UI: `peerList`, `createPeerInvite`, `consumePeerInvite`, `updatePeer`,
+      `revokePeer`, `pingPeer`, `updateLocalNode`; `/nodes` page (local node, invite, pair, peer
+      cards, ping/edit/revoke, SAS banner); TopBar node selector and dashboard node panel.
+- [x] Verified: gates green (`pnpm fmt:check`, `pnpm lint` 0/0, `tsc` + `vue-tsc`, `pnpm test`
+      27 files / 247 tests, `pnpm run build`); independent two-instance verification on the
+      production build plus Playwright (two live nodes, reverse-proxy wire capture, fake docker,
+      Chromium desktop + 390×844 dark/light): 310 checks, 309 passed in the main round and the
+      remaining rate-limit message failure fixed and re-verified 7/7 (`/tmp/peer-verify/VERIFY.md`,
+      scratch). Covered identity stability, secret/code pairing + SAS + single-use/expiry/429,
+      encrypted tunnel wire capture (peer-hello + peer-enc only, no plaintext), scoped RPC
+      allow/deny, single bidirectional tunnel, reconnect/restart, live rename, revocation,
+      Nodes UI flows, token/MCP regression and log-secret scan. Not exercised E2E (unit-tested
+      only): active frame tampering/replay, unknown-peer close, 1009 frame cap, rekey, interactive
+      terminal/service actions, MCP `node` parameter (phase 3).
+- [ ] Follow-ups (phase 2/3): LAN discovery, QR, env/CLI auto-pair; remote file/compose editor;
+      MCP `node` parameter (MCP remains local-only in this release).

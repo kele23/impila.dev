@@ -98,24 +98,66 @@ export interface DockerStatsRes extends BaseRes {
     dockerStats?: Record<string, DockerStatsEntry>;
 }
 
-export interface AgentInfo {
-    url: string;
-    username: string;
-    endpoint: string;
+export type PeerStatus = "connecting" | "online" | "offline";
+
+export interface PeerInfo {
+    nodeId: string;
     name: string;
-    updatedName?: string;
+    url: string | null;
+    addresses: string[];
+    status: PeerStatus;
+    version: string | null;
+    scopes: ApiTokenScope[];
+    fingerprint: string;
+    pairingSas: string | null;
+    lastSeenAt: string | null;
+    createdAt: string;
 }
 
-export type AgentStatusKind = "connecting" | "online" | "offline";
-
-export interface AgentListRes extends BaseRes {
-    agentList?: Record<string, AgentInfo>;
+export interface LocalNodeInfo {
+    nodeId: string;
+    name: string;
+    url: string | null;
+    fingerprint: string;
 }
 
-export interface AgentStatusPush {
-    endpoint: string;
-    status: AgentStatusKind;
-    msg?: string;
+export interface PeerListPush extends BaseRes {
+    local?: LocalNodeInfo;
+    peers?: PeerInfo[];
+}
+
+export type PeerListRes = PeerListPush;
+
+export interface PeerInvite {
+    id: number;
+    url: string;
+    secret: string;
+    code: string;
+    expiresAt: string;
+}
+
+export type PairCredentialKind = "secret" | "code";
+
+export interface CreatePeerInviteRes extends BaseRes {
+    invite?: PeerInvite;
+}
+
+export interface ConsumePeerInviteRes extends BaseRes {
+    peer?: PeerInfo;
+    sas?: string;
+    inviter?: LocalNodeInfo;
+}
+
+export interface UpdatePeerRes extends BaseRes {
+    peer?: PeerInfo;
+}
+
+export interface UpdateLocalNodeRes extends BaseRes {
+    local?: LocalNodeInfo;
+}
+
+export interface PingPeerRes extends BaseRes {
+    latencyMs?: number;
 }
 
 export interface InfoPush {

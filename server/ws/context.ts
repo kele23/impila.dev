@@ -1,9 +1,12 @@
 import type { Runtime } from "../runtime";
 import type { ClientSession } from "./session";
+import type { PeerSession } from "../peer/session";
+
+export type RpcSession = ClientSession | PeerSession;
 
 export interface RpcContext {
     runtime: Runtime;
-    session: ClientSession;
+    session: RpcSession;
 }
 
 export type RpcReply = (...args: unknown[]) => void;

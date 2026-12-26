@@ -77,7 +77,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
-import { agents } from "../../stores/agents";
+import { nodes } from "../../stores/nodes";
 import { requestStackList, stackListLoading, stackNamesByEndpoint, stacksForEndpoint } from "../../stores/stacks";
 import type { StackInfo } from "../../lib/types";
 import {
@@ -97,7 +97,7 @@ const router = useRouter();
 const search = ref("");
 const searchInput = ref<HTMLInputElement | null>(null);
 
-const endpoint = computed(() => agents.currentEndpoint);
+const endpoint = computed(() => nodes.currentEndpoint);
 const loading = computed(() => !!stackListLoading[endpoint.value]);
 
 const stackList = computed<StackInfo[]>(() =>

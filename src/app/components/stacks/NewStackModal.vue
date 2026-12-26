@@ -156,7 +156,7 @@ import { Document } from "yaml";
 import { copyYAMLComments, getComposeTerminalName } from "../../../../common/util-common";
 import { onAgentEvent } from "../../lib/socket";
 import { useI18n } from "../../lib/i18n";
-import { agents, endpoints } from "../../stores/agents";
+import { endpoints, nodes } from "../../stores/nodes";
 import { deployStack, getStackEntry, saveStack, stopStackOperation } from "../../stores/stacks";
 import { toastError } from "../../stores/toasts";
 import BaseButton from "../ui/BaseButton.vue";
@@ -228,7 +228,7 @@ const processing = computed(() => saving.value || deploying.value);
 const endpointOptions = computed<SelectOption[]>(() =>
     endpoints.value.map((item) => ({
         value: item.endpoint,
-        label: item.isLocal ? t("appShell.agent.local") : item.name,
+        label: item.isLocal ? t("appShell.nodes.local") : item.name,
         disabled: item.status !== "online",
     })),
 );
@@ -300,7 +300,7 @@ function emptyService(serviceName: string): NewService {
 
 function resetForm(): void {
     name.value = "";
-    selectedEndpoint.value = agents.currentEndpoint;
+    selectedEndpoint.value = nodes.currentEndpoint;
     services.value = [
         {
             name: "nginx",

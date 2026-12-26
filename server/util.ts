@@ -3,12 +3,14 @@ import { ERROR_TYPE_VALIDATION } from "../common/util-common";
 
 export interface LoggedInSession {
     userID?: number;
+    /** Peer tunnel sessions are authenticated by the encrypted handshake. */
+    peerAuthorized?: boolean;
 }
 
 export class ValidationError extends Error {}
 
 export function checkLogin(session: LoggedInSession) {
-    if (!session.userID) {
+    if (!session.userID && !session.peerAuthorized) {
         throw new Error("You are not logged in.");
     }
 }

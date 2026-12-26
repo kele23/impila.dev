@@ -97,4 +97,35 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 3,
+        name: "peer-mesh",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS node_identity (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    node_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, url TEXT,
+                    ed_private_key TEXT NOT NULL, ed_public_key TEXT NOT NULL,
+                    x_private_key TEXT NOT NULL, x_public_key TEXT NOT NULL,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS peer (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, node_id TEXT NOT NULL UNIQUE, name TEXT NOT NULL, url TEXT,
+                    addresses TEXT NOT NULL DEFAULT '[]', ed_public_key TEXT NOT NULL, x_public_key TEXT NOT NULL,
+                    scopes TEXT NOT NULL, remote_version TEXT, remote_name TEXT, pairing_sas TEXT, last_seen_at TEXT,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS peer_invite (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, secret_hash TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE,
+                    scopes TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, used_by_node_id TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS index_peer_invite_secret_hash ON peer_invite(secret_hash);
+
+                DROP TABLE IF EXISTS agent;
+            `);
+        },
+    },
 ];

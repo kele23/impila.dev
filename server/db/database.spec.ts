@@ -4,7 +4,14 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Database } from "./database";
-import { AgentRepository, ConsoleAuditRepository, SettingRepository, UserRepository } from "./repositories";
+import {
+    ConsoleAuditRepository,
+    NodeIdentityRepository,
+    PeerInviteRepository,
+    PeerRepository,
+    SettingRepository,
+    UserRepository,
+} from "./repositories";
 import { SettingsService } from "../services/settings";
 import { AuthService, WEAK_PASSWORD_MESSAGE } from "../services/auth";
 
@@ -33,18 +40,28 @@ function tableNames(db: Database) {
     return db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table'").map((row) => row.name);
 }
 
+const MESH_TABLES = ["node_identity", "peer", "peer_invite"];
+
 describe("greenfield node:sqlite database", () => {
     it("creates tables, index and migration version on a fresh database", () => {
         const { db } = openTemp();
 
-        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit", "api_token", "mcp_audit"]));
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+        expect(tableNames(db)).toEqual(
+            expect.arrayContaining(["setting", "user", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
+        );
+        expect(tableNames(db)).not.toContain("agent");
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
         expect(indexes).toContain("index_console_audit_created");
         expect(indexes).toEqual(
-            expect.arrayContaining(["index_api_token_user_id", "index_api_token_prefix", "index_mcp_audit_created_at"]),
+            expect.arrayContaining([
+                "index_api_token_user_id",
+                "index_api_token_prefix",
+                "index_mcp_audit_created_at",
+                "index_peer_invite_secret_hash",
+            ]),
         );
 
         db.close();
@@ -64,7 +81,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
         second.close();
     });
 
@@ -79,13 +96,16 @@ describe("greenfield node:sqlite database", () => {
 
         const db = new Database(dir);
         db.open();
-        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit", "api_token", "mcp_audit"]));
+        expect(tableNames(db)).toEqual(
+            expect.arrayContaining(["setting", "user", "console_audit", "api_token", "mcp_audit", ...MESH_TABLES]),
+        );
+        expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
         db.close();
     });
 
-    it("upgrades a version 1 database to version 2 without losing rows", () => {
+    it("upgrades a version 1 database to version 3 without losing rows", () => {
         const dir = makeTempDir();
         const seed = new DatabaseSync(path.join(dir, "dockge.db"));
         seed.exec(
@@ -97,19 +117,43 @@ describe("greenfield node:sqlite database", () => {
 
         const db = new Database(dir);
         db.open();
-        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "api_token", "mcp_audit"]));
+        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "api_token", "mcp_audit", ...MESH_TABLES]));
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
+        db.close();
+    });
+
+    it("drops the legacy agent table when upgrading from version 2", () => {
+        const dir = makeTempDir();
+        const seed = new DatabaseSync(path.join(dir, "dockge.db"));
+        seed.exec(
+            "CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20))",
+        );
+        seed.exec(
+            "CREATE TABLE agent (id INTEGER PRIMARY KEY AUTOINCREMENT, url VARCHAR(255) NOT NULL UNIQUE, " +
+                "username VARCHAR(255) NOT NULL, password VARCHAR(255) NOT NULL, name VARCHAR(255), active BOOLEAN NOT NULL DEFAULT 1)",
+        );
+        seed.prepare("INSERT INTO agent (url, username, password, name, active) VALUES ('http://old:5001', 'u', 'p', 'legacy', 1)").run();
+        seed.exec("PRAGMA user_version = 2");
+        seed.close();
+
+        const db = new Database(dir);
+        db.open();
+        expect(tableNames(db)).not.toContain("agent");
+        expect(tableNames(db)).toEqual(expect.arrayContaining(MESH_TABLES));
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(3);
         db.close();
     });
 });
 
 describe("repositories", () => {
-    it("handles users, settings, agents and joined console audit rows", () => {
+    it("handles users, settings, node identity, peers, invites and joined console audit rows", () => {
         const { db } = openTemp();
         const users = new UserRepository(db);
         const settings = new SettingRepository(db);
-        const agents = new AgentRepository(db);
+        const identities = new NodeIdentityRepository(db);
+        const peers = new PeerRepository(db);
+        const invites = new PeerInviteRepository(db);
         const audit = new ConsoleAuditRepository(db);
 
         const user = users.create("alice", "hash1");
@@ -125,13 +169,132 @@ describe("repositories", () => {
         settings.updateById(settings.findByKey("foo")!.id, JSON.stringify({ a: 3 }), "general");
         expect(settings.listByType("general").map((row) => row.key)).toEqual(["foo"]);
 
-        const agent = agents.insert("http://agent:5001", "u", "p", "Agent 1");
-        expect(agent.id).toBeGreaterThan(0);
-        expect(agents.findByUrl("http://agent:5001")?.name).toBe("Agent 1");
-        agents.updateNameByUrl("http://agent:5001", "Renamed");
-        expect(agents.findByUrl("http://agent:5001")?.name).toBe("Renamed");
-        agents.deleteByUrl("http://agent:5001");
-        expect(agents.findByUrl("http://agent:5001")).toBeUndefined();
+        // Node identity is a single row keyed by id = 1.
+        expect(identities.get()).toBeUndefined();
+        const identity = identities.insert({
+            nodeId: "node-local",
+            name: "Local Node",
+            url: null,
+            edPrivateKey: "ed-private",
+            edPublicKey: "ed-public",
+            xPrivateKey: "x-private",
+            xPublicKey: "x-public",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(identity.id).toBe(1);
+        expect(identity.node_id).toBe("node-local");
+        expect(identities.get()?.x_private_key).toBe("x-private");
+        identities.update(identity.id, { name: "Renamed", updatedAt: "2026-01-01T00:01:00.000Z" });
+        expect(identities.get()?.name).toBe("Renamed");
+        expect(identities.get()?.url).toBeNull();
+        expect(identities.get()?.ed_private_key).toBe("ed-private");
+        identities.update(identity.id, { url: "http://local:5001", updatedAt: "2026-01-01T00:02:00.000Z" });
+        const updatedIdentity = identities.get()!;
+        expect(updatedIdentity.url).toBe("http://local:5001");
+        expect(updatedIdentity.name).toBe("Renamed");
+        expect(updatedIdentity.updated_at).toBe("2026-01-01T00:02:00.000Z");
+
+        // Peers keep JSON columns as text; partial updates preserve other columns.
+        const peer = peers.insert({
+            nodeId: "node-remote",
+            name: "Remote",
+            url: "http://remote:5001",
+            edPublicKey: "ed-remote",
+            xPublicKey: "x-remote",
+            scopes: JSON.stringify(["read", "write"]),
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(peer.id).toBeGreaterThan(0);
+        expect(peer.addresses).toBe("[]");
+        expect(peer.remote_version).toBeNull();
+        expect(peer.remote_name).toBeNull();
+        expect(peer.pairing_sas).toBeNull();
+        expect(peers.findByNodeId("node-remote")?.name).toBe("Remote");
+        peers.update("node-remote", {
+            name: "Remote 2",
+            url: null,
+            addresses: JSON.stringify(["10.0.0.2:5001"]),
+            edPublicKey: "ed-remote-2",
+            xPublicKey: "x-remote-2",
+            scopes: JSON.stringify(["admin", "write", "read"]),
+            remoteVersion: "1.2.3",
+            remoteName: "Remote Node",
+            pairingSas: "ABCD-EFGH",
+            lastSeenAt: "2026-01-01T00:02:00.000Z",
+            updatedAt: "2026-01-01T00:02:00.000Z",
+        });
+        const updatedPeer = peers.findByNodeId("node-remote")!;
+        expect(updatedPeer.name).toBe("Remote 2");
+        expect(updatedPeer.url).toBeNull();
+        expect(JSON.parse(updatedPeer.addresses)).toEqual(["10.0.0.2:5001"]);
+        expect(JSON.parse(updatedPeer.scopes)).toEqual(["admin", "write", "read"]);
+        expect(updatedPeer.ed_public_key).toBe("ed-remote-2");
+        expect(updatedPeer.x_public_key).toBe("x-remote-2");
+        expect(updatedPeer.remote_version).toBe("1.2.3");
+        expect(updatedPeer.remote_name).toBe("Remote Node");
+        expect(updatedPeer.pairing_sas).toBe("ABCD-EFGH");
+        expect(updatedPeer.last_seen_at).toBe("2026-01-01T00:02:00.000Z");
+        expect(updatedPeer.created_at).toBe("2026-01-01T00:00:00.000Z");
+        expect(updatedPeer.updated_at).toBe("2026-01-01T00:02:00.000Z");
+        peers.update("node-remote", { pairingSas: "WXYZ-1234", updatedAt: "2026-01-01T00:03:00.000Z" });
+        expect(peers.findByNodeId("node-remote")?.pairing_sas).toBe("WXYZ-1234");
+        expect(peers.findByNodeId("node-remote")?.name).toBe("Remote 2");
+        peers.insert({
+            nodeId: "node-other",
+            name: "Other",
+            url: null,
+            edPublicKey: "ed-other",
+            xPublicKey: "x-other",
+            scopes: "[]",
+            createdAt: "2026-01-01T00:04:00.000Z",
+            updatedAt: "2026-01-01T00:04:00.000Z",
+        });
+        expect(peers.list().map((row) => row.node_id)).toEqual(["node-remote", "node-other"]);
+        peers.deleteByNodeId("node-remote");
+        expect(peers.findByNodeId("node-remote")).toBeUndefined();
+        expect(peers.list().map((row) => row.node_id)).toEqual(["node-other"]);
+
+        // Invite hashes are looked up by secret or code; markUsed is single-use.
+        const invite = invites.insert({
+            secretHash: "secret-hash",
+            codeHash: "code-hash",
+            scopes: JSON.stringify(["read"]),
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: "2026-01-01T00:10:00.000Z",
+        });
+        expect(invite.id).toBeGreaterThan(0);
+        expect(invite.used_at).toBeNull();
+        expect(invite.used_by_node_id).toBeNull();
+        expect(invites.findBySecretHash("secret-hash")?.id).toBe(invite.id);
+        expect(invites.findByCodeHash("code-hash")?.id).toBe(invite.id);
+        expect(invites.findBySecretHash("missing")).toBeUndefined();
+        expect(invites.findByCodeHash("missing")).toBeUndefined();
+        expect(invites.markUsed(invite.id, "2026-01-01T00:01:00.000Z", "node-joiner")).toBe(true);
+        expect(invites.markUsed(invite.id, "2026-01-01T00:02:00.000Z", "node-other")).toBe(false);
+        const usedInvite = invites.findBySecretHash("secret-hash")!;
+        expect(usedInvite.used_at).toBe("2026-01-01T00:01:00.000Z");
+        expect(usedInvite.used_by_node_id).toBe("node-joiner");
+        invites.insert({
+            secretHash: "expired-hash",
+            codeHash: "expired-code",
+            scopes: "[]",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: "2026-01-01T00:00:00.000Z",
+        });
+        invites.insert({
+            secretHash: "future-hash",
+            codeHash: "future-code",
+            scopes: "[]",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            expiresAt: "2026-01-01T01:00:00.000Z",
+        });
+        // Both the already-used invite (expires 00:10) and the expired one are removed.
+        expect(invites.deleteExpired("2026-01-01T00:30:00.000Z")).toBe(2);
+        expect(invites.findBySecretHash("expired-hash")).toBeUndefined();
+        expect(invites.findBySecretHash("secret-hash")).toBeUndefined();
+        expect(invites.findBySecretHash("future-hash")).toBeDefined();
 
         audit.insert({
             userId: user.id,
@@ -144,7 +307,7 @@ describe("repositories", () => {
         });
         audit.insert({
             userId: user.id,
-            endpoint: "agent:5001",
+            endpoint: "node-remote",
             event: "command",
             command: "ls",
             stack: "demo",

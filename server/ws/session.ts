@@ -1,6 +1,5 @@
 import type { LooseObject } from "../../common/util-common";
 import { log } from "../log";
-import { AgentManager, type AgentManagerSession } from "../services/agent-manager";
 import type { TerminalSink } from "../services/terminals";
 import type { Runtime } from "../runtime";
 
@@ -21,11 +20,10 @@ export interface SessionOptions {
 }
 
 /**
- * One WebSocket client connection. Owns its login state, agent manager and
- * terminal memberships. Implements both TerminalSink and the AgentManager
- * session surface.
+ * One browser WebSocket client connection. Owns its login state and
+ * terminal memberships, and implements TerminalSink.
  */
-export class ClientSession implements TerminalSink, AgentManagerSession {
+export class ClientSession implements TerminalSink {
     readonly id: string;
     readonly endpoint: string;
     readonly remoteAddress: string;
@@ -33,7 +31,6 @@ export class ClientSession implements TerminalSink, AgentManagerSession {
     readonly realIp?: string;
     userID?: number;
     connected = true;
-    readonly agentManager: AgentManager;
 
     constructor(
         readonly runtime: Runtime,
@@ -45,7 +42,6 @@ export class ClientSession implements TerminalSink, AgentManagerSession {
         this.remoteAddress = options.remoteAddress ?? peer.remoteAddress ?? "";
         this.forwardedFor = options.forwardedFor;
         this.realIp = options.realIp;
-        this.agentManager = new AgentManager(this, runtime.agentService);
     }
 
     isConnected(): boolean {

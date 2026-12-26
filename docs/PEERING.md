@@ -1,0 +1,556 @@
+# Peer mesh (master-master)
+
+impila can pair independent impila instances ("nodes") and manage the stacks and terminals
+of any paired node from one UI. Phase 1 (this release) covers: node identity, passwordless
+invite pairing with a short confirmation code, an application-layer encrypted persistent
+tunnel, per-peer scopes, revocation, browser RPC routing and the Nodes UI.
+
+Phase 2 (LAN discovery, QR, env/CLI auto-pair) and phase 3 (remote file/compose editing and
+MCP `node` routing) are follow-ups. MCP remains local-only in this release.
+
+## Model
+
+- Every impila instance is a full node with its own Docker access, stacks, users and data
+  directory. There is no central hub or coordinator.
+- Pairing is pairwise and symmetric: two nodes trust each other directly, and each side
+  stores what it grants the other (see [Scopes and permissions](#scopes-and-permissions)).
+- Each node keeps its own browser login; pairing does not share accounts, sessions or API
+  tokens.
+- A single persistent encrypted WebSocket tunnel per peer carries calls in both directions,
+  so master-master works even if only one of the two nodes can accept inbound connections.
+- Peer calls are restricted to the stack and terminal events listed in the scopes table;
+  files, settings, user management and MCP tool calls are not peer-callable in phase 1.
+
+## Node identity
+
+On first startup (or first access) each node lazily creates a single-row identity in the
+local SQLite database (`<IMPILA_DATA_DIR>/dockge.db`; default `./data`, container
+`/app/data`). Migration v3 `peer-mesh` adds:
+
+| Column | Description |
+|---|---|
+| `node_id` | Random UUID (`nodeId`); stable for the life of the data directory |
+| `name` | Sanitized OS hostname by default (fallback `impila-node`, max 64 chars) |
+| `url` | Optional `http://` or `https://` base URL (no credentials/query/fragment; trailing slashes stripped; path prefix preserved) |
+| `ed_private_key`, `ed_public_key` | Ed25519 signing key pair, base64url without padding |
+| `x_private_key`, `x_public_key` | X25519 encryption key pair, base64url without padding |
+| `created_at`, `updated_at` | ISO timestamps |
+
+Fingerprint: uppercase hex of the first 16 bytes of
+`SHA-256("impila-node-fingerprint-v1|" + nodeId + "|" + edPublicKey + "|" + xPublicKey)`, shown
+as eight groups of four hex characters joined by `-` (for example
+`A1B2-C3D4-E5F6-0718-293A-4B5C-6D7E-8F90`).
+
+- Private keys never leave the server: no browser RPC returns them and no key or secret is
+  logged. Browsers only see `LocalNodeInfo` = `{ nodeId, name, url, fingerprint }`.
+- Rename with the `updateLocalNode` RPC (1–64 chars) or the Nodes page. The URL is set from
+  the `baseUrl` used when creating an invite or from `myUrl` when consuming one.
+- Protect the data directory: it contains the private keys and pinned peer keys. Deleting or
+  replacing the database creates a new `nodeId`/fingerprint; existing peers reject the new
+  identity until it is re-paired. There is no key-rotation UI in phase 1.
+- Migration v3 also drops the legacy `agent` table (the old password-based remote agents).
+  Agent rows are not migrated, so remote hosts must be re-paired.
+
+## Pairing
+
+Pairing establishes mutual trust with a single-use invite. No password, username or shared
+account is transmitted or stored.
+
+### 1. Create an invite (inviter)
+
+On the Nodes page (`/nodes`) or through `createPeerInvite`:
+
+- Choose the permissions granted to the node that consumes the invite (`read`/`write`/`admin`,
+  default all; see [Scopes and permissions](#scopes-and-permissions)).
+- Confirm the base URL. The Nodes page sends the current browser origin; the RPC accepts
+  `baseUrl` and otherwise uses the node's saved URL. It must be an `http://` or `https://`
+  base URL without credentials, query or fragment; trailing slashes are stripped. The base
+  URL is saved as the local node URL.
+- The node generates:
+  - a pairing secret: 32 random bytes, base64url (43 characters) — 256 bits;
+  - a pairing code: 10 random bytes, base32 `A-Z2-7`, formatted `XXXX-XXXX-XXXX-XXXX`
+    (16 characters) — 80 bits;
+  - an expiry: 10 minutes, single use.
+- `peer_invite` stores only the SHA-256 hex of the secret, the SHA-256 hex of the normalized
+  code (uppercase, every character outside `A-Z0-9` removed), the scopes JSON, `created_at`,
+  `expires_at`, `used_at` and `used_by_node_id`. The secret and code are returned only once
+  in the `createPeerInvite` reply and are never stored in plaintext.
+- The reply also contains the pairing link `<baseUrl>/pair#<secret>`.
+- Creating another invite does not cancel earlier unexpired invites; each one is single-use
+  and expires after 10 minutes. Expired rows are pruned opportunistically on a later
+  successful pairing.
+
+### 2. Consume the invite (joiner)
+
+On the other node's Nodes page, **Pair a node** accepts either:
+
+- the pairing link (`http(s)://host[:port]/pair#<secret>`, also `?pair=<secret>` or
+  `?code=<code>`), or
+- a node URL plus the pairing code. The code field also accepts a raw pairing secret: the UI
+  treats a compact credential of 32 or more characters as a secret and shorter input as a
+  code.
+
+The joiner:
+
+1. Normalizes the node URL (`http`/`https`, trailing slashes stripped, path prefix preserved).
+2. Builds an encrypted pairing request and `POST`s it to `<baseUrl>/api/peer/pair` (10 s HTTP
+   timeout) as `{ v: 1, kind: "secret" | "code", credential, nonce, data }`:
+   - `credential` is the raw secret, or the code as entered (the inviter normalizes it).
+   - Request plaintext: `{ v: 1, nodeId, name, url, edPublicKey, xPublicKey, nonce, grantScopes }`.
+   - Key: `HKDF-SHA256(ikm = UTF-8 canonical credential, salt = "impila-pair-v1",
+     info = "impila-pair-key", length = 32)`; the canonical credential is the raw secret, or
+     the normalized code.
+   - Cipher: ChaCha20-Poly1305 with a random 12-byte nonce and AAD `impila-pair-request-v1`;
+     `nonce` and `data` are base64url.
+   - `url` is `myUrl` (the browser origin in the Nodes page) or the saved local URL;
+     `grantScopes` defaults to all scopes.
+3. On success, decrypts the response `{ v: 1, nonce, data }` with the same key and AAD
+   `impila-pair-response-v1`. The response plaintext is
+   `{ v: 1, nodeId, name, url, edPublicKey, xPublicKey, nonce, grantScopes }` from the inviter.
+4. Computes the SAS, stores the peer row (public keys pinned from the response; peer URL from
+   the response or the input URL), saves its own URL when `myUrl` was provided, and shows the
+   SAS banner.
+
+On the inviter, `POST /api/peer/pair`:
+
+- Uses the first value of `X-Forwarded-For` as the client IP, or `local` when absent.
+- Rejects bodies over 64 KiB (`413 payload_too_large`), non-JSON/bad shapes
+  (`400 bad_request`) and non-POST methods (`405 method_not_allowed`).
+- Looks up the invite by the hash of the credential and rejects missing, used or expired
+  invites with `400 { "error": "invalid_invite" }`.
+- Rate-limits invalid/used/expired or undecryptable invite attempts: 10 per minute per IP,
+  in memory. Excess returns `429 { "error": "rate_limited" }` with `Retry-After: 60`. (Malformed
+  JSON or shape is rejected with `400 bad_request` before the limiter.)
+- Decrypts and validates the request, rejects a self node ID, derives the SAS, marks the
+  invite used atomically (`used_at IS NULL`), stores the peer row with the invite scopes and
+  returns the encrypted response.
+- The `PeerManager` adds the peer, pushes `peerList` to logged-in browsers and starts dialing.
+- Other failures return `500 { "error": "pairing_failed" }` or `500 { "error": "internal_error" }`;
+  secrets and payloads are never logged.
+
+### What is stored
+
+On each node, a `peer` row (migration v3) contains:
+
+| Column | Meaning |
+|---|---|
+| `node_id` | Peer node ID (unique, pinned) |
+| `name` | Display name (1–64 chars, editable) |
+| `remote_name` | Last name advertised by the peer's `info` frame; a remote rename updates `name` only while it still equals `remote_name` (or is empty), so custom local labels are preserved |
+| `url` | Peer base URL, used for dialing |
+| `addresses` | JSON array reserved for phase 2 discovery; empty in phase 1 (dialing uses `url`, then any stored addresses) |
+| `ed_public_key`, `x_public_key` | Pinned public keys used by the handshake |
+| `scopes` | JSON array of `read`/`write`/`admin` that **this local node grants that peer** |
+| `remote_version` | Peer impila package version from its `info` frame (display only) |
+| `pairing_sas` | Last pairing SAS code (shown in the UI) |
+| `last_seen_at` | Last successful tunnel/info time |
+| `created_at`, `updated_at` | ISO timestamps |
+
+Logged-in browsers receive `PeerInfo` = `{ nodeId, name, url, addresses, status, version, scopes,
+fingerprint, pairingSas, lastSeenAt, createdAt }` where `status` is `online` | `connecting` |
+`offline`. No invite secret/code, private key or password is stored in the peer row or returned
+after the invite reply.
+
+Scope ownership: each side stores what **it** grants the other node. The inviter stores the
+invite scopes for the joiner; the joiner stores `grantScopes` (default all) for the inviter.
+`grantScopes` in the request is informational and never changes the inviter's grant. The Nodes
+page does not send `grantScopes` when consuming, so the inviter is initially granted all scopes
+on the joiner; narrow that with Edit/Permissions after pairing.
+
+### SAS confirmation
+
+Both nodes derive the same 8-character SAS from the first 5 bytes (base32) of
+`SHA-256("impila-pair-sas-v1|" + inviter.nodeId|edPublicKey|xPublicKey|nonce + "|" + joiner.nodeId|edPublicKey|xPublicKey|nonce)`,
+formatted `XXXX-XXXX`. The Nodes page shows **Verify this code matches the other node:** on both
+nodes; compare it over a trusted channel (in person, a call, or another known-good channel).
+
+The SAS does not gate pairing — both peers are stored during the exchange — so if the codes
+differ, revoke the peer immediately and investigate. It is the main guard against an active
+man-in-the-middle during pairing over plain HTTP; TLS is still recommended.
+
+## Application-layer encryption
+
+Every frame between two paired nodes is encrypted and authenticated at the application layer,
+regardless of whether the transport is plain `ws://`/`http://` or `wss://`/`https://`.
+TLS/WSS remains recommended as defense-in-depth. The crypto uses `@noble/curves` (Ed25519,
+X25519), `@noble/ciphers` (ChaCha20-Poly1305) and `node:crypto` (HKDF-SHA256, SHA-256, random
+bytes).
+
+### Handshake
+
+1. Each side has a static Ed25519 signing key and a static X25519 encryption key, both pinned
+   during pairing. The hello is plaintext JSON:
+   `{ "t": "peer-hello", "v": 1, "nodeId": "...", "edPub": "...", "xPub": "...", "ephPub": "...", "nonce": "...", "sig": "..." }`.
+2. The initiator generates a fresh ephemeral X25519 key pair and a 16-byte nonce, signs
+   `impila-peer-hello-v1|initiator|<nodeId>|<edPub>|<xPub>|<ephPub>|<nonce>` with its static
+   Ed25519 key and sends the hello.
+3. The responder resolves `nodeId` to a pinned peer row, verifies `v === 1`, verifies that the
+   hello's `edPub`/`xPub` equal the pinned keys and verifies the signature. It then sends its
+   own hello signed with role `responder`.
+4. Both verify the peer's signature with the pinned `edPublicKey` and reject self IDs, unknown
+   peers, key mismatches, bad signatures/lengths and timeouts (10 s, close 1002
+   `handshake-timeout`). Policy failures close with 1008 (`unknown-peer`, `self-peer`,
+   `identity-mismatch`, `bad-signature`); protocol/format failures close with 1002.
+
+The handshake is not encrypted: only public identity material, a nonce and signatures are
+exchanged. No application frame crosses before the encrypted `ready` exchange.
+
+### Key schedule
+
+- Transcript:
+  `impila-peer-tunnel-v1|1|<initiator nodeId|edPub|xPub|ephPub|nonce>|<responder nodeId|edPub|xPub|ephPub|nonce>`.
+- Shared secret: 128 bytes = four X25519 DH outputs concatenated in the same order on both
+  sides: `DH(ephI, ephR) || DH(xI, ephR) || DH(ephI, xR) || DH(xI, xR)`.
+- `HKDF-SHA256(ikm = shared, salt = SHA-256(transcript), info = "impila-peer-tunnel-v1",
+  length = 64)`: first 32 bytes are the initiator→responder key, the next 32 bytes the
+  responder→initiator key.
+- Each side then sends an encrypted `{ "t": "ready" }`; the tunnel becomes ready (and
+  `onReady` fires once) after both `ready` frames. Other frames before that are protocol
+  errors.
+
+### Frames, anti-replay and limits
+
+- Outer wire frame: `{ "t": "peer-enc", "seq": <non-negative integer>, "data": "<base64url>" }`,
+  sent as JSON text.
+- Inner plaintext: UTF-8 JSON of the RPC frame (`call`, `ack`, `event`, `agentEvent`, `info`,
+  `revoke`, `ping`, `pong`, `rekey`, `rekey-reply`, `ready`).
+- Nonce: 12 bytes = 4 zero bytes followed by the 8-byte big-endian `seq`.
+- AAD: `impila-peer-frame-v1|<seq>`. Cipher: ChaCha20-Poly1305.
+- `seq` starts at 0 per direction per key and must increment by exactly 1. Any gap, duplicate
+  or stale sequence closes the tunnel with 1002 `replay` before decryption.
+- Decoded `data` is capped at `PEER_MAX_FRAME_BYTES = 16 MiB` before decryption; larger frames
+  close with 1009 `frame-too-large`. Raw JSON text is capped at 2× that plus 4096 bytes.
+  Decryption or JSON failures close with 1002.
+- Unknown frame types and unexpected frames close with 1002.
+
+### Rekey
+
+- The initiator starts a rekey after 1,000,000 application frames (default; the tunnel option can
+  lower it for tests), or through the optional initiator-only `requestRekey()` hook.
+- It generates a new ephemeral X25519 key pair, sends encrypted
+  `{ "t": "rekey", "ephPub": "..." }` under the old keys, pauses application frames (queues
+  up to 1024; further `sendFrame` calls return `false`) and waits for the responder's encrypted
+  `{ "t": "rekey-reply", "ephPub": "..." }`.
+- The responder switches after sending its reply; the initiator switches after receiving the
+  reply. New shared secret = `DH(newEphI, newEphR) || oldKeyI2R || oldKeyR2I`; HKDF salt =
+  `SHA-256(transcript + "|rekey|" + counter)`, info `impila-peer-rekey-v1`, 64 bytes, same key
+  ordering. Both reset send/receive `seq` to 0. `onReady` is not called again. A rekey timeout
+  (10 s, the handshake timeout) closes with 1002 `rekey-timeout`.
+
+### Why it is mandatory
+
+- Paired nodes may be reachable over plain HTTP/WS (LAN, container networks, proxies without
+  TLS). Stack names, operation results, terminal input/output and events must stay confidential
+  and tamper-evident even then.
+- Pinned static keys authenticate the peer node; the ephemeral 4-DH exchange provides forward
+  secrecy; sequence-checked AEAD frames block replay and tampering.
+- TLS/WSS remains recommended: it protects pairing requests (the invite credential is in the
+  POST body), node URLs and other metadata, frame sizes/timing, and the browser↔node `/ws`
+  session. Application-layer encryption is not a substitute for HTTPS for browser access.
+
+## Persistent tunnel
+
+- Outbound: each paired peer is dialed at `ws(s)://<peer base>/ws/peer` (http→ws, https→wss; a
+  trailing slash is stripped; a path prefix in the stored URL is preserved).
+- Inbound: `/ws/peer` accepts the peer WebSocket and creates a responder tunnel. It never
+  creates a browser session and does not apply the browser Origin check (server-to-server).
+  Inbound peers are matched against pinned peers; unknown IDs are rejected.
+- Reconnect: when a ready tunnel closes the manager waits 250 ms before trying again, then
+  backs off exponentially on failures: 1 s, 2 s, 4 s, 8 s, 15 s, 30 s (capped), with 0–10%
+  jitter. Status is `online` when a ready tunnel exists, `connecting` while dialing/attempting,
+  `offline` otherwise.
+- Duplicate tunnels: if both nodes dial each other and two tunnels become ready, the tunnel
+  whose initiator has the lexicographically smaller `nodeId` wins; the other is closed with
+  `1000 "replaced"`. When the same node initiated both, the newer inbound connection replaces
+  the stale one. A non-preferred inbound reconnect is rejected during the handshake while the
+  preferred outbound tunnel is ready, so the dialer backs off instead of spinning. Both
+  directions then use the surviving tunnel.
+- Ready exchange: when a tunnel becomes ready each side sends encrypted
+  `{ "t": "info", "name": "...", "version": "<package version>", "url": "..." }`. The version is
+  stored as `remote_version` and shown in the UI; `name` is stored as `remote_name` and updates
+  the local label only while it still matches the previous remote name; `last_seen_at` is
+  updated. `updateLocalNode` pushes a fresh `info` frame so renames propagate live. Protocol
+  compatibility is enforced only by the hello `v: 1` check; the package version is informational.
+- Ping: encrypted `{ "t": "ping", "id": <number> }` → `{ "t": "pong", "id": <same> }`;
+  `pingPeer` measures round-trip latency with a 5 s timeout. Offline peers return
+  `Node is offline`.
+- Calls: `{ "t": "call", "id": <number>, "event": "<event>", "args": [...] }` is answered with
+  exactly one `{ "t": "ack", "id": <same>, "args": [...] }`. There is no server-side timeout
+  because stack operations can take minutes; pending calls fail with `Node disconnected` when
+  the tunnel closes. Denied/unknown events are acked with an error object.
+- Pushes: `agentEvent` and `event` frames received over a tunnel are forwarded to every
+  logged-in browser session on the local node. Stack list pushes use `agentEvent` `stackList`
+  with `endpoint` set to the sending node's `nodeId`, so the remote browser's stacks line up
+  with the selected node.
+- Terminal events: the peer session's `onTerminalWrite`/`onTerminalExit` become `agentEvent`
+  `terminalWrite`/`terminalExit` frames; terminal handlers use the same session contract as
+  browser sessions, with `endpoint` equal to the local node ID.
+
+## Scopes and permissions
+
+Peer scopes reuse `API_SCOPES = ["read", "write", "admin"]` and `hasScope` from
+`server/services/api-tokens.ts`: `admin` implies `write`, which implies `read`. Stored scope
+arrays are canonicalized to that order; an empty array is valid and grants nothing. Each peer
+row stores the scopes **this node grants that peer**. Edit them per peer with `updatePeer` or
+Nodes → Edit; they are checked when a call arrives, so changes apply to subsequent calls.
+
+Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
+
+| Scope | Events |
+|---|---|
+| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal` |
+| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation` |
+| `admin` | `deleteStack`, `downStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
+
+- Only events in this table are accepted over the peer tunnel, and only stack and terminal
+  handlers are dispatched. Any other event is rejected with
+  `Event not allowed over peer tunnel: <event>`.
+- A missing scope is rejected with `Peer lacks required scope: <scope>`.
+- Denied events are logged with the event name and peer node ID, never the arguments.
+- Default invite scopes are all three (`PEER_DEFAULT_SCOPES = ["read", "write", "admin"]`).
+  The joiner initially grants the inviter all scopes unless `grantScopes` is supplied; narrow it
+  after pairing.
+- `admin` includes terminal input and destructive stack actions; grant it only to nodes you
+  trust as much as the local UI. The scope model is shared with MCP token scopes, but peer
+  scopes live on the peer row and are independent of API tokens.
+
+## Revocation
+
+- `revokePeer({ nodeId })` (Nodes → Revoke, with confirmation) calls
+  `PeerManager.removePeer(nodeId, { notifyPeer: true })`.
+- Locally this is immediate: if a ready tunnel exists, a best-effort encrypted
+  `{ "t": "revoke" }` frame is sent; all tunnels to that peer close with `1000 "revoked"`; the
+  peer row is deleted; dialing stops; pending calls fail with `Node disconnected`; terminal
+  sinks for `peer:<nodeId>` are left; `peerList` is pushed to browsers.
+- If the other node is online it receives `revoke`, removes this node locally (no echo),
+  deletes its row and closes its tunnels.
+- Revocation is authoritative only on the node that performs it. If the other node is offline
+  or the frame is lost, it keeps its stale row and retries dialing; this node rejects those
+  handshakes as `unknown-peer` (no pinned peer). Remove the stale peer on the other node
+  manually. Re-pairing after revocation needs a new invite.
+
+## Browser RPC contract
+
+Browser clients connect to `/ws` (login required for every handler below). Frames use the
+existing envelopes: `{ "t": "call", "id", "event", "args" }` → `{ "t": "ack", "id", "args" }`
+and server pushes `{ "t": "event", "event", "args" }`.
+
+Top-level handlers (`server/ws/handlers/peers.ts`):
+
+| Handler | Arguments (`args[0]`) | Success reply |
+|---|---|---|
+| `peerList` | — | `{ ok: true, local: LocalNodeInfo, peers: PeerInfo[] }` |
+| `createPeerInvite` | `{ baseUrl?: string, scopes?: ApiScope[] }` | `{ ok: true, invite: { id, url, secret, code, expiresAt } }` |
+| `consumePeerInvite` | `{ url, kind: "secret" \| "code", credential, myUrl?, grantScopes? }` | `{ ok: true, peer: PeerInfo, sas, inviter: LocalNodeInfo }` |
+| `updatePeer` | `{ nodeId, name?, scopes? }` | `{ ok: true, peer: PeerInfo }` |
+| `revokePeer` | `{ nodeId }` | `{ ok: true }` |
+| `pingPeer` | `{ nodeId }` | `{ ok: true, latencyMs }` |
+| `updateLocalNode` | `{ name }` | `{ ok: true, local: LocalNodeInfo }` |
+
+- `LocalNodeInfo` = `{ nodeId, name, url, fingerprint }`.
+- `createPeerInvite` requires `baseUrl` when the local node has no saved URL; the Nodes page
+  always sends the browser origin. The secret and code appear only in this reply.
+- Pairing failures return `{ ok: false, msg }` with these stable messages:
+  `Invalid or expired pairing code`, `Unable to reach the peer node`, `Too many pairing attempts. Try again later.`
+  (inviter rate limit) and `Pairing failed`. Validation errors (for example a missing peer or an
+  invalid name/scope) are failed acks.
+- `updatePeer` validates that the peer exists, name 1–64 characters and scope names; `scopes`
+  replaces the stored list (admin expands to write+read). `revokePeer` and `pingPeer` validate
+  the peer exists. `pingPeer` requires the peer to be online and rejects after 5 s.
+- Server push event: `peerList` with `{ ok: true, local, peers }`, debounced ~20 ms, sent on
+  login, tunnel status change, pairing, update, revoke and `info` frames. It is also the reply
+  to the `peerList` handler. `updateLocalNode` re-sends the `info` frame to connected peers so
+  a rename propagates without reconnecting (custom local peer labels are never overwritten).
+- Removed legacy RPCs/pushes: `agentList`, `agentStatus`, `addAgent`, `removeAgent`,
+  `updateAgent`. The internal `callAgent`/`agentEvent` frame names and client helper names
+  remain.
+
+### Node routing (`callAgent`)
+
+`{ "t": "callAgent", "id", "endpoint", "event", "args" }` routes as follows:
+
+- `endpoint` empty or equal to the session's endpoint → run locally.
+- `endpoint` equal to a paired peer's `nodeId` → `PeerManager.call(endpoint, event, args, ...)`,
+  which allocates a tunnel call id and forwards `{ "t": "call", "id", "event", "args" }` over
+  the encrypted tunnel. The peer's ack becomes the browser ack. If the tunnel is not ready the caller gets
+  `{ ok: false, msg: "Node is offline" }`; if the tunnel closes while pending,
+  `{ ok: false, msg: "Node disconnected" }`.
+- `endpoint === ALL_ENDPOINTS` (`"##ALL_DOCKGE_ENDPOINTS##"`) → fire-and-forget broadcast to
+  every ready peer; the local node is **not** included and no ack is sent. The app refreshes
+  local and remote nodes individually.
+- Any other value → `{ ok: false, msg: "Unknown node: <endpoint>" }`.
+
+## HTTP and WebSocket endpoints
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/peer/pair` | Inbound pairing request from another node (AEAD envelope + invite credential). `OPTIONS` → 204 (`Allow: POST, OPTIONS`); other methods → 405 `method_not_allowed`. Body cap 64 KiB (413). 200 `{ v: 1, nonce, data }`; 400 `invalid_invite`/`bad_request`; 429 `rate_limited` + `Retry-After: 60`; 500 `pairing_failed`/`internal_error`; 503 `not_ready`. No browser login; the invite plus the encrypted envelope authenticate the request. |
+| `WS /ws/peer` | Inbound peer tunnel (server-to-server). No browser session, no Origin check, closes 1011 when the runtime is not ready. |
+| `WS /ws` | Browser RPC, including the peer handlers and `callAgent` routing above. |
+| `POST /mcp` | MCP, local instance only (see [MCP.md](./MCP.md)). |
+
+- Listen address/port: `IMPILA_PORT` (default `5001`) and `IMPILA_HOSTNAME` (default all
+  interfaces; Nitro also honours `PORT`/`HOST`). The Docker image exposes port 5001.
+- A peer base URL maps to `ws(s)://<base>/ws/peer` for the tunnel and `<base>/api/peer/pair`
+  for pairing. The server's URL normalizer strips trailing slashes, credentials, query and
+  fragment and preserves a path prefix; the browser pairing form follows the same rules (the
+  pasted `<base>/pair#secret` link keeps a reverse-proxy path prefix).
+- Reverse proxies must forward `/ws/peer` with WebSocket upgrade and forward
+  `POST /api/peer/pair` (JSON body, no proxy auth required).
+
+## Docker and networking
+
+Pairing and tunnels need **reachable URLs**, not discovery:
+
+- Publish the container port (for example `-p 5001:5001` or the compose `ports:` mapping) on a
+  host/IP the other node can reach, and use that `http(s)://host:port` URL in the invite. The
+  Nodes page uses the browser origin, so open impila through the address the other node should
+  use.
+- On a Docker bridge network, containers are reachable only through published ports on the
+  host; container-internal hostnames are not resolved by other hosts. `host` networking is an
+  option when you want the node to bind directly to the host interface; it still needs a
+  reachable URL.
+- Phase 2 LAN discovery (mDNS/UDP beacon) is not implemented. Multicast/broadcast are often
+  blocked on Docker bridge networks, so discovery will likely need host networking or an
+  explicit address; manual URLs always work.
+- HTTPS/WSS: configure `IMPILA_SSL_KEY`/`IMPILA_SSL_CERT` or a TLS-terminating reverse proxy
+  and pair with an `https://` URL. `https` base URLs dial `wss`; certificates must validate on
+  the dialing node.
+
+Example: two hosts on the same LAN, each with its own data volume and published port:
+
+```bash
+docker run -d --name impila-a -p 5001:5001 \
+  -v /var/run/docker.sock:/var/run/docker.sock \
+  -v /opt/impila-a/data:/app/data \
+  -v /opt/stacks:/opt/stacks \
+  -e IMPILA_STACKS_DIR=/opt/stacks \
+  ghcr.io/kele23/impila.dev:latest
+# Repeat on node B (192.168.1.11) with its own /opt/impila-b/data and stacks directory.
+```
+
+Then:
+
+1. Open `http://192.168.1.10:5001`, sign in and go to **Nodes** (`/nodes`).
+2. Create an invite with the permissions you want to grant node B; copy the link or code.
+3. On node B, open **Nodes**, paste the link under **Pair a node** (or enter
+   `http://192.168.1.10:5001` and the code) and click **Pair**.
+4. Compare the SAS banner on both nodes; if it matches, the nodes are paired. The tunnel comes
+   up automatically and both peers show `online`.
+5. Use the top-bar node selector on either node to switch the stacks/terminals view to the
+   other node.
+
+If an invite must point at an address different from the browser origin, call `createPeerInvite`
+with an explicit `baseUrl`; the Nodes page itself always uses the browser origin.
+
+## Security considerations and threat model
+
+- **Invite credential**: 256-bit secret (or 80-bit code) generated with `randomBytes`; only
+  SHA-256 hashes are stored and the plaintext is shown once. The secret is in the invite link
+  fragment (`#secret`), and the joiner sends the credential (with the AEAD envelope) in the
+  pairing POST body. Over plain HTTP a network attacker can observe the credential and pairing
+  metadata; single-use, 10-minute expiry and the SAS mitigate abuse, but use HTTPS for pairing
+  over untrusted networks. The fragment is not normally sent to the inviter's HTTP server by a
+  browser, but the link is meant to be pasted into the other node's form.
+- **SAS**: 40 bits (5 base32 bytes), displayed on both nodes. It detects a substituted key
+  exchange; it does not gate pairing and must be compared out of band. A mismatch should be
+  treated as an active attack: revoke both sides and re-pair.
+- **Rate limits**: in-memory invalid-invite limiter in `PairingService` (10/min per IP; the
+  pairing route uses the first `X-Forwarded-For` value or `local`). Per process only; restarting
+  resets it, so keep a firewall/proxy rate limit as well.
+- **Pinned identities**: the tunnel accepts only the pinned `nodeId`, Ed25519 and X25519 keys
+  from pairing. Unknown peers, key mismatches, self IDs, bad signatures and replay/tamper
+  frames close the tunnel. The handshake hello carries node IDs and public keys in plaintext, so
+  a passive observer can see that two nodes are talking; frame sizes/timing and connection
+  metadata are visible, but payloads are AEAD-protected.
+- **Plaintext metadata**: handshake fields and the `POST /api/peer/pair` body structure are
+  plaintext; `info` (name/version/url) and all RPC/event payloads are inside the encrypted
+  tunnel. Browser-facing `/ws` sessions are separate: use HTTPS/WSS if browser traffic crosses
+  untrusted networks.
+- **No discovery yet**: there is no mDNS/UDP/QR/auto-pair in phase 1. The `peer.addresses`
+  column is reserved for discovery and is empty.
+- **Identity compromise**: anyone with read access to `<IMPILA_DATA_DIR>/dockge.db` can
+  impersonate the node. Protect the data volume; backups contain private keys. Losing the
+  database creates a new identity; old peers reject it until re-paired.
+- **Browser authority**: peer management and peer calls require a logged-in browser session; any
+  logged-in user can manage peers and use paired nodes within the stored scopes. There is no
+  separate per-browser-user peer permission in phase 1.
+- **Tokens and MCP**: API tokens (`imp_…`, `api_token`) and the MCP endpoint are unaffected by
+  pairing; MCP remains local-only. Peer scopes reuse the `read`/`write`/`admin` vocabulary but
+  are not API tokens and cannot be used against `/mcp`.
+- **Legacy agents**: the `agent` table (old URL/username/password rows) is dropped by migration
+  v3; passwords are not migrated. Legacy remote agents and Socket.IO are no longer supported.
+
+## Limitations and roadmap
+
+Phase 1 (this release):
+
+- Manual pairing via link or URL + code; no QR, LAN discovery, env/CLI auto-pair or automatic
+  re-pair.
+- Peer-callable events are limited to the stack and terminal events in the scopes table; file
+  handlers, compose editing, settings, user management and MCP are not exposed over the tunnel.
+- The `peer.addresses` column and multi-address dialing exist but are not fed by discovery.
+- No key-rotation UI; local identity keys are generated once per data directory.
+- The Nodes page sends `window.location.origin` as `myUrl` / `baseUrl`; reverse-proxied
+  path-prefix deployments can paste a path-prefixed URL or link manually, but the automatic
+  invite origin omits the prefix.
+- Creating an invite does not revoke earlier unexpired invites; each one is single-use and
+  expires after 10 minutes.
+- Version exchange is informational; handshake compatibility is the `v: 1` protocol version
+  only.
+
+Roadmap:
+
+- **Phase 2**: LAN discovery (mDNS/UDP beacon), QR pairing, env/CLI auto-pair, explicit
+  discovery/Docker bridge handling.
+- **Phase 3**: remote file and compose editor handlers over the peer tunnel, and an MCP `node`
+  parameter so one MCP endpoint can reach mesh peers.
+
+## Troubleshooting
+
+- **"Invalid or expired pairing code"**: the invite is older than 10 minutes, was already used,
+  or the credential does not match. Create a new invite on the inviter. Codes are
+  case-insensitive and ignore separators/characters outside `A-Z0-9`.
+- **"Unable to reach the peer node"**: the joiner could not `POST <url>/api/peer/pair` within
+  10 s. Check the URL/port from the joiner host (for example `curl -i -X POST
+  http://node-a:5001/api/peer/pair` should return `400 bad_request`, proving reachability),
+  firewall rules, Docker published ports and HTTPS certificate validity. A wrong or
+  path-prefixed URL can also cause this.
+- **"Pairing failed"**: generic failure for a bad AEAD payload, an unexpected response, a
+  rate-limited inviter or a server error. If you retried many times, wait a minute (10
+  failures/min/IP); check inviter logs; regenerate the invite if it may have expired.
+- **Node shows `connecting`/`offline`**: the dial loop/backoff is automatic (1, 2, 4, 8, 15, 30 s
+  plus jitter). Check that the peer URL is reachable and at the right base path, the peer process
+  is running, both nodes still list each other with matching node IDs/fingerprints, and a proxy
+  is not blocking `/ws/peer`. Browser calls return `Node is offline`; ping reports `Node is
+  offline` or `Ping timed out`. Handshake/frame failures close the tunnel with reasons such as
+  `unknown-peer`, `identity-mismatch`, `bad-signature`, `handshake-timeout`, `replay`,
+  `decrypt-failed` and `frame-too-large` (close codes 1002/1008/1009); the peer node logs the
+  disconnect and rejects from unknown peers.
+- **Peer was revoked but still appears on the other node**: the `revoke` frame is best effort;
+  when the peer is offline it is not delivered. The revoked node rejects handshakes as
+  `unknown-peer`, so it stays offline. Delete the stale peer on the other node and re-pair if
+  needed.
+- **Proxy/firewall/WS**: reverse proxies must allow WebSocket upgrade on `/ws/peer`, forward
+  `POST /api/peer/pair`, and keep the public origin consistent with the URL used in invites.
+  Proxy buffering or idle timeouts can drop the tunnel; reconnect handles transient drops.
+- **Re-paired but cannot connect after restoring a data directory**: a new identity means a new
+  `nodeId` and keys; peers still pin the old keys. Remove and re-pair on both sides.
+- **Invite URL points at the wrong host**: the Nodes page uses the browser origin; open the
+  inviter UI through the address the joiner can reach, or call `createPeerInvite` with an
+  explicit `baseUrl` (the API saves it as the local node URL).
+- **MCP cannot see a peer**: expected in this release; MCP is local-only (phase 3).
+
+## Development
+
+Relevant code: `server/peer/` (`crypto.ts`, `tunnel.ts`, `manager.ts`, `scopes.ts`,
+`session.ts`), `server/services/node-identity.ts`, `server/services/peers.ts`,
+`server/services/pairing.ts`, `server/routes/api/peer/pair.ts`,
+`server/routes/ws/peer.ws.ts`, `server/ws/handlers/peers.ts` and migration v3 in
+`server/db/migrations.ts`; browser side `src/app/pages/NodesPage.vue`,
+`src/app/stores/nodes.ts`, `src/app/lib/peers.ts`, the TopBar node selector and
+`NodePanel.vue`. Specs: `server/peer/*.spec.ts`, `server/services/*.spec.ts`,
+`server/ws/handlers/peers.spec.ts`, `server/routes/api/peer/pair.spec.ts` and
+`src/app/lib/peers.spec.ts`.
+
+Written by an AI agent on behalf of @kele23

@@ -286,7 +286,7 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import { RUNNING, getComposeTerminalName } from "../../../common/util-common";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { agentAck, onAgentEvent } from "../lib/socket";
-import { agentLabel, agents } from "../stores/agents";
+import { nodeLabel, nodes } from "../stores/nodes";
 import { confirm } from "../stores/confirm";
 import {
     deleteStack,
@@ -348,16 +348,16 @@ const isMobile = useMobile();
 
 const stackName = computed(() => (typeof route.params.name === "string" ? route.params.name : ""));
 
-/** Current agent endpoint, or the unique endpoint that owns this stack name. */
+/** Current node endpoint, or the unique endpoint that owns this stack name. */
 const endpoint = computed(() => {
-    if (getStackEntry(stackName.value, agents.currentEndpoint)) {
-        return agents.currentEndpoint;
+    if (getStackEntry(stackName.value, nodes.currentEndpoint)) {
+        return nodes.currentEndpoint;
     }
     const matches = Object.values(stacks).filter((entry) => entry.name === stackName.value);
     if (matches.length === 1) {
         return matches[0].endpoint;
     }
-    return agents.currentEndpoint;
+    return nodes.currentEndpoint;
 });
 
 const stack = computed<StackInfo | null>(() => getStackEntry(stackName.value, endpoint.value) ?? null);
@@ -387,7 +387,7 @@ const serviceCount = computed(() => {
 });
 const serviceCountLabel = computed(() => t("stacks.serviceCount", serviceCount.value));
 const composePath = computed(() => (stack.value ? composeFilePath(stack.value) : ""));
-const endpointLabel = computed(() => (endpoint.value ? agentLabel(endpoint.value) : ""));
+const endpointLabel = computed(() => (endpoint.value ? nodeLabel(endpoint.value) : ""));
 const isActive = computed(() => stack.value?.status === RUNNING);
 const canManage = computed(() => stack.value?.isManagedByDockge === true);
 
@@ -731,7 +731,7 @@ watch(endpoint, (next, previous) => {
 });
 
 watch(
-    () => agents.currentEndpoint,
+    () => nodes.currentEndpoint,
     (next, previous) => {
         if (next === previous || !stackName.value) {
             return;
@@ -739,7 +739,7 @@ watch(
         if (getStackEntry(stackName.value, next)) {
             return;
         }
-        // The selected agent has no stack with this name: show its stacks.
+        // The selected node has no stack with this name: show its stacks.
         void router.push("/stacks");
     },
 );

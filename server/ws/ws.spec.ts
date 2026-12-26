@@ -14,10 +14,6 @@ class FakeSession {
     pongs = 0;
     events: Array<{ event: string; args: unknown[] }> = [];
     agentEvents: Array<{ event: string; args: unknown[] }> = [];
-    agentManager = {
-        emitToEndpoint: vi.fn(),
-        emitToAllEndpoints: vi.fn(),
-    };
 
     isConnected() {
         return true;
@@ -114,37 +110,62 @@ describe("WS envelope handling", () => {
 
     it("drops unauthenticated callAgent requests without ack", async () => {
         const session = new FakeSession();
+        const broadcast = vi.fn();
+        const call = vi.fn();
+        session.runtime = { peerManager: { broadcast, call, hasPeer: () => true } };
         send(session, { t: "callAgent", id: 9, endpoint: "", event: "getStack", args: ["demo"] });
         send(session, { t: "callAgent", id: 10, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
         await flush();
         expect(session.acks).toEqual([]);
-        expect(session.agentManager.emitToAllEndpoints).not.toHaveBeenCalled();
+        expect(broadcast).not.toHaveBeenCalled();
+        expect(call).not.toHaveBeenCalled();
     });
 
     it("proxies remote callAgent requests and forwards the remote ack", async () => {
         const session = new FakeSession();
         session.userID = 1;
-        session.agentManager.emitToEndpoint = vi.fn(async (_endpoint, _event, _args, onAck?: (payload: unknown) => void) => {
-            onAck?.({ ok: true, msg: "remote" });
+        const call = vi.fn((_endpoint: string, _event: string, _args: unknown[], onReply: (replyArgs: unknown[]) => void) => {
+            onReply([{ ok: true, msg: "remote" }]);
         });
+        session.runtime = { peerManager: { hasPeer: (nodeId: string) => nodeId === "agent:5001", call, broadcast: vi.fn() } };
         send(session, { t: "callAgent", id: 11, endpoint: "agent:5001", event: "requestStackList", args: [] });
         await flush();
-        expect(session.agentManager.emitToEndpoint).toHaveBeenCalledTimes(1);
-        const call = session.agentManager.emitToEndpoint.mock.calls[0];
-        expect(call[0]).toBe("agent:5001");
-        expect(call[1]).toBe("requestStackList");
-        expect(call[2]).toEqual([]);
+        expect(call).toHaveBeenCalledTimes(1);
+        expect(call.mock.calls[0][0]).toBe("agent:5001");
+        expect(call.mock.calls[0][1]).toBe("requestStackList");
+        expect(call.mock.calls[0][2]).toEqual([]);
         expect(session.acks).toEqual([{ id: 11, args: [{ ok: true, msg: "remote" }] }]);
     });
 
-    it("dispatches ALL_ENDPOINTS to remotes only and does not ack", async () => {
+    it("forwards ALL_ENDPOINTS to the peer broadcast and does not ack", async () => {
         const session = new FakeSession();
         session.userID = 1;
+        const broadcast = vi.fn();
+        const call = vi.fn();
+        session.runtime = { peerManager: { broadcast, call, hasPeer: () => true } };
         send(session, { t: "callAgent", id: 12, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
         await flush();
-        expect(session.agentManager.emitToAllEndpoints).toHaveBeenCalledWith("requestStackList", []);
-        expect(session.agentManager.emitToEndpoint).not.toHaveBeenCalled();
+        expect(broadcast).toHaveBeenCalledWith("requestStackList", []);
+        expect(call).not.toHaveBeenCalled();
         expect(session.acks).toEqual([]);
+    });
+
+    it("replies an error for callAgent targeting an unknown node", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        const call = vi.fn();
+        session.runtime = { peerManager: { hasPeer: () => false, call, broadcast: vi.fn() } };
+        send(session, { t: "callAgent", id: 14, endpoint: "missing-node", event: "getStack", args: ["demo"] });
+        await flush();
+        expect(call).not.toHaveBeenCalled();
+        expect(session.acks).toEqual([{ id: 14, args: [{ ok: false, msg: "Unknown node: missing-node" }] }]);
+    });
+
+    it("ignores login-gated peer RPCs without a session", async () => {
+        const session = new FakeSession();
+        send(session, { t: "call", id: 15, event: "peerList", args: [] });
+        await flush();
+        expect(session.acks).toEqual([{ id: 15, args: [{ ok: false, msg: "You are not logged in.", msgi18n: true }] }]);
     });
 
     it("dispatches local callAgent events against the runtime", async () => {

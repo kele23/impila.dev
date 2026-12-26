@@ -137,22 +137,12 @@
     "url": "URL | URLs",
     "extra": "Extra",
     "newUpdate": "New Update",
-    "dockgeAgent": "impila Agent | impila Agents",
     "currentEndpoint": "Current",
     "dockgeURL": "impila URL (e.g. http://127.0.0.1:5001)",
-    "agentOnline": "Online",
-    "agentOffline": "Offline",
     "connecting": "Connecting",
     "connect": "Connect",
-    "addAgent": "Add Agent",
-    "agentAddedSuccessfully": "Agent added successfully.",
-    "agentRemovedSuccessfully": "Agent removed successfully.",
-    "removeAgent": "Remove Agent",
-    "removeAgentMsg": "Are you sure you want to remove this agent?",
     "GlobalEnv": "Global .env",
     "LongSyntaxNotSupported": "Long syntax is not supported here. Please use the YAML editor.",
-    "name": "impila Agent Display name",
-    "updatedName": "New impila Agent Display name",
     "Saved": "Saved",
     "Deployed": "Deployed",
     "Deleted": "Deleted",
@@ -285,7 +275,7 @@
         }
     },
     "dashboard": {
-        "subtitle": "Host health, stacks and agent status",
+        "subtitle": "Host health, stacks and node status",
         "updatedAgo": "updated {time} ago",
         "refresh": "Refresh",
         "hostSummary": "Host summary",
@@ -296,7 +286,7 @@
         "cpuSub": "container CPU total",
         "memorySub": "{percent} used · {free} free",
         "memoryUnavailable": "memory limit unavailable",
-        "containersSub": "tracked by the agent",
+        "containersSub": "tracked by this node",
         "noStacks": "no stacks",
         "openWorkspace": "Open workspace",
         "newStack": "New stack",
@@ -309,16 +299,19 @@
         "status": {
             "unknown": "unknown"
         },
-        "agent": {
-            "title": "Agent",
+        "node": {
+            "title": "Node",
             "host": "Host",
-            "endpoint": "Endpoint",
+            "name": "Name",
+            "url": "URL",
             "user": "User",
             "connection": "Connection",
             "connected": "connected",
             "disconnected": "disconnected",
             "connecting": "connecting",
-            "version": "Version"
+            "version": "Version",
+            "scopes": "Permissions",
+            "lastSeen": "Last seen"
         },
         "update": {
             "chip": "update",
@@ -336,7 +329,7 @@
         },
         "remoteUnavailable": {
             "title": "File editor unavailable",
-            "description": "Stack files can only be browsed and edited on the local impila server. Switch to the Local agent to edit this stack's compose files."
+            "description": "Stack files can only be browsed and edited on the local impila server. Switch to the local node to edit this stack's compose files."
         },
         "fileActions": "File actions for {name}",
         "editorAria": "Code editor for {name}",
@@ -394,14 +387,15 @@
         },
         "nav": {
             "dashboard": "Dashboard",
-            "stacks": "Stacks"
+            "stacks": "Stacks",
+            "nodes": "Nodes"
         },
-        "agent": {
-            "local": "Local",
-            "select": "Select agent",
-            "online": "Agent online",
-            "offline": "Agent offline",
-            "connecting": "Agent connecting"
+        "nodes": {
+            "local": "This node",
+            "select": "Select node",
+            "online": "Node online",
+            "offline": "Node offline",
+            "connecting": "Node connecting"
         },
         "theme": {
             "label": "Color theme",
@@ -507,7 +501,7 @@
             "title": "New stack",
             "nameHint": "Lowercase letters, numbers, - and _ only. Leave empty to use the first service name.",
             "namePlaceholder": "my-stack",
-            "endpoint": "Agent",
+            "endpoint": "Node",
             "services": "Services",
             "serviceNamePlaceholder": "New service name...",
             "addService": "Add service",
@@ -547,7 +541,7 @@
         "error": {
             "loadFailed": "Could not load the stack.",
             "notFound": "Stack not found",
-            "notFoundBody": "No stack named {name} exists on this agent.",
+            "notFoundBody": "No stack named {name} exists on this node.",
             "retry": "Retry",
             "back": "Back to stacks",
             "noCompose": "No compose file found for this stack to deploy."
@@ -667,6 +661,124 @@
             "loadFailed": "Could not load API tokens.",
             "createFailed": "Could not create the token.",
             "revokeFailed": "Could not revoke the token."
+        }
+    },
+    "nodes": {
+        "menu": "Nodes",
+        "title": "Nodes",
+        "subtitle": "This node and the other impila nodes paired with it.",
+        "loading": "Loading node information…",
+        "refresh": "Refresh",
+        "status": {
+            "online": "Online",
+            "connecting": "Connecting",
+            "offline": "Offline"
+        },
+        "scope": {
+            "read": "Read",
+            "write": "Write",
+            "admin": "Admin"
+        },
+        "scopeHint": "Write includes read; admin adds terminal access and destructive actions.",
+        "local": {
+            "title": "This node",
+            "name": "Name",
+            "namePlaceholder": "Node name",
+            "editName": "Edit name",
+            "saveName": "Save",
+            "cancel": "Cancel",
+            "nodeId": "Node ID",
+            "fingerprint": "Fingerprint",
+            "version": "Version",
+            "url": "URL",
+            "urlMissing": "No URL saved yet. Create an invite to set it from this browser's address.",
+            "urlHint": "Pairing links use this URL.",
+            "saved": "Node name updated."
+        },
+        "invite": {
+            "title": "Create an invite",
+            "description": "Generate a pairing link and one-time code for another node.",
+            "scopes": "Permissions",
+            "create": "Create invite",
+            "regenerate": "New invite",
+            "created": "Invite created.",
+            "link": "Pairing link",
+            "code": "Pairing code",
+            "copyLink": "Copy link",
+            "copyCode": "Copy code",
+            "copiedLink": "Pairing link copied.",
+            "copiedCode": "Pairing code copied.",
+            "expiresIn": "Expires in {time}",
+            "expired": "Invite expired",
+            "hint": "The invite can be used once by one node. Share the link or code over a trusted channel."
+        },
+        "pair": {
+            "title": "Pair a node",
+            "description": "Paste a pairing link, or enter a node URL and pairing code.",
+            "linkLabel": "Pairing link",
+            "linkPlaceholder": "http://host:port/pair#secret",
+            "or": "or",
+            "urlLabel": "Node URL",
+            "urlPlaceholder": "http://host:port",
+            "codeLabel": "Pairing code",
+            "codePlaceholder": "XXXX-XXXX-XXXX-XXXX",
+            "submit": "Pair",
+            "success": "Node paired."
+        },
+        "sas": {
+            "title": "Confirm pairing",
+            "verify": "Verify this code matches the other node:",
+            "dismiss": "Dismiss"
+        },
+        "peers": {
+            "title": "Paired nodes",
+            "emptyTitle": "No paired nodes yet",
+            "emptyDescription": "Create an invite or paste a pairing link to connect another node.",
+            "url": "URL",
+            "nodeId": "Node ID",
+            "version": "Version",
+            "fingerprint": "Fingerprint",
+            "lastSeen": "Last seen",
+            "neverSeen": "Never",
+            "scopes": "Permissions",
+            "noScopes": "No permissions",
+            "ping": "Ping",
+            "edit": "Edit",
+            "revoke": "Revoke",
+            "latency": "{ms} ms"
+        },
+        "edit": {
+            "title": "Edit node",
+            "name": "Name",
+            "namePlaceholder": "Node name",
+            "scopes": "Permissions",
+            "save": "Save",
+            "cancel": "Cancel",
+            "saved": "Node updated."
+        },
+        "revoke": {
+            "title": "Revoke node",
+            "action": "Revoke",
+            "confirm": "Revoke {name}? The pairing is removed and the node can no longer reach this one.",
+            "success": "Node revoked."
+        },
+        "errors": {
+            "offline": "Connection lost. Node management is unavailable until the connection is restored.",
+            "generic": "The request failed. Try again.",
+            "timeout": "The server did not respond. Try again.",
+            "createInvite": "Could not create the invite.",
+            "pairInvalidLink": "Paste a valid pairing link.",
+            "pairMissing": "Enter a pairing link, or both the node URL and the pairing code.",
+            "pairInvalidUrl": "Enter a valid http or https URL.",
+            "pairFailed": "Pairing failed.",
+            "updateLocal": "Could not update the node name.",
+            "updatePeer": "Could not update the node.",
+            "revoke": "Could not revoke the node.",
+            "ping": "Ping failed.",
+            "nameRequired": "Enter a node name.",
+            "nameTooLong": "The node name must be 64 characters or fewer.",
+            "scopesRequired": "Select at least one permission.",
+            "copy": "Could not copy to the clipboard."
         }
     }
 }

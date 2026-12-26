@@ -11,15 +11,6 @@ export interface UserRow {
     twofa_last_token: string | null;
 }
 
-export interface AgentRow {
-    id: number;
-    url: string;
-    username: string;
-    password: string;
-    name: string | null;
-    active: number;
-}
-
 export interface SettingRow {
     id: number;
     key: string;
@@ -63,6 +54,47 @@ export interface McpAuditRow {
     created_at: string;
 }
 
+export interface NodeIdentityRow {
+    id: number;
+    node_id: string;
+    name: string;
+    url: string | null;
+    ed_private_key: string;
+    ed_public_key: string;
+    x_private_key: string;
+    x_public_key: string;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface PeerRow {
+    id: number;
+    node_id: string;
+    name: string;
+    url: string | null;
+    addresses: string;
+    ed_public_key: string;
+    x_public_key: string;
+    scopes: string;
+    remote_version: string | null;
+    remote_name: string | null;
+    pairing_sas: string | null;
+    last_seen_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export interface PeerInviteRow {
+    id: number;
+    secret_hash: string;
+    code_hash: string;
+    scopes: string;
+    created_at: string;
+    expires_at: string;
+    used_at: string | null;
+    used_by_node_id: string | null;
+}
+
 export class UserRepository {
     constructor(private db: Database) {}
 
@@ -97,33 +129,205 @@ export class UserRepository {
     }
 }
 
-export class AgentRepository {
+export class NodeIdentityRepository {
     constructor(private db: Database) {}
 
-    list(): AgentRow[] {
-        return this.db.all<AgentRow>("SELECT * FROM agent");
+    get(): NodeIdentityRow | undefined {
+        return this.db.get<NodeIdentityRow>("SELECT * FROM node_identity WHERE id = 1");
     }
 
-    findByUrl(url: string): AgentRow | undefined {
-        return this.db.get<AgentRow>("SELECT * FROM agent WHERE url = ?", [url]);
+    insert(row: {
+        nodeId: string;
+        name: string;
+        url: string | null;
+        edPrivateKey: string;
+        edPublicKey: string;
+        xPrivateKey: string;
+        xPublicKey: string;
+        createdAt: string;
+        updatedAt: string;
+    }): NodeIdentityRow {
+        this.db.run(
+            "INSERT INTO node_identity (id, node_id, name, url, ed_private_key, ed_public_key, x_private_key, x_public_key, created_at, updated_at) " +
+                "VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.nodeId,
+                row.name,
+                row.url,
+                row.edPrivateKey,
+                row.edPublicKey,
+                row.xPrivateKey,
+                row.xPublicKey,
+                row.createdAt,
+                row.updatedAt,
+            ],
+        );
+        return this.get() as NodeIdentityRow;
     }
 
-    insert(url: string, username: string, password: string, name: string): AgentRow {
-        const result = this.db.run("INSERT INTO agent (url, username, password, name, active) VALUES (?, ?, ?, ?, 1)", [
-            url,
-            username,
-            password,
-            name,
+    update(id: number, patch: { name?: string; url?: string | null; updatedAt: string }): void {
+        const sets = ["updated_at = ?"];
+        const params: DbParams = [patch.updatedAt];
+        if (patch.name !== undefined) {
+            sets.push("name = ?");
+            params.push(patch.name);
+        }
+        if (patch.url !== undefined) {
+            sets.push("url = ?");
+            params.push(patch.url);
+        }
+        params.push(id);
+        this.db.run("UPDATE node_identity SET " + sets.join(", ") + " WHERE id = ?", params);
+    }
+}
+
+export class PeerRepository {
+    constructor(private db: Database) {}
+
+    list(): PeerRow[] {
+        return this.db.all<PeerRow>("SELECT * FROM peer ORDER BY id ASC");
+    }
+
+    findByNodeId(nodeId: string): PeerRow | undefined {
+        return this.db.get<PeerRow>("SELECT * FROM peer WHERE node_id = ?", [nodeId]);
+    }
+
+    insert(row: {
+        nodeId: string;
+        name: string;
+        url: string | null;
+        addresses?: string;
+        edPublicKey: string;
+        xPublicKey: string;
+        scopes: string;
+        remoteVersion?: string | null;
+        remoteName?: string | null;
+        pairingSas?: string | null;
+        lastSeenAt?: string | null;
+        createdAt: string;
+        updatedAt: string;
+    }): PeerRow {
+        this.db.run(
+            "INSERT INTO peer (node_id, name, url, addresses, ed_public_key, x_public_key, scopes, remote_version, remote_name, pairing_sas, last_seen_at, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.nodeId,
+                row.name,
+                row.url,
+                row.addresses ?? "[]",
+                row.edPublicKey,
+                row.xPublicKey,
+                row.scopes,
+                row.remoteVersion ?? null,
+                row.remoteName ?? null,
+                row.pairingSas ?? null,
+                row.lastSeenAt ?? null,
+                row.createdAt,
+                row.updatedAt,
+            ],
+        );
+        return this.findByNodeId(row.nodeId) as PeerRow;
+    }
+
+    update(
+        nodeId: string,
+        patch: {
+            name?: string;
+            url?: string | null;
+            addresses?: string;
+            edPublicKey?: string;
+            xPublicKey?: string;
+            scopes?: string;
+            remoteVersion?: string | null;
+            remoteName?: string | null;
+            pairingSas?: string | null;
+            lastSeenAt?: string | null;
+            updatedAt: string;
+        },
+    ): void {
+        const sets = ["updated_at = ?"];
+        const params: DbParams = [patch.updatedAt];
+        if (patch.name !== undefined) {
+            sets.push("name = ?");
+            params.push(patch.name);
+        }
+        if (patch.url !== undefined) {
+            sets.push("url = ?");
+            params.push(patch.url);
+        }
+        if (patch.addresses !== undefined) {
+            sets.push("addresses = ?");
+            params.push(patch.addresses);
+        }
+        if (patch.edPublicKey !== undefined) {
+            sets.push("ed_public_key = ?");
+            params.push(patch.edPublicKey);
+        }
+        if (patch.xPublicKey !== undefined) {
+            sets.push("x_public_key = ?");
+            params.push(patch.xPublicKey);
+        }
+        if (patch.scopes !== undefined) {
+            sets.push("scopes = ?");
+            params.push(patch.scopes);
+        }
+        if (patch.remoteVersion !== undefined) {
+            sets.push("remote_version = ?");
+            params.push(patch.remoteVersion);
+        }
+        if (patch.remoteName !== undefined) {
+            sets.push("remote_name = ?");
+            params.push(patch.remoteName);
+        }
+        if (patch.pairingSas !== undefined) {
+            sets.push("pairing_sas = ?");
+            params.push(patch.pairingSas);
+        }
+        if (patch.lastSeenAt !== undefined) {
+            sets.push("last_seen_at = ?");
+            params.push(patch.lastSeenAt);
+        }
+        params.push(nodeId);
+        this.db.run("UPDATE peer SET " + sets.join(", ") + " WHERE node_id = ?", params);
+    }
+
+    deleteByNodeId(nodeId: string): void {
+        this.db.run("DELETE FROM peer WHERE node_id = ?", [nodeId]);
+    }
+}
+
+export class PeerInviteRepository {
+    constructor(private db: Database) {}
+
+    insert(row: { secretHash: string; codeHash: string; scopes: string; createdAt: string; expiresAt: string }): PeerInviteRow {
+        const result = this.db.run(
+            "INSERT INTO peer_invite (secret_hash, code_hash, scopes, created_at, expires_at, used_at, used_by_node_id) " +
+                "VALUES (?, ?, ?, ?, ?, NULL, NULL)",
+            [row.secretHash, row.codeHash, row.scopes, row.createdAt, row.expiresAt],
+        );
+        return this.db.get<PeerInviteRow>("SELECT * FROM peer_invite WHERE id = ?", [result.lastInsertRowid]) as PeerInviteRow;
+    }
+
+    findBySecretHash(hash: string): PeerInviteRow | undefined {
+        return this.db.get<PeerInviteRow>("SELECT * FROM peer_invite WHERE secret_hash = ?", [hash]);
+    }
+
+    findByCodeHash(hash: string): PeerInviteRow | undefined {
+        return this.db.get<PeerInviteRow>("SELECT * FROM peer_invite WHERE code_hash = ?", [hash]);
+    }
+
+    markUsed(id: number, usedAt: string, usedByNodeId: string): boolean {
+        const result = this.db.run("UPDATE peer_invite SET used_at = ?, used_by_node_id = ? WHERE id = ? AND used_at IS NULL", [
+            usedAt,
+            usedByNodeId,
+            id,
         ]);
-        return this.db.get<AgentRow>("SELECT * FROM agent WHERE id = ?", [result.lastInsertRowid]) as AgentRow;
+        return result.changes > 0;
     }
 
-    deleteByUrl(url: string) {
-        this.db.run("DELETE FROM agent WHERE url = ?", [url]);
-    }
-
-    updateNameByUrl(url: string, name: string) {
-        this.db.run("UPDATE agent SET name = ? WHERE url = ?", [name, url]);
+    deleteExpired(nowIso: string): number {
+        const result = this.db.run("DELETE FROM peer_invite WHERE expires_at <= ?", [nowIso]);
+        return result.changes;
     }
 }
 

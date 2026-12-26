@@ -36,6 +36,11 @@
                 </button>
             </div>
             <div class="menu-divider" aria-hidden="true"></div>
+            <RouterLink to="/nodes" class="menu-item nodes-item" role="menuitem" @click="menuOpen = false">
+                <Icon name="nodes" :size="15" />
+                <span>{{ t("nodes.menu") }}</span>
+            </RouterLink>
+            <div class="menu-divider" aria-hidden="true"></div>
             <button type="button" class="menu-item tokens-item" role="menuitem" @click="openTokens">
                 <Icon name="key" :size="15" />
                 <span>{{ t("apiTokens.menu") }}</span>
@@ -52,6 +57,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { RouterLink } from "vue-router";
 import Icon from "../ui/Icon.vue";
 import ApiTokensModal from "../account/ApiTokensModal.vue";
 import { useI18n } from "../../lib/i18n";

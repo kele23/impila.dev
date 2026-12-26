@@ -3,6 +3,7 @@ import { promises as fsAsync } from "node:fs";
 import * as path from "node:path";
 import { callbackError, checkLogin, ValidationError } from "../../util";
 import type { RpcHandler } from "../context";
+import type { ClientSession } from "../session";
 import { loginRateLimiter } from "../../rate-limiter";
 import { composerizeDockerRun } from "../../services/composerize";
 import { log } from "../../log";
@@ -32,7 +33,8 @@ const setup: RpcHandler = async (ctx, args, reply) => {
 
 const login: RpcHandler = async (ctx, args, reply) => {
     const [rawData] = args;
-    const { runtime, session } = ctx;
+    const runtime = ctx.runtime;
+    const session = ctx.session as ClientSession;
     const clientIP = await runtime.getClientIP(session);
 
     log.info("auth", `Login by username + password. IP=${clientIP}`);
@@ -96,7 +98,8 @@ const login: RpcHandler = async (ctx, args, reply) => {
 
 const loginByToken: RpcHandler = async (ctx, args, reply) => {
     const [token] = args;
-    const { runtime, session } = ctx;
+    const runtime = ctx.runtime;
+    const session = ctx.session as ClientSession;
     const clientIP = await runtime.getClientIP(session);
 
     log.info("auth", `Login by token. IP=${clientIP}`);
@@ -224,7 +227,8 @@ const setSettings: RpcHandler = async (ctx, args, reply) => {
     try {
         checkLogin(ctx.session);
         const data = rawData as LooseObject;
-        const { runtime, session } = ctx;
+        const runtime = ctx.runtime;
+        const session = ctx.session as ClientSession;
 
         // If currently is disabled auth, don't need to check
         // Disabled Auth + Want to Disable Auth => No Check

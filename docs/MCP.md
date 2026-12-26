@@ -4,7 +4,7 @@ impila exposes a [Model Context Protocol](https://modelcontextprotocol.io/) serv
 **Streamable HTTP** at `/mcp`. MCP clients can list stacks, read and write files, control
 services and run bounded commands using a scoped personal access token (PAT).
 
-> Scope of v1: the **local impila instance only**. Remote agents/peers and settings endpoints
+> Scope of v1: the **local impila instance only**. Mesh peers and settings endpoints
 > are not exposed through MCP yet. The server is stateless and returns JSON responses; only
 > `POST` (and `OPTIONS`) are supported (`GET`/`DELETE` return `405`).
 
@@ -138,8 +138,8 @@ All tools return JSON text content. Failures use `isError: true` with
   `/mcp` with the `Authorization` header preserved and allow `POST`.
 - Tokens can be created/revoked from the account menu while logged in. There is no separate
   settings page or audit viewer yet; token metadata can be managed through the modal.
-- OAuth 2.1, remote-agent tools and settings tools are follow-ups; see
-  [PLAN.md](./PLAN.md) and the peer-mesh plan for master-master node support.
+- OAuth 2.1, peer-mesh (`node`) tools and settings tools are follow-ups; see
+  [PLAN.md](./PLAN.md) and [PEERING.md](./PEERING.md) for master-master node support.
 
 ## Development
 

@@ -112,7 +112,7 @@ import BaseSpinner from "../components/ui/BaseSpinner.vue";
 import Icon from "../components/ui/Icon.vue";
 import { useI18n } from "../lib/i18n";
 import { appInfo, hasNewVersion } from "../stores/app-info";
-import { agents, currentAgent } from "../stores/agents";
+import { currentNode, nodes } from "../stores/nodes";
 import { stackListLoading, stackNamesByEndpoint, stacksForEndpoint } from "../stores/stacks";
 import type { StackInfo } from "../lib/types";
 import { useMobile } from "../components/stacks/useMobile";
@@ -135,10 +135,10 @@ const route = useRoute();
 const router = useRouter();
 const isMobile = useMobile();
 
-const releasesUrl = "https://github.com/louislam/dockge/releases";
+const releasesUrl = "https://github.com/kele23/impila.dev/releases";
 
 const search = ref("");
-const endpoint = computed(() => agents.currentEndpoint);
+const endpoint = computed(() => nodes.currentEndpoint);
 
 const stackList = computed<StackInfo[]>(() =>
     orderedStacksForEndpoint(endpoint.value, stacksForEndpoint(endpoint.value), stackNamesByEndpoint[endpoint.value]),
@@ -157,7 +157,7 @@ const hostLoaded = computed(() => hasHostStats(endpoint.value));
 const host = computed(() => hostStatsFor(endpoint.value));
 
 const hostStatusTone = computed<"ok" | "warn" | "neutral">(() => {
-    const status = currentAgent.value.status;
+    const status = currentNode.value.status;
     if (status === "online") {
         return "ok";
     }
@@ -168,7 +168,7 @@ const hostStatusTone = computed<"ok" | "warn" | "neutral">(() => {
 });
 
 const hostStatusLabel = computed(() => {
-    const status = currentAgent.value.status;
+    const status = currentNode.value.status;
     if (status === "online") {
         return t("stacks.host.online");
     }

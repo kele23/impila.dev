@@ -43,6 +43,8 @@
         "@homebridge/node-pty-prebuilt-multiarch": "0.15.0",
         "@inventage/envsubst": "^0.17.0",
         "@modelcontextprotocol/sdk": "1.32.3",
+        "@noble/ciphers": "^2.5.0",
+        "@noble/curves": "^2.5.2",
         "bcryptjs": "^3.0.3",
         "check-password-strength": "^3.0.0",
         "command-exists": "^1.2.10",

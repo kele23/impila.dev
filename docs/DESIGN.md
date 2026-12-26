@@ -35,7 +35,7 @@ Derived helpers: `--raised-2` (active), `--line-soft` (row dividers), `--accent-
 `--backdrop` (modal overlay), `--shadow-dropdown` (dropdown/modal minimum only).
 
 Radii: panels/cards/tables `0.375rem` (6px), controls/fields/rows/chips `0.25rem` (4px),
-`999px` pills only for top-bar agent/update pills. Shadows: none on panels/rows; only dropdowns
+`999px` pills only for the top-bar node selector/update pills. Shadows: none on panels/rows; only dropdowns
 and modals use `--shadow-dropdown`.
 
 Fonts: system sans UI (`--font-sans`) + JetBrains Mono (`--font-mono`, `@fontsource/jetbrains-mono`)
@@ -53,15 +53,16 @@ toggle at <=900px; the user menu exposes Dark/Light/System.
   (Offset Panes mark + lowercase `impila` wordmark, links to Dashboard) and a breadcrumb
   (`Dashboard`, or `Stacks / <stack>` with `Stacks` linking to `/stacks`). No nav pills and
   no mobile bottom nav. Right cluster:
-  agent status pill (opens agent selector), update pill (desktop only), segmented theme switch
+  node selector pill (opens the node selector), update pill (desktop only), segmented theme switch
   (icon toggle on mobile), avatar menu.
-- Mobile (<768px for layout, top bar compacts at <=900px): brand + agent pill + theme icon +
+- Mobile (<768px for layout, top bar compacts at <=900px): brand + node selector + theme icon +
   avatar; breadcrumb and update pill are hidden. Content gutters 20–24px desktop, 12–14px mobile.
 - Stacks workspace keeps the 264px explorer inside `StacksLayout` (stacks worker), not in the shell.
-- Routes: `/` dashboard, `/stacks` index, `/stacks/:name` detail (query `tab` worker-owned);
+- Routes: `/` dashboard, `/nodes` nodes (local identity, pairing, peers), `/stacks` index,
+  `/stacks/:name` detail (query `tab` worker-owned);
   catch-all redirects to `/`. Auth/setup gating is state-based in `App.vue` (no router guards);
   `/setup` is not a route. Dashboard provides a link to `/stacks`.
-- User menu: signed-in label, theme mode (Dark/Light/System), Logout. No dead links.
+- User menu: signed-in label, Nodes link, theme mode (Dark/Light/System), Logout. No dead links.
 
 ## Components (`src/app/components/ui`)
 `BaseButton` (4px radius; 30px desktop / 40px mobile; variants primary|secondary|ghost|danger;
@@ -84,7 +85,7 @@ Interaction: destructive actions use `confirm()` (promise-based) with a disabled
 ## i18n
 All static UI strings go through vue-i18n keys (`$t` in templates; `useI18n`/`translate` in
 scripts). New strings live in `src/lang/en.json` under the app namespaces
-(`appShell`, `auth`, `dashboard`, `stacks`, `editor`, `terminalView`); the former app-local
+(`appShell`, `auth`, `dashboard`, `stacks`, `editor`, `terminalView`, `nodes`); the former app-local
 fragments were merged into that catalogue, and the pre-existing `terminal` key (label
 "Terminal") is preserved. Locale comes from `localStorage.locale` / `navigator.language`,
 loaded from `src/lang/<locale>.json`, fallback `en`.

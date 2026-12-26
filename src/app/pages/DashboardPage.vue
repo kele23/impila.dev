@@ -97,7 +97,7 @@
                         </RouterLink>
                     </div>
                 </DashboardPanel>
-                <AgentPanel />
+                <NodePanel />
             </div>
         </div>
     </div>
@@ -109,7 +109,7 @@ import { RouterLink } from "vue-router";
 import { CREATED_FILE, CREATED_STACK, EXITED, RUNNING } from "../../../common/util-common";
 import { aggregateDockerStats, formatBytes } from "../../util-hoststats";
 import type { HostStats } from "../../util-hoststats";
-import AgentPanel from "../components/dashboard/AgentPanel.vue";
+import NodePanel from "../components/dashboard/NodePanel.vue";
 import DashboardPanel from "../components/dashboard/DashboardPanel.vue";
 import HostStatTile from "../components/dashboard/HostStatTile.vue";
 import StacksOverview from "../components/dashboard/StacksOverview.vue";
@@ -119,7 +119,7 @@ import { formatDuration } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { connection } from "../lib/socket";
 import type { StackInfo } from "../lib/types";
-import { agents } from "../stores/agents";
+import { nodes } from "../stores/nodes";
 import { dockerStats, requestStackList, stackListUpdatedAt, stacksForEndpoint } from "../stores/stacks";
 
 type TileState = "loading" | "ready" | "error";
@@ -148,7 +148,7 @@ const newStackRoute = {
     query: { new: "1" },
 };
 
-const endpoint = computed<string>(() => agents.currentEndpoint);
+const endpoint = computed<string>(() => nodes.currentEndpoint);
 const currentStacks = computed<StackInfo[]>(() => stacksForEndpoint(endpoint.value));
 
 const hostStats = ref<HostStats | null>(null);

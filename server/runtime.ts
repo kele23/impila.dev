@@ -4,10 +4,12 @@ import packageJSON from "../package.json";
 import type { AppConfig } from "./config";
 import { Database } from "./db/database";
 import {
-    AgentRepository,
     ApiTokenRepository,
     ConsoleAuditRepository,
     McpAuditRepository,
+    NodeIdentityRepository,
+    PeerInviteRepository,
+    PeerRepository,
     SettingRepository,
     UserRepository,
 } from "./db/repositories";
@@ -18,7 +20,10 @@ import { ConsoleAuditService } from "./services/console-audit";
 import { FileService } from "./services/files";
 import { StackService } from "./services/stacks";
 import { TerminalService } from "./services/terminals";
-import { AgentService } from "./services/agents";
+import { NodeIdentityService } from "./services/node-identity";
+import { PairingService } from "./services/pairing";
+import { PeerService } from "./services/peers";
+import { PeerManager } from "./peer/manager";
 import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
 import { ClientSession, type WsPeerLike } from "./ws/session";
@@ -75,7 +80,9 @@ export class Runtime {
     readonly packageVersion = resolvePackageVersion();
     readonly database: Database;
     readonly userRepo: UserRepository;
-    readonly agentRepo: AgentRepository;
+    readonly nodeIdentityRepo: NodeIdentityRepository;
+    readonly peerRepo: PeerRepository;
+    readonly peerInviteRepo: PeerInviteRepository;
     readonly settingRepo: SettingRepository;
     readonly auditRepo: ConsoleAuditRepository;
     readonly apiTokenRepo: ApiTokenRepository;
@@ -88,7 +95,10 @@ export class Runtime {
     readonly terminalService: TerminalService;
     readonly stackService: StackService;
     readonly fileService: FileService;
-    readonly agentService: AgentService;
+    readonly nodeIdentity: NodeIdentityService;
+    readonly peers: PeerService;
+    readonly pairing: PairingService;
+    readonly peerManager: PeerManager;
     readonly checkVersion: CheckVersion;
     readonly sessions = new Map<string, ClientSession>();
 
@@ -105,7 +115,9 @@ export class Runtime {
         this.database = new Database(config.dataDir);
         this.userRepo = new UserRepository(this.database);
         this.settingRepo = new SettingRepository(this.database);
-        this.agentRepo = new AgentRepository(this.database);
+        this.nodeIdentityRepo = new NodeIdentityRepository(this.database);
+        this.peerRepo = new PeerRepository(this.database);
+        this.peerInviteRepo = new PeerInviteRepository(this.database);
         this.auditRepo = new ConsoleAuditRepository(this.database);
         this.apiTokenRepo = new ApiTokenRepository(this.database);
         this.mcpAuditRepo = new McpAuditRepository(this.database);
@@ -118,7 +130,10 @@ export class Runtime {
         this.terminalService = new TerminalService(config.stacksDir, config.enableConsole);
         this.stackService = new StackService(config.stacksDir, this.terminalService, this.settings);
         this.fileService = new FileService(config.stacksDir, this.stackService);
-        this.agentService = new AgentService(this.agentRepo);
+        this.nodeIdentity = new NodeIdentityService(this.nodeIdentityRepo);
+        this.peers = new PeerService(this.peerRepo);
+        this.pairing = new PairingService(this.nodeIdentity, this.peers, this.peerInviteRepo);
+        this.peerManager = new PeerManager(this, { peerService: this.peers, identity: this.nodeIdentity });
         this.checkVersion = new CheckVersion(this.settings);
     }
 
@@ -164,6 +179,10 @@ export class Runtime {
         log.info("server", "Connected to the database");
 
         this.ensureJwtSecret();
+
+        // Create the local node identity (if missing) and start the peer mesh.
+        this.nodeIdentity.getIdentity();
+        this.peerManager.start();
 
         const userCount = this.userRepo.count();
         log.debug("server", "User count: " + userCount);
@@ -328,7 +347,6 @@ export class Runtime {
         this.sessions.delete(id);
         session.markDisconnected();
         log.info("server", "Socket disconnected!");
-        session.agentManager.disconnectAll();
         this.terminalService.leaveAllSink(session.id);
     }
 
@@ -362,14 +380,7 @@ export class Runtime {
             log.error("server", error);
         }
 
-        void session.agentManager.sendAgentList().catch((error) => {
-            log.error("agent-manager", error);
-        });
-
-        // Also connect to other dockge instances
-        void session.agentManager.connectAll().catch((error) => {
-            log.error("agent-manager", error);
-        });
+        this.peerManager.pushList([session]);
     }
 
     async getClientIP(session: ClientSession): Promise<string> {
@@ -434,10 +445,19 @@ export class Runtime {
                 stackList: map,
             });
         }
-    }
 
-    async sendAgentList(session: ClientSession) {
-        await session.agentManager.sendAgentList();
+        // Push the local stack list to online peers that may read it.
+        if (this.peerManager.hasReadyPeerWithScope("read")) {
+            if (!stackList) {
+                stackList = await this.stackService.getStackList(useCache);
+            }
+            const peerEndpoint = this.peerManager.localNodeId;
+            const peerMap: Record<string, object> = {};
+            for (const [stackName, stack] of stackList) {
+                peerMap[stackName] = stack.toSimpleJSON(peerEndpoint);
+            }
+            this.peerManager.pushStackList(peerMap);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -466,17 +486,19 @@ export class Runtime {
         this.checkVersion.stopInterval();
         this.settings.stopCacheCleaner();
 
-        // Close connected sessions (and their remote agent clients) first.
+        // Close connected browser sessions first.
         for (const session of Array.from(this.sessions.values())) {
             this.sessions.delete(session.id);
             session.markDisconnected();
-            session.agentManager.disconnectAll();
             try {
                 session.close(1001, "server shutting down");
             } catch {
                 // ignore
             }
         }
+
+        // Close peer tunnels before the database is closed.
+        this.peerManager.dispose();
 
         // TODO: Close all terminals (now implemented on shutdown).
         this.terminalService.disposeAll();

@@ -27,7 +27,7 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
 - ⌨️ Interactive Editor for `compose.yaml`
 - 🦦 Interactive Web Terminal
 - 🔌 MCP server - expose stacks, files, containers and bounded exec to MCP clients over Streamable HTTP with scoped API tokens (see [docs/MCP.md](./docs/MCP.md))
-- 🕷️ (1.4.0 🆕) Multiple agents support - You can manage multiple stacks from different Docker hosts in one single interface
+- 🕸️ Master-master peer mesh - Pair impila nodes with a one-time link or code and manage their stacks and terminals from one UI through an application-encrypted tunnel (see [docs/PEERING.md](./docs/PEERING.md))
 - 🏪 Convert `docker run ...` commands into `compose.yaml`
 - 📙 File based structure - impila won't kidnap your compose files, they are stored on your drive as usual. You can interact with them using normal `docker compose` commands
 
@@ -128,7 +128,7 @@ For a source build: `git pull && docker compose -f compose.build.yaml up -d --bu
 Project layout (single package at the repository root):
 
 - `src/` — Vue 3 client (`src/app/` is the active app)
-- `server/` — Nitro v3 backend (`server/routes/` HTTP + `/ws` routes, `server/plugins/` startup/close hooks, `server/services/` auth/settings/stacks/files/terminals/agents, `server/db/` node:sqlite schema + migrations, `server/ws/` WebSocket RPC dispatch)
+- `server/` — Nitro v3 backend (`server/routes/` HTTP + WebSocket routes for `/ws`, `/ws/peer`, `/api/peer/pair` and `/mcp`; `server/plugins/` startup/close hooks; `server/services/` auth/settings/stacks/files/terminals/peers; `server/peer/` node crypto, encrypted peer tunnel and manager; `server/db/` node:sqlite schema + migrations; `server/ws/` WebSocket RPC dispatch)
 - `common/` — shared code and tests
 - `public/` — static assets (favicons, manifest, `robots.txt`)
 - `scripts/` — build, release and maintenance helpers (including `reset-password.ts` and the Go healthcheck)
@@ -163,12 +163,16 @@ Backend notes:
   database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in
   `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
 - Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`,
-  envelope and dispatch in `server/ws/`). Remote impila agents must use the same protocol;
-  old Socket.IO remote agents are not supported and all instances should be upgraded together.
+  envelope and dispatch in `server/ws/`). Paired nodes connect through `/ws/peer` and pair
+  through `POST /api/peer/pair`; every peer frame is application-layer encrypted and nodes must
+  run the compatible peer protocol (v1). Legacy password-based agents and Socket.IO are removed;
+  upgrade all nodes together. See [docs/PEERING.md](./docs/PEERING.md).
+- Migration v3 (`peer-mesh`) adds the node identity, peer and invite tables and drops the legacy
+  `agent` table (old agent rows and passwords are not migrated; re-pair the nodes).
 - MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens
   (`read`/`write`/`admin` scopes, managed from the account menu), 25 stack/file/container
   tools, per-token rate limits and an `mcp_audit` table. See [docs/MCP.md](./docs/MCP.md).
-  The v1 endpoint manages the local instance only (remote peers are a follow-up).
+  The v1 endpoint manages the local instance only; mesh peers are not reachable through MCP yet.
 - Runtime configuration (environment variables; the built server also accepts the matching
   `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`,
   `--sslKeyPassphrase` and `--enableConsole` CLI flags):
@@ -185,9 +189,9 @@ Backend notes:
     unless TLS is configured in Vite)
   - `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`,
     `TEST_CHECK_VERSION=1` — existing compatibility flags
-- `pnpm reset-password` works directly against the SQLite database (no running Socket.IO
-  server is needed): it resets the first user's password and the JWT secret and, when the
-  server is reachable, disconnects existing browser sessions over `/ws`.
+- `pnpm reset-password` works directly against the SQLite database (no running impila server
+  is needed): it resets the first user's password and the JWT secret and, when the server is
+  reachable, disconnects existing browser sessions over `/ws`.
 
 ## Screenshots
 

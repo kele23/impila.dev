@@ -2,10 +2,10 @@ import { ALL_ENDPOINTS } from "../../common/util-common";
 import { checkLogin } from "../util";
 import { log } from "../log";
 import type { ClientSession } from "./session";
-import type { RpcHandler, RpcReply } from "./context";
+import type { RpcContext, RpcHandler, RpcReply } from "./context";
 import { mainHandlers } from "./handlers/auth-settings";
-import { agentCrudHandlers } from "./handlers/agent-crud";
 import { fileHandlers } from "./handlers/files";
+import { peerHandlers } from "./handlers/peers";
 import { stackHandlers } from "./handlers/stacks";
 import { terminalHandlers } from "./handlers/terminals";
 import { tokenHandlers } from "./handlers/tokens";
@@ -15,7 +15,7 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** Top-level C->S events (old socket.emit(event, ...args)). */
 const topHandlers: Record<string, RpcHandler> = {
     ...mainHandlers,
-    ...agentCrudHandlers,
+    ...peerHandlers,
     ...fileHandlers,
     ...tokenHandlers,
 };
@@ -39,13 +39,7 @@ function makeReply(session: ClientSession, id: number | undefined): RpcReply {
     };
 }
 
-async function invoke(
-    table: Record<string, RpcHandler>,
-    event: string,
-    ctx: { runtime: ClientSession["runtime"]; session: ClientSession },
-    args: unknown[],
-    reply: RpcReply,
-) {
+async function invoke(table: Record<string, RpcHandler>, event: string, ctx: RpcContext, args: unknown[], reply: RpcReply) {
     const handler = table[event];
     if (!handler) {
         log.debug("ws", "Unknown event: " + event);
@@ -85,17 +79,20 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
 
         if (endpoint === ALL_ENDPOINTS) {
             // Send to all endpoints (remote only; never local)
-            log.debug("agent", "Sending to all endpoints: " + eventName);
-            session.agentManager.emitToAllEndpoints(eventName, args);
+            log.debug("peer", "Sending to all endpoints: " + eventName);
+            session.runtime.peerManager.broadcast(eventName, args);
         } else if (!endpoint || endpoint === session.endpoint) {
             // Direct connection or matching endpoint
-            log.debug("agent", "Matched endpoint: " + eventName);
+            log.debug("peer", "Matched endpoint: " + eventName);
             await invoke(agentHandlers, eventName, ctx, args, reply);
-        } else {
-            log.debug("agent", "Proxying request to " + endpoint + " for " + eventName);
-            await session.agentManager.emitToEndpoint(endpoint, eventName, args, (...ackArgs) => {
-                reply(...ackArgs);
+        } else if (session.runtime.peerManager.hasPeer(endpoint)) {
+            log.debug("peer", "Proxying request to " + endpoint + " for " + eventName);
+            session.runtime.peerManager.call(endpoint, eventName, args, (replyArgs) => {
+                reply(...replyArgs);
             });
+        } else {
+            log.debug("peer", "Unknown node: " + endpoint);
+            reply({ ok: false, msg: "Unknown node: " + endpoint });
         }
     } catch (e) {
         if (e instanceof Error) {

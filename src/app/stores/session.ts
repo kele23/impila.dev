@@ -2,7 +2,7 @@ import { reactive } from "vue";
 import { jwtDecode } from "jwt-decode";
 import { connection, connectSocket, emitTopAck, initSocket, onEvent, resetSocket } from "../lib/socket";
 import type { BaseRes, LoginByTokenRes, LoginRes } from "../lib/types";
-import { resetAgents } from "./agents";
+import { resetNodes } from "./nodes";
 import { resetStacks } from "./stacks";
 
 interface JwtPayload {
@@ -185,7 +185,7 @@ export function logout(): void {
     session.allowLoginDialog = true;
     setError(null);
     resetStacks();
-    resetAgents();
+    resetNodes();
     // There is no backend logout handler: a fresh socket handshake drops the old auth state.
     resetSocket();
 }

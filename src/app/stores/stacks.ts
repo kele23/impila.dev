@@ -2,7 +2,7 @@ import { computed, reactive } from "vue";
 import { agentAck, onAgentEvent } from "../lib/socket";
 import { stackKey } from "../lib/format";
 import { translate } from "../lib/i18n";
-import { endpoints } from "./agents";
+import { endpoints } from "./nodes";
 import { notify, notifyAck } from "./toasts";
 import type { BaseRes, DockerStatsRes, GetStackRes, ServiceStatusListRes, StackInfo, StackListPush, StackOperationRes } from "../lib/types";
 
@@ -80,7 +80,7 @@ export function resetStacks(): void {
 
 let initialized = false;
 
-/** Register the agent-wrapped stackList push. Idempotent. */
+/** Register the node-wrapped stackList push. Idempotent. */
 export function initStacks(): void {
     if (initialized) {
         return;
@@ -104,7 +104,7 @@ async function mutate<T extends BaseRes>(endpoint: string, event: string, ...arg
 
 /**
  * Refresh the stack list of one endpoint (default: local) and toast the result.
- * Do not use ALL_ENDPOINTS here: the backend only forwards it to remote agents,
+ * Do not use ALL_ENDPOINTS here: the backend only forwards it to paired nodes,
  * so the local host would never refresh (discovery §3.3).
  */
 export async function requestStackList(endpoint = "", options: { silent?: boolean } = {}): Promise<BaseRes> {
@@ -120,7 +120,7 @@ export async function requestStackList(endpoint = "", options: { silent?: boolea
     }
 }
 
-/** Refresh the local host and every known remote agent (replacement for ALL_ENDPOINTS). */
+/** Refresh the local host and every paired node (replacement for ALL_ENDPOINTS). */
 export async function requestStackListAll(): Promise<void> {
     const targets = endpoints.value.map((item) => item.endpoint);
     const results = await Promise.all(targets.map((endpoint) => requestStackList(endpoint, { silent: true })));

@@ -19,14 +19,14 @@ import BaseToastHost from "./components/ui/BaseToastHost.vue";
 import BrandMark from "./components/ui/BrandMark.vue";
 import LoginPage from "./pages/LoginPage.vue";
 import SetupPage from "./pages/SetupPage.vue";
-import { initAgents } from "./stores/agents";
+import { initNodes } from "./stores/nodes";
 import { initAppInfo } from "./stores/app-info";
 import { initSession, session } from "./stores/session";
 import { initStacks } from "./stores/stacks";
 
 // Register all socket listeners before the session store opens the connection.
 initAppInfo();
-initAgents();
+initNodes();
 initStacks();
 initSession();
 </script>

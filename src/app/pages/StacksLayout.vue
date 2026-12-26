@@ -16,7 +16,7 @@ import StackExplorer from "../components/stacks/StackExplorer.vue";
 import { useMobile } from "../components/stacks/useMobile";
 import { isNewStackQuery, refreshDockerStats } from "../components/stacks/stackWorkspace";
 import { connection } from "../lib/socket";
-import { agents, setCurrentEndpoint } from "../stores/agents";
+import { nodes, setCurrentEndpoint } from "../stores/nodes";
 
 interface CreatedStack {
     name: string;
@@ -46,7 +46,7 @@ function closeNew(): void {
 }
 
 function onCreated(stack: CreatedStack): void {
-    if (agents.currentEndpoint !== stack.endpoint) {
+    if (nodes.currentEndpoint !== stack.endpoint) {
         setCurrentEndpoint(stack.endpoint);
     }
     void router.push("/stacks/" + encodeURIComponent(stack.name));
@@ -68,7 +68,7 @@ function restartStatsPolling(): void {
             return;
         }
         if (connection.connected) {
-            await refreshDockerStats(agents.currentEndpoint);
+            await refreshDockerStats(nodes.currentEndpoint);
         }
         if (disposed || generation !== statsGeneration) {
             return;
@@ -86,7 +86,7 @@ onMounted(() => {
 });
 
 watch(
-    () => agents.currentEndpoint,
+    () => nodes.currentEndpoint,
     () => {
         restartStatsPolling();
     },
