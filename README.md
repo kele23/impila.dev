@@ -42,6 +42,37 @@ Requirements:
 - OS: major Linux distros able to run Docker/Podman (Ubuntu, Debian Bullseye or newer, Raspbian, CentOS, Fedora, ArchLinux); Docker Desktop on Windows/macOS works for the web UI, but impila needs access to the Docker socket
 - Arch: amd64, arm64
 
+Rootless Docker is recommended for new Linux installs: the daemon, impila and its stacks then run under your unprivileged user account. The dashboard reports the daemon mode and warns when Docker is running as root.
+
+### Rootless Docker (recommended)
+
+The repository includes a bootstrap script and a dedicated compose profile. Rootless Docker must be installed for the unprivileged user who will own impila; the script never calls `sudo` and prints the exact root commands when packages are missing.
+
+Requirements: Linux with cgroup v2, enabled unprivileged user namespaces, an `/etc/subuid` and `/etc/subgid` range for your user, `newuidmap`/`newgidmap` (the `uidmap` package; `shadow-utils` on Fedora/RHEL), the Docker CLI, and a systemd user session. Docker Desktop and Podman are not supported by this profile.
+
+```bash
+git clone https://github.com/kele23/impila.dev.git
+cd impila.dev
+
+# One-time root package install. Debian/Ubuntu (Docker apt repository):
+sudo apt-get update
+sudo apt-get install -y docker-ce-rootless-extras docker-ce-cli uidmap
+# Fedora/RHEL (Docker dnf repository): docker-ce-rootless-extras docker-ce-cli shadow-utils
+
+# Preflight, install/start rootless Docker, enable linger, validate it and write .env.rootless
+./scripts/setup-rootless.sh
+
+# Use the rootless daemon for this shell and start impila
+export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+docker compose --env-file .env.rootless -f compose.rootless.yaml up -d
+```
+
+Open http://localhost:5001 and create the admin account on the first run. The script is idempotent; it checks the host prerequisites, installs or reuses rootless Docker, enables linger, verifies that the daemon reports `rootless`, runs `hello-world`, and confirms that a container process runs under an unprivileged host UID. It writes `.env.rootless` with the socket path and user-owned `data` and `stacks` directories (override with `--data-dir`, `--stacks-dir` and `--env-file`). Use `--dry-run` to preview, `--skip-smoke` to skip container/network checks (for example offline), and `--upstream` to install the static rootless binaries from `https://get.docker.com/rootless` when no distro package is available. Run `./scripts/setup-rootless.sh --help` for all options.
+
+**Why `user: "0:0"` in the rootless profile?** Rootless Docker maps container UID 0 to the unprivileged host user, so your socket, data and stack files appear root-owned inside the container. Keeping namespace root is what lets impila use the user-owned socket and write stack files, while the processes on the host remain your normal account, never host root. `compose.rootless.yaml` mounts only the rootless socket, keeps the console off, sets `no-new-privileges`, and does not set `PUID`/`PGID` (chown would move files to a subordinate UID). Never mount `/var/run/docker.sock` in this profile.
+
+Rootless limits to know about: publishing ports below 1024 requires additional configuration (publish higher ports); if container networking or port publishing fails, install `slirp4netns` or `pasta` for your distribution. Linger must stay enabled for the daemon to start at boot without an active login. Passkeys still require a secure context (HTTPS or localhost). The dashboard shows `rootless`, `rootful`, `unavailable` or `unknown` for the detected Docker daemon, and the server logs the same result at startup. For updates, use `docker compose --env-file .env.rootless -f compose.rootless.yaml pull` followed by `up -d` with the same `DOCKER_HOST`.
+
 ### Docker Compose (published image)
 
 - Default stacks directory: `/opt/stacks`
@@ -92,7 +123,7 @@ docker run -d --name impila --restart unless-stopped \
 - **Port and host**: `IMPILA_PORT` (default `5001`) and `IMPILA_HOSTNAME`; the container exposes port `5001`.
 - **HTTPS/WSS**: `IMPILA_SSL_KEY`, `IMPILA_SSL_CERT` and `IMPILA_SSL_KEY_PASSPHRASE` (for an encrypted private key).
 - **Passkeys**: passkey sign-in requires a secure context (HTTPS or localhost). By default the RP ID is the request hostname and only the same origin is accepted; behind a reverse proxy set `IMPILA_WEBAUTHN_ORIGINS` (comma-separated, e.g. `https://impila.example.com`), optionally `IMPILA_WEBAUTHN_RP_ID` (e.g. `example.com`) and `IMPILA_WEBAUTHN_RP_NAME`. After the first passkey is enrolled, password login is disabled until an admin resets the credentials; recovery codes and the CLI `pnpm reset-password` are the fallbacks.
-- **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila.
+ - **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila in rootful setups. Leave them unset in rootless mode: stack files already belong to your host user and chown would move them to a subordinate UID.
 - **Private registries**: mount `/root/.docker/:/root/.docker`.
 
 ### Users, roles and tags
@@ -128,6 +159,13 @@ docker compose pull && docker compose up -d
 
 For a source build: `git pull && docker compose -f compose.build.yaml up -d --build`.
 
+For a rootless install (with `DOCKER_HOST` set as shown above):
+
+```bash
+docker compose --env-file .env.rootless -f compose.rootless.yaml pull
+docker compose --env-file .env.rootless -f compose.rootless.yaml up -d
+```
+
 ## Development
 
 Project layout (single package at the repository root):
@@ -136,7 +174,7 @@ Project layout (single package at the repository root):
 - `server/` — Nitro v3 backend (`server/routes/` HTTP + WebSocket routes for `/ws`, `/ws/peer`, `/api/peer/pair` and `/mcp`; `server/plugins/` startup/close hooks; `server/services/` auth/settings/stacks/files/terminals/peers; `server/peer/` node crypto, encrypted peer tunnel and manager; `server/db/` node:sqlite schema + migrations; `server/ws/` WebSocket RPC dispatch)
 - `common/` — shared code and tests
 - `public/` — static assets (favicons, manifest, `robots.txt`)
-- `scripts/` — build, release and maintenance helpers (including `reset-password.ts` and the Go healthcheck)
+ - `scripts/` — build, release and maintenance helpers (including `setup-rootless.sh`, `reset-password.ts` and the Go healthcheck)
 - `docs/` — design, planning and contribution documents
 
 Requirements: Node.js >= 24 and pnpm 11.

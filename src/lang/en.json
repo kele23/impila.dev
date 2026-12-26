@@ -340,7 +340,15 @@
             "connecting": "connecting",
             "version": "Version",
             "scopes": "Permissions",
-            "lastSeen": "Last seen"
+            "lastSeen": "Last seen",
+            "docker": "Docker",
+            "dockerRootless": "rootless",
+            "dockerRootful": "rootful",
+            "dockerUnavailable": "unavailable",
+            "dockerUnknown": "unknown",
+            "dockerRootfulWarning": "Docker is running as root",
+            "dockerRootfulHint": "The daemon has full privileges on this host. Rootless mode keeps Docker, Impila and its stacks under your user account.",
+            "dockerSetup": "Rootless setup"
         },
         "update": {
             "chip": "update",

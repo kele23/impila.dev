@@ -1,0 +1,34 @@
+# Rootless Docker profile for Impila.
+#
+# Prepare the daemon, env file and directories first:
+#   scripts/setup-rootless.sh
+#   export DOCKER_HOST=unix:///run/user/$(id -u)/docker.sock
+#   docker compose --env-file .env.rootless -f compose.rootless.yaml up -d
+#
+# Rootless Docker maps container UID 0 to the unprivileged host user, so your
+# socket, data and stack files look root-owned inside the container. Keep
+# user: "0:0": on the host these processes run as your normal account.
+# Never mount /var/run/docker.sock (the rootful socket) here.
+services:
+  impila:
+    image: ghcr.io/kele23/impila.dev:latest
+    restart: unless-stopped
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      # Host Port : Container Port (rootless can publish unprivileged ports)
+      - "5001:5001"
+    volumes:
+      # Must point at the rootless daemon socket, not /var/run/docker.sock.
+      - "${DOCKER_SOCKET:?Run scripts/setup-rootless.sh or set DOCKER_SOCKET}:/var/run/docker.sock"
+      - "${IMPILA_DATA_DIR:-./data}:/app/data"
+      # Stacks directory: host path and container path MUST match.
+      - "${IMPILA_STACKS_DIR:?Set IMPILA_STACKS_DIR}:${IMPILA_STACKS_DIR:?Set IMPILA_STACKS_DIR}"
+    environment:
+      - "IMPILA_STACKS_DIR=${IMPILA_STACKS_DIR:?Set IMPILA_STACKS_DIR}"
+      # Host console stays off by default: a root shell in the container would
+      # also have the Docker socket and stack files.
+      # - IMPILA_ENABLE_CONSOLE=true
+      # Do not set PUID/PGID here. In rootless mode stack files already belong
+      # to your host user; chown would move them to a subordinate UID.

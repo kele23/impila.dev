@@ -341,6 +341,7 @@ export interface InfoPush {
     latestVersion?: string;
     isContainer?: boolean;
     primaryHostname?: string;
+    dockerMode?: "rootless" | "rootful" | "unavailable" | "unknown";
 }
 export interface SelectOption {
     value: string;

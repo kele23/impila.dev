@@ -38,6 +38,7 @@ import { PeerService } from "./services/peers";
 import { PeerManager } from "./peer/manager";
 import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
+import { detectDockerMode, type DockerMode } from "./services/docker";
 import { ClientSession, type WsPeerLike } from "./ws/session";
 import { generatePasswordHash } from "./password-hash";
 import { genSecret, isDev } from "../common/util-common";
@@ -129,12 +130,16 @@ export class Runtime {
 
     jwtSecret = "";
     needSetup = false;
+    /** Docker daemon mode reported to the UI (rootless, rootful, unavailable, unknown). */
+    dockerMode: DockerMode = "unknown";
+    dockerModeError?: string;
 
     private cronInterval?: ReturnType<typeof setInterval>;
     private devTerminalInterval?: ReturnType<typeof setInterval>;
     private signalHandlers: Array<{ signal: NodeJS.Signals; handler: () => void }> = [];
     private disposed = false;
     private initialized = false;
+    private dockerModeLoading = false;
 
     constructor(readonly config: AppConfig) {
         this.database = new Database(config.dataDir);
@@ -243,6 +248,7 @@ export class Runtime {
 
         this.installSignalLogging();
         this.startBackground();
+        void this.refreshDockerMode();
     }
 
     private initDataDir() {
@@ -471,7 +477,47 @@ export class Runtime {
             latestVersion: latestVersionProperty,
             isContainer,
             primaryHostname: await this.settings.get("primaryHostname"),
+            dockerMode: this.dockerMode,
         });
+    }
+
+    /** Detect and log whether the reachable Docker daemon runs rootless. */
+    async refreshDockerMode(notifySessions = true) {
+        if (this.dockerModeLoading) {
+            return;
+        }
+        this.dockerModeLoading = true;
+        try {
+            const result = await detectDockerMode();
+            const changed = result.mode !== this.dockerMode;
+            this.dockerMode = result.mode;
+            this.dockerModeError = result.error;
+            if (changed) {
+                if (result.mode === "rootless") {
+                    log.info("docker", "Docker daemon is running in rootless mode.");
+                } else if (result.mode === "rootful") {
+                    log.warn(
+                        "docker",
+                        "Docker daemon is running as root. Consider switching to rootless mode: https://github.com/kele23/impila.dev#rootless-docker-recommended",
+                    );
+                } else if (result.mode === "unavailable") {
+                    log.debug("docker", "Docker daemon unavailable: " + (result.error ?? "unknown error"));
+                } else {
+                    log.debug("docker", "Could not determine Docker daemon mode: " + (result.error ?? "unknown error"));
+                }
+            }
+            if (changed && notifySessions) {
+                for (const session of this.sessions.values()) {
+                    if (session.userID) {
+                        void this.sendInfo(session).catch((error) => {
+                            log.error("server", error);
+                        });
+                    }
+                }
+            }
+        } finally {
+            this.dockerModeLoading = false;
+        }
     }
 
     /** Send stack list to all logged-in sockets. */

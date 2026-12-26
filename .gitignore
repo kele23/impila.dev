@@ -1,5 +1,6 @@
 # Should update .dockerignore as well
 .env
+/.env.rootless
 /node_modules
 /.idea
 /data

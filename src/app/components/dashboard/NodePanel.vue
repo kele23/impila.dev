@@ -23,6 +23,12 @@
                     <dt>{{ $t("dashboard.node.connection") }}</dt>
                     <dd class="mono">{{ connectionLabel }}</dd>
                 </div>
+                <div>
+                    <dt>{{ $t("dashboard.node.docker") }}</dt>
+                    <dd>
+                        <BaseBadge :tone="dockerModeTone" dot>{{ dockerModeLabel }}</BaseBadge>
+                    </dd>
+                </div>
             </template>
             <template v-else>
                 <div>
@@ -52,6 +58,20 @@
                 </div>
             </template>
         </dl>
+
+        <div v-if="current.isLocal && appInfo.dockerMode === 'rootful'" class="docker-box">
+            <div class="ub-top">
+                <Icon name="alert" :size="14" />
+                <span class="ub-title">{{ $t("dashboard.node.dockerRootfulWarning") }}</span>
+            </div>
+            <p class="ub-text">{{ $t("dashboard.node.dockerRootfulHint") }}</p>
+            <div class="ub-actions">
+                <a class="btn btn-accent btn-sm" :href="rootlessDocsUrl" target="_blank" rel="noopener noreferrer">
+                    <Icon name="external" :size="13" />
+                    <span>{{ $t("dashboard.node.dockerSetup") }}</span>
+                </a>
+            </div>
+        </div>
 
         <div v-if="hasNewVersion" class="update-box">
             <div class="ub-top">
@@ -84,6 +104,7 @@ import DashboardPanel from "./DashboardPanel.vue";
 
 const { t, locale } = useI18n();
 const releasesUrl = "https://github.com/kele23/impila.dev/releases";
+const rootlessDocsUrl = "https://github.com/kele23/impila.dev#rootless-docker-recommended";
 
 const current = computed(() => currentNode.value);
 const peer = computed(() => (current.value.isLocal ? null : (nodes.list[current.value.endpoint] ?? null)));
@@ -135,6 +156,29 @@ const versionLabel = computed<string>(() => {
     }
     const version = peer.value?.version ?? "";
     return version ? "v" + version : "—";
+});
+
+const dockerModeLabel = computed<string>(() => {
+    switch (appInfo.dockerMode) {
+        case "rootless":
+            return t("dashboard.node.dockerRootless");
+        case "rootful":
+            return t("dashboard.node.dockerRootful");
+        case "unavailable":
+            return t("dashboard.node.dockerUnavailable");
+        default:
+            return t("dashboard.node.dockerUnknown");
+    }
+});
+
+const dockerModeTone = computed<"neutral" | "ok" | "warn" | "err" | "accent">(() => {
+    if (appInfo.dockerMode === "rootless") {
+        return "ok";
+    }
+    if (appInfo.dockerMode === "rootful") {
+        return "warn";
+    }
+    return "neutral";
 });
 
 const peerScopes = computed<ApiTokenScope[]>(() => peer.value?.scopes ?? []);
@@ -200,7 +244,8 @@ const lastSeenLabel = computed<string>(() => {
     gap: 4px;
 }
 
-.update-box {
+.update-box,
+.docker-box {
     margin: 2px 12px 12px;
     padding: 10px 12px;
     border: 1px solid var(--warn-line);

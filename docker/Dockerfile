@@ -61,6 +61,10 @@ RUN pnpm build
 ############################################
 FROM base AS release
 WORKDIR /app
+# The container stays root by design. Under rootless Docker, container UID 0 is
+# mapped to the unprivileged host user, and the user-owned socket, data and stack
+# bind mounts appear root-owned inside. See compose.rootless.yaml and README
+# "Rootless Docker (recommended)". Rootful setups are flagged by the app.
 COPY --chown=node:node --from=build_healthcheck /app/scripts/healthcheck /app/scripts/healthcheck
 COPY --from=build /app/.output /app/.output
 COPY --chown=node:node package.json ./package.json

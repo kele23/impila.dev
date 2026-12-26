@@ -8,11 +8,13 @@ export const appInfo = reactive<{
     latestVersion: string | null;
     isContainer: boolean;
     primaryHostname: string | null;
+    dockerMode: "rootless" | "rootful" | "unavailable" | "unknown" | null;
 }>({
     version: null,
     latestVersion: null,
     isContainer: false,
     primaryHostname: null,
+    dockerMode: null,
 });
 
 // Compiled to a static string by vite.config.ts (`define`).
@@ -45,6 +47,7 @@ function applyInfo(info: InfoPush): void {
     appInfo.latestVersion = info.latestVersion ?? null;
     appInfo.isContainer = info.isContainer === true;
     appInfo.primaryHostname = info.primaryHostname ?? null;
+    appInfo.dockerMode = info.dockerMode ?? null;
     if (previousVersion && appInfo.version && previousVersion !== appInfo.version) {
         // The backend was upgraded while this SPA was open: reload, as the legacy mixin did.
         location.reload();
