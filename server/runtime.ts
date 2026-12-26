@@ -3,15 +3,24 @@ import * as path from "node:path";
 import packageJSON from "../package.json";
 import type { AppConfig } from "./config";
 import { Database } from "./db/database";
-import { AgentRepository, ConsoleAuditRepository, SettingRepository, UserRepository } from "./db/repositories";
+import {
+    AgentRepository,
+    ApiTokenRepository,
+    ConsoleAuditRepository,
+    McpAuditRepository,
+    SettingRepository,
+    UserRepository,
+} from "./db/repositories";
 import { SettingsService } from "./services/settings";
 import { AuthService } from "./services/auth";
+import { ApiTokenService } from "./services/api-tokens";
 import { ConsoleAuditService } from "./services/console-audit";
 import { FileService } from "./services/files";
 import { StackService } from "./services/stacks";
 import { TerminalService } from "./services/terminals";
 import { AgentService } from "./services/agents";
 import { CheckVersion } from "./services/version";
+import { McpAuditService } from "./services/mcp-audit";
 import { ClientSession, type WsPeerLike } from "./ws/session";
 import { generatePasswordHash } from "./password-hash";
 import { genSecret, isDev } from "../common/util-common";
@@ -69,9 +78,13 @@ export class Runtime {
     readonly agentRepo: AgentRepository;
     readonly settingRepo: SettingRepository;
     readonly auditRepo: ConsoleAuditRepository;
+    readonly apiTokenRepo: ApiTokenRepository;
+    readonly mcpAuditRepo: McpAuditRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
+    readonly apiTokens: ApiTokenService;
     readonly consoleAudit: ConsoleAuditService;
+    readonly mcpAudit: McpAuditService;
     readonly terminalService: TerminalService;
     readonly stackService: StackService;
     readonly fileService: FileService;
@@ -94,10 +107,14 @@ export class Runtime {
         this.settingRepo = new SettingRepository(this.database);
         this.agentRepo = new AgentRepository(this.database);
         this.auditRepo = new ConsoleAuditRepository(this.database);
+        this.apiTokenRepo = new ApiTokenRepository(this.database);
+        this.mcpAuditRepo = new McpAuditRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo);
+        this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
         this.consoleAudit = new ConsoleAuditService(this.auditRepo, this.settings);
+        this.mcpAudit = new McpAuditService(this.mcpAuditRepo);
         this.terminalService = new TerminalService(config.stacksDir, config.enableConsole);
         this.stackService = new StackService(config.stacksDir, this.terminalService, this.settings);
         this.fileService = new FileService(config.stacksDir, this.stackService);

@@ -60,4 +60,41 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 2,
+        name: "mcp-api-tokens-and-audit",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS api_token (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id INTEGER NOT NULL,
+                    label TEXT NOT NULL,
+                    prefix TEXT NOT NULL,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    scopes TEXT NOT NULL,
+                    expires_at TEXT,
+                    revoked_at TEXT,
+                    last_used_at TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS index_api_token_user_id ON api_token(user_id);
+                CREATE INDEX IF NOT EXISTS index_api_token_prefix ON api_token(prefix);
+
+                CREATE TABLE IF NOT EXISTS mcp_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_id INTEGER,
+                    user_id INTEGER,
+                    tool TEXT NOT NULL,
+                    required_scope TEXT NOT NULL,
+                    ok INTEGER NOT NULL,
+                    error_code TEXT,
+                    duration_ms INTEGER NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS index_mcp_audit_created_at ON mcp_audit(created_at);
+            `);
+        },
+    },
 ];

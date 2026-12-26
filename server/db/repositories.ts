@@ -38,6 +38,31 @@ export interface ConsoleAuditRow {
     created: string;
 }
 
+export interface ApiTokenRow {
+    id: number;
+    user_id: number;
+    label: string;
+    prefix: string;
+    token_hash: string;
+    scopes: string;
+    expires_at: string | null;
+    revoked_at: string | null;
+    last_used_at: string | null;
+    created_at: string;
+}
+
+export interface McpAuditRow {
+    id: number;
+    token_id: number | null;
+    user_id: number | null;
+    tool: string;
+    required_scope: string;
+    ok: number;
+    error_code: string | null;
+    duration_ms: number;
+    created_at: string;
+}
+
 export class UserRepository {
     constructor(private db: Database) {}
 
@@ -161,6 +186,82 @@ export class ConsoleAuditRepository {
 
     count(): number {
         const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM console_audit");
+        return Number(row?.count ?? 0);
+    }
+}
+
+export class ApiTokenRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        userId: number;
+        label: string;
+        prefix: string;
+        tokenHash: string;
+        scopes: string;
+        expiresAt: string | null;
+        createdAt: string;
+    }): ApiTokenRow {
+        const result = this.db.run(
+            "INSERT INTO api_token (user_id, label, prefix, token_hash, scopes, expires_at, revoked_at, last_used_at, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?)",
+            [row.userId, row.label, row.prefix, row.tokenHash, row.scopes, row.expiresAt, row.createdAt],
+        );
+        return this.findById(result.lastInsertRowid) as ApiTokenRow;
+    }
+
+    findById(id: number): ApiTokenRow | undefined {
+        return this.db.get<ApiTokenRow>("SELECT * FROM api_token WHERE id = ?", [id]);
+    }
+
+    findByPrefix(prefix: string): ApiTokenRow[] {
+        return this.db.all<ApiTokenRow>("SELECT * FROM api_token WHERE prefix = ?", [prefix]);
+    }
+
+    listByUser(userId: number): ApiTokenRow[] {
+        return this.db.all<ApiTokenRow>("SELECT * FROM api_token WHERE user_id = ? ORDER BY id DESC", [userId]);
+    }
+
+    updateLastUsed(id: number, lastUsedAt: string) {
+        this.db.run("UPDATE api_token SET last_used_at = ? WHERE id = ?", [lastUsedAt, id]);
+    }
+
+    revoke(id: number, userId: number, revokedAt: string): boolean {
+        const result = this.db.run("UPDATE api_token SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL", [
+            revokedAt,
+            id,
+            userId,
+        ]);
+        return result.changes > 0;
+    }
+}
+
+export class McpAuditRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        tokenId: number | null;
+        userId: number | null;
+        tool: string;
+        requiredScope: string;
+        ok: boolean;
+        errorCode: string | null;
+        durationMs: number;
+        createdAt: string;
+    }) {
+        this.db.run(
+            "INSERT INTO mcp_audit (token_id, user_id, tool, required_scope, ok, error_code, duration_ms, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [row.tokenId, row.userId, row.tool, row.requiredScope, row.ok ? 1 : 0, row.errorCode, row.durationMs, row.createdAt],
+        );
+    }
+
+    list(limit: number, offset: number): McpAuditRow[] {
+        return this.db.all<McpAuditRow>("SELECT * FROM mcp_audit ORDER BY id DESC LIMIT ? OFFSET ?", [limit, offset]);
+    }
+
+    count(): number {
+        const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM mcp_audit");
         return Number(row?.count ?? 0);
     }
 }

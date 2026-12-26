@@ -8,6 +8,7 @@ import { agentCrudHandlers } from "./handlers/agent-crud";
 import { fileHandlers } from "./handlers/files";
 import { stackHandlers } from "./handlers/stacks";
 import { terminalHandlers } from "./handlers/terminals";
+import { tokenHandlers } from "./handlers/tokens";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -16,6 +17,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...mainHandlers,
     ...agentCrudHandlers,
     ...fileHandlers,
+    ...tokenHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */

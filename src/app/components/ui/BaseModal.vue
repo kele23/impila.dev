@@ -1,6 +1,6 @@
 <template>
     <Teleport to="body">
-        <div v-if="open" class="modal-backdrop" @mousedown.self="close">
+        <div v-if="open" class="modal-backdrop" :style="{ zIndex }" @mousedown.self="close">
             <div
                 ref="panel"
                 class="modal-panel card"
@@ -39,11 +39,13 @@ const props = withDefaults(
         title?: string;
         size?: "sm" | "md" | "lg";
         closable?: boolean;
+        zIndex?: number;
     }>(),
     {
         title: "",
         size: "md",
         closable: true,
+        zIndex: 200,
     },
 );
 

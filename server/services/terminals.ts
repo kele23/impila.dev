@@ -341,6 +341,12 @@ export class Terminal {
             }
         }
     }
+
+    /** Hard-stop the PTY (used by bounded non-interactive callers). */
+    public forceKill() {
+        this._interrupted = true;
+        this.killPty("SIGKILL");
+    }
 }
 
 /**

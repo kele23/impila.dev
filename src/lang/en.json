@@ -596,5 +596,77 @@
             "bash": "bash",
             "sh": "sh"
         }
+    },
+    "apiTokens": {
+        "title": "API tokens",
+        "description": "Personal access tokens authenticate API and MCP clients. Treat them like passwords.",
+        "menu": "API tokens",
+        "loading": "Loading tokens…",
+        "retry": "Retry",
+        "expired": "Expired",
+        "list": {
+            "title": "Existing tokens"
+        },
+        "empty": {
+            "title": "No API tokens yet",
+            "description": "Create a token to let an API or MCP client act on your behalf."
+        },
+        "meta": {
+            "created": "Created {date}",
+            "lastUsed": "Last used {date}",
+            "neverUsed": "Never used",
+            "expires": "Expires {date}",
+            "neverExpires": "Never expires"
+        },
+        "scope": {
+            "read": "Read",
+            "write": "Write",
+            "admin": "Admin"
+        },
+        "created": {
+            "title": "Token created",
+            "warning": "Copy this token now. It will not be shown again. If you lose it, revoke this token and create a new one.",
+            "secretLabel": "Token",
+            "copy": "Copy",
+            "copied": "Token copied.",
+            "copyFailed": "Could not copy the token. Select the field and copy it manually.",
+            "success": "Token created.",
+            "done": "Done"
+        },
+        "form": {
+            "title": "Create a token",
+            "label": "Label",
+            "labelPlaceholder": "e.g. Home automation",
+            "labelHint": "Up to 100 characters. Only visible to you.",
+            "labelRequired": "Enter a label for this token.",
+            "labelTooLong": "The label must be 100 characters or fewer.",
+            "scope": "Permissions",
+            "scopeHint": "Write includes read; admin adds terminal/exec and destructive actions (down, delete).",
+            "scopeRead": "Read only",
+            "scopeReadWrite": "Read + write",
+            "scopeAdmin": "Admin",
+            "expiry": "Expires",
+            "expiry30": "30 days",
+            "expiry90": "90 days",
+            "expiry365": "365 days",
+            "expiryNever": "Never",
+            "submit": "Create token"
+        },
+        "revoke": {
+            "action": "Revoke",
+            "title": "Revoke API token",
+            "confirm": "Revoke {label}? Any client using this token will stop working immediately.",
+            "confirmButton": "Revoke",
+            "success": "Token revoked."
+        },
+        "errors": {
+            "offline": "Connection lost. Token management is unavailable until the connection is restored.",
+            "notConnected": "Not connected to the server. Try again once the connection is restored.",
+            "generic": "The request failed. Try again.",
+            "timeout": "The server did not respond. Try again.",
+            "loadFailed": "Could not load API tokens.",
+            "createFailed": "Could not create the token.",
+            "revokeFailed": "Could not revoke the token."
+        }
     }
 }

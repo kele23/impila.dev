@@ -26,6 +26,7 @@ A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive
   - Update Docker Images
 - ⌨️ Interactive Editor for `compose.yaml`
 - 🦦 Interactive Web Terminal
+- 🔌 MCP server - expose stacks, files, containers and bounded exec to MCP clients over Streamable HTTP with scoped API tokens (see [docs/MCP.md](./docs/MCP.md))
 - 🕷️ (1.4.0 🆕) Multiple agents support - You can manage multiple stacks from different Docker hosts in one single interface
 - 🏪 Convert `docker run ...` commands into `compose.yaml`
 - 📙 File based structure - impila won't kidnap your compose files, they are stored on your drive as usual. You can interact with them using normal `docker compose` commands
@@ -164,6 +165,10 @@ Backend notes:
 - Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`,
   envelope and dispatch in `server/ws/`). Remote impila agents must use the same protocol;
   old Socket.IO remote agents are not supported and all instances should be upgraded together.
+- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens
+  (`read`/`write`/`admin` scopes, managed from the account menu), 25 stack/file/container
+  tools, per-token rate limits and an `mcp_audit` table. See [docs/MCP.md](./docs/MCP.md).
+  The v1 endpoint manages the local instance only (remote peers are a follow-up).
 - Runtime configuration (environment variables; the built server also accepts the matching
   `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`,
   `--sslKeyPassphrase` and `--enableConsole` CLI flags):

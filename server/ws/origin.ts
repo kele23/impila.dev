@@ -6,6 +6,11 @@ export interface OriginCheckResult {
     status?: number;
 }
 
+export interface OriginCheckOptions {
+    /** Keep the legacy info log for missing Origin headers (WS default). */
+    logMissingOrigin?: boolean;
+}
+
 export function getUpgradeRequestIP(request: Request): string {
     const requestWithIP = request as Request & { ip?: string };
     if (typeof requestWithIP.ip === "string") {
@@ -19,7 +24,7 @@ export function getUpgradeRequestIP(request: Request): string {
  * UPTIME_KUMA_WS_ORIGIN_CHECK=bypass; otherwise a present Origin must match
  * the Host header. Missing Origin (server-side remote agents) is allowed.
  */
-export function checkOrigin(request: Request): OriginCheckResult {
+export function checkOrigin(request: Request, options: OriginCheckOptions = {}): OriginCheckResult {
     const bypass = isDev || process.env.UPTIME_KUMA_WS_ORIGIN_CHECK === "bypass";
     const ip = getUpgradeRequestIP(request);
 
@@ -45,7 +50,9 @@ export function checkOrigin(request: Request): OriginCheckResult {
             return { ok: false, status: 403 };
         }
     } else {
-        log.info("auth", `Origin is not set, IP: ${ip}`);
+        if (options.logMissingOrigin !== false) {
+            log.info("auth", `Origin is not set, IP: ${ip}`);
+        }
     }
 
     return { ok: true };

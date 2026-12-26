@@ -1,0 +1,151 @@
+# MCP server
+
+impila exposes a [Model Context Protocol](https://modelcontextprotocol.io/) server over
+**Streamable HTTP** at `/mcp`. MCP clients can list stacks, read and write files, control
+services and run bounded commands using a scoped personal access token (PAT).
+
+> Scope of v1: the **local impila instance only**. Remote agents/peers and settings endpoints
+> are not exposed through MCP yet. The server is stateless and returns JSON responses; only
+> `POST` (and `OPTIONS`) are supported (`GET`/`DELETE` return `405`).
+
+## Quick start
+
+1. Start impila (see [README](../README.md)); use HTTPS in front of it when it is reachable
+   from other machines. TLS is recommended because the token travels in the `Authorization`
+   header, but the token itself is never accepted as a query parameter.
+2. Open the account menu (top right) → **API tokens** → create a token: give it a label,
+   choose a scope and an expiry (30/90/365 days or never; default 90 days).
+3. Copy the token. It starts with `imp_` and is shown **only once**; impila stores only its
+   SHA-256 hash and a short display prefix.
+4. Point an MCP Streamable HTTP client at `https://<your-impila>:5001/mcp` with the header
+   `Authorization: Bearer <token>`. Example for clients using the `mcpServers` JSON shape
+   (Claude Code-style):
+
+```json
+{
+  "mcpServers": {
+    "impila": {
+      "type": "http",
+      "url": "https://impila.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer imp_..."
+      }
+    }
+  }
+}
+```
+
+Clients that speak MCP over HTTP should use JSON responses (no SSE stream is kept open).
+The server replies to `initialize` with `serverInfo.name: "impila"`.
+
+## Authentication and scopes
+
+- Every `/mcp` request needs `Authorization: Bearer imp_...`; missing, invalid, revoked or
+  expired tokens get `401` with `WWW-Authenticate: Bearer`.
+- Enabling `IMPILA_DISABLE_AUTH` / auth-disabled mode does **not** bypass MCP
+  authentication: a PAT is always required.
+- Scopes are hierarchical and stored with their implied lower scopes:
+
+| Scope | Meaning |
+|---|---|
+| `read` | List/inspect stacks, services, logs, stats and files; query operation status |
+| `write` | Everything in `read`, plus stack deploy/save/start/stop/restart/update, stop an operation, service actions, and file create/write/rename/delete |
+| `admin` | Everything in `write`, plus `docker compose down`, stack deletion and `stack_exec` |
+
+- Tokens are per user, listed only to their owner and revocable immediately; `last_used_at` is
+  updated on successful authentication. The list API never returns a token value or hash.
+- Tools the token's scopes do not allow are not listed in `tools/list` and are rejected if
+  called directly.
+
+## Tools
+
+All tools return JSON text content. Failures use `isError: true` with
+`{ "ok": false, "error": { "code", "message" }, ...details }`; successful results start with
+`{ "ok": true, ... }`. Annotations mark read-only and destructive tools.
+
+### Read scope
+
+| Tool | Arguments | Description |
+|---|---|---|
+| `stacks_list` | — | List stacks and their status |
+| `stack_get` | `stack` | Get one stack (metadata, compose/env paths) |
+| `stack_services_status` | `stack` | Service/container status list for a stack |
+| `stack_logs` | `stack`, `tail?` (default 100, max 1000), `service?` | Bounded `docker compose logs --no-color` output (30 s timeout) |
+| `stack_operation_status` | `stack` | Current/last operation state for the stack |
+| `docker_stats` | — | Docker container stats |
+| `files_list` | `stack`, `path?` | List files inside a stack directory |
+| `file_read` | `stack`, `path` | Read a text file inside a stack directory |
+
+### Write scope
+
+| Tool | Arguments | Description |
+|---|---|---|
+| `stack_save` | `stack`, `compose`, `env?`, `expectedMtimeMs?`, `envExpectedMtimeMs?` | Create/overwrite `compose.yaml`/accepted compose file and optional `.env`; overwrites require the matching mtime unless the file is new |
+| `stack_deploy` | `stack`, `build?` | Deploy a saved stack |
+| `stack_start` / `stack_stop` / `stack_restart` / `stack_update` | `stack` | Stack lifecycle actions |
+| `stack_operation_stop` | `stack` | Interrupt the running stack operation |
+| `service_start` / `service_stop` / `service_restart` | `stack`, `service` | Single-service actions |
+| `file_write` | `stack`, `path`, `content`, `expectedMtimeMs` | Overwrite an existing text file; `expectedMtimeMs` (from `file_read`) is required. Use `file_create` for new files |
+| `file_create` | `stack`, `path`, `content?` | Create a file (optionally with content) |
+| `file_rename` | `stack`, `from`, `to` | Move/rename within the stack |
+| `file_delete` | `stack`, `path` | Delete a file or empty folder inside the stack |
+
+### Admin scope
+
+| Tool | Arguments | Description |
+|---|---|---|
+| `stack_down` | `stack` | `docker compose down` (containers/networks removed) |
+| `stack_delete` | `stack` | `docker compose down` and delete the stack directory |
+| `stack_exec` | `stack`, `service`, `command`, `timeoutMs?` (1–60000, default 30000) | Non-interactive `docker compose exec -T <service> sh -lc <command>` with bounded output/timeout |
+
+### Limits and safety
+
+- Stack operations use a headless terminal sink and time out after 120 s; output is capped at
+  256 KiB (ANSI stripped). A timeout kills the process group and returns a `timeout` error.
+- One stack operation at a time: concurrent operations on the same stack return a `busy`
+  error. Log/exec commands use bounded `runCommand` timeouts and never leave keep-alive
+  terminals attached.
+- Files are confined to their stack directory with the same validation as the web UI
+  (path traversal, symlink and size rules: read up to 256 KiB, write up to 768 KiB).
+- `stack_save` validates `.env` before writing and requires `expectedMtimeMs` when
+  overwriting an existing compose file; when both files exist, `.env` needs its own
+  `envExpectedMtimeMs`. Content, sizes and both mtimes are pre-checked before anything is
+  written, and a compose write is rolled back if the following `.env` write still fails.
+  Failed new-stack saves remove the directory they created. Any overwrite of an existing
+  file via `file_write` also requires the mtime returned by `file_read`.
+- Use read-only tokens by default; grant `write`/`admin` only when needed. `admin` can run
+  arbitrary commands inside containers and delete stacks — treat it like root.
+
+## Transport, auth and rate limits
+
+- `POST /mcp` is the only MCP method. `OPTIONS` returns `204` with `Allow: POST, OPTIONS`;
+  `GET`/`DELETE` return `405`. The server is stateless (no session ID, no SSE stream).
+- Requests with an `Origin` header must match the `Host` header (the existing
+  `UPTIME_KUMA_WS_ORIGIN_CHECK`/dev bypass applies); requests without `Origin` (server-side
+  MCP clients) are allowed. No CORS headers are sent for browser clients.
+- Rate limits are process-local: 120 requests/minute per token and 20 authentication
+  failures/minute per client IP; exceeded limits return `429` with `Retry-After`. Reverse
+  proxies can add their own limits.
+- Every executed tool call is written to the `mcp_audit` table (`token_id`, `user_id`, `tool`,
+  `required_scope`, `ok`, `error_code`, `duration_ms`, `created_at`). Arguments, commands and
+  secrets are not stored. Audit failures never break a tool response.
+
+## Operational notes
+
+- No extra environment variables are required; the endpoint uses the existing
+  `IMPILA_*` configuration (port/host/data/stacks/TLS).
+- The endpoint lives at `/mcp` (not under `/api`). When using a reverse proxy, forward
+  `/mcp` with the `Authorization` header preserved and allow `POST`.
+- Tokens can be created/revoked from the account menu while logged in. There is no separate
+  settings page or audit viewer yet; token metadata can be managed through the modal.
+- OAuth 2.1, remote-agent tools and settings tools are follow-ups; see
+  [PLAN.md](./PLAN.md) and the peer-mesh plan for master-master node support.
+
+## Development
+
+Relevant code: `server/mcp/` (handler, tools, operations, output, rate limit, errors),
+`server/routes/mcp.ts`, `server/services/api-tokens.ts`, `server/services/mcp-audit.ts`,
+`server/ws/handlers/tokens.ts`, `server/db/migrations.ts` (v2), and the account
+`ApiTokensModal.vue` component. Run `pnpm test` for token, route, tool, rate-limit and
+migration specs; `pnpm run check-ts`, `pnpm run lint`, `pnpm run fmt:check` and
+`pnpm run build` complete the checks.

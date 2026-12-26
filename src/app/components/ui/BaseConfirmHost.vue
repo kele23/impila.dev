@@ -1,5 +1,11 @@
 <template>
-    <BaseModal :open="confirmState.open" :title="confirmState.title || $t('confirmTitle')" size="sm" @close="resolveConfirm(false)">
+    <BaseModal
+        :open="confirmState.open"
+        :title="confirmState.title || $t('confirmTitle')"
+        size="sm"
+        :z-index="250"
+        @close="resolveConfirm(false)"
+    >
         <p class="confirm-message">{{ confirmState.message }}</p>
         <template #footer>
             <BaseButton variant="secondary" @click="resolveConfirm(false)">

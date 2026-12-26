@@ -14,6 +14,35 @@ export interface LoginRes extends BaseRes {
 
 export type LoginByTokenRes = BaseRes;
 
+export type ApiTokenScope = "read" | "write" | "admin";
+
+/** Metadata for a personal access token; the plaintext secret is only returned at creation. */
+export interface ApiTokenMeta {
+    id: number;
+    label: string;
+    prefix: string;
+    scopes: ApiTokenScope[];
+    expiresAt: string | null;
+    lastUsedAt: string | null;
+    createdAt: string;
+    revokedAt: string | null;
+}
+
+export interface ApiTokenListRes extends BaseRes {
+    tokens?: ApiTokenMeta[];
+}
+
+export interface ApiTokenCreateRes extends BaseRes {
+    token?: string;
+    meta?: ApiTokenMeta;
+}
+
+export interface ApiTokenCreateInput {
+    label: string;
+    scopes: ApiTokenScope[];
+    expiresInDays: number | null;
+}
+
 export interface StackOperation {
     command: string;
     startedAt: number;

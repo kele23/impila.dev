@@ -236,3 +236,37 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       launch (lockups use live text); register `impila.dev`/`impila.app` (RDAP free at decision
       time); refreshed UI screenshots; version-check
       endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.
+
+## MCP server v1 (2026-12-26) ✅
+Stateless Streamable HTTP MCP endpoint for MCP clients, backed by scoped personal access
+tokens. Plan: `../plans/mcp-server.md`; user guide: `docs/MCP.md`.
+- [x] Auth/tokens: migration v2 adds `api_token` + `mcp_audit`; `ApiTokenService` issues
+      `imp_` tokens stored only as SHA-256 hash + 12-char prefix, with read/write/admin scopes
+      (hierarchy canonicalized), optional expiry (default 90 days, null/never), owner-scoped
+      list/revoke, immediate revocation and `last_used_at`; top-level WS events
+      `listApiTokens`/`createApiToken`/`revokeApiToken`; account-menu **API tokens** modal with
+      one-time secret display, copy, revoke confirm and en.json copy.
+- [x] Endpoint: `server/routes/mcp.ts` mounts a stateless
+      `WebStandardStreamableHTTPServerTransport` + per-request `McpServer`
+      (`enableJsonResponse`), POST-only (405 for GET/DELETE, 204 OPTIONS), bearer auth before
+      transport, same-host Origin check (missing Origin allowed), 401 + `WWW-Authenticate`,
+      scope-filtered tool registry, per-token 120 req/min and per-IP 20 auth-failure/min
+      limits (429 + `Retry-After`), generic 500s; auth-disabled mode never bypasses MCP.
+- [x] Tools (25): read = stacks_list, stack_get, stack_services_status, stack_logs,
+      stack_operation_status, docker_stats, files_list, file_read; write = stack_save,
+      stack_deploy/start/stop/restart/update, stack_operation_stop, service_start/stop/restart,
+      file_write (requires expectedMtimeMs)/create/rename/delete; admin = stack_down,
+      stack_delete, stack_exec.
+      Headless output sink (256 KiB cap, ANSI stripped), 120 s stack-op timeout with
+      force-kill, 30 s logs/exec timeouts, one operation per stack, stack-confined files and
+      mtime conflict checks; every call audited with token/user/tool/scope/result/duration.
+- [x] Independent verification found and we fixed two bugs before merge: `stack_save` could
+      leave partial writes / overwrite `.env` without its own mtime guard (now pre-checks
+      content, sizes and both mtimes, adds `envExpectedMtimeMs`, rolls back compose on a late
+      `.env` failure; `file_write` requires `expectedMtimeMs`); the revoke confirm dialog was
+      behind the tokens modal (BaseModal `zIndex` prop, confirm at 250).
+- [x] Verified: `pnpm fmt:check`, oxlint 0 warnings/0 errors, `tsc` + `vue-tsc`, vitest
+      17 files / 128 tests, `vite build`; independent production-server E2E with the MCP SDK
+      client (auth/scopes/tools/files/audit/rate limits/restart/migration), 38/38 targeted fix
+      checks and 36/36 browser checks (token modal dark/light/mobile, one-time secret, revoke
+      Cancel/Confirm clickable, 0 console errors); screenshots in /tmp/mcp-verify/shots.

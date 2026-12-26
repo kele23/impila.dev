@@ -36,17 +36,24 @@
                 </button>
             </div>
             <div class="menu-divider" aria-hidden="true"></div>
+            <button type="button" class="menu-item tokens-item" role="menuitem" @click="openTokens">
+                <Icon name="key" :size="15" />
+                <span>{{ t("apiTokens.menu") }}</span>
+            </button>
+            <div class="menu-divider" aria-hidden="true"></div>
             <button type="button" class="menu-item logout-item" role="menuitem" @click="onLogout">
                 <Icon name="logout" :size="15" />
                 <span>{{ t("Logout") }}</span>
             </button>
         </div>
+        <ApiTokensModal :open="tokensOpen" @close="tokensOpen = false" />
     </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import Icon from "../ui/Icon.vue";
+import ApiTokensModal from "../account/ApiTokensModal.vue";
 import { useI18n } from "../../lib/i18n";
 import { useDismiss } from "../../lib/dom";
 import { initialOf } from "../../lib/format";
@@ -56,6 +63,7 @@ import type { ThemeMode } from "../../stores/theme";
 
 const { t } = useI18n();
 const menuOpen = ref(false);
+const tokensOpen = ref(false);
 const root = ref<HTMLElement | null>(null);
 
 useDismiss(root, () => {
@@ -91,6 +99,11 @@ const themeOptions: { mode: ThemeMode; icon: string; labelKey: string }[] = [
 function chooseTheme(mode: ThemeMode): void {
     setMode(mode);
     menuOpen.value = false;
+}
+
+function openTokens(): void {
+    menuOpen.value = false;
+    tokensOpen.value = true;
 }
 
 function onLogout(): void {

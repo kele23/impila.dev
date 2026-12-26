@@ -6,6 +6,7 @@ export interface CommandResult {
     code: number | null;
     signal: NodeJS.Signals | null;
     error?: Error;
+    timedOut?: boolean;
 }
 
 /**
@@ -17,7 +18,7 @@ export interface CommandResult {
 export function runCommand(
     file: string,
     args: string[],
-    options: { cwd?: string; env?: NodeJS.ProcessEnv; maxBuffer?: number } = {},
+    options: { cwd?: string; env?: NodeJS.ProcessEnv; maxBuffer?: number; timeoutMs?: number } = {},
 ): Promise<CommandResult> {
     const maxBuffer = options.maxBuffer ?? 10 * 1024 * 1024;
     return new Promise((resolve) => {
@@ -25,6 +26,8 @@ export function runCommand(
         let stderr = "";
         let settled = false;
         let spawnError: Error | undefined;
+        let timedOut = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
 
         let child;
         try {
@@ -40,6 +43,7 @@ export function runCommand(
                 code: null,
                 signal: null,
                 error: error instanceof Error ? error : new Error(String(error)),
+                timedOut: false,
             });
             return;
         }
@@ -49,12 +53,17 @@ export function runCommand(
                 return;
             }
             settled = true;
+            if (timer) {
+                clearTimeout(timer);
+                timer = undefined;
+            }
             resolve({
                 stdout,
                 stderr,
                 code,
                 signal,
                 error: spawnError,
+                timedOut,
             });
         };
 
@@ -75,5 +84,18 @@ export function runCommand(
         child.on("close", (code, signal) => {
             finish(code, signal);
         });
+
+        if (options.timeoutMs !== undefined && options.timeoutMs > 0) {
+            timer = setTimeout(() => {
+                timedOut = true;
+                try {
+                    child.kill("SIGKILL");
+                } catch {
+                    // process already gone
+                }
+                finish(null, "SIGKILL");
+            }, options.timeoutMs);
+            timer.unref?.();
+        }
     });
 }

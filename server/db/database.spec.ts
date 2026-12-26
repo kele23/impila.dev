@@ -37,12 +37,15 @@ describe("greenfield node:sqlite database", () => {
     it("creates tables, index and migration version on a fresh database", () => {
         const { db } = openTemp();
 
-        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit"]));
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit", "api_token", "mcp_audit"]));
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
         expect(indexes).toContain("index_console_audit_created");
+        expect(indexes).toEqual(
+            expect.arrayContaining(["index_api_token_user_id", "index_api_token_prefix", "index_mcp_audit_created_at"]),
+        );
 
         db.close();
     });
@@ -61,7 +64,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
         second.close();
     });
 
@@ -76,9 +79,27 @@ describe("greenfield node:sqlite database", () => {
 
         const db = new Database(dir);
         db.open();
-        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit"]));
+        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit", "api_token", "mcp_audit"]));
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
+        db.close();
+    });
+
+    it("upgrades a version 1 database to version 2 without losing rows", () => {
+        const dir = makeTempDir();
+        const seed = new DatabaseSync(path.join(dir, "dockge.db"));
+        seed.exec(
+            "CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20))",
+        );
+        seed.prepare("INSERT INTO setting (key, value, type) VALUES ('legacy', '\"value\"', 'general')").run();
+        seed.exec("PRAGMA user_version = 1");
+        seed.close();
+
+        const db = new Database(dir);
+        db.open();
+        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "api_token", "mcp_audit"]));
+        expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(2);
         db.close();
     });
 });

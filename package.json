@@ -42,6 +42,7 @@
     "dependencies": {
         "@homebridge/node-pty-prebuilt-multiarch": "0.15.0",
         "@inventage/envsubst": "^0.17.0",
+        "@modelcontextprotocol/sdk": "1.32.3",
         "bcryptjs": "^3.0.3",
         "check-password-strength": "^3.0.0",
         "command-exists": "^1.2.10",
@@ -55,7 +56,8 @@
         "semver": "^7.8.6",
         "timezones-list": "^3.1.0",
         "tsx": "^4.23.16",
-        "yaml": "^2.9.1"
+        "yaml": "^2.9.1",
+        "zod": "4.6.7"
     },
     "devDependencies": {
         "@actions/github": "^9.1.1",
