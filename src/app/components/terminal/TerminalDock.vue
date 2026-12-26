@@ -12,7 +12,9 @@
                     :title="t('terminalView.tab.service')"
                     @update:model-value="onServiceChange"
                 />
-                <span v-else class="term-status-text">{{ loading ? t("terminalView.tab.loadingServices") : t("terminalView.tab.noServices") }}</span>
+                <span v-else class="term-status-text">{{
+                    loading ? t("terminalView.tab.loadingServices") : t("terminalView.tab.noServices")
+                }}</span>
                 <span class="term-meta mono">{{ shellLabel }}</span>
             </div>
             <div class="term-bar-actions">
@@ -86,10 +88,12 @@ const terminalName = computed(() => {
     return getContainerExecTerminalName(endpoint.value, props.stack.name, selectedService.value, 0);
 });
 
-const serviceOptions = computed(() => services.value.map((service) => ({
-    value: service,
-    label: service,
-})));
+const serviceOptions = computed(() =>
+    services.value.map((service) => ({
+        value: service,
+        label: service,
+    })),
+);
 
 const canUse = computed(() => state.value === "ready" || state.value === "ended");
 const shellLabel = computed(() => t("terminalView.shells.bash"));
@@ -127,7 +131,7 @@ watch(
             selectedService.value = list[0] ?? "";
         }
     },
-    { immediate: true }
+    { immediate: true },
 );
 
 watch(terminalName, () => {

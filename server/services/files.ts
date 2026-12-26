@@ -115,7 +115,7 @@ export class FileService {
                 mtimeMs: s.mtimeMs,
             });
         }
-        entries.sort((a, b) => a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : (a.isDirectory ? -1 : 1));
+        entries.sort((a, b) => (a.isDirectory === b.isDirectory ? a.name.localeCompare(b.name) : a.isDirectory ? -1 : 1));
         return {
             entries,
             truncated: dirents.length > MAX_LIST_ENTRIES,

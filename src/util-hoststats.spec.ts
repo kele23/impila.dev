@@ -1,11 +1,5 @@
 import { describe, expect, test } from "vitest";
-import {
-    aggregateDockerStats,
-    formatBytes,
-    parseCpuPercent,
-    parseMemAmount,
-    parseMemUsage,
-} from "./util-hoststats";
+import { aggregateDockerStats, formatBytes, parseCpuPercent, parseMemAmount, parseMemUsage } from "./util-hoststats";
 
 describe("parseMemAmount", () => {
     test("binary units", () => {
@@ -54,19 +48,14 @@ describe("parseCpuPercent", () => {
 
 describe("aggregateDockerStats", () => {
     test("empty and missing inputs", () => {
-        expect(aggregateDockerStats(null)).toEqual({ cpuPercent: 0,
-            memUsedBytes: 0,
-            memLimitBytes: 0,
-            containerCount: 0 });
+        expect(aggregateDockerStats(null)).toEqual({ cpuPercent: 0, memUsedBytes: 0, memLimitBytes: 0, containerCount: 0 });
         expect(aggregateDockerStats({}).containerCount).toBe(0);
     });
 
     test("sums cpu and memory across containers", () => {
         const r = aggregateDockerStats({
-            a: { CPUPerc: "10.00%",
-                MemUsage: "1GiB / 32GiB" },
-            b: { CPUPerc: "2.50%",
-                MemUsage: "512MiB / 32GiB" },
+            a: { CPUPerc: "10.00%", MemUsage: "1GiB / 32GiB" },
+            b: { CPUPerc: "2.50%", MemUsage: "512MiB / 32GiB" },
         });
         expect(r.containerCount).toBe(2);
         expect(r.cpuPercent).toBeCloseTo(12.5);
@@ -75,8 +64,7 @@ describe("aggregateDockerStats", () => {
     });
 
     test("counts rows it cannot parse without polluting totals", () => {
-        const r = aggregateDockerStats({ x: { CPUPerc: "--",
-            MemUsage: "--" } });
+        const r = aggregateDockerStats({ x: { CPUPerc: "--", MemUsage: "--" } });
         expect(r.containerCount).toBe(1);
         expect(r.cpuPercent).toBe(0);
         expect(r.memUsedBytes).toBe(0);

@@ -4,15 +4,7 @@ import { stackKey } from "../lib/format";
 import { translate } from "../lib/i18n";
 import { endpoints } from "./agents";
 import { notify, notifyAck } from "./toasts";
-import type {
-    BaseRes,
-    DockerStatsRes,
-    GetStackRes,
-    ServiceStatusListRes,
-    StackInfo,
-    StackListPush,
-    StackOperationRes,
-} from "../lib/types";
+import type { BaseRes, DockerStatsRes, GetStackRes, ServiceStatusListRes, StackInfo, StackListPush, StackOperationRes } from "../lib/types";
 
 /** Flat reactive map keyed by stackKey(name, endpoint) (`name_` local, `name_endpoint` remote). */
 export const stacks = reactive<Record<string, StackInfo>>({});
@@ -152,7 +144,7 @@ export async function getStack(name: string, endpoint = ""): Promise<GetStackRes
         };
         const names = stackNamesByEndpoint[endpoint] ?? [];
         if (!names.includes(name)) {
-            stackNamesByEndpoint[endpoint] = [ ...names, name ];
+            stackNamesByEndpoint[endpoint] = [...names, name];
         }
     }
     return res;
@@ -175,18 +167,12 @@ export function deployStack(
     composeENV: string,
     isAdd: boolean,
     build = false,
-    endpoint = ""
+    endpoint = "",
 ): Promise<BaseRes> {
     return mutate(endpoint, "deployStack", name, composeYAML, composeENV, isAdd, build);
 }
 
-export function saveStack(
-    name: string,
-    composeYAML: string,
-    composeENV: string,
-    isAdd: boolean,
-    endpoint = ""
-): Promise<BaseRes> {
+export function saveStack(name: string, composeYAML: string, composeENV: string, isAdd: boolean, endpoint = ""): Promise<BaseRes> {
     return mutate(endpoint, "saveStack", name, composeYAML, composeENV, isAdd);
 }
 

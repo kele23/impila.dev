@@ -11,7 +11,7 @@ import type { LooseObject } from "../../../common/util-common";
 const GLOBAL_ENV_PLACEHOLDER = "# VARIABLE=value #comment";
 
 const setup: RpcHandler = async (ctx, args, reply) => {
-    const [ username, password ] = args;
+    const [username, password] = args;
     try {
         await ctx.runtime.auth.setupAdmin(username, password);
         ctx.runtime.needSetup = false;
@@ -31,7 +31,7 @@ const setup: RpcHandler = async (ctx, args, reply) => {
 };
 
 const login: RpcHandler = async (ctx, args, reply) => {
-    const [ rawData ] = args;
+    const [rawData] = args;
     const { runtime, session } = ctx;
     const clientIP = await runtime.getClientIP(session);
 
@@ -95,7 +95,7 @@ const login: RpcHandler = async (ctx, args, reply) => {
 };
 
 const loginByToken: RpcHandler = async (ctx, args, reply) => {
-    const [ token ] = args;
+    const [token] = args;
     const { runtime, session } = ctx;
     const clientIP = await runtime.getClientIP(session);
 
@@ -147,16 +147,12 @@ const loginByToken: RpcHandler = async (ctx, args, reply) => {
 };
 
 const changePassword: RpcHandler = async (ctx, args, reply) => {
-    const [ rawPassword ] = args;
+    const [rawPassword] = args;
     try {
         checkLogin(ctx.session);
         const password = (rawPassword ?? {}) as LooseObject;
 
-        const user = ctx.runtime.auth.changePassword(
-            ctx.session.userID as number,
-            password.currentPassword,
-            password.newPassword,
-        );
+        const user = ctx.runtime.auth.changePassword(ctx.session.userID as number, password.currentPassword, password.newPassword);
 
         ctx.runtime.disconnectAllSocketClients(user.id, ctx.session.id);
 
@@ -200,7 +196,7 @@ const getSettings: RpcHandler = async (ctx, args, reply) => {
 };
 
 const getConsoleAuditLog: RpcHandler = async (ctx, args, reply) => {
-    const [ limit, offset ] = args;
+    const [limit, offset] = args;
     try {
         checkLogin(ctx.session);
 
@@ -224,7 +220,7 @@ const getConsoleAuditLog: RpcHandler = async (ctx, args, reply) => {
 };
 
 const setSettings: RpcHandler = async (ctx, args, reply) => {
-    const [ rawData, currentPassword ] = args;
+    const [rawData, currentPassword] = args;
     try {
         checkLogin(ctx.session);
         const data = rawData as LooseObject;
@@ -284,7 +280,7 @@ const disconnectOtherSocketClients: RpcHandler = async (ctx) => {
 };
 
 const composerize: RpcHandler = async (ctx, args, reply) => {
-    const [ dockerRunCommand ] = args;
+    const [dockerRunCommand] = args;
     try {
         checkLogin(ctx.session);
 

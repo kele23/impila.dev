@@ -21,14 +21,17 @@
 import Icon from "./Icon.vue";
 import type { TabItem } from "../../lib/types";
 
-withDefaults(defineProps<{
-    modelValue?: string;
-    tabs: TabItem[];
-    label?: string;
-}>(), {
-    modelValue: "",
-    label: "",
-});
+withDefaults(
+    defineProps<{
+        modelValue?: string;
+        tabs: TabItem[];
+        label?: string;
+    }>(),
+    {
+        modelValue: "",
+        label: "",
+    },
+);
 
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
 

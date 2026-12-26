@@ -21,7 +21,9 @@
                         <span>{{ t("terminalView.logs.follow") }}</span>
                     </button>
                     <BaseButton :icon="copied ? 'check' : 'copy'" :disabled="!canUseConsole" @click="copyLogs">{{ copyLabel }}</BaseButton>
-                    <BaseButton icon="trash" :disabled="!canUseConsole" @click="clearLogs">{{ t("terminalView.actions.clear") }}</BaseButton>
+                    <BaseButton icon="trash" :disabled="!canUseConsole" @click="clearLogs">{{
+                        t("terminalView.actions.clear")
+                    }}</BaseButton>
                     <BaseIconButton icon="search" :label="t('terminalView.logs.search')" :disabled="!canUseConsole" @click="openSearch" />
                 </div>
             </div>
@@ -64,7 +66,7 @@ let copiedTimer: number | null = null;
 const endpoint = computed(() => props.stack.endpoint || "");
 const terminalName = computed(() => getCombinedTerminalName(endpoint.value, props.stack.name));
 const canUseConsole = computed(() => state.value === "ready" || state.value === "ended");
-const copyLabel = computed(() => copied.value ? t("terminalView.actions.copied") : t("terminalView.actions.copy"));
+const copyLabel = computed(() => (copied.value ? t("terminalView.actions.copied") : t("terminalView.actions.copy")));
 
 watch(terminalName, () => {
     state.value = "joining";

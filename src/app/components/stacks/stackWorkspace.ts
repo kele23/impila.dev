@@ -196,7 +196,7 @@ function parseDotenvText(text: string): Record<string, string> {
         }
         const key = match[1];
         let value = (match[2] ?? "").trim();
-        if (value.length >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
             value = value.slice(1, -1).replace(/\\n/g, "\n").replace(/\\r/g, "\r").replace(/\\t/g, "\t");
         } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
             value = value.slice(1, -1);
@@ -439,7 +439,7 @@ export function invalidateServiceCount(stack: StackInfo): void {
 
 /** Prefer the configured compose file, then the accepted compose names. */
 export function localComposeFileCandidates(stack: StackInfo): string[] {
-    const names = [ stack.composeFileName || "compose.yaml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "compose.yml" ];
+    const names = [stack.composeFileName || "compose.yaml", "compose.yaml", "docker-compose.yml", "docker-compose.yaml", "compose.yml"];
     return Array.from(new Set(names));
 }
 

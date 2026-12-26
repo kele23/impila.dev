@@ -93,7 +93,14 @@
                     </div>
                 </div>
                 <div v-if="stack && canManage" class="m-actionbar" role="group" :aria-label="$t('stacks.header.actions')">
-                    <BaseButton class="m-action" variant="primary" icon="play" :loading="deploying" :disabled="busy" @click="onDeploy(false)">
+                    <BaseButton
+                        class="m-action"
+                        variant="primary"
+                        icon="play"
+                        :loading="deploying"
+                        :disabled="busy"
+                        @click="onDeploy(false)"
+                    >
                         {{ $t("deployStack") }}
                     </BaseButton>
                     <BaseButton
@@ -200,12 +207,7 @@
                     </header>
                     <template v-if="canManage">
                         <div class="tab-strip">
-                            <BaseTabs
-                                :model-value="activeTab"
-                                :tabs="tabs"
-                                :label="$t('stacks.tabs.label')"
-                                @update:model-value="setTab"
-                            />
+                            <BaseTabs :model-value="activeTab" :tabs="tabs" :label="$t('stacks.tabs.label')" @update:model-value="setTab" />
                             <div v-if="updatedAt > 0" class="tabs-right">
                                 <span class="live">
                                     <span class="live-dot" aria-hidden="true"></span>
@@ -344,7 +346,7 @@ const router = useRouter();
 const { t } = useI18n();
 const isMobile = useMobile();
 
-const stackName = computed(() => typeof route.params.name === "string" ? route.params.name : "");
+const stackName = computed(() => (typeof route.params.name === "string" ? route.params.name : ""));
 
 /** Current agent endpoint, or the unique endpoint that owns this stack name. */
 const endpoint = computed(() => {
@@ -374,7 +376,7 @@ const activeTab = computed<TabKey>(() => {
 });
 const composeMounted = ref(activeTab.value === "compose");
 
-const displayData = computed(() => stack.value ? parseComposeDisplay(stack.value) : null);
+const displayData = computed(() => (stack.value ? parseComposeDisplay(stack.value) : null));
 const stats = computed(() => dockerStatsByEndpoint[endpoint.value] ?? {});
 const serviceCount = computed(() => {
     const parsed = displayData.value?.services.length ?? 0;
@@ -384,8 +386,8 @@ const serviceCount = computed(() => {
     return Object.keys(serviceStatusMap.value).length;
 });
 const serviceCountLabel = computed(() => t("stacks.serviceCount", serviceCount.value));
-const composePath = computed(() => stack.value ? composeFilePath(stack.value) : "");
-const endpointLabel = computed(() => endpoint.value ? agentLabel(endpoint.value) : "");
+const composePath = computed(() => (stack.value ? composeFilePath(stack.value) : ""));
+const endpointLabel = computed(() => (endpoint.value ? agentLabel(endpoint.value) : ""));
 const isActive = computed(() => stack.value?.status === RUNNING);
 const canManage = computed(() => stack.value?.isManagedByDockge === true);
 
@@ -710,11 +712,14 @@ function retry(): void {
     void loadStackData();
 }
 
-watch(() => !!stack.value?.operation, (hasOperation) => {
-    if (hasOperation) {
-        observeOperation();
-    }
-});
+watch(
+    () => !!stack.value?.operation,
+    (hasOperation) => {
+        if (hasOperation) {
+            observeOperation();
+        }
+    },
+);
 
 watch(endpoint, (next, previous) => {
     if (next === previous || !stackName.value) {
@@ -725,16 +730,19 @@ watch(endpoint, (next, previous) => {
     void loadStackData();
 });
 
-watch(() => agents.currentEndpoint, (next, previous) => {
-    if (next === previous || !stackName.value) {
-        return;
-    }
-    if (getStackEntry(stackName.value, next)) {
-        return;
-    }
-    // The selected agent has no stack with this name: show its stacks.
-    void router.push("/stacks");
-});
+watch(
+    () => agents.currentEndpoint,
+    (next, previous) => {
+        if (next === previous || !stackName.value) {
+            return;
+        }
+        if (getStackEntry(stackName.value, next)) {
+            return;
+        }
+        // The selected agent has no stack with this name: show its stacks.
+        void router.push("/stacks");
+    },
+);
 
 async function runStackOperation(action: string, runner: () => Promise<BaseRes>): Promise<void> {
     activeAction.value = action;

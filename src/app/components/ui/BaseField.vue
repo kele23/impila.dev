@@ -11,18 +11,21 @@
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{
-    label: string;
-    id?: string;
-    hint?: string;
-    error?: string;
-    required?: boolean;
-}>(), {
-    id: "",
-    hint: "",
-    error: "",
-    required: false,
-});
+withDefaults(
+    defineProps<{
+        label: string;
+        id?: string;
+        hint?: string;
+        error?: string;
+        required?: boolean;
+    }>(),
+    {
+        id: "",
+        hint: "",
+        error: "",
+        required: false,
+    },
+);
 </script>
 
 <style scoped>

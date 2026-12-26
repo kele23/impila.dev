@@ -19,45 +19,45 @@ export type ComposePhase = "key" | "value";
 
 export interface ComposeContext {
     /** Mapping keys from the document root down to the token at the cursor. */
-    path : string[];
-    phase : ComposePhase;
+    path: string[];
+    phase: ComposePhase;
     /** True when the cursor sits on a "- item" line of a known list. */
-    listItem : boolean;
+    listItem: boolean;
 }
 
 export interface CompletionOption {
-    label : string;
-    type : "key" | "value" | "name";
-    detail? : string;
+    label: string;
+    type: "key" | "value" | "name";
+    detail?: string;
 }
 
 interface JsonNode {
-    type? : string | string[];
-    properties? : Record<string, JsonNode>;
-    patternProperties? : Record<string, JsonNode>;
-    additionalProperties? : boolean | JsonNode;
-    items? : JsonNode | JsonNode[];
-    enum? : unknown[];
-    $ref? : string;
-    description? : string;
+    type?: string | string[];
+    properties?: Record<string, JsonNode>;
+    patternProperties?: Record<string, JsonNode>;
+    additionalProperties?: boolean | JsonNode;
+    items?: JsonNode | JsonNode[];
+    enum?: unknown[];
+    $ref?: string;
+    description?: string;
 }
 
 interface SpecRoot extends JsonNode {
-    $defs? : Record<string, JsonNode>;
+    $defs?: Record<string, JsonNode>;
 }
 
 /** Members we merge when a schema branches via oneOf/anyOf. */
 interface BranchingNode extends JsonNode {
-    oneOf? : JsonNode[];
-    anyOf? : JsonNode[];
+    oneOf?: JsonNode[];
+    anyOf?: JsonNode[];
 }
 
 /** Normalize the JSON Schema "type" field to a list of type names. */
-function nodeTypes(node : JsonNode) : string[] {
-    if (! node.type) {
+function nodeTypes(node: JsonNode): string[] {
+    if (!node.type) {
         return [];
     }
-    return Array.isArray(node.type) ? node.type : [ node.type ];
+    return Array.isArray(node.type) ? node.type : [node.type];
 }
 
 /**
@@ -65,29 +65,29 @@ function nodeTypes(node : JsonNode) : string[] {
  * into a single view: completion only cares about the union of keys/patterns,
  * never about validation semantics.
  */
-function flatten(node : BranchingNode | undefined) : JsonNode | undefined {
-    if (! node) {
+function flatten(node: BranchingNode | undefined): JsonNode | undefined {
+    if (!node) {
         return undefined;
     }
-    const branches = [ ...(node.oneOf ?? []), ...(node.anyOf ?? []) ];
+    const branches = [...(node.oneOf ?? []), ...(node.anyOf ?? [])];
     if (branches.length === 0) {
         return node;
     }
-    const merged : BranchingNode = {
+    const merged: BranchingNode = {
         properties: { ...node.properties },
         patternProperties: { ...node.patternProperties },
-        type: [ ...new Set(nodeTypes(node)) ],
+        type: [...new Set(nodeTypes(node))],
     };
     for (const raw of branches) {
         const branch = flatten(raw);
-        if (! branch) {
+        if (!branch) {
             continue;
         }
-        Object.assign(merged.properties ??= {}, branch.properties ?? {});
-        Object.assign(merged.patternProperties ??= {}, branch.patternProperties ?? {});
+        Object.assign((merged.properties ??= {}), branch.properties ?? {});
+        Object.assign((merged.patternProperties ??= {}), branch.patternProperties ?? {});
         const bt = nodeTypes(branch);
         if (bt.length) {
-            merged.type = [ ...new Set([ ...(Array.isArray(merged.type) ? merged.type : []), ...bt ]) ];
+            merged.type = [...new Set([...(Array.isArray(merged.type) ? merged.type : []), ...bt])];
         }
     }
     return merged;
@@ -96,28 +96,28 @@ function flatten(node : BranchingNode | undefined) : JsonNode | undefined {
 const spec = specJson as unknown as SpecRoot;
 
 /** String values curated beyond the sparse schema enums (spec prose-sourced). */
-const VALUE_SUGGESTIONS : Record<string, string[]> = {
-    restart: [ "no", "always", "on-failure", "unless-stopped" ],
-    pull_policy: [ "always", "missing", "build", "never" ],
-    cgroup: [ "enabled", "disabled" ],
-    action: [ "start" ],
-    condition: [ "service_started", "service_healthy", "service_completed_successfully", "service_exists" ],
-    recreate: [ "auto", "never" ],
-    isolation: [ "default", "hyperv", "process" ],
-    progress: [ "auto", "plain", "tty", "quiet" ],
-    mode: [ "ingress", "host" ],
-    format: [ "json", "pretty" ],
+const VALUE_SUGGESTIONS: Record<string, string[]> = {
+    restart: ["no", "always", "on-failure", "unless-stopped"],
+    pull_policy: ["always", "missing", "build", "never"],
+    cgroup: ["enabled", "disabled"],
+    action: ["start"],
+    condition: ["service_started", "service_healthy", "service_completed_successfully", "service_exists"],
+    recreate: ["auto", "never"],
+    isolation: ["default", "hyperv", "process"],
+    progress: ["auto", "plain", "tty", "quiet"],
+    mode: ["ingress", "host"],
+    format: ["json", "pretty"],
     // depends_on shorthand map values are handled via nested "condition"
 };
 
 /** Keys whose value/item completion should reuse names declared in the file. */
-const NAME_SCOPES : Record<string, "services" | "volumes" | "networks"> = {
+const NAME_SCOPES: Record<string, "services" | "volumes" | "networks"> = {
     depends_on: "services",
     volumes: "volumes",
     networks: "networks",
 };
 
-function followRef(node : JsonNode | undefined) : JsonNode | undefined {
+function followRef(node: JsonNode | undefined): JsonNode | undefined {
     let current = node;
     const seen = new Set<string>();
     while (current && typeof current.$ref === "string") {
@@ -131,28 +131,31 @@ function followRef(node : JsonNode | undefined) : JsonNode | undefined {
     return current;
 }
 
-function mapChildOf(node : JsonNode) : JsonNode | undefined {
+function mapChildOf(node: JsonNode): JsonNode | undefined {
     const patterns = node.patternProperties;
-    if (! patterns) {
+    if (!patterns) {
         return undefined;
     }
     // Named maps (services.<name>) use the first non-extension pattern.
     for (const key of Object.keys(patterns)) {
-        if (! key.startsWith("^x-") && ! key.startsWith("^[xX]")) {
+        if (!key.startsWith("^x-") && !key.startsWith("^[xX]")) {
             return followRef(patterns[key]);
         }
     }
     return undefined;
 }
 
-function isNamedMap(node : JsonNode) : boolean {
-    return node.patternProperties !== undefined && Object.keys(node.patternProperties ?? {}).length > 0 &&
-        Object.keys(node.properties ?? {}).length === 0;
+function isNamedMap(node: JsonNode): boolean {
+    return (
+        node.patternProperties !== undefined &&
+        Object.keys(node.patternProperties ?? {}).length > 0 &&
+        Object.keys(node.properties ?? {}).length === 0
+    );
 }
 
-function descend(node : JsonNode | undefined, key : string) : JsonNode | undefined {
+function descend(node: JsonNode | undefined, key: string): JsonNode | undefined {
     node = flatten(followRef(node));
-    if (! node) {
+    if (!node) {
         return undefined;
     }
     const direct = node.properties?.[key];
@@ -163,15 +166,15 @@ function descend(node : JsonNode | undefined, key : string) : JsonNode | undefin
     return mapChild ? flatten(followRef(mapChild)) : undefined;
 }
 
-function nodeAtPath(path : string[]) : JsonNode | undefined {
-    let node : JsonNode | undefined = spec;
+function nodeAtPath(path: string[]): JsonNode | undefined {
+    let node: JsonNode | undefined = spec;
     for (const key of path) {
         node = descend(node, key);
     }
     return node;
 }
 
-function normalizeKey(raw : string) : string {
+function normalizeKey(raw: string): string {
     return raw.trim().replace(/^["']|["']$/g, "");
 }
 
@@ -182,13 +185,13 @@ const KEY_LINE = /^(\s*)(?:-\s+)?([^\s#:'"][^:]*?):(?:\s|$)/;
  * line/col cursor. Purely indentation-based: sufficient for completion, never
  * a YAML validator.
  */
-export function resolveContext(text : string, line : number, col : number) : ComposeContext {
+export function resolveContext(text: string, line: number, col: number): ComposeContext {
     const lines = text.split("\n");
-    const stack : { indent : number, key : string }[] = [];
+    const stack: { indent: number; key: string }[] = [];
 
     for (let i = 0; i < line && i < lines.length; i++) {
         const m = KEY_LINE.exec(lines[i]);
-        if (! m) {
+        if (!m) {
             continue;
         }
         const indent = m[1].length + (lines[i].slice(m[1].length).startsWith("-") ? 2 : 0);
@@ -196,8 +199,7 @@ export function resolveContext(text : string, line : number, col : number) : Com
         while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
             stack.pop();
         }
-        stack.push({ indent,
-            key });
+        stack.push({ indent, key });
     }
 
     const before = (lines[line] ?? "").slice(0, col);
@@ -205,9 +207,7 @@ export function resolveContext(text : string, line : number, col : number) : Com
     const m = KEY_LINE.exec(before);
 
     if (m) {
-        return { path: [ ...stack.map((s) => s.key), normalizeKey(m[2]) ],
-            phase: "value",
-            listItem };
+        return { path: [...stack.map((s) => s.key), normalizeKey(m[2])], phase: "value", listItem };
     }
 
     // Key phase: trailing partial word (if any) is stripped here and re-applied
@@ -217,9 +217,9 @@ export function resolveContext(text : string, line : number, col : number) : Com
     if (partial) {
         effective = before.slice(0, before.length - partial[1].length);
     }
-    const indentCur = (/^(\s*)/.exec(effective) ?? [ "", "" ])[1].length;
+    const indentCur = (/^(\s*)/.exec(effective) ?? ["", ""])[1].length;
     // Rebuild path with indentation pruning (same rule as the loop above).
-    const pruned : { indent : number, key : string }[] = [];
+    const pruned: { indent: number; key: string }[] = [];
     for (const s of stack) {
         while (pruned.length > 0 && pruned[pruned.length - 1].indent >= s.indent) {
             pruned.pop();
@@ -229,15 +229,13 @@ export function resolveContext(text : string, line : number, col : number) : Com
     while (pruned.length > 0 && pruned[pruned.length - 1].indent >= indentCur) {
         pruned.pop();
     }
-    return { path: pruned.map((s) => s.key),
-        phase: "key",
-        listItem };
+    return { path: pruned.map((s) => s.key), phase: "key", listItem };
 }
 
 /** Names declared under a top-level section (services/volumes/networks/...). */
-export function collectNames(text : string, section : string) : string[] {
+export function collectNames(text: string, section: string): string[] {
     const lines = text.split("\n");
-    const names : string[] = [];
+    const names: string[] = [];
     let inSection = false;
     for (const raw of lines) {
         if (raw.match(/^\s*(#|$)/)) {
@@ -251,7 +249,7 @@ export function collectNames(text : string, section : string) : string[] {
             inSection = top[1] === section;
             continue;
         }
-        if (! inSection) {
+        if (!inSection) {
             continue;
         }
         const child = /^ {2}([^\s#:'"][^:]*?):(?:\s|$)/.exec(raw);
@@ -259,42 +257,39 @@ export function collectNames(text : string, section : string) : string[] {
             names.push(normalizeKey(child[1]));
         }
     }
-    return [ ...new Set(names) ];
+    return [...new Set(names)];
 }
 
-function truncateDescription(s : string | undefined) : string | undefined {
-    if (! s) {
+function truncateDescription(s: string | undefined): string | undefined {
+    if (!s) {
         return undefined;
     }
     const clean = s.replace(/\s+/g, " ").trim();
     return clean.length > 70 ? clean.slice(0, 67) + "…" : clean;
 }
 
-function keyOptions(node : JsonNode) : CompletionOption[] {
-    const options : CompletionOption[] = [];
-    for (const [ key, child ] of Object.entries(node.properties ?? {})) {
-        options.push({ label: key,
-            type: "key",
-            detail: truncateDescription(child.description) });
+function keyOptions(node: JsonNode): CompletionOption[] {
+    const options: CompletionOption[] = [];
+    for (const [key, child] of Object.entries(node.properties ?? {})) {
+        options.push({ label: key, type: "key", detail: truncateDescription(child.description) });
     }
     return options.sort((a, b) => a.label.localeCompare(b.label));
 }
 
-function valueOptions(node : JsonNode, leafKey : string) : CompletionOption[] {
+function valueOptions(node: JsonNode, leafKey: string): CompletionOption[] {
     if (Array.isArray(node.enum)) {
-        return node.enum.filter((v) => typeof v === "string").map((v) => ({ label: String(v),
-            type: "value" as const }));
+        return node.enum.filter((v) => typeof v === "string").map((v) => ({ label: String(v), type: "value" as const }));
     }
     const curated = VALUE_SUGGESTIONS[leafKey];
     if (curated) {
-        return curated.map((v) => ({ label: v,
-            type: "value" as const }));
+        return curated.map((v) => ({ label: v, type: "value" as const }));
     }
     const types = nodeTypes(node);
     if (types.includes("boolean")) {
-        return [{ label: "true",
-            type: "value" }, { label: "false",
-            type: "value" }];
+        return [
+            { label: "true", type: "value" },
+            { label: "false", type: "value" },
+        ];
     }
     return [];
 }
@@ -303,7 +298,7 @@ function valueOptions(node : JsonNode, leafKey : string) : CompletionOption[] {
  * Candidates for a resolved context. text is needed for in-file name
  * references (depends_on → declared services, volumes items → named volumes…).
  */
-export function completionsFor(ctx : ComposeContext, text : string) : CompletionOption[] {
+export function completionsFor(ctx: ComposeContext, text: string): CompletionOption[] {
     const { path, phase, listItem } = ctx;
 
     if (phase === "key") {
@@ -311,7 +306,7 @@ export function completionsFor(ctx : ComposeContext, text : string) : Completion
             return keyOptions(spec).filter((o) => o.label !== "$schema" && o.label !== "x-");
         }
         const node = nodeAtPath(path);
-        if (! node) {
+        if (!node) {
             return [];
         }
         if (isNamedMap(node)) {
@@ -334,10 +329,9 @@ export function completionsFor(ctx : ComposeContext, text : string) : Completion
     const scope = NAME_SCOPES[leaf];
     if (scope && (listItem || path.length >= 2)) {
         const section = scope === "services" && leaf === "depends_on" ? "services" : scope;
-        return collectNames(text, section).map((name) => ({ label: name,
-            type: "name" as const }));
+        return collectNames(text, section).map((name) => ({ label: name, type: "name" as const }));
     }
-    if (! node) {
+    if (!node) {
         return [];
     }
     return valueOptions(node, leaf);

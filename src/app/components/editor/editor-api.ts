@@ -4,12 +4,7 @@
  */
 import { emitTopAck } from "../../lib/socket";
 import type { BaseRes } from "../../lib/types";
-import type {
-    FileMutationRes,
-    ListStackDirRes,
-    ReadStackFileRes,
-    WriteStackFileRes,
-} from "./editor-types";
+import type { FileMutationRes, ListStackDirRes, ReadStackFileRes, WriteStackFileRes } from "./editor-types";
 
 /** Socket.IO buffers while disconnected; never leave the UI spinning forever. */
 const FILE_REQUEST_TIMEOUT_MS = 15000;
@@ -22,9 +17,7 @@ function withTimeout<T extends BaseRes>(request: Promise<T>): Promise<T> {
                 return;
             }
             settled = true;
-            resolve({ ok: false,
-                code: "timeout",
-                message: "The server did not respond" } as unknown as T);
+            resolve({ ok: false, code: "timeout", message: "The server did not respond" } as unknown as T);
         }, FILE_REQUEST_TIMEOUT_MS);
         request.then((res) => {
             if (settled) {
@@ -46,7 +39,12 @@ export function readStackFile(stackName: string, relPath: string): Promise<ReadS
 }
 
 /** expectedMtimeMs null asks the backend to skip the conflict check (overwrite). */
-export function writeStackFile(stackName: string, relPath: string, content: string, expectedMtimeMs: number | null): Promise<WriteStackFileRes> {
+export function writeStackFile(
+    stackName: string,
+    relPath: string,
+    content: string,
+    expectedMtimeMs: number | null,
+): Promise<WriteStackFileRes> {
     return withTimeout(emitTopAck<WriteStackFileRes>("writeStackFile", stackName, relPath, content, expectedMtimeMs));
 }
 

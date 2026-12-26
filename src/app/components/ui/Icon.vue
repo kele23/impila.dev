@@ -21,15 +21,18 @@
 import { computed } from "vue";
 import { icons } from "./icons";
 
-const props = withDefaults(defineProps<{
-    name: string;
-    size?: number | string;
-    strokeWidth?: number;
-}>(), {
-    size: 18,
-    strokeWidth: 1.8,
-});
+const props = withDefaults(
+    defineProps<{
+        name: string;
+        size?: number | string;
+        strokeWidth?: number;
+    }>(),
+    {
+        size: 18,
+        strokeWidth: 1.8,
+    },
+);
 
 const paths = computed(() => icons[props.name] ?? []);
-const dimension = computed(() => typeof props.size === "number" ? props.size + "px" : props.size);
+const dimension = computed(() => (typeof props.size === "number" ? props.size + "px" : props.size));
 </script>

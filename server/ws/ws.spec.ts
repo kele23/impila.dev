@@ -71,7 +71,7 @@ describe("WS envelope handling", () => {
     });
 
     it("closes 1003 for malformed JSON, binary frames and non-object frames", () => {
-        for (const input of [ "{bad", new Uint8Array([ 1, 2, 3 ]), "[]", "null" ]) {
+        for (const input of ["{bad", new Uint8Array([1, 2, 3]), "[]", "null"]) {
             const session = new FakeSession();
             handleClientMessage(asSession(session), input);
             expect(session.closed?.code).toBe(1003);
@@ -101,20 +101,20 @@ describe("WS envelope handling", () => {
         const session = new FakeSession();
         send(session, { t: "call", id: 7, event: "getSettings", args: [] });
         await flush();
-        expect(session.acks).toEqual([ { id: 7, args: [ { ok: false, msg: "You are not logged in." } ] } ]);
+        expect(session.acks).toEqual([{ id: 7, args: [{ ok: false, msg: "You are not logged in." }] }]);
         // 'setup' is unauthenticated and reaches the auth service; without a
         // user repository in the fake runtime it fails before replying.
-        send(session, { t: "call", id: 8, event: "composerize", args: [ "docker run nginx" ] });
+        send(session, { t: "call", id: 8, event: "composerize", args: ["docker run nginx"] });
         await flush();
         expect(session.acks).toEqual([
-            { id: 7, args: [ { ok: false, msg: "You are not logged in." } ] },
-            { id: 8, args: [ { ok: false, msg: "You are not logged in.", msgi18n: true } ] },
+            { id: 7, args: [{ ok: false, msg: "You are not logged in." }] },
+            { id: 8, args: [{ ok: false, msg: "You are not logged in.", msgi18n: true }] },
         ]);
     });
 
     it("drops unauthenticated callAgent requests without ack", async () => {
         const session = new FakeSession();
-        send(session, { t: "callAgent", id: 9, endpoint: "", event: "getStack", args: [ "demo" ] });
+        send(session, { t: "callAgent", id: 9, endpoint: "", event: "getStack", args: ["demo"] });
         send(session, { t: "callAgent", id: 10, endpoint: "##ALL_DOCKGE_ENDPOINTS##", event: "requestStackList", args: [] });
         await flush();
         expect(session.acks).toEqual([]);
@@ -134,7 +134,7 @@ describe("WS envelope handling", () => {
         expect(call[0]).toBe("agent:5001");
         expect(call[1]).toBe("requestStackList");
         expect(call[2]).toEqual([]);
-        expect(session.acks).toEqual([ { id: 11, args: [ { ok: true, msg: "remote" } ] } ]);
+        expect(session.acks).toEqual([{ id: 11, args: [{ ok: true, msg: "remote" }] }]);
     });
 
     it("dispatches ALL_ENDPOINTS to remotes only and does not ack", async () => {
@@ -155,44 +155,52 @@ describe("WS envelope handling", () => {
                 getStack: vi.fn(async () => ({ getOperation: () => null })),
             },
         };
-        send(session, { t: "callAgent", id: 13, endpoint: "", event: "getStackOperation", args: [ "demo" ] });
+        send(session, { t: "callAgent", id: 13, endpoint: "", event: "getStackOperation", args: ["demo"] });
         await flush();
-        expect(session.acks).toEqual([ { id: 13, args: [ { ok: true, operation: null } ] } ]);
+        expect(session.acks).toEqual([{ id: 13, args: [{ ok: true, operation: null }] }]);
     });
 });
 
 describe("origin check", () => {
     it.skipIf(isDev)("rejects mismatching or invalid origins and allows matching/missing ones", () => {
         vi.stubEnv("UPTIME_KUMA_WS_ORIGIN_CHECK", "");
-        const mismatch = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
-            headers: {
-                host: "127.0.0.1:5000",
-                origin: "http://evil.example",
-            },
-        }));
+        const mismatch = checkOrigin(
+            new Request("http://127.0.0.1:5000/ws", {
+                headers: {
+                    host: "127.0.0.1:5000",
+                    origin: "http://evil.example",
+                },
+            }),
+        );
         expect(mismatch).toEqual({ ok: false, status: 403 });
 
-        const invalid = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
-            headers: {
-                host: "127.0.0.1:5000",
-                origin: "not a url",
-            },
-        }));
+        const invalid = checkOrigin(
+            new Request("http://127.0.0.1:5000/ws", {
+                headers: {
+                    host: "127.0.0.1:5000",
+                    origin: "not a url",
+                },
+            }),
+        );
         expect(invalid).toEqual({ ok: false, status: 403 });
 
-        const matching = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
-            headers: {
-                host: "127.0.0.1:5000",
-                origin: "http://127.0.0.1:5000",
-            },
-        }));
+        const matching = checkOrigin(
+            new Request("http://127.0.0.1:5000/ws", {
+                headers: {
+                    host: "127.0.0.1:5000",
+                    origin: "http://127.0.0.1:5000",
+                },
+            }),
+        );
         expect(matching).toEqual({ ok: true });
 
-        const missing = checkOrigin(new Request("http://127.0.0.1:5000/ws", {
-            headers: {
-                host: "127.0.0.1:5000",
-            },
-        }));
+        const missing = checkOrigin(
+            new Request("http://127.0.0.1:5000/ws", {
+                headers: {
+                    host: "127.0.0.1:5000",
+                },
+            }),
+        );
         expect(missing).toEqual({ ok: true });
     });
 });

@@ -21,21 +21,19 @@ const DOC = [
 describe("resolveContext", () => {
     it("root level", () => {
         const ctx = resolveContext("", 0, 0);
-        expect(ctx).toMatchObject({ path: [],
-            phase: "key",
-            listItem: false });
+        expect(ctx).toMatchObject({ path: [], phase: "key", listItem: false });
     });
 
     it("service property line", () => {
         const ctx = resolveContext(DOC, 8, 12);
-        expect(ctx.path).toEqual([ "services", "api", "restart" ]);
+        expect(ctx.path).toEqual(["services", "api", "restart"]);
         expect(ctx.phase).toBe("value");
     });
 
     it("strips partial key", () => {
         const text = "services:\n  web:\n    por";
         const ctx = resolveContext(text, 2, 7);
-        expect(ctx.path).toEqual([ "services", "web" ]);
+        expect(ctx.path).toEqual(["services", "web"]);
         expect(ctx.phase).toBe("key");
     });
 
@@ -43,7 +41,7 @@ describe("resolveContext", () => {
         const text = "services:\n  web:\n    volumes:\n      - ";
         const ctx = resolveContext(text, 3, 8);
         expect(ctx.listItem).toBe(true);
-        expect(ctx.path).toEqual([ "services", "web", "volumes" ]);
+        expect(ctx.path).toEqual(["services", "web", "volumes"]);
     });
 });
 
@@ -66,12 +64,12 @@ describe("completionsFor", () => {
 
     it("curated restart values", () => {
         const labels = completionsFor(resolveContext(DOC, 8, 12), DOC).map((o) => o.label);
-        expect(labels).toEqual([ "no", "always", "on-failure", "unless-stopped" ]);
+        expect(labels).toEqual(["no", "always", "on-failure", "unless-stopped"]);
     });
 
     it("depends_on condition values", () => {
         const ctx = resolveContext(DOC, 6, 18);
-        expect(ctx.path).toEqual([ "services", "web", "depends_on", "api", "condition" ]);
+        expect(ctx.path).toEqual(["services", "web", "depends_on", "api", "condition"]);
         const labels = completionsFor(ctx, DOC).map((o) => o.label);
         expect(labels).toContain("service_healthy");
     });
@@ -84,9 +82,7 @@ describe("completionsFor", () => {
     });
 
     it("named volumes suggested on list items", () => {
-        const ctx = { path: [ "services", "web", "volumes" ],
-            phase: "value",
-            listItem: true } as const;
+        const ctx = { path: ["services", "web", "volumes"], phase: "value", listItem: true } as const;
         const labels = completionsFor(ctx, DOC).map((o) => o.label);
         expect(labels).toContain("db");
     });
@@ -94,8 +90,8 @@ describe("completionsFor", () => {
 
 describe("collectNames", () => {
     it("declared services/volumes/networks", () => {
-        expect(collectNames(DOC, "services")).toEqual([ "web", "api" ]);
-        expect(collectNames(DOC, "volumes")).toEqual([ "db" ]);
-        expect(collectNames(DOC, "networks")).toEqual([ "public" ]);
+        expect(collectNames(DOC, "services")).toEqual(["web", "api"]);
+        expect(collectNames(DOC, "volumes")).toEqual(["db"]);
+        expect(collectNames(DOC, "networks")).toEqual(["public"]);
     });
 });

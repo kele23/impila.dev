@@ -146,12 +146,14 @@ function disconnectAllSocketClients(username: string, password: string): Promise
         }, 5000);
 
         ws.addEventListener("open", () => {
-            ws?.send(JSON.stringify({
-                t: "call",
-                id: 1,
-                event: "login",
-                args: [ { username, password } ],
-            }));
+            ws?.send(
+                JSON.stringify({
+                    t: "call",
+                    id: 1,
+                    event: "login",
+                    args: [{ username, password }],
+                }),
+            );
         });
 
         ws.addEventListener("message", (event) => {
@@ -167,12 +169,14 @@ function disconnectAllSocketClients(username: string, password: string): Promise
             const res = frame.args?.[0];
             if (res?.ok) {
                 console.log("Logged in.");
-                ws?.send(JSON.stringify({
-                    t: "call",
-                    id: 2,
-                    event: "disconnectOtherSocketClients",
-                    args: [],
-                }));
+                ws?.send(
+                    JSON.stringify({
+                        t: "call",
+                        id: 2,
+                        event: "disconnectOtherSocketClients",
+                        args: [],
+                    }),
+                );
             } else {
                 console.warn("Login failed.");
                 console.warn("Please restart the server to disconnect all sessions.");

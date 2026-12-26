@@ -17,7 +17,7 @@ function fail(reply: (...args: unknown[]) => void, error: unknown) {
 }
 
 const listStackDir: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, subPath ] = args;
+    const [stackName, subPath] = args;
     try {
         checkLogin(ctx.session);
         const res = await ctx.runtime.fileService.listDir(stackName as string, subPath);
@@ -32,7 +32,7 @@ const listStackDir: RpcHandler = async (ctx, args, reply) => {
 };
 
 const readStackFile: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, relPath ] = args;
+    const [stackName, relPath] = args;
     try {
         checkLogin(ctx.session);
         const res = await ctx.runtime.fileService.read(stackName as string, relPath);
@@ -48,16 +48,12 @@ const readStackFile: RpcHandler = async (ctx, args, reply) => {
 };
 
 const writeStackFile: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, relPath, content, expectedMtimeMs ] = args;
+    const [stackName, relPath, content, expectedMtimeMs] = args;
     try {
         checkLogin(ctx.session);
-        const res = await ctx.runtime.fileService.write(
-            stackName as string,
-            relPath,
-            content,
-            expectedMtimeMs,
-            { userId: ctx.session.userID },
-        );
+        const res = await ctx.runtime.fileService.write(stackName as string, relPath, content, expectedMtimeMs, {
+            userId: ctx.session.userID,
+        });
         if (res.canonical) {
             // Same notification saveStack emits, so dashboards refresh now.
             void ctx.runtime.sendStackList().catch((error) => {
@@ -75,7 +71,7 @@ const writeStackFile: RpcHandler = async (ctx, args, reply) => {
 };
 
 const createStackFile: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, relPath ] = args;
+    const [stackName, relPath] = args;
     try {
         checkLogin(ctx.session);
         await ctx.runtime.fileService.create(stackName as string, relPath, { userId: ctx.session.userID });
@@ -86,7 +82,7 @@ const createStackFile: RpcHandler = async (ctx, args, reply) => {
 };
 
 const renameStackFile: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, fromRel, toRel ] = args;
+    const [stackName, fromRel, toRel] = args;
     try {
         checkLogin(ctx.session);
         await ctx.runtime.fileService.rename(stackName as string, fromRel, toRel, { userId: ctx.session.userID });
@@ -97,7 +93,7 @@ const renameStackFile: RpcHandler = async (ctx, args, reply) => {
 };
 
 const deleteStackFile: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, relPath ] = args;
+    const [stackName, relPath] = args;
     try {
         checkLogin(ctx.session);
         await ctx.runtime.fileService.delete(stackName as string, relPath, { userId: ctx.session.userID });

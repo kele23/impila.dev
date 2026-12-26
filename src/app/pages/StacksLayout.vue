@@ -4,11 +4,7 @@
         <div class="stacks-workspace">
             <RouterView :key="viewKey" />
         </div>
-        <NewStackModal
-            :open="isNewOpen"
-            @close="closeNew"
-            @created="onCreated"
-        />
+        <NewStackModal :open="isNewOpen" @close="closeNew" @created="onCreated" />
     </div>
 </template>
 
@@ -89,9 +85,12 @@ onMounted(() => {
     restartStatsPolling();
 });
 
-watch(() => agents.currentEndpoint, () => {
-    restartStatsPolling();
-});
+watch(
+    () => agents.currentEndpoint,
+    () => {
+        restartStatsPolling();
+    },
+);
 
 onBeforeUnmount(() => {
     disposed = true;

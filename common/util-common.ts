@@ -19,7 +19,7 @@ dayjs.extend(relativeTime);
 
 export interface LooseObject {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    [key: string]: any
+    [key: string]: any;
 }
 
 export interface BaseRes {
@@ -37,7 +37,7 @@ function webCryptoRandomBytes(numBytes: number): Uint8Array {
     return bytes;
 }
 
-let randomBytes : RandomBytesFn;
+let randomBytes: RandomBytesFn;
 if (typeof globalThis.crypto?.getRandomValues === "function") {
     // Browsers and Node 24 both expose Web Crypto synchronously.
     randomBytes = webCryptoRandomBytes;
@@ -45,11 +45,13 @@ if (typeof globalThis.crypto?.getRandomValues === "function") {
     randomBytes = () => {
         throw new Error("A cryptographically secure random generator is not available");
     };
-    void import("node:crypto").then((cryptoModule) => {
-        randomBytes = cryptoModule.randomBytes;
-    }).catch(() => {
-        // keep the throwing fallback
-    });
+    void import("node:crypto")
+        .then((cryptoModule) => {
+            randomBytes = cryptoModule.randomBytes;
+        })
+        .catch(() => {
+            // keep the throwing fallback
+        });
 }
 
 export const ALL_ENDPOINTS = "##ALL_DOCKGE_ENDPOINTS##";
@@ -61,7 +63,7 @@ export const CREATED_STACK = 2;
 export const RUNNING = 3;
 export const EXITED = 4;
 
-export function statusName(status : number) : string {
+export function statusName(status: number): string {
     switch (status) {
         case CREATED_FILE:
             return "draft";
@@ -76,7 +78,7 @@ export function statusName(status : number) : string {
     }
 }
 
-export function statusNameShort(status : number) : string {
+export function statusNameShort(status: number): string {
     switch (status) {
         case CREATED_FILE:
             return "inactive";
@@ -91,7 +93,7 @@ export function statusNameShort(status : number) : string {
     }
 }
 
-export function statusColor(status : number) : string {
+export function statusColor(status: number): string {
     switch (status) {
         case CREATED_FILE:
             return "dark";
@@ -116,26 +118,21 @@ export const COMBINED_TERMINAL_ROWS = 20;
 
 export const ERROR_TYPE_VALIDATION = 1;
 
-export const acceptedComposeFileNames = [
-    "compose.yaml",
-    "docker-compose.yaml",
-    "docker-compose.yml",
-    "compose.yml",
-];
+export const acceptedComposeFileNames = ["compose.yaml", "docker-compose.yaml", "docker-compose.yml", "compose.yml"];
 
 /**
  * Generate a decimal integer number from a string
  * @param str Input
  * @param length Default is 10 which means 0 - 9
  */
-export function intHash(str : string, length = 10) : number {
+export function intHash(str: string, length = 10): number {
     // A simple hashing function (you can use more complex hash functions if needed)
     let hash = 0;
     for (let i = 0; i < str.length; i++) {
         hash += str.charCodeAt(i);
     }
     // Normalize the hash to the range [0, 10]
-    return (hash % length + length) % length; // Ensure the result is non-negative
+    return ((hash % length) + length) % length; // Ensure the result is non-negative
 }
 
 /**
@@ -143,7 +140,7 @@ export function intHash(str : string, length = 10) : number {
  * @param ms Number of milliseconds to sleep for
  */
 export function sleep(ms: number) {
-    return new Promise(resolve => setTimeout(resolve, ms));
+    return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -155,7 +152,7 @@ export function genSecret(length = 64) {
     let secret = "";
     const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     const charsLength = chars.length;
-    for ( let i = 0; i < length; i++ ) {
+    for (let i = 0; i < length; i++) {
         secret += chars.charAt(getCryptoRandomInt(0, charsLength - 1));
     }
     return secret;
@@ -168,7 +165,7 @@ export function genSecret(length = 64) {
  * @param max Maximum value of integer
  * @returns Cryptographically suitable random integer
  */
-export function getCryptoRandomInt(min: number, max: number):number {
+export function getCryptoRandomInt(min: number, max: number): number {
     // synchronous version of: https://github.com/joepie91/node-random-number-csprng
 
     const range = max - min;
@@ -186,7 +183,7 @@ export function getCryptoRandomInt(min: number, max: number):number {
             bytesNeeded += 1;
         }
         bitsNeeded += 1;
-        mask = mask << 1 | 1;
+        mask = (mask << 1) | 1;
         tmpRange = tmpRange >>> 1;
     }
 
@@ -194,7 +191,7 @@ export function getCryptoRandomInt(min: number, max: number):number {
     let randomValue = 0;
 
     for (let i = 0; i < bytesNeeded; i++) {
-        randomValue |= bytes[i] << 8 * i;
+        randomValue |= bytes[i] << (8 * i);
     }
 
     randomValue = randomValue & mask;
@@ -206,23 +203,23 @@ export function getCryptoRandomInt(min: number, max: number):number {
     }
 }
 
-export function getComposeTerminalName(endpoint : string, stack : string) {
+export function getComposeTerminalName(endpoint: string, stack: string) {
     return "compose-" + endpoint + "-" + stack;
 }
 
-export function getCombinedTerminalName(endpoint : string, stack : string) {
+export function getCombinedTerminalName(endpoint: string, stack: string) {
     return "combined-" + endpoint + "-" + stack;
 }
 
-export function getContainerTerminalName(endpoint : string, container : string) {
+export function getContainerTerminalName(endpoint: string, container: string) {
     return "container-" + endpoint + "-" + container;
 }
 
-export function getContainerExecTerminalName(endpoint : string, stackName : string, container : string, index : number) {
+export function getContainerExecTerminalName(endpoint: string, stackName: string, container: string, index: number) {
     return "container-exec-" + endpoint + "-" + stackName + "-" + container + "-" + index;
 }
 
-export function copyYAMLComments(doc : Document, src : Document) {
+export function copyYAMLComments(doc: Document, src: Document) {
     doc.comment = src.comment;
     doc.commentBefore = src.commentBefore;
 
@@ -249,9 +246,9 @@ function copyYAMLCommentsItems(items: any, srcItems: any) {
 
         // Try to find matching source item by content
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const srcIndex = srcItems.findIndex((srcItem: any) =>
-            JSON.stringify(srcItem.value) === JSON.stringify(item.value) &&
-            JSON.stringify(srcItem.key) === JSON.stringify(item.key)
+        const srcIndex = srcItems.findIndex(
+            (srcItem: any) =>
+                JSON.stringify(srcItem.value) === JSON.stringify(item.value) && JSON.stringify(srcItem.key) === JSON.stringify(item.key),
         );
 
         if (srcIndex !== -1) {
@@ -313,7 +310,7 @@ function copyYAMLCommentsItems(items: any, srcItems: any) {
  * @param input
  * @param hostname
  */
-export function parseDockerPort(input : string, hostname : string) {
+export function parseDockerPort(input: string, hostname: string) {
     let port;
     let display;
 
@@ -347,7 +344,6 @@ export function parseDockerPort(input : string, hostname : string) {
         }
 
         display = part1;
-
     } else {
         // Has colon, so it's a port mapping
         let hostPart = part1.substring(0, lastColon);
@@ -388,7 +384,7 @@ export function parseDockerPort(input : string, hostname : string) {
     };
 }
 
-export function envsubst(string : string, variables : LooseObject) : string {
+export function envsubst(string: string, variables: LooseObject): string {
     return replaceVariablesSync(string, variables)[0];
 }
 
@@ -399,7 +395,7 @@ export function envsubst(string : string, variables : LooseObject) : string {
  * @param env Environment variables
  * @returns string Yaml string with environment variables replaced
  */
-export function envsubstYAML(content : string, env : EnvMap) : string {
+export function envsubstYAML(content: string, env: EnvMap): string {
     const doc = yaml.parseDocument(content);
     if (doc.contents) {
         // @ts-ignore
@@ -415,7 +411,7 @@ export function envsubstYAML(content : string, env : EnvMap) : string {
  * @param pair
  * @param env
  */
-function traverseYAML(pair : Pair, env : EnvMap) : void {
+function traverseYAML(pair: Pair, env: EnvMap): void {
     // @ts-ignore
     if (pair.value && pair.value.items) {
         // @ts-ignore
@@ -425,13 +421,13 @@ function traverseYAML(pair : Pair, env : EnvMap) : void {
             } else if (item instanceof Scalar) {
                 let value = item.value as unknown;
 
-                if (typeof(value) === "string") {
+                if (typeof value === "string") {
                     item.value = envsubst(value, env);
                 }
             }
         }
-    // @ts-ignore
-    } else if (pair.value && typeof(pair.value.value) === "string") {
+        // @ts-ignore
+    } else if (pair.value && typeof pair.value.value === "string") {
         // @ts-ignore
         pair.value.value = envsubst(pair.value.value, env);
     }

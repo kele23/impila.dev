@@ -9,14 +9,8 @@
                 autocomplete="off"
                 :placeholder="$t('stacks.explorer.search')"
                 :aria-label="$t('stacks.explorer.search')"
-            >
-            <button
-                v-if="search"
-                type="button"
-                class="exp-clear"
-                :aria-label="$t('stacks.explorer.clear')"
-                @click="search = ''"
-            >
+            />
+            <button v-if="search" type="button" class="exp-clear" :aria-label="$t('stacks.explorer.clear')" @click="search = ''">
                 <Icon name="x" :size="13" />
             </button>
             <kbd v-else aria-hidden="true">/</kbd>
@@ -106,11 +100,9 @@ const searchInput = ref<HTMLInputElement | null>(null);
 const endpoint = computed(() => agents.currentEndpoint);
 const loading = computed(() => !!stackListLoading[endpoint.value]);
 
-const stackList = computed<StackInfo[]>(() => orderedStacksForEndpoint(
-    endpoint.value,
-    stacksForEndpoint(endpoint.value),
-    stackNamesByEndpoint[endpoint.value]
-));
+const stackList = computed<StackInfo[]>(() =>
+    orderedStacksForEndpoint(endpoint.value, stacksForEndpoint(endpoint.value), stackNamesByEndpoint[endpoint.value]),
+);
 
 const filteredStacks = computed<StackInfo[]>(() => {
     const query = search.value.trim().toLowerCase();
@@ -164,7 +156,10 @@ function onGlobalKeydown(event: KeyboardEvent): void {
         return;
     }
     const target = event.target as HTMLElement | null;
-    if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) {
+    if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
+    ) {
         return;
     }
     event.preventDefault();
@@ -180,13 +175,17 @@ onBeforeUnmount(() => {
 });
 
 // Fetch service counts for newly listed stacks.
-watch(filteredStacks, (list) => {
-    for (const stack of list) {
-        void ensureServiceCount(stack);
-    }
-}, {
-    immediate: true,
-});
+watch(
+    filteredStacks,
+    (list) => {
+        for (const stack of list) {
+            void ensureServiceCount(stack);
+        }
+    },
+    {
+        immediate: true,
+    },
+);
 </script>
 
 <style scoped>
@@ -412,7 +411,10 @@ watch(filteredStacks, (list) => {
     color: var(--muted);
     font-size: 12px;
     font-weight: 500;
-    transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
+    transition:
+        color 0.16s ease,
+        border-color 0.16s ease,
+        background 0.16s ease;
 }
 
 .ghost-add:hover {

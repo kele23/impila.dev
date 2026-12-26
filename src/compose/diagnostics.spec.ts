@@ -22,8 +22,8 @@ const CLEAN = [
     "",
 ].join("\n");
 
-const keys = (text : string) => collectDiagnostics(text).map((d) => d.messageKey);
-const byKey = (text : string, key : string) => collectDiagnostics(text).filter((d) => d.messageKey === key);
+const keys = (text: string) => collectDiagnostics(text).map((d) => d.messageKey);
+const byKey = (text: string, key: string) => collectDiagnostics(text).filter((d) => d.messageKey === key);
 
 describe("collectDiagnostics — parse errors", () => {
     it("accepts an empty document", () => {
@@ -55,8 +55,7 @@ describe("collectDiagnostics — service references", () => {
         const text = "services:\n  web:\n    image: x\n    depends_on:\n      - db\n";
         const found = byKey(text, "composeDiag.undefinedService");
         expect(found).toHaveLength(1);
-        expect(found[0].params).toEqual({ name: "db",
-            service: "web" });
+        expect(found[0].params).toEqual({ name: "db", service: "web" });
         expect(text.slice(found[0].from, found[0].to)).toBe("db");
     });
 
@@ -93,7 +92,8 @@ describe("collectDiagnostics — service references", () => {
 
 describe("collectDiagnostics — volumes and networks", () => {
     it("catches an undeclared named volume but not bind paths", () => {
-        const text = "services:\n  web:\n    image: x\n    volumes:\n      - cache:/data\n      - ./src:/app\n      - /var/run/docker.sock:/var/run/docker.sock\n";
+        const text =
+            "services:\n  web:\n    image: x\n    volumes:\n      - cache:/data\n      - ./src:/app\n      - /var/run/docker.sock:/var/run/docker.sock\n";
         const found = byKey(text, "composeDiag.undefinedVolume");
         expect(found).toHaveLength(1);
         expect(text.slice(found[0].from, found[0].to)).toBe("cache");
@@ -151,23 +151,14 @@ describe("collectDiagnostics — volumes and networks", () => {
     });
 
     it("accepts declared networks", () => {
-        const text = [
-            "services:",
-            "  a:",
-            "    image: x",
-            "    networks:",
-            "      - net",
-            "networks:",
-            "  net:",
-            "",
-        ].join("\n");
+        const text = ["services:", "  a:", "    image: x", "    networks:", "      - net", "networks:", "  net:", ""].join("\n");
         expect(collectDiagnostics(text)).toEqual([]);
     });
 });
 
 describe("collectDiagnostics — structure", () => {
     it("warns when no services are declared", () => {
-        const list : ComposeDiagnostic[] = collectDiagnostics("version: '3.8'\n");
+        const list: ComposeDiagnostic[] = collectDiagnostics("version: '3.8'\n");
         expect(list).toHaveLength(1);
         expect(list[0].severity).toBe("warning");
         expect(list[0].messageKey).toBe("composeDiag.noServices");

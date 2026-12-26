@@ -9,7 +9,7 @@
             :aria-label="t('search.placeholder')"
             @keydown.enter.prevent="find($event.shiftKey ? false : true)"
             @keydown.esc.prevent="emit('close')"
-        >
+        />
         <BaseIconButton icon="arrow-up" :label="t('search.previous')" @click="find(false)" />
         <BaseIconButton icon="arrow-down" :label="t('search.next')" @click="find(true)" />
         <BaseIconButton icon="x" :label="t('search.close')" @click="emit('close')" />

@@ -101,14 +101,10 @@ useDismiss(agentRoot, () => {
 
 const crumbs = computed<Crumb[]>(() => {
     if (route.path === "/" || route.path === "") {
-        return [
-            { label: t("appShell.nav.dashboard") },
-        ];
+        return [{ label: t("appShell.nav.dashboard") }];
     }
     if (route.path === "/stacks" || route.path === "/stacks/") {
-        return [
-            { label: t("appShell.nav.stacks") },
-        ];
+        return [{ label: t("appShell.nav.stacks") }];
     }
     if (route.path.startsWith("/stacks/")) {
         const name = typeof route.params.name === "string" ? route.params.name : "";
@@ -123,9 +119,7 @@ const crumbs = computed<Crumb[]>(() => {
         }
         return result;
     }
-    return [
-        { label: t("appShell.nav.dashboard") },
-    ];
+    return [{ label: t("appShell.nav.dashboard") }];
 });
 
 function statusLabel(status: AgentStatusKind): string {
@@ -148,12 +142,14 @@ function pillStatusLabel(status: AgentStatusKind): string {
     return t("appShell.agent.connecting");
 }
 
-const agentChoices = computed<AgentChoice[]>(() => endpoints.value.map((item) => ({
-    endpoint: item.endpoint,
-    label: item.isLocal ? t("appShell.agent.local") : item.name,
-    status: item.status,
-    statusLabel: statusLabel(item.status),
-})));
+const agentChoices = computed<AgentChoice[]>(() =>
+    endpoints.value.map((item) => ({
+        endpoint: item.endpoint,
+        label: item.isLocal ? t("appShell.agent.local") : item.name,
+        status: item.status,
+        statusLabel: statusLabel(item.status),
+    })),
+);
 
 const currentChoice = computed<AgentChoice>(() => {
     const found = agentChoices.value.find((item) => item.endpoint === agents.currentEndpoint);
@@ -265,7 +261,9 @@ a.crumb:hover {
 
 .agent-trigger {
     cursor: pointer;
-    transition: border-color 0.16s ease, background 0.16s ease;
+    transition:
+        border-color 0.16s ease,
+        background 0.16s ease;
 }
 
 .agent-trigger:hover {

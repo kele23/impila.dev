@@ -7,12 +7,7 @@
         :aria-invalid="invalid ? 'true' : undefined"
         @change="onChange"
     >
-        <option
-            v-for="option in options"
-            :key="option.value"
-            :value="option.value"
-            :disabled="option.disabled"
-        >
+        <option v-for="option in options" :key="option.value" :value="option.value" :disabled="option.disabled">
             {{ option.label }}
         </option>
     </select>
@@ -21,18 +16,21 @@
 <script setup lang="ts">
 import type { SelectOption } from "../../lib/types";
 
-withDefaults(defineProps<{
-    modelValue?: string;
-    id?: string;
-    options: SelectOption[];
-    disabled?: boolean;
-    invalid?: boolean;
-}>(), {
-    modelValue: "",
-    id: "",
-    disabled: false,
-    invalid: false,
-});
+withDefaults(
+    defineProps<{
+        modelValue?: string;
+        id?: string;
+        options: SelectOption[];
+        disabled?: boolean;
+        invalid?: boolean;
+    }>(),
+    {
+        modelValue: "",
+        id: "",
+        disabled: false,
+        invalid: false,
+    },
+);
 
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
 

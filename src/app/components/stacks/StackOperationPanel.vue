@@ -27,7 +27,7 @@
             tabindex="0"
             role="log"
             :aria-label="$t('stacks.operation.output')"
-        >{{ output }}</pre>
+            >{{ output }}</pre>
         <p v-else-if="running" class="op-waiting">{{ $t("stacks.operation.waiting") }}</p>
     </section>
 </template>
@@ -38,30 +38,36 @@ import BaseButton from "../ui/BaseButton.vue";
 import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 
-const props = withDefaults(defineProps<{
-    running?: boolean;
-    command?: string;
-    output?: string;
-    stopping?: boolean;
-    stoppable?: boolean;
-}>(), {
-    running: false,
-    command: "",
-    output: "",
-    stopping: false,
-    stoppable: true,
-});
+const props = withDefaults(
+    defineProps<{
+        running?: boolean;
+        command?: string;
+        output?: string;
+        stopping?: boolean;
+        stoppable?: boolean;
+    }>(),
+    {
+        running: false,
+        command: "",
+        output: "",
+        stopping: false,
+        stoppable: true,
+    },
+);
 
 defineEmits<{ (e: "stop"): void }>();
 
 const outputEl = ref<HTMLElement | null>(null);
 
-watch(() => props.output, async () => {
-    await nextTick();
-    if (outputEl.value) {
-        outputEl.value.scrollTop = outputEl.value.scrollHeight;
-    }
-});
+watch(
+    () => props.output,
+    async () => {
+        await nextTick();
+        if (outputEl.value) {
+            outputEl.value.scrollTop = outputEl.value.scrollHeight;
+        }
+    },
+);
 </script>
 
 <style scoped>

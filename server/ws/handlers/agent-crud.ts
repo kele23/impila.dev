@@ -4,7 +4,7 @@ import { log } from "../../log";
 import type { LooseObject } from "../../../common/util-common";
 
 const addAgent: RpcHandler = async (ctx, args, reply) => {
-    const [ requestData ] = args;
+    const [requestData] = args;
     try {
         log.debug("manage-agent-socket-handler", "addAgent");
         checkLogin(ctx.session);
@@ -26,18 +26,21 @@ const addAgent: RpcHandler = async (ctx, args, reply) => {
         ctx.runtime.disconnectAllSocketClients(undefined, ctx.session.id);
         await manager.sendAgentList();
 
-        callbackResult({
-            ok: true,
-            msg: "agentAddedSuccessfully",
-            msgi18n: true,
-        }, reply);
+        callbackResult(
+            {
+                ok: true,
+                msg: "agentAddedSuccessfully",
+                msgi18n: true,
+            },
+            reply,
+        );
     } catch (e) {
         callbackError(e, reply);
     }
 };
 
 const removeAgent: RpcHandler = async (ctx, args, reply) => {
-    const [ url ] = args;
+    const [url] = args;
     try {
         log.debug("manage-agent-socket-handler", "removeAgent");
         checkLogin(ctx.session);
@@ -52,18 +55,21 @@ const removeAgent: RpcHandler = async (ctx, args, reply) => {
         ctx.runtime.disconnectAllSocketClients(undefined, ctx.session.id);
         await manager.sendAgentList();
 
-        callbackResult({
-            ok: true,
-            msg: "agentRemovedSuccessfully",
-            msgi18n: true,
-        }, reply);
+        callbackResult(
+            {
+                ok: true,
+                msg: "agentRemovedSuccessfully",
+                msgi18n: true,
+            },
+            reply,
+        );
     } catch (e) {
         callbackError(e, reply);
     }
 };
 
 const updateAgent: RpcHandler = async (ctx, args, reply) => {
-    const [ url, updatedName ] = args;
+    const [url, updatedName] = args;
     try {
         log.debug("manage-agent-socket-handler", "updateAgent");
         checkLogin(ctx.session);
@@ -74,11 +80,14 @@ const updateAgent: RpcHandler = async (ctx, args, reply) => {
         ctx.runtime.disconnectAllSocketClients(undefined, ctx.session.id);
         await manager.sendAgentList();
 
-        callbackResult({
-            ok: true,
-            msg: "agentUpdatedSuccessfully",
-            msgi18n: true,
-        }, reply);
+        callbackResult(
+            {
+                ok: true,
+                msg: "agentUpdatedSuccessfully",
+                msgi18n: true,
+            },
+            reply,
+        );
     } catch (e) {
         callbackError(e, reply);
     }

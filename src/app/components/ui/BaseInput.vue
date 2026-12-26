@@ -11,31 +11,34 @@
         :autocomplete="autocomplete || undefined"
         :aria-invalid="invalid ? 'true' : undefined"
         @input="onInput"
-    >
+    />
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{
-    modelValue?: string;
-    id?: string;
-    type?: string;
-    placeholder?: string;
-    disabled?: boolean;
-    required?: boolean;
-    autocomplete?: string;
-    invalid?: boolean;
-    mono?: boolean;
-}>(), {
-    modelValue: "",
-    id: "",
-    type: "text",
-    placeholder: "",
-    disabled: false,
-    required: false,
-    autocomplete: "",
-    invalid: false,
-    mono: false,
-});
+withDefaults(
+    defineProps<{
+        modelValue?: string;
+        id?: string;
+        type?: string;
+        placeholder?: string;
+        disabled?: boolean;
+        required?: boolean;
+        autocomplete?: string;
+        invalid?: boolean;
+        mono?: boolean;
+    }>(),
+    {
+        modelValue: "",
+        id: "",
+        type: "text",
+        placeholder: "",
+        disabled: false,
+        required: false,
+        autocomplete: "",
+        invalid: false,
+        mono: false,
+    },
+);
 
 const emit = defineEmits<{ (e: "update:modelValue", value: string): void }>();
 

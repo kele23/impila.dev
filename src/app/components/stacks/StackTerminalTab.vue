@@ -13,7 +13,9 @@
                         :title="t('terminalView.tab.service')"
                         @update:model-value="onServiceChange"
                     />
-                    <span v-else class="term-status-text">{{ loading ? t("terminalView.tab.loadingServices") : t("terminalView.tab.noServices") }}</span>
+                    <span v-else class="term-status-text">{{
+                        loading ? t("terminalView.tab.loadingServices") : t("terminalView.tab.noServices")
+                    }}</span>
                     <BaseSelect
                         v-if="services.length > 0"
                         :model-value="selectedShell"
@@ -26,8 +28,12 @@
                 </div>
                 <div class="term-bar-actions">
                     <BaseIconButton icon="search" :label="t('terminalView.tab.search')" :disabled="!canUseConsole" @click="openSearch" />
-                    <BaseButton :icon="copied ? 'check' : 'copy'" :disabled="!canUseConsole" @click="copyOutput">{{ copyLabel }}</BaseButton>
-                    <BaseButton icon="trash" :disabled="!canUseConsole" @click="clearTerminal">{{ t("terminalView.actions.clear") }}</BaseButton>
+                    <BaseButton :icon="copied ? 'check' : 'copy'" :disabled="!canUseConsole" @click="copyOutput">{{
+                        copyLabel
+                    }}</BaseButton>
+                    <BaseButton icon="trash" :disabled="!canUseConsole" @click="clearTerminal">{{
+                        t("terminalView.actions.clear")
+                    }}</BaseButton>
                 </div>
             </div>
             <TerminalConsole
@@ -85,16 +91,20 @@ const terminalName = computed(() => {
     }
     return getContainerExecTerminalName(endpoint.value, props.stack.name, selectedService.value, 0);
 });
-const serviceOptions = computed<SelectOption[]>(() => services.value.map((service) => ({
-    value: service,
-    label: service,
-})));
-const shellOptions = computed<SelectOption[]>(() => SHELL_OPTIONS.map((shell) => ({
-    value: shell.value,
-    label: t(shell.labelKey),
-})));
+const serviceOptions = computed<SelectOption[]>(() =>
+    services.value.map((service) => ({
+        value: service,
+        label: service,
+    })),
+);
+const shellOptions = computed<SelectOption[]>(() =>
+    SHELL_OPTIONS.map((shell) => ({
+        value: shell.value,
+        label: t(shell.labelKey),
+    })),
+);
 const canUseConsole = computed(() => state.value === "ready" || state.value === "ended");
-const copyLabel = computed(() => copied.value ? t("terminalView.actions.copied") : t("terminalView.actions.copy"));
+const copyLabel = computed(() => (copied.value ? t("terminalView.actions.copied") : t("terminalView.actions.copy")));
 
 watch(
     services,
@@ -107,7 +117,7 @@ watch(
             selectedService.value = list[0] ?? "";
         }
     },
-    { immediate: true }
+    { immediate: true },
 );
 
 watch(terminalName, () => {

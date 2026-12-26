@@ -2,7 +2,7 @@ import { log } from "../log";
 import { runCommand } from "./commands";
 
 export async function getDockerNetworkList(): Promise<string[]> {
-    const res = await runCommand("docker", [ "network", "ls", "--format", "{{.Name}}" ]);
+    const res = await runCommand("docker", ["network", "ls", "--format", "{{.Name}}"]);
 
     if (res.error) {
         throw res.error;
@@ -23,7 +23,7 @@ export async function getDockerStats(): Promise<Record<string, object>> {
     const stats: Record<string, object> = {};
 
     try {
-        const res = await runCommand("docker", [ "stats", "--format", "json", "--no-stream" ]);
+        const res = await runCommand("docker", ["stats", "--format", "json", "--no-stream"]);
 
         if (res.error || res.code !== 0 || !res.stdout) {
             return stats;

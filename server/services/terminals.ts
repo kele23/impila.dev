@@ -120,8 +120,8 @@ export class Terminal {
 
     /** Human readable command line, shown above the terminal in the UI. */
     get commandLine(): string {
-        const args = Array.isArray(this.args) ? this.args : [ this.args ];
-        return [ this.file, ...args ].join(" ");
+        const args = Array.isArray(this.args) ? this.args : [this.args];
+        return [this.file, ...args].join(" ");
     }
 
     /** Forward keystrokes to the PTY (only meaningful for acceptsInput terminals). */
@@ -460,13 +460,7 @@ export class TerminalService {
         return terminal;
     }
 
-    exec(
-        sink: TerminalSink | undefined,
-        terminalName: string,
-        file: string,
-        args: string | string[],
-        cwd: string,
-    ): Promise<number> {
+    exec(sink: TerminalSink | undefined, terminalName: string, file: string, args: string | string[], cwd: string): Promise<number> {
         return new Promise((resolve, reject) => {
             if (this.terminalMap.has(terminalName)) {
                 // An Error (not a bare string): callbackError only reports

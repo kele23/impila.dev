@@ -22,5 +22,5 @@ const props = withDefaults(defineProps<{ size?: number | string }>(), {
     size: 18,
 });
 
-const dimension = computed(() => typeof props.size === "number" ? props.size + "px" : props.size);
+const dimension = computed(() => (typeof props.size === "number" ? props.size + "px" : props.size));
 </script>

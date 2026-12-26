@@ -3,12 +3,7 @@ import * as path from "node:path";
 import packageJSON from "../package.json";
 import type { AppConfig } from "./config";
 import { Database } from "./db/database";
-import {
-    AgentRepository,
-    ConsoleAuditRepository,
-    SettingRepository,
-    UserRepository,
-} from "./db/repositories";
+import { AgentRepository, ConsoleAuditRepository, SettingRepository, UserRepository } from "./db/repositories";
 import { SettingsService } from "./services/settings";
 import { AuthService } from "./services/auth";
 import { ConsoleAuditService } from "./services/console-audit";
@@ -210,7 +205,7 @@ export class Runtime {
             log.info("server", "Called signal: " + signal);
         };
 
-        for (const signal of [ "SIGINT", "SIGTERM" ] as NodeJS.Signals[]) {
+        for (const signal of ["SIGINT", "SIGTERM"] as NodeJS.Signals[]) {
             const handler = makeHandler(signal);
             process.on(signal, handler);
             this.signalHandlers.push({ signal, handler });
@@ -250,10 +245,7 @@ export class Runtime {
     // Sessions
     // ------------------------------------------------------------------
 
-    createSession(
-        peer: WsPeerLike,
-        context: { endpoint?: string } | undefined,
-    ): ClientSession {
+    createSession(peer: WsPeerLike, context: { endpoint?: string } | undefined): ClientSession {
         if (this.sessions.has(peer.id)) {
             this.removeSession(peer.id);
         }
@@ -415,7 +407,7 @@ export class Runtime {
             }
 
             const map: Record<string, object> = {};
-            for (const [ stackName, stack ] of stackList) {
+            for (const [stackName, stack] of stackList) {
                 map[stackName] = stack.toSimpleJSON(session.endpoint);
             }
 

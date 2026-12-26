@@ -14,14 +14,17 @@
 <script setup lang="ts">
 import Icon from "./Icon.vue";
 
-withDefaults(defineProps<{
-    title: string;
-    description?: string;
-    icon?: string;
-}>(), {
-    description: "",
-    icon: "layers",
-});
+withDefaults(
+    defineProps<{
+        title: string;
+        description?: string;
+        icon?: string;
+    }>(),
+    {
+        description: "",
+        icon: "layers",
+    },
+);
 </script>
 
 <style scoped>

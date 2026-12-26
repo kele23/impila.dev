@@ -4,20 +4,19 @@ import { RateLimiter, RateLimiterOpts } from "limiter-es6-compat";
 import { log } from "./log";
 
 export interface KumaRateLimiterOpts extends RateLimiterOpts {
-    errorMessage : string;
+    errorMessage: string;
 }
 
-export type KumaRateLimiterCallback = (err : object) => void;
+export type KumaRateLimiterCallback = (err: object) => void;
 
 class KumaRateLimiter {
-
-    errorMessage : string;
-    rateLimiter : RateLimiter;
+    errorMessage: string;
+    rateLimiter: RateLimiter;
 
     /**
      * @param {object} config Rate limiter configuration object
      */
-    constructor(config : KumaRateLimiterOpts) {
+    constructor(config: KumaRateLimiterOpts) {
         this.errorMessage = config.errorMessage;
         this.rateLimiter = new RateLimiter(config);
     }
@@ -34,7 +33,7 @@ class KumaRateLimiter {
      * @param {number} num Number of tokens to remove
      * @returns {Promise<boolean>} Should the request be allowed?
      */
-    async pass(callback : KumaRateLimiterCallback, num = 1) {
+    async pass(callback: KumaRateLimiterCallback, num = 1) {
         const remainingRequests = await this.removeTokens(num);
         log.info("rate-limit", "remaining requests: " + remainingRequests);
         if (remainingRequests < 0) {
@@ -63,19 +62,19 @@ export const loginRateLimiter = new KumaRateLimiter({
     tokensPerInterval: 20,
     interval: "minute",
     fireImmediately: true,
-    errorMessage: "Too frequently, try again later."
+    errorMessage: "Too frequently, try again later.",
 });
 
 export const apiRateLimiter = new KumaRateLimiter({
     tokensPerInterval: 60,
     interval: "minute",
     fireImmediately: true,
-    errorMessage: "Too frequently, try again later."
+    errorMessage: "Too frequently, try again later.",
 });
 
 export const twoFaRateLimiter = new KumaRateLimiter({
     tokensPerInterval: 30,
     interval: "minute",
     fireImmediately: true,
-    errorMessage: "Too frequently, try again later."
+    errorMessage: "Too frequently, try again later.",
 });

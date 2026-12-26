@@ -15,14 +15,8 @@
                 autocomplete="off"
                 :placeholder="$t('stacks.explorer.search')"
                 :aria-label="$t('stacks.explorer.search')"
-            >
-            <button
-                v-if="search"
-                type="button"
-                class="m-search-clear"
-                :aria-label="$t('stacks.explorer.clear')"
-                @click="search = ''"
-            >
+            />
+            <button v-if="search" type="button" class="m-search-clear" :aria-label="$t('stacks.explorer.clear')" @click="search = ''">
                 <Icon name="x" :size="15" />
             </button>
         </div>
@@ -146,11 +140,9 @@ const releasesUrl = "https://github.com/louislam/dockge/releases";
 const search = ref("");
 const endpoint = computed(() => agents.currentEndpoint);
 
-const stackList = computed<StackInfo[]>(() => orderedStacksForEndpoint(
-    endpoint.value,
-    stacksForEndpoint(endpoint.value),
-    stackNamesByEndpoint[endpoint.value]
-));
+const stackList = computed<StackInfo[]>(() =>
+    orderedStacksForEndpoint(endpoint.value, stacksForEndpoint(endpoint.value), stackNamesByEndpoint[endpoint.value]),
+);
 
 const filteredStacks = computed<StackInfo[]>(() => {
     const query = search.value.trim().toLowerCase();
@@ -186,15 +178,15 @@ const hostStatusLabel = computed(() => {
     return t("stacks.host.offline");
 });
 
-const hostCpuLabel = computed(() => hostLoaded.value ? formatHostCpu(host.value.cpuPercent) : "—");
-const hostMemoryLabel = computed(() => hostLoaded.value ? formatHostMemory(host.value.memUsedBytes, host.value.memLimitBytes) : "—");
+const hostCpuLabel = computed(() => (hostLoaded.value ? formatHostCpu(host.value.cpuPercent) : "—"));
+const hostMemoryLabel = computed(() => (hostLoaded.value ? formatHostMemory(host.value.memUsedBytes, host.value.memLimitBytes) : "—"));
 
 function barWidth(percent: number): string {
     const clamped = Math.min(100, Math.max(0, percent));
     return clamped + "%";
 }
 
-const cpuBarWidth = computed(() => hostLoaded.value ? barWidth(host.value.cpuPercent) : "0%");
+const cpuBarWidth = computed(() => (hostLoaded.value ? barWidth(host.value.cpuPercent) : "0%"));
 const memoryBarWidth = computed(() => {
     if (!hostLoaded.value || host.value.memLimitBytes <= 0) {
         return "0%";
@@ -227,43 +219,51 @@ function openNew(): void {
     });
 }
 
-watch([ isMobile, filteredStacks ], () => {
-    if (!isMobile.value) {
-        return;
-    }
-    for (const stack of filteredStacks.value) {
-        void ensureServiceCount(stack);
-    }
-}, {
-    immediate: true,
-});
+watch(
+    [isMobile, filteredStacks],
+    () => {
+        if (!isMobile.value) {
+            return;
+        }
+        for (const stack of filteredStacks.value) {
+            void ensureServiceCount(stack);
+        }
+    },
+    {
+        immediate: true,
+    },
+);
 
 // Desktop: /stacks opens the workspace on the first stack (mockup A), keeping
 // /stacks after a delete via the one-shot suppression.
-watch([ isMobile, stackList, () => route.query.new ], () => {
-    if (isMobile.value || route.name !== "stacks") {
-        return;
-    }
-    if (isNewStackQuery(route.query.new)) {
-        return;
-    }
-    if (consumeIndexAutoSelectSuppression()) {
-        return;
-    }
-    const first = stackList.value[0];
-    if (!first) {
-        return;
-    }
-    void router.replace({
-        name: "stack-detail",
-        params: {
-            name: first.name,
-        },
-        query: route.query,
-    });
-}, {
-    immediate: true,
-});
+watch(
+    [isMobile, stackList, () => route.query.new],
+    () => {
+        if (isMobile.value || route.name !== "stacks") {
+            return;
+        }
+        if (isNewStackQuery(route.query.new)) {
+            return;
+        }
+        if (consumeIndexAutoSelectSuppression()) {
+            return;
+        }
+        const first = stackList.value[0];
+        if (!first) {
+            return;
+        }
+        void router.replace({
+            name: "stack-detail",
+            params: {
+                name: first.name,
+            },
+            query: route.query,
+        });
+    },
+    {
+        immediate: true,
+    },
+);
 </script>
 
 <style scoped>

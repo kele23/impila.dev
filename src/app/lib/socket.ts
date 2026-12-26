@@ -32,7 +32,7 @@ let wsAbort: AbortController | null = null;
 
 const pending = new Map<number, (args: unknown[]) => void>();
 
-const RECONNECT_DELAYS_MS = [ 500, 1000, 2000, 4000, 5000 ];
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 5000];
 
 function addListener(registry: Map<string, Set<Listener>>, event: string, cb: Listener): () => void {
     let listeners = registry.get(event);
@@ -204,51 +204,67 @@ function openSocket(): void {
     wsAbort = abort;
     const signal = abort.signal;
 
-    current.addEventListener("open", () => {
-        if (ws !== current) {
-            return;
-        }
-        connection.connected = true;
-        connection.connecting = false;
-        connection.firstConnect = false;
-        connection.connectCount += 1;
-        connection.error = null;
-        reconnectAttempts = 0;
-        dispatch(eventListeners, "connect", []);
-    }, { signal });
+    current.addEventListener(
+        "open",
+        () => {
+            if (ws !== current) {
+                return;
+            }
+            connection.connected = true;
+            connection.connecting = false;
+            connection.firstConnect = false;
+            connection.connectCount += 1;
+            connection.error = null;
+            reconnectAttempts = 0;
+            dispatch(eventListeners, "connect", []);
+        },
+        { signal },
+    );
 
-    current.addEventListener("message", (event) => {
-        if (ws !== current) {
-            return;
-        }
-        handleFrame(event.data);
-    }, { signal });
+    current.addEventListener(
+        "message",
+        (event) => {
+            if (ws !== current) {
+                return;
+            }
+            handleFrame(event.data);
+        },
+        { signal },
+    );
 
-    current.addEventListener("error", () => {
-        if (ws !== current) {
-            return;
-        }
-        connection.connected = false;
-        connection.connecting = false;
-        connection.firstConnect = false;
-        const error = new Error("Unable to connect to the WebSocket server");
-        connection.error = error.message;
-        dispatch(eventListeners, "connect_error", [ error ]);
-    }, { signal });
+    current.addEventListener(
+        "error",
+        () => {
+            if (ws !== current) {
+                return;
+            }
+            connection.connected = false;
+            connection.connecting = false;
+            connection.firstConnect = false;
+            const error = new Error("Unable to connect to the WebSocket server");
+            connection.error = error.message;
+            dispatch(eventListeners, "connect_error", [error]);
+        },
+        { signal },
+    );
 
-    current.addEventListener("close", () => {
-        if (ws !== current) {
-            return;
-        }
-        ws = null;
-        detachSocketListeners();
-        connection.connected = false;
-        pending.clear();
-        dispatch(eventListeners, "disconnect", []);
-        if (shouldConnect) {
-            scheduleReconnect();
-        }
-    }, { signal });
+    current.addEventListener(
+        "close",
+        () => {
+            if (ws !== current) {
+                return;
+            }
+            ws = null;
+            detachSocketListeners();
+            connection.connected = false;
+            pending.clear();
+            dispatch(eventListeners, "disconnect", []);
+            if (shouldConnect) {
+                scheduleReconnect();
+            }
+        },
+        { signal },
+    );
 }
 
 /** Create the singleton socket (without connecting) and wire the dispatcher. */

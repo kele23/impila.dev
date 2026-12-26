@@ -39,14 +39,7 @@
                     <span class="ce-foot-text">{{ localLabel }} · {{ stackName }}</span>
                 </div>
             </aside>
-            <button
-                v-if="filesOpen"
-                type="button"
-                class="ce-scrim"
-                :aria-label="t('close')"
-                tabindex="-1"
-                @click="filesOpen = false"
-            />
+            <button v-if="filesOpen" type="button" class="ce-scrim" :aria-label="t('close')" tabindex="-1" @click="filesOpen = false" />
             <section class="ce-main">
                 <div class="ce-tabsbar">
                     <button
@@ -121,7 +114,9 @@
                 <nav v-if="activeTab" class="ce-crumbs mono" :aria-label="t('editor.breadcrumb')">
                     <template v-for="(part, index) in fileCrumbs" :key="'f' + index">
                         <Icon v-if="index > 0" name="chevron-right" :size="11" class="ce-crumb-sep" />
-                        <span class="ce-crumb" :class="{ cur: yamlCrumbs.length === 0 && index === fileCrumbs.length - 1 }">{{ part }}</span>
+                        <span class="ce-crumb" :class="{ cur: yamlCrumbs.length === 0 && index === fileCrumbs.length - 1 }">{{
+                            part
+                        }}</span>
                     </template>
                     <template v-for="(part, index) in yamlCrumbs" :key="'y' + index">
                         <Icon name="chevron-right" :size="11" class="ce-crumb-sep" />
@@ -178,13 +173,7 @@
                 <span class="ce-si">{{ lineColumnLabel }}</span>
             </template>
         </footer>
-        <BaseModal
-            :open="conflict !== null"
-            :title="t('editor.conflict.title')"
-            size="sm"
-            :closable="!conflictBusy"
-            @close="closeConflict"
-        >
+        <BaseModal :open="conflict !== null" :title="t('editor.conflict.title')" size="sm" :closable="!conflictBusy" @close="closeConflict">
             <p class="ce-conflict-text">{{ conflict ? t("editor.conflict.body", { name: conflict.relPath }) : "" }}</p>
             <template #footer>
                 <BaseButton variant="secondary" :disabled="conflictBusy" @click="closeConflict">
@@ -378,17 +367,19 @@ const fileCrumbs = computed<string[]>(() => {
     if (!rel) {
         return [];
     }
-    return [ stackName.value, ...rel.split("/") ];
+    return [stackName.value, ...rel.split("/")];
 });
-const yamlCrumbs = computed<string[]>(() => activeIsYaml.value ? breadcrumbKeys.value : []);
+const yamlCrumbs = computed<string[]>(() => (activeIsYaml.value ? breadcrumbKeys.value : []));
 const activeLangLabel = computed(() => {
     const tab = activeTab.value;
     return tab ? languageLabel(tab.relPath) : "";
 });
-const lineColumnLabel = computed(() => t("editor.lineColumn", {
-    line: cursorLine.value,
-    column: cursorColumn.value,
-}));
+const lineColumnLabel = computed(() =>
+    t("editor.lineColumn", {
+        line: cursorLine.value,
+        column: cursorColumn.value,
+    }),
+);
 const localLabel = computed(() => t("appShell.agent.local"));
 
 function modelFor(relPath: string): monaco.editor.ITextModel | null {
@@ -412,8 +403,7 @@ function isDirty(tab: EditorTab | null): boolean {
     return model !== null && revision.value >= 0 && model.getValue() !== tab.baseline;
 }
 
-function errorMessage(res: { code?: string;
-    message?: string } | null | undefined): string {
+function errorMessage(res: { code?: string; message?: string } | null | undefined): string {
     const code = res?.code ?? "error";
     if (code === "validation" && res?.message) {
         const detail = String(res.message).split("\n")[0].trim();
@@ -562,9 +552,7 @@ function dropTab(relPath: string): void {
     modelFor(relPath)?.dispose();
 }
 
-async function openFile(relPath: string, options: { activate?: boolean;
-    silent?: boolean;
-    seed?: EditorSeed } = {}): Promise<void> {
+async function openFile(relPath: string, options: { activate?: boolean; silent?: boolean; seed?: EditorSeed } = {}): Promise<void> {
     const activateTab = options.activate !== false;
     const existing = tabs.find((tab) => tab.relPath === relPath);
     if (existing) {
@@ -607,8 +595,7 @@ async function openFile(relPath: string, options: { activate?: boolean;
         }
         dropTab(relPath);
         if (!options.silent) {
-            toastError(t("explorer.openFailed", { name: baseName(relPath),
-                reason: errorMessage(res) }));
+            toastError(t("explorer.openFailed", { name: baseName(relPath), reason: errorMessage(res) }));
         }
         return;
     }
@@ -661,11 +648,14 @@ function onFileRenamed(payload: RenamedPayload): void {
             oldPath: tab.relPath,
             newPath: to + tab.relPath.slice(from.length),
             wasActive: activeRelPath.value === tab.relPath,
-            seed: dirty && model ? {
-                text: model.getValue(),
-                baseline: tab.baseline,
-                mtimeMs: tab.mtimeMs,
-            } : undefined,
+            seed:
+                dirty && model
+                    ? {
+                          text: model.getValue(),
+                          baseline: tab.baseline,
+                          mtimeMs: tab.mtimeMs,
+                      }
+                    : undefined,
         };
     });
     for (const plan of plans) {
@@ -762,8 +752,7 @@ async function saveTab(relPath: string, overwrite = false): Promise<SaveOutcome>
         conflict.value = { relPath };
         return "conflict";
     }
-    toastError(t("explorer.saveFailed", { name: relPath,
-        reason: errorMessage(res) }));
+    toastError(t("explorer.saveFailed", { name: relPath, reason: errorMessage(res) }));
     return "failed";
 }
 
@@ -801,8 +790,7 @@ async function reloadConflict(): Promise<void> {
         return;
     }
     if (!res || res.ok !== true || typeof res.content !== "string") {
-        toastError(t("explorer.openFailed", { name: baseName(pending.relPath),
-            reason: errorMessage(res) }));
+        toastError(t("explorer.openFailed", { name: baseName(pending.relPath), reason: errorMessage(res) }));
         return;
     }
     let model = modelFor(pending.relPath);
@@ -966,16 +954,22 @@ function resetForStack(previousStack: string): void {
     }
 }
 
-watch(() => props.stack.name, (name, previous) => {
-    if (!alive) {
-        return;
-    }
-    resetForStack(previous ?? "");
-});
+watch(
+    () => props.stack.name,
+    (name, previous) => {
+        if (!alive) {
+            return;
+        }
+        resetForStack(previous ?? "");
+    },
+);
 
-watch(() => theme.resolvedMode, (mode) => {
-    applyComposeEditorTheme(mode);
-});
+watch(
+    () => theme.resolvedMode,
+    (mode) => {
+        applyComposeEditorTheme(mode);
+    },
+);
 
 onMounted(() => {
     applyComposeEditorTheme(theme.resolvedMode);
@@ -1029,7 +1023,7 @@ onMounted(() => {
     editor.addAction({
         id: "dockge.explorerFormat",
         label: t("composeDiff.format"),
-        keybindings: [ monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF ],
+        keybindings: [monaco.KeyMod.Shift | monaco.KeyMod.Alt | monaco.KeyCode.KeyF],
         contextMenuGroupId: "1_modification",
         contextMenuOrder: 1.2,
         run: (instance) => {
@@ -1577,7 +1571,9 @@ html[data-theme="light"] .ce {
         box-shadow: var(--shadow-dropdown);
         transform: translateX(-102%);
         visibility: hidden;
-        transition: transform 0.18s ease, visibility 0.18s ease;
+        transition:
+            transform 0.18s ease,
+            visibility 0.18s ease;
     }
 
     .ce-side.is-open {

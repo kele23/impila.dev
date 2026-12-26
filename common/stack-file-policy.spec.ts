@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { acceptedComposeFileNames } from "./util-common";
-import {
-    isCanonicalComposeFile,
-    isCanonicalRootFile,
-    isReservedStackRootName,
-    isStackEnvFile,
-} from "./stack-file-policy";
+import { isCanonicalComposeFile, isCanonicalRootFile, isReservedStackRootName, isStackEnvFile } from "./stack-file-policy";
 
 describe("stack file policy", () => {
     it("reserves every accepted compose file name at the stack root", () => {

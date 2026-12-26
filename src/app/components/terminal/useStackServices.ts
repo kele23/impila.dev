@@ -13,19 +13,22 @@ async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | null
                 resolve(null);
             }
         }, ms);
-        promise.then((value) => {
-            if (!settled) {
-                settled = true;
-                window.clearTimeout(timer);
-                resolve(value);
-            }
-        }, () => {
-            if (!settled) {
-                settled = true;
-                window.clearTimeout(timer);
-                resolve(null);
-            }
-        });
+        promise.then(
+            (value) => {
+                if (!settled) {
+                    settled = true;
+                    window.clearTimeout(timer);
+                    resolve(value);
+                }
+            },
+            () => {
+                if (!settled) {
+                    settled = true;
+                    window.clearTimeout(timer);
+                    resolve(null);
+                }
+            },
+        );
     });
 }
 
@@ -100,11 +103,11 @@ export function useStackServices(getStackInfo: () => StackInfo) {
     }
 
     watch(
-        [ () => getStackInfo().name, () => getStackInfo().endpoint ],
+        [() => getStackInfo().name, () => getStackInfo().endpoint],
         () => {
             void load();
         },
-        { immediate: true }
+        { immediate: true },
     );
 
     // If the picker was opened while the socket was offline, retry once it connects.
@@ -114,7 +117,7 @@ export function useStackServices(getStackInfo: () => StackInfo) {
             if (connected && services.value.length === 0 && getStackInfo().name) {
                 void load();
             }
-        }
+        },
     );
 
     return {

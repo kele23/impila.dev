@@ -7,9 +7,9 @@
  */
 export interface ComposeEnvFiles {
     /** Whether <stacksDir>/global.env exists. */
-    globalEnv : boolean;
+    globalEnv: boolean;
     /** Whether <stackDir>/.env exists. */
-    stackEnv : boolean;
+    stackEnv: boolean;
 }
 
 /**
@@ -18,11 +18,15 @@ export interface ComposeEnvFiles {
  * @param env Which env files must be passed explicitly.
  * @returns Full argv after the docker binary.
  */
-export function getComposeCommandArgs(command : string, extraOptions : string[] = [], env : ComposeEnvFiles = {
-    globalEnv: false,
-    stackEnv: false,
-}) : string[] {
-    const options = [ "compose", command, ...extraOptions ];
+export function getComposeCommandArgs(
+    command: string,
+    extraOptions: string[] = [],
+    env: ComposeEnvFiles = {
+        globalEnv: false,
+        stackEnv: false,
+    },
+): string[] {
+    const options = ["compose", command, ...extraOptions];
 
     if (env.globalEnv) {
         if (env.stackEnv) {

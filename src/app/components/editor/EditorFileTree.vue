@@ -13,7 +13,7 @@
                 :aria-label="t('explorer.newFile')"
                 :aria-invalid="createError ? 'true' : undefined"
                 @keydown.esc.stop.prevent="cancelCreate"
-            >
+            />
             <BaseButton size="sm" type="submit" :disabled="crudBusy">{{ t("explorer.create") }}</BaseButton>
         </form>
         <p v-if="creating && createError" class="ft-form-error" role="alert">{{ createError }}</p>
@@ -21,7 +21,9 @@
             <template v-for="row in rows" :key="row.key">
                 <p v-if="row.kind === 'loading'" class="ft-status" :style="pad(row.depth)">{{ t("explorer.loading") }}</p>
                 <p v-else-if="row.kind === 'empty'" class="ft-status" :style="pad(row.depth)">{{ emptyText(row.node) }}</p>
-                <p v-else-if="row.kind === 'truncated'" class="ft-status ft-status-warn" :style="pad(row.depth)">{{ t("explorer.truncated") }}</p>
+                <p v-else-if="row.kind === 'truncated'" class="ft-status ft-status-warn" :style="pad(row.depth)">
+                    {{ t("explorer.truncated") }}
+                </p>
                 <div v-else-if="row.kind === 'error'" class="ft-status ft-status-err" :style="pad(row.depth)">
                     <span class="ft-error-text" :title="errorText(row.node.errorCode)">{{ errorText(row.node.errorCode) }}</span>
                     <button type="button" class="ft-retry" @click="loadChildren(row.node)">{{ t("explorer.retry") }}</button>
@@ -40,7 +42,7 @@
                     @keydown.enter.stop.prevent="submitRename"
                     @keydown.esc.stop.prevent="cancelRename"
                     @blur="cancelRename"
-                >
+                />
                 <div
                     v-else
                     class="ft-row"
@@ -67,7 +69,8 @@
                             v-if="!row.node.isDirectory && badge(row.node.relPath).label"
                             class="ft-meta mono"
                             :class="'m-' + badge(row.node.relPath).tone"
-                        >{{ badge(row.node.relPath).label }}</span>
+                            >{{ badge(row.node.relPath).label }}</span
+                        >
                     </button>
                     <button
                         v-if="canManage(row.node)"
@@ -95,13 +98,25 @@
                     :style="{ left: menu.x + 'px', top: menu.y + 'px' }"
                     @keydown.esc.stop.prevent="closeMenu"
                 >
-                    <button v-if="menu.node && menu.node.isDirectory" type="button" class="ft-menu-item" role="menuitem" @click="menuNewFile">
+                    <button
+                        v-if="menu.node && menu.node.isDirectory"
+                        type="button"
+                        class="ft-menu-item"
+                        role="menuitem"
+                        @click="menuNewFile"
+                    >
                         <Icon name="plus" :size="14" />{{ t("explorer.newFile") }}
                     </button>
                     <button v-if="menu.node && canManage(menu.node)" type="button" class="ft-menu-item" role="menuitem" @click="menuRename">
                         <Icon name="edit" :size="14" />{{ t("explorer.rename") }}
                     </button>
-                    <button v-if="menu.node && canManage(menu.node)" type="button" class="ft-menu-item is-danger" role="menuitem" @click="menuDelete">
+                    <button
+                        v-if="menu.node && canManage(menu.node)"
+                        type="button"
+                        class="ft-menu-item is-danger"
+                        role="menuitem"
+                        @click="menuDelete"
+                    >
                         <Icon name="trash" :size="14" />{{ t("explorer.delete") }}
                     </button>
                 </div>
@@ -157,12 +172,15 @@ interface RenamedPayload {
     to: string;
 }
 
-const props = withDefaults(defineProps<{
-    stackName: string;
-    activePath?: string;
-}>(), {
-    activePath: "",
-});
+const props = withDefaults(
+    defineProps<{
+        stackName: string;
+        activePath?: string;
+    }>(),
+    {
+        activePath: "",
+    },
+);
 
 const emit = defineEmits<{
     (e: "open", relPath: string): void;
@@ -228,12 +246,14 @@ const menu = reactive<MenuState>({
 let alive = true;
 
 const rows = computed<Row[]>(() => {
-    const out: Row[] = [{
-        key: "#root",
-        kind: "node",
-        depth: 0,
-        node: root,
-    }];
+    const out: Row[] = [
+        {
+            key: "#root",
+            kind: "node",
+            depth: 0,
+            node: root,
+        },
+    ];
     if (root.expanded) {
         out.push(...statusRows(root, 1));
         appendRows(root.children, 1, out);
@@ -244,28 +264,16 @@ const rows = computed<Row[]>(() => {
 function statusRows(node: TreeNode, depth: number): Row[] {
     const out: Row[] = [];
     if (node.loading) {
-        out.push({ key: node.relPath + "#loading",
-            kind: "loading",
-            depth,
-            node });
+        out.push({ key: node.relPath + "#loading", kind: "loading", depth, node });
     }
     if (node.errorCode) {
-        out.push({ key: node.relPath + "#error",
-            kind: "error",
-            depth,
-            node });
+        out.push({ key: node.relPath + "#error", kind: "error", depth, node });
     }
     if (!node.loading && !node.errorCode && node.loaded && (node.children?.length ?? 0) === 0) {
-        out.push({ key: node.relPath + "#empty",
-            kind: "empty",
-            depth,
-            node });
+        out.push({ key: node.relPath + "#empty", kind: "empty", depth, node });
     }
     if (node.truncated) {
-        out.push({ key: node.relPath + "#truncated",
-            kind: "truncated",
-            depth,
-            node });
+        out.push({ key: node.relPath + "#truncated", kind: "truncated", depth, node });
     }
     return out;
 }
@@ -275,10 +283,7 @@ function appendRows(nodes: TreeNode[] | null, depth: number, out: Row[]): void {
         return;
     }
     for (const node of nodes) {
-        out.push({ key: node.relPath,
-            kind: "node",
-            depth,
-            node });
+        out.push({ key: node.relPath, kind: "node", depth, node });
         if (node.isDirectory && node.expanded) {
             out.push(...statusRows(node, depth + 1));
             appendRows(node.children, depth + 1, out);
@@ -325,7 +330,7 @@ function loadChildren(node: TreeNode): void {
             target.errorCode = res?.code ?? "error";
             return;
         }
-        const previous = new Map((target.children ?? []).map((child) => [ child.name, child ]));
+        const previous = new Map((target.children ?? []).map((child) => [child.name, child]));
         target.children = res.entries.map((entry) => {
             const cached = previous.get(entry.name);
             if (cached && cached.isDirectory === entry.isDirectory) {
@@ -360,8 +365,7 @@ function errorText(code: string): string {
     return t(fileErrorKey(code || "error"));
 }
 
-function errorMessage(res: { code?: string;
-    message?: string } | null | undefined): string {
+function errorMessage(res: { code?: string; message?: string } | null | undefined): string {
     const code = res?.code ?? "error";
     if (code === "validation" && res?.message) {
         const detail = String(res.message).split("\n")[0].trim();
@@ -498,8 +502,7 @@ function submitRename(): void {
         if (res && res.ok === true) {
             toastInfo(t("explorer.renamed", { name: to }));
             refresh();
-            emit("renamed", { from,
-                to });
+            emit("renamed", { from, to });
             return;
         }
         toastError(t("explorer.renameFailed", { reason: errorMessage(res) }));
@@ -639,23 +642,26 @@ function onWindowKeydown(event: KeyboardEvent): void {
     }
 }
 
-watch(() => props.stackName, (name) => {
-    root.name = name;
-    root.relPath = "";
-    root.expanded = true;
-    root.loaded = false;
-    root.loading = false;
-    root.truncated = false;
-    root.errorCode = "";
-    root.children = null;
-    creating.value = false;
-    createValue.value = "";
-    createError.value = "";
-    renamingRel.value = null;
-    renameValue.value = "";
-    closeMenu();
-    loadChildren(root);
-});
+watch(
+    () => props.stackName,
+    (name) => {
+        root.name = name;
+        root.relPath = "";
+        root.expanded = true;
+        root.loaded = false;
+        root.loading = false;
+        root.truncated = false;
+        root.errorCode = "";
+        root.children = null;
+        creating.value = false;
+        createValue.value = "";
+        createError.value = "";
+        renamingRel.value = null;
+        renameValue.value = "";
+        closeMenu();
+        loadChildren(root);
+    },
+);
 
 onMounted(() => {
     loadChildren(root);

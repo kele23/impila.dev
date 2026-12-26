@@ -14,7 +14,7 @@ import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 
 type WorkerCtor = new () => Worker;
 
-const languageWorkers : Record<string, WorkerCtor> = {
+const languageWorkers: Record<string, WorkerCtor> = {
     json: JsonWorker,
     css: CssWorker,
     scss: CssWorker,
@@ -26,8 +26,8 @@ const languageWorkers : Record<string, WorkerCtor> = {
     javascript: TsWorker,
 };
 
-(globalThis as { MonacoEnvironment ?: monaco.Environment }).MonacoEnvironment = {
-    getWorker(_workerId : string, label : string) : Worker {
+(globalThis as { MonacoEnvironment?: monaco.Environment }).MonacoEnvironment = {
+    getWorker(_workerId: string, label: string): Worker {
         const Ctor = languageWorkers[label] ?? EditorWorker;
         return new Ctor();
     },
@@ -38,19 +38,12 @@ monaco.editor.defineTheme("dockge-dark", {
     base: "vs-dark",
     inherit: true,
     rules: [
-        { token: "comment",
-            foreground: "64748b",
-            fontStyle: "italic" },
-        { token: "key",
-            foreground: "38bdf8" },
-        { token: "string",
-            foreground: "a5d6ff" },
-        { token: "number",
-            foreground: "f59e0b" },
-        { token: "type",
-            foreground: "4ade80" },
-        { token: "constant",
-            foreground: "4ade80" },
+        { token: "comment", foreground: "64748b", fontStyle: "italic" },
+        { token: "key", foreground: "38bdf8" },
+        { token: "string", foreground: "a5d6ff" },
+        { token: "number", foreground: "f59e0b" },
+        { token: "type", foreground: "4ade80" },
+        { token: "constant", foreground: "4ade80" },
     ],
     colors: {
         "editor.background": "#0b0f14",

@@ -1,20 +1,23 @@
 <template>
-    <span class="chip" :class="[ 'chip-' + tone, { 'chip-mono': mono } ]">
+    <span class="chip" :class="['chip-' + tone, { 'chip-mono': mono }]">
         <span v-if="dot" class="chip-dot" aria-hidden="true"></span>
         <slot />
     </span>
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{
-    tone?: "neutral" | "ok" | "warn" | "err" | "accent";
-    dot?: boolean;
-    mono?: boolean;
-}>(), {
-    tone: "neutral",
-    dot: false,
-    mono: false,
-});
+withDefaults(
+    defineProps<{
+        tone?: "neutral" | "ok" | "warn" | "err" | "accent";
+        dot?: boolean;
+        mono?: boolean;
+    }>(),
+    {
+        tone: "neutral",
+        dot: false,
+        mono: false,
+    },
+);
 </script>
 
 <style scoped>

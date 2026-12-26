@@ -71,7 +71,7 @@ export class Stack {
             } else {
                 // Use the endpoint as the primary hostname
                 try {
-                    primaryHostname = (new URL("https://" + endpoint).hostname);
+                    primaryHostname = new URL("https://" + endpoint).hostname;
                 } catch {
                     // Just in case if the endpoint is in an incorrect format
                     primaryHostname = "localhost";
@@ -221,7 +221,7 @@ export class Stack {
 
     async deploy(sink: TerminalSink, build = false): Promise<number> {
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
-        const upOptions = [ "-d" ];
+        const upOptions = ["-d"];
         if (build) {
             // Rebuild images for services that declare a build section before
             // starting them (docker compose up --build).
@@ -312,13 +312,7 @@ export class Stack {
 
     async stop(sink: TerminalSink): Promise<number> {
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
-        const exitCode = await this.service.terminalService.exec(
-            sink,
-            terminalName,
-            "docker",
-            this.getComposeOptions("stop"),
-            this.path,
-        );
+        const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", this.getComposeOptions("stop"), this.path);
         if (exitCode !== 0) {
             throw new Error("Failed to stop, please check the terminal output for more information.");
         }
@@ -342,13 +336,7 @@ export class Stack {
 
     async down(sink: TerminalSink): Promise<number> {
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
-        const exitCode = await this.service.terminalService.exec(
-            sink,
-            terminalName,
-            "docker",
-            this.getComposeOptions("down"),
-            this.path,
-        );
+        const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", this.getComposeOptions("down"), this.path);
         if (exitCode !== 0) {
             throw new Error("Failed to down, please check the terminal output for more information.");
         }
@@ -357,13 +345,7 @@ export class Stack {
 
     async update(sink: TerminalSink) {
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
-        let exitCode = await this.service.terminalService.exec(
-            sink,
-            terminalName,
-            "docker",
-            this.getComposeOptions("pull"),
-            this.path,
-        );
+        let exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", this.getComposeOptions("pull"), this.path);
         if (exitCode !== 0) {
             throw new Error("Failed to pull, please check the terminal output for more information.");
         }
@@ -514,7 +496,7 @@ export class Stack {
             sink,
             terminalName,
             "docker",
-            [ "compose", "up", "-d", serviceName ],
+            ["compose", "up", "-d", serviceName],
             this.path,
         );
         if (exitCode !== 0) {
@@ -526,13 +508,7 @@ export class Stack {
 
     async stopService(sink: TerminalSink, serviceName: string): Promise<number> {
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
-        const exitCode = await this.service.terminalService.exec(
-            sink,
-            terminalName,
-            "docker",
-            [ "compose", "stop", serviceName ],
-            this.path,
-        );
+        const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", ["compose", "stop", serviceName], this.path);
         if (exitCode !== 0) {
             throw new Error(`Failed to stop service ${serviceName}, please check logs for more information.`);
         }
@@ -546,7 +522,7 @@ export class Stack {
             sink,
             terminalName,
             "docker",
-            [ "compose", "restart", serviceName ],
+            ["compose", "restart", serviceName],
             this.path,
         );
         if (exitCode !== 0) {
@@ -589,9 +565,7 @@ export class StackService {
             }
         }
 
-        const stack = skipFSOperations
-            ? new Stack(this, stackName, undefined, undefined, true)
-            : new Stack(this, stackName);
+        const stack = skipFSOperations ? new Stack(this, stackName, undefined, undefined, true) : new Stack(this, stackName);
 
         stack._status = UNKNOWN;
         stack._configFilePath = path.resolve(dir);
@@ -645,7 +619,7 @@ export class StackService {
 
         // Get status from docker compose ls. Without Docker (or without a
         // reachable daemon) managed stacks still stay visible as CREATED_FILE.
-        const res = await runCommand("docker", [ "compose", "ls", "--all", "--format", "json" ]);
+        const res = await runCommand("docker", ["compose", "ls", "--all", "--format", "json"]);
 
         if (res.error || res.code !== 0 || !res.stdout) {
             log.debug("getStackList", "docker compose ls unavailable: " + (res.error?.message ?? res.stderr.trim()));
@@ -689,7 +663,7 @@ export class StackService {
     async getStatusList(): Promise<Map<string, number>> {
         const statusList = new Map<string, number>();
 
-        const res = await runCommand("docker", [ "compose", "ls", "--all", "--format", "json" ]);
+        const res = await runCommand("docker", ["compose", "ls", "--all", "--format", "json"]);
 
         if (res.error || res.code !== 0 || !res.stdout) {
             return statusList;

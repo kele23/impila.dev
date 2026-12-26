@@ -47,17 +47,19 @@ export function agentLabel(endpoint: string): string {
 
 export const endpoints = computed<AgentOption[]>(() => {
     const localStatus = agents.status[""] ?? (connection.connected ? "online" : "offline");
-    const result: AgentOption[] = [{
-        endpoint: "",
-        name: "",
-        url: "",
-        status: localStatus,
-        isLocal: true,
-    }];
+    const result: AgentOption[] = [
+        {
+            endpoint: "",
+            name: "",
+            url: "",
+            status: localStatus,
+            isLocal: true,
+        },
+    ];
     const remotes = Object.entries(agents.list)
-        .filter(([ endpoint ]) => endpoint !== "")
-        .sort(([ aEndpoint, aInfo ], [ bEndpoint, bInfo ]) => displayName(aInfo, aEndpoint).localeCompare(displayName(bInfo, bEndpoint)));
-    for (const [ endpoint, info ] of remotes) {
+        .filter(([endpoint]) => endpoint !== "")
+        .sort(([aEndpoint, aInfo], [bEndpoint, bInfo]) => displayName(aInfo, aEndpoint).localeCompare(displayName(bInfo, bEndpoint)));
+    for (const [endpoint, info] of remotes) {
         result.push({
             endpoint,
             name: displayName(info, endpoint),

@@ -61,7 +61,7 @@ export class SettingsService {
         } else {
             this.repo.updateById(bean.id, JSON.stringify(value), type);
         }
-        this.deleteCache([ key ]);
+        this.deleteCache([key]);
     }
 
     async getSettings(type: string): Promise<LooseObject> {

@@ -66,13 +66,7 @@ export async function dispatchCall(session: ClientSession, event: string, args: 
     await invoke(topHandlers, event, ctx, args, reply);
 }
 
-export async function dispatchCallAgent(
-    session: ClientSession,
-    endpoint: string,
-    eventName: string,
-    args: unknown[],
-    id?: number,
-) {
+export async function dispatchCallAgent(session: ClientSession, endpoint: string, eventName: string, args: unknown[], id?: number) {
     const ctx = { runtime: session.runtime, session };
     const reply = makeReply(session, id);
 

@@ -33,23 +33,14 @@ function setUpMonaco(): void {
         base: "vs",
         inherit: true,
         rules: [
-            { token: "comment",
-                foreground: "6a7b8d",
-                fontStyle: "italic" },
-            { token: "key",
-                foreground: "0b5cad" },
-            { token: "string",
-                foreground: "1a7f37" },
-            { token: "number",
-                foreground: "9a6700" },
-            { token: "type",
-                foreground: "1a7f37" },
-            { token: "constant",
-                foreground: "1a7f37" },
-            { token: "variable",
-                foreground: "9a6700" },
-            { token: "operator",
-                foreground: "4b5c6d" },
+            { token: "comment", foreground: "6a7b8d", fontStyle: "italic" },
+            { token: "key", foreground: "0b5cad" },
+            { token: "string", foreground: "1a7f37" },
+            { token: "number", foreground: "9a6700" },
+            { token: "type", foreground: "1a7f37" },
+            { token: "constant", foreground: "1a7f37" },
+            { token: "variable", foreground: "9a6700" },
+            { token: "operator", foreground: "4b5c6d" },
         ],
         colors: {
             "editor.background": "#ffffff",
@@ -79,7 +70,7 @@ function setUpMonaco(): void {
     });
 
     monaco.languages.registerCompletionItemProvider("yaml", {
-        triggerCharacters: [ ":", " ", "-", "\n" ],
+        triggerCharacters: [":", " ", "-", "\n"],
         provideCompletionItems(model, position) {
             const text = model.getValue();
             const lineText = model.getLineContent(position.lineNumber);
@@ -121,7 +112,10 @@ export function applyComposeEditorTheme(mode: ComposeEditorThemeMode): void {
 }
 
 export function makeComposeModelUri(stackName: string, relPath: string): monaco.Uri {
-    const path = relPath.split("/").map((part) => encodeURIComponent(part)).join("/");
+    const path = relPath
+        .split("/")
+        .map((part) => encodeURIComponent(part))
+        .join("/");
     return monaco.Uri.parse("inmemory://dockge/" + encodeURIComponent(stackName) + "/" + path);
 }
 
@@ -163,34 +157,29 @@ export interface ComposeFormatOutcome {
 export async function formatComposeEditor(editor: monaco.editor.IStandaloneCodeEditor): Promise<ComposeFormatOutcome> {
     const model = editor.getModel();
     if (!model || model.getLanguageId() !== "yaml") {
-        return { ok: true,
-            changed: false };
+        return { ok: true, changed: false };
     }
     let result;
     try {
         const { formatComposeText } = await import("../../../compose/format");
         result = await formatComposeText(model.getValue());
     } catch (error) {
-        return { ok: false,
-            changed: false,
-            error: String((error as Error)?.message ?? error) };
+        return { ok: false, changed: false, error: String((error as Error)?.message ?? error) };
     }
     if (!result.ok) {
-        return { ok: false,
-            changed: false,
-            error: result.error };
+        return { ok: false, changed: false, error: result.error };
     }
     if (!result.changed || result.text === undefined) {
-        return { ok: true,
-            changed: false };
+        return { ok: true, changed: false };
     }
     editor.pushUndoStop();
-    editor.executeEdits("dockge-format", [{
-        range: model.getFullModelRange(),
-        text: result.text,
-        forceMoveMarkers: true,
-    }]);
+    editor.executeEdits("dockge-format", [
+        {
+            range: model.getFullModelRange(),
+            text: result.text,
+            forceMoveMarkers: true,
+        },
+    ]);
     editor.pushUndoStop();
-    return { ok: true,
-        changed: true };
+    return { ok: true, changed: true };
 }

@@ -31,7 +31,7 @@ export function runCommand(
             child = spawn(file, args, {
                 cwd: options.cwd,
                 env: options.env ?? process.env,
-                stdio: [ "ignore", "pipe", "pipe" ],
+                stdio: ["ignore", "pipe", "pipe"],
             });
         } catch (error) {
             resolve({

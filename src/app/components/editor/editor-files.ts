@@ -2,12 +2,7 @@
 import type { StackDirEntry } from "./editor-types";
 
 /** Mirrors acceptedComposeFileNames in common/util-common.ts (pure, no dayjs import). */
-export const ACCEPTED_COMPOSE_NAMES: readonly string[] = [
-    "compose.yaml",
-    "docker-compose.yaml",
-    "docker-compose.yml",
-    "compose.yml",
-];
+export const ACCEPTED_COMPOSE_NAMES: readonly string[] = ["compose.yaml", "docker-compose.yaml", "docker-compose.yml", "compose.yml"];
 
 /** i18n key per machine-readable file API failure code (Discovery §3.4). */
 export const FILE_ERROR_KEYS: Record<string, string> = {
@@ -84,24 +79,25 @@ export interface FileBadge {
 export function fileBadge(relPath: string): FileBadge {
     const name = baseName(relPath).toLowerCase();
     if (name.endsWith(".yaml") || name.endsWith(".yml")) {
-        return { label: "YAML",
-            tone: "yaml" };
+        return { label: "YAML", tone: "yaml" };
     }
     if (name === ".env" || name.startsWith(".env.") || name.endsWith(".env")) {
-        return { label: "ENV",
-            tone: "env" };
+        return { label: "ENV", tone: "env" };
     }
     if (name.endsWith(".md") || name.endsWith(".markdown")) {
-        return { label: "MD",
-            tone: "muted" };
+        return { label: "MD", tone: "muted" };
     }
     const dot = name.lastIndexOf(".");
     if (dot > 0 && dot < name.length - 1) {
-        return { label: name.slice(dot + 1).toUpperCase().slice(0, 4),
-            tone: "muted" };
+        return {
+            label: name
+                .slice(dot + 1)
+                .toUpperCase()
+                .slice(0, 4),
+            tone: "muted",
+        };
     }
-    return { label: "",
-        tone: "muted" };
+    return { label: "", tone: "muted" };
 }
 
 /** Language label for the status bar (machine label, not translated). */
@@ -138,58 +134,40 @@ export interface PathCheck {
 export function validateNewPath(raw: string): PathCheck {
     const rel = raw.trim();
     if (rel === "" || rel.includes("\u0000")) {
-        return { ok: false,
-            path: rel,
-            errorKey: "explorer.errors.invalidName" };
+        return { ok: false, path: rel, errorKey: "explorer.errors.invalidName" };
     }
     if (rel.startsWith("/")) {
-        return { ok: false,
-            path: rel,
-            errorKey: "explorer.errors.absolutePath" };
+        return { ok: false, path: rel, errorKey: "explorer.errors.absolutePath" };
     }
     const parts = rel.split("/");
     if (parts.some((part) => part === "" || part === ".")) {
-        return { ok: false,
-            path: rel,
-            errorKey: "explorer.errors.invalidName" };
+        return { ok: false, path: rel, errorKey: "explorer.errors.invalidName" };
     }
     if (parts.some((part) => part === "..")) {
-        return { ok: false,
-            path: rel,
-            errorKey: "explorer.errors.traversal" };
+        return { ok: false, path: rel, errorKey: "explorer.errors.traversal" };
     }
     if (isReservedRootName(rel)) {
-        return { ok: false,
-            path: rel,
-            errorKey: "explorer.errors.reservedName" };
+        return { ok: false, path: rel, errorKey: "explorer.errors.reservedName" };
     }
-    return { ok: true,
-        path: rel };
+    return { ok: true, path: rel };
 }
 
 /** Validate an inline rename (the input is a file name, not a path). */
 export function validateRename(rawName: string, fromRel: string): PathCheck {
     const name = rawName.trim();
     if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\u0000")) {
-        return { ok: false,
-            path: fromRel,
-            errorKey: "explorer.errors.invalidName" };
+        return { ok: false, path: fromRel, errorKey: "explorer.errors.invalidName" };
     }
     if (isReservedRootName(fromRel)) {
-        return { ok: false,
-            path: fromRel,
-            errorKey: "explorer.errors.reservedName" };
+        return { ok: false, path: fromRel, errorKey: "explorer.errors.reservedName" };
     }
     const slash = fromRel.lastIndexOf("/");
     const parent = slash === -1 ? "" : fromRel.slice(0, slash);
     const toRel = parent ? parent + "/" + name : name;
     if (isReservedRootName(toRel)) {
-        return { ok: false,
-            path: toRel,
-            errorKey: "explorer.errors.reservedName" };
+        return { ok: false, path: toRel, errorKey: "explorer.errors.reservedName" };
     }
-    return { ok: true,
-        path: toRel };
+    return { ok: true, path: toRel };
 }
 
 /** Prefer the stack compose file name, then any accepted compose name at the root. */

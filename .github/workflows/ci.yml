@@ -1,4 +1,4 @@
-name: Node.js CI - Dockge
+name: Node.js CI - impila
 
 on:
   push:
@@ -40,6 +40,9 @@ jobs:
 
       - name: Lint
         run: pnpm run lint
+
+      - name: Check Format
+        run: pnpm run fmt:check
 
       - name: Check Typescript
         run: pnpm run check-ts

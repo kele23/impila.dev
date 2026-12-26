@@ -162,27 +162,27 @@ describe("frontend WebSocket adapter", () => {
 
         // non-ack emit still gets an id
         socket.emitTop("hello", 1, "two");
-        expect(ws.sent[0]).toEqual({ t: "call", id: 1, event: "hello", args: [ 1, "two" ] });
+        expect(ws.sent[0]).toEqual({ t: "call", id: 1, event: "hello", args: [1, "two"] });
 
         const ackPromise = socket.emitTopAck("getSettings");
         expect(ws.sent[1]).toMatchObject({ t: "call", event: "getSettings", args: [] });
         const ackId = ws.sent[1].id as number;
-        ws.message({ t: "ack", id: ackId, args: [ { ok: true, data: { a: 1 } } ] });
+        ws.message({ t: "ack", id: ackId, args: [{ ok: true, data: { a: 1 } }] });
         await expect(ackPromise).resolves.toEqual({ ok: true, data: { a: 1 } });
 
         const agentPromise = socket.agentAck("agent:5001", "getStack", "demo");
-        expect(ws.sent[2]).toMatchObject({ t: "callAgent", endpoint: "agent:5001", event: "getStack", args: [ "demo" ] });
+        expect(ws.sent[2]).toMatchObject({ t: "callAgent", endpoint: "agent:5001", event: "getStack", args: ["demo"] });
         const agentId = ws.sent[2].id as number;
-        ws.message({ t: "ack", id: agentId, args: [ { ok: true, stack: { name: "demo" } } ] });
+        ws.message({ t: "ack", id: agentId, args: [{ ok: true, stack: { name: "demo" } }] });
         await expect(agentPromise).resolves.toEqual({ ok: true, stack: { name: "demo" } });
 
         socket.agent("", "terminalResize", "console", 10, 20);
-        expect(ws.sent[3]).toMatchObject({ t: "callAgent", endpoint: "", event: "terminalResize", args: [ "console", 10, 20 ] });
+        expect(ws.sent[3]).toMatchObject({ t: "callAgent", endpoint: "", event: "terminalResize", args: ["console", 10, 20] });
 
-        ws.message({ t: "event", event: "info", args: [ { version: "1.5.0" } ] });
-        ws.message({ t: "agentEvent", event: "stackList", args: [ { ok: true, stackList: {} } ] });
+        ws.message({ t: "event", event: "info", args: [{ version: "1.5.0" }] });
+        ws.message({ t: "agentEvent", event: "stackList", args: [{ ok: true, stackList: {} }] });
         expect(events.some((item) => item.event === "info")).toBe(true);
-        expect(agentEvents).toEqual([ { event: "stackList", args: [ { ok: true, stackList: {} } ] } ]);
+        expect(agentEvents).toEqual([{ event: "stackList", args: [{ ok: true, stackList: {} }] }]);
 
         // malformed frames and unknown acks are ignored without throwing
         ws.message({ t: "ack", id: 999, args: [] });

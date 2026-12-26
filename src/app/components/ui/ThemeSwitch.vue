@@ -74,7 +74,9 @@ function toggle(): void {
     background: transparent;
     color: var(--muted);
     cursor: pointer;
-    transition: background 0.16s ease, color 0.16s ease;
+    transition:
+        background 0.16s ease,
+        color 0.16s ease;
 }
 
 .seg-btn:hover {

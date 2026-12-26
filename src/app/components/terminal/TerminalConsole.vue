@@ -34,26 +34,29 @@ import { theme } from "../../stores/theme";
 import type { BaseRes } from "../../lib/types";
 import "./terminal.css";
 
-const props = withDefaults(defineProps<{
-    name: string;
-    endpoint?: string;
-    mode?: TerminalMode;
-    stackName?: string;
-    serviceName?: string;
-    shell?: string;
-    follow?: boolean;
-    fontSize?: number;
-    outputLabel?: string;
-}>(), {
-    endpoint: "",
-    mode: "logs",
-    stackName: "",
-    serviceName: "",
-    shell: "bash",
-    follow: true,
-    fontSize: 12,
-    outputLabel: "",
-});
+const props = withDefaults(
+    defineProps<{
+        name: string;
+        endpoint?: string;
+        mode?: TerminalMode;
+        stackName?: string;
+        serviceName?: string;
+        shell?: string;
+        follow?: boolean;
+        fontSize?: number;
+        outputLabel?: string;
+    }>(),
+    {
+        endpoint: "",
+        mode: "logs",
+        stackName: "",
+        serviceName: "",
+        shell: "bash",
+        follow: true,
+        fontSize: 12,
+        outputLabel: "",
+    },
+);
 
 const emit = defineEmits<{
     (e: "state", state: TerminalState): void;
@@ -89,14 +92,9 @@ let offExit: (() => void) | null = null;
 let offConnect: (() => void) | null = null;
 let offDisconnect: (() => void) | null = null;
 
-const sessionKey = computed(() => JSON.stringify([
-    props.name,
-    props.endpoint,
-    props.mode,
-    props.stackName,
-    props.serviceName,
-    props.shell,
-]));
+const sessionKey = computed(() =>
+    JSON.stringify([props.name, props.endpoint, props.mode, props.stackName, props.serviceName, props.shell]),
+);
 
 const statusText = computed(() => {
     if (state.value === "error") {
@@ -304,7 +302,7 @@ function handleContextMenu(event: MouseEvent): void {
 }
 
 function handleWrite(...args: unknown[]): void {
-    const [ name, data ] = args;
+    const [name, data] = args;
     if (typeof name !== "string" || name !== props.name || !active || !terminal) {
         return;
     }
@@ -315,7 +313,7 @@ function handleWrite(...args: unknown[]): void {
 }
 
 function handleExit(...args: unknown[]): void {
-    const [ name, code ] = args;
+    const [name, code] = args;
     if (name !== props.name) {
         return;
     }
@@ -366,7 +364,7 @@ async function startSession(): Promise<void> {
                 updateState("error");
                 return;
             }
-            const prepared = await ackWithTimeout<BaseRes>(endpoint, "getStack", [ stackName ], 2500);
+            const prepared = await ackWithTimeout<BaseRes>(endpoint, "getStack", [stackName], 2500);
             if (seq !== sessionSeq || !mounted) {
                 return;
             }
@@ -389,7 +387,7 @@ async function startSession(): Promise<void> {
                 updateState("error");
                 return;
             }
-            const created = await ackWithTimeout<BaseRes>(endpoint, "interactiveTerminal", [ stackName, serviceName, shell ], 3000);
+            const created = await ackWithTimeout<BaseRes>(endpoint, "interactiveTerminal", [stackName, serviceName, shell], 3000);
             if (seq !== sessionSeq || !mounted) {
                 return;
             }
@@ -404,7 +402,7 @@ async function startSession(): Promise<void> {
             }
         }
 
-        const joined = await ackWithTimeout<TerminalJoinRes>(endpoint, "terminalJoin", [ name ], 2500);
+        const joined = await ackWithTimeout<TerminalJoinRes>(endpoint, "terminalJoin", [name], 2500);
         if (seq !== sessionSeq || !mounted) {
             return;
         }
@@ -600,16 +598,20 @@ function createTerminal(): void {
     }
 
     instance.attachCustomKeyEventHandler(onKeyDown);
-    disposables.push(instance.onData((data) => {
-        if (props.mode === "interactive") {
-            sendInput(data);
-        }
-    }));
-    disposables.push(instance.onScroll((viewportY) => {
-        if (props.follow && viewportY < instance.buffer.active.baseY) {
-            emit("followOff");
-        }
-    }));
+    disposables.push(
+        instance.onData((data) => {
+            if (props.mode === "interactive") {
+                sendInput(data);
+            }
+        }),
+    );
+    disposables.push(
+        instance.onScroll((viewportY) => {
+            if (props.follow && viewportY < instance.buffer.active.baseY) {
+                emit("followOff");
+            }
+        }),
+    );
 
     contextMenuTarget = host;
     host.addEventListener("contextmenu", handleContextMenu);
@@ -680,7 +682,7 @@ watch(
     () => theme.resolvedMode,
     () => {
         applyTheme();
-    }
+    },
 );
 
 watch(
@@ -689,14 +691,14 @@ watch(
         if (follow) {
             terminal?.scrollToBottom();
         }
-    }
+    },
 );
 
 watch(
     () => props.mode,
     () => {
         applyModeOptions();
-    }
+    },
 );
 
 watch(sessionKey, () => {

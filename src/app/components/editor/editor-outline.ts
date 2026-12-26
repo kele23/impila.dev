@@ -58,19 +58,12 @@ export function buildComposeOutline(text: string): OutlineEntry[] {
                 if (!name) {
                     continue;
                 }
-                entries.push({ id: "service:" + name,
-                    name,
-                    kind: "service",
-                    offset: nodeOffset(service.key) });
+                entries.push({ id: "service:" + name, name, kind: "service", offset: nodeOffset(service.key) });
             }
         } else if ((section === "volumes" || section === "networks") && isMap(pair.value)) {
             const count = pair.value.items.length;
             if (count > 0) {
-                entries.push({ id: section,
-                    name: section,
-                    kind: section,
-                    offset: nodeOffset(pair.key),
-                    count });
+                entries.push({ id: section, name: section, kind: section, offset: nodeOffset(pair.key), count });
             }
         }
     }
@@ -107,8 +100,7 @@ export function yamlPathAtLine(text: string, lineNumber: number): string[] {
         while (stack.length > 0 && stack[stack.length - 1].indent >= indent) {
             stack.pop();
         }
-        stack.push({ indent,
-            key });
+        stack.push({ indent, key });
     }
     return stack.map((item) => item.key);
 }

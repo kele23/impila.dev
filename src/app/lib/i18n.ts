@@ -38,7 +38,7 @@ const languageList: Record<string, string> = {
     "mai": "मैथिली",
 };
 
-const rtlLangs = [ "fa", "ar-SY", "ur", "ar" ];
+const rtlLangs = ["fa", "ar-SY", "ur", "ar"];
 
 type Messages = Record<string, unknown>;
 
@@ -49,7 +49,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /** Deep-merge the app locale fragments (and freshly loaded locale files) into a message tree. */
 function mergeMessages(target: Messages, source: Messages): Messages {
     const output: Messages = { ...target };
-    for (const [ key, value ] of Object.entries(source)) {
+    for (const [key, value] of Object.entries(source)) {
         const existing = output[key];
         if (isRecord(existing) && isRecord(value)) {
             output[key] = mergeMessages(existing, value);
@@ -74,10 +74,11 @@ for (const lang of Object.keys(languageList)) {
     };
 }
 
-export const currentLocale = (): string => localStorage.locale
-    || languageList[navigator.language] && navigator.language
-    || languageList[navigator.language.substring(0, 2)] && navigator.language.substring(0, 2)
-    || "en";
+export const currentLocale = (): string =>
+    localStorage.locale ||
+    (languageList[navigator.language] && navigator.language) ||
+    (languageList[navigator.language.substring(0, 2)] && navigator.language.substring(0, 2)) ||
+    "en";
 
 export const localeDirection = (): "rtl" | "ltr" => {
     return rtlLangs.includes(currentLocale()) ? "rtl" : "ltr";
@@ -111,7 +112,7 @@ async function loadLocaleMessages(lang: string): Promise<void> {
     if (!loader) {
         return;
     }
-    const loaded = (await loader() as { default: Messages }).default;
+    const loaded = ((await loader()) as { default: Messages }).default;
     i18n.global.setLocaleMessage(lang, mergeMessages(messages[lang] ?? {}, loaded));
 }
 
@@ -140,7 +141,7 @@ export const languageOptions = [
         value: "en",
         label: "English",
     },
-    ...Object.entries(languageList).map(([ value, label ]) => ({
+    ...Object.entries(languageList).map(([value, label]) => ({
         value,
         label,
     })),

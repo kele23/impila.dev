@@ -5,7 +5,7 @@
         :aria-label="label"
         :title="label"
         :disabled="disabled"
-        :aria-pressed="pressed === undefined ? undefined : (pressed ? 'true' : 'false')"
+        :aria-pressed="pressed === undefined ? undefined : pressed ? 'true' : 'false'"
     >
         <Icon :name="icon" :size="size" />
     </button>
@@ -14,15 +14,18 @@
 <script setup lang="ts">
 import Icon from "./Icon.vue";
 
-withDefaults(defineProps<{
-    icon: string;
-    label: string;
-    size?: number;
-    disabled?: boolean;
-    pressed?: boolean;
-}>(), {
-    size: 18,
-    disabled: false,
-    pressed: undefined,
-});
+withDefaults(
+    defineProps<{
+        icon: string;
+        label: string;
+        size?: number;
+        disabled?: boolean;
+        pressed?: boolean;
+    }>(),
+    {
+        size: 18,
+        disabled: false,
+        pressed: undefined,
+    },
+);
 </script>

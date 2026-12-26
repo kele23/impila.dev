@@ -36,13 +36,9 @@
                     <span class="svc-port mono" role="cell">
                         <template v-if="row.portLinks.length > 0">
                             <span v-for="(port, index) in row.portLinks" :key="port.text + index" class="svc-port-item">
-                                <a
-                                    v-if="port.url"
-                                    :href="port.url"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    class="svc-port-link"
-                                >{{ port.text }}</a>
+                                <a v-if="port.url" :href="port.url" target="_blank" rel="noopener noreferrer" class="svc-port-link">{{
+                                    port.text
+                                }}</a>
                                 <span v-else>{{ port.text }}</span>
                             </span>
                         </template>
@@ -168,27 +164,25 @@ import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 import MoreIcon from "./MoreIcon.vue";
 import { useMobile } from "./useMobile";
-import {
-    formatCpuValue,
-    formatMemoryValue,
-    parseComposeDisplay,
-    serviceStateDisplay,
-} from "./stackWorkspace";
+import { formatCpuValue, formatMemoryValue, parseComposeDisplay, serviceStateDisplay } from "./stackWorkspace";
 import type { BadgeTone } from "./stackWorkspace";
 import type { DockerStatsEntry, ServiceStatusMap, StackInfo } from "../../lib/types";
 
-const props = withDefaults(defineProps<{
-    stack: StackInfo;
-    services?: ServiceStatusMap;
-    dockerStats?: Record<string, DockerStatsEntry>;
-    busy?: boolean;
-    loading?: boolean;
-}>(), {
-    services: () => ({}),
-    dockerStats: () => ({}),
-    busy: false,
-    loading: false,
-});
+const props = withDefaults(
+    defineProps<{
+        stack: StackInfo;
+        services?: ServiceStatusMap;
+        dockerStats?: Record<string, DockerStatsEntry>;
+        busy?: boolean;
+        loading?: boolean;
+    }>(),
+    {
+        services: () => ({}),
+        dockerStats: () => ({}),
+        busy: false,
+        loading: false,
+    },
+);
 
 const emit = defineEmits<{
     (e: "start-service", service: string): void;
@@ -249,7 +243,7 @@ const rows = computed<ServiceRow[]>(() => {
     const display = displayData.value;
     const statusMap = props.services;
     const stats = props.dockerStats;
-    const specMap = new Map(display.services.map((spec) => [ spec.name, spec ] as const));
+    const specMap = new Map(display.services.map((spec) => [spec.name, spec] as const));
     const names = display.services.length > 0 ? display.services.map((spec) => spec.name) : Object.keys(statusMap);
     return names.map((name) => {
         const spec = specMap.get(name);
@@ -729,7 +723,6 @@ onBeforeUnmount(() => {
     .svc-row > :nth-child(2) {
         display: none;
     }
-
 }
 
 @media (max-width: 767px) {

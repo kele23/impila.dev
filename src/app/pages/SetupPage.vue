@@ -103,7 +103,7 @@ const errorText = computed(() => {
     return session.errorI18n ? translate(session.error) : session.error;
 });
 
-watch([ username, password, repeatPassword ], () => {
+watch([username, password, repeatPassword], () => {
     if (localError.value) {
         localError.value = "";
     }

@@ -101,7 +101,10 @@ export class Database {
     }
 
     all<T = Record<string, unknown>>(sql: string, params: DbParams = []): T[] {
-        return this.handle.prepare(sql).all(...params).map((row) => ({ ...row }) as T);
+        return this.handle
+            .prepare(sql)
+            .all(...params)
+            .map((row) => ({ ...row }) as T);
     }
 
     getCell<T = unknown>(sql: string, params: DbParams = []): T | undefined {

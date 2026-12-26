@@ -34,7 +34,7 @@ async function consoleState(runtime: Runtime): Promise<ConsoleState> {
 }
 
 const terminalInput: RpcHandler = async (ctx, args, reply) => {
-    const [ terminalName, cmd ] = args;
+    const [terminalName, cmd] = args;
     try {
         checkLogin(ctx.session);
 
@@ -117,7 +117,7 @@ const checkMainTerminal: RpcHandler = async (ctx, args, reply) => {
 };
 
 const interactiveTerminal: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, serviceName, shell ] = args;
+    const [stackName, serviceName, shell] = args;
     try {
         checkLogin(ctx.session);
 
@@ -153,7 +153,7 @@ const interactiveTerminal: RpcHandler = async (ctx, args, reply) => {
 };
 
 const terminalJoin: RpcHandler = async (ctx, args, reply) => {
-    const [ terminalName ] = args;
+    const [terminalName] = args;
     try {
         checkLogin(ctx.session);
         if (typeof terminalName !== "string") {
@@ -176,7 +176,7 @@ const terminalJoin: RpcHandler = async (ctx, args, reply) => {
 };
 
 const leaveCombinedTerminal: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -198,7 +198,7 @@ const leaveCombinedTerminal: RpcHandler = async (ctx, args, reply) => {
 };
 
 const terminalResize: RpcHandler = async (ctx, args) => {
-    const [ terminalName, rows, cols ] = args;
+    const [terminalName, rows, cols] = args;
     log.info("terminalResize", `Terminal: ${terminalName}`);
     try {
         checkLogin(ctx.session);

@@ -46,17 +46,11 @@
                             type="checkbox"
                             :checked="session.remember"
                             @change="onRememberChange"
-                        >
+                        />
                         <span>{{ $t("Remember me") }}</span>
                     </label>
                     <p v-if="errorText" class="auth-error" role="alert">{{ errorText }}</p>
-                    <BaseButton
-                        class="auth-submit"
-                        variant="primary"
-                        type="submit"
-                        block
-                        :loading="session.processing"
-                    >
+                    <BaseButton class="auth-submit" variant="primary" type="submit" block :loading="session.processing">
                         {{ $t("Login") }}
                     </BaseButton>
                 </form>
@@ -88,7 +82,7 @@ const errorText = computed(() => {
     return session.errorI18n ? translate(session.error) : session.error;
 });
 
-watch([ username, password ], () => {
+watch([username, password], () => {
     if (session.error) {
         clearError();
     }

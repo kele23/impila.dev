@@ -14,13 +14,7 @@
                     <slot name="header">
                         <h2 :id="titleId" class="modal-title">{{ title }}</h2>
                     </slot>
-                    <button
-                        v-if="closable"
-                        type="button"
-                        class="icon-btn modal-close"
-                        :aria-label="$t('close')"
-                        @click="close"
-                    >
+                    <button v-if="closable" type="button" class="icon-btn modal-close" :aria-label="$t('close')" @click="close">
                         <Icon name="x" :size="16" />
                     </button>
                 </header>
@@ -39,16 +33,19 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import Icon from "./Icon.vue";
 
-const props = withDefaults(defineProps<{
-    open: boolean;
-    title?: string;
-    size?: "sm" | "md" | "lg";
-    closable?: boolean;
-}>(), {
-    title: "",
-    size: "md",
-    closable: true,
-});
+const props = withDefaults(
+    defineProps<{
+        open: boolean;
+        title?: string;
+        size?: "sm" | "md" | "lg";
+        closable?: boolean;
+    }>(),
+    {
+        title: "",
+        size: "md",
+        closable: true,
+    },
+);
 
 const emit = defineEmits<{ (e: "close"): void }>();
 const panel = ref<HTMLElement | null>(null);
@@ -66,12 +63,15 @@ function onKeydown(event: KeyboardEvent): void {
     }
 }
 
-watch(() => props.open, async (open) => {
-    if (open) {
-        await nextTick();
-        panel.value?.focus();
-    }
-});
+watch(
+    () => props.open,
+    async (open) => {
+        if (open) {
+            await nextTick();
+            panel.value?.focus();
+        }
+    },
+);
 
 onMounted(() => {
     document.addEventListener("keydown", onKeydown);

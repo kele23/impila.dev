@@ -10,12 +10,7 @@
             >
                 <Icon :name="icons[toast.kind]" :size="15" class="toast-icon" />
                 <p class="toast-message">{{ toast.message }}</p>
-                <button
-                    type="button"
-                    class="toast-close"
-                    :aria-label="t('appShell.toast.dismiss')"
-                    @click="dismissToast(toast.id)"
-                >
+                <button type="button" class="toast-close" :aria-label="t('appShell.toast.dismiss')" @click="dismissToast(toast.id)">
                     <Icon name="x" :size="13" />
                 </button>
             </div>
@@ -114,7 +109,9 @@ const icons: Record<ToastKind, string> = {
 
 .toast-enter-active,
 .toast-leave-active {
-    transition: opacity 0.15s ease, transform 0.15s ease;
+    transition:
+        opacity 0.15s ease,
+        transform 0.15s ease;
 }
 
 .toast-enter-from,

@@ -4,16 +4,13 @@
  * stays out of the main bundle; keep it dependency-light and pure.
  */
 
-type PrettierModule = { format: (source : string, options : Record<string, unknown>) => Promise<string> };
+type PrettierModule = { format: (source: string, options: Record<string, unknown>) => Promise<string> };
 
-let loader : Promise<{ prettier : PrettierModule; yamlPlugin : unknown }> | null = null;
+let loader: Promise<{ prettier: PrettierModule; yamlPlugin: unknown }> | null = null;
 
 function load() {
     if (!loader) {
-        loader = Promise.all([
-            import("prettier/standalone"),
-            import("prettier/plugins/yaml"),
-        ]).then(([ prettierModule, yamlModule ]) => ({
+        loader = Promise.all([import("prettier/standalone"), import("prettier/plugins/yaml")]).then(([prettierModule, yamlModule]) => ({
             prettier: prettierModule as unknown as PrettierModule,
             yamlPlugin: yamlModule,
         }));
@@ -33,22 +30,19 @@ export interface FormatResult {
  * Format compose text. Fails (without throwing) on invalid YAML so the
  * caller can decide to keep the original document.
  */
-export async function formatComposeText(text : string) : Promise<FormatResult> {
+export async function formatComposeText(text: string): Promise<FormatResult> {
     try {
         const { prettier, yamlPlugin } = await load();
         const out = await prettier.format(text, {
             parser: "yaml",
-            plugins: [ yamlPlugin ],
+            plugins: [yamlPlugin],
             tabWidth: 2,
             printWidth: 110,
             endOfLine: "lf",
         });
-        return { ok: true,
-            text: out,
-            changed: out !== text };
+        return { ok: true, text: out, changed: out !== text };
     } catch (err) {
         const message = String((err as Error)?.message ?? err);
-        return { ok: false,
-            error: message.split("\n")[0] };
+        return { ok: false, error: message.split("\n")[0] };
     }
 }

@@ -171,7 +171,7 @@ class RemoteAgentClient {
     }
 
     private login() {
-        this.sendCall("login", [ { username: this.username, password: this.password } ], (...ackArgs) => {
+        this.sendCall("login", [{ username: this.username, password: this.password }], (...ackArgs) => {
             const res = ackArgs[0] as LooseObject | undefined;
             if (res?.ok) {
                 log.info("agent-manager", "Logged in to the socket server: " + this.endpoint);
@@ -361,12 +361,14 @@ export class AgentManager {
 
             ws.addEventListener("open", () => {
                 try {
-                    ws?.send(JSON.stringify({
-                        t: "call",
-                        id: 1,
-                        event: "login",
-                        args: [ { username, password } ],
-                    }));
+                    ws?.send(
+                        JSON.stringify({
+                            t: "call",
+                            id: 1,
+                            event: "login",
+                            args: [{ username, password }],
+                        }),
+                    );
                 } catch {
                     finish(new Error("Unable to connect to the impila instance"));
                 }
@@ -467,12 +469,7 @@ export class AgentManager {
         this.agentSocketList = {};
     }
 
-    async emitToEndpoint(
-        endpoint: string,
-        eventName: string,
-        args: unknown[],
-        onAck?: (...ackArgs: unknown[]) => void,
-    ): Promise<void> {
+    async emitToEndpoint(endpoint: string, eventName: string, args: unknown[], onAck?: (...ackArgs: unknown[]) => void): Promise<void> {
         log.debug("agent-manager", "Emitting event to endpoint: " + endpoint);
         const client = this.agentSocketList[endpoint];
 

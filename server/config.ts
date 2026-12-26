@@ -33,13 +33,13 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
     const args: CliArguments = {};
     const readValue = (index: number, inline: string | undefined): [string | undefined, number] => {
         if (inline !== undefined) {
-            return [ inline, index ];
+            return [inline, index];
         }
         const next = argv[index + 1];
         if (next === undefined || next.startsWith("--")) {
-            return [ undefined, index ];
+            return [undefined, index];
         }
-        return [ next, index + 1 ];
+        return [next, index + 1];
     };
 
     for (let i = 0; i < argv.length; i++) {
@@ -58,7 +58,7 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
             case "hostname":
             case "dataDir":
             case "stacksDir": {
-                const [ value, consumed ] = readValue(i, inline);
+                const [value, consumed] = readValue(i, inline);
                 if (value !== undefined) {
                     args[name] = value;
                     i = consumed;
@@ -66,7 +66,7 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
                 break;
             }
             case "port": {
-                const [ value, consumed ] = readValue(i, inline);
+                const [value, consumed] = readValue(i, inline);
                 const port = Number(value);
                 if (value !== undefined && Number.isFinite(port)) {
                     args.port = port;

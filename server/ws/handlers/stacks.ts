@@ -38,7 +38,7 @@ function notifyStackList(runtime: Runtime, useCache = false) {
 }
 
 const deployStack: RpcHandler = async (ctx, args, reply) => {
-    const [ name, composeYAML, composeENV, isAdd, buildArg ] = args;
+    const [name, composeYAML, composeENV, isAdd, buildArg] = args;
     // Backward compatible payloads: older clients send no build flag.
     const build = typeof buildArg === "boolean" ? buildArg : false;
 
@@ -64,7 +64,7 @@ const deployStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const saveStack: RpcHandler = async (ctx, args, reply) => {
-    const [ name, composeYAML, composeENV, isAdd ] = args;
+    const [name, composeYAML, composeENV, isAdd] = args;
     try {
         checkLogin(ctx.session);
         await saveStackOrThrow(ctx.runtime, name, composeYAML, composeENV, isAdd);
@@ -80,7 +80,7 @@ const saveStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const deleteStack: RpcHandler = async (ctx, args, reply) => {
-    const [ name ] = args;
+    const [name] = args;
     try {
         checkLogin(ctx.session);
         if (typeof name !== "string") {
@@ -107,7 +107,7 @@ const deleteStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const getStack: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -136,7 +136,7 @@ const getStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const getStackOperation: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -170,7 +170,7 @@ const requestStackList: RpcHandler = async (ctx, args, reply) => {
 };
 
 const startStack: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -197,7 +197,7 @@ const startStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const stopStack: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -224,7 +224,7 @@ const stopStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const restartStack: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -247,7 +247,7 @@ const restartStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const updateStack: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -270,7 +270,7 @@ const updateStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const downStack: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -293,7 +293,7 @@ const downStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const stopStackOperation: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -318,7 +318,7 @@ const stopStackOperation: RpcHandler = async (ctx, args, reply) => {
 };
 
 const serviceStatusList: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName ] = args;
+    const [stackName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -352,7 +352,7 @@ const dockerStats: RpcHandler = async (ctx, args, reply) => {
 };
 
 const startService: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, serviceName ] = args;
+    const [stackName, serviceName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -376,7 +376,7 @@ const startService: RpcHandler = async (ctx, args, reply) => {
 };
 
 const stopService: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, serviceName ] = args;
+    const [stackName, serviceName] = args;
     try {
         checkLogin(ctx.session);
 
@@ -397,7 +397,7 @@ const stopService: RpcHandler = async (ctx, args, reply) => {
 };
 
 const restartService: RpcHandler = async (ctx, args, reply) => {
-    const [ stackName, serviceName ] = args;
+    const [stackName, serviceName] = args;
     try {
         checkLogin(ctx.session);
 

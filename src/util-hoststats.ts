@@ -58,8 +58,7 @@ export function parseMemUsage(text: string | undefined): { used: number; limit: 
     if (used === null || limit === null) {
         return null;
     }
-    return { used,
-        limit };
+    return { used, limit };
 }
 
 /** "0.30%" -> 0.3. */
@@ -76,10 +75,7 @@ export function parseCpuPercent(text: string | undefined): number | null {
 }
 
 export function aggregateDockerStats(stats: Record<string, DockerStatsEntry> | null | undefined): HostStats {
-    const out: HostStats = { cpuPercent: 0,
-        memUsedBytes: 0,
-        memLimitBytes: 0,
-        containerCount: 0 };
+    const out: HostStats = { cpuPercent: 0, memUsedBytes: 0, memLimitBytes: 0, containerCount: 0 };
     if (!stats) {
         return out;
     }
@@ -97,7 +93,7 @@ export function aggregateDockerStats(stats: Record<string, DockerStatsEntry> | n
     return out;
 }
 
-const FORMAT_UNITS = [ "B", "KiB", "MiB", "GiB", "TiB" ];
+const FORMAT_UNITS = ["B", "KiB", "MiB", "GiB", "TiB"];
 
 export function formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes <= 0) {

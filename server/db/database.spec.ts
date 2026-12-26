@@ -37,7 +37,7 @@ describe("greenfield node:sqlite database", () => {
     it("creates tables, index and migration version on a fresh database", () => {
         const { db } = openTemp();
 
-        expect(tableNames(db)).toEqual(expect.arrayContaining([ "setting", "user", "agent", "console_audit" ]));
+        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit"]));
         expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
@@ -68,13 +68,15 @@ describe("greenfield node:sqlite database", () => {
     it("adopts an existing pre-migration table without losing rows", () => {
         const dir = makeTempDir();
         const seed = new DatabaseSync(path.join(dir, "dockge.db"));
-        seed.exec("CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20))");
+        seed.exec(
+            "CREATE TABLE setting (id INTEGER PRIMARY KEY AUTOINCREMENT, key VARCHAR(200) NOT NULL UNIQUE, value TEXT, type VARCHAR(20))",
+        );
         seed.prepare("INSERT INTO setting (key, value, type) VALUES ('legacy', '\"value\"', 'general')").run();
         seed.close();
 
         const db = new Database(dir);
         db.open();
-        expect(tableNames(db)).toEqual(expect.arrayContaining([ "setting", "user", "agent", "console_audit" ]));
+        expect(tableNames(db)).toEqual(expect.arrayContaining(["setting", "user", "agent", "console_audit"]));
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
         expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(1);
         db.close();
@@ -100,7 +102,7 @@ describe("repositories", () => {
         settings.updateValueByKey("foo", JSON.stringify({ a: 2 }));
         expect(JSON.parse(settings.getValue("foo") as string)).toEqual({ a: 2 });
         settings.updateById(settings.findByKey("foo")!.id, JSON.stringify({ a: 3 }), "general");
-        expect(settings.listByType("general").map((row) => row.key)).toEqual([ "foo" ]);
+        expect(settings.listByType("general").map((row) => row.key)).toEqual(["foo"]);
 
         const agent = agents.insert("http://agent:5001", "u", "p", "Agent 1");
         expect(agent.id).toBeGreaterThan(0);
@@ -150,13 +152,13 @@ describe("SettingsService", () => {
 
         await service.setSettings("general", {
             flag: false,
-            object: { nested: [ 1, 2 ] },
+            object: { nested: [1, 2] },
         });
         expect(await service.get("flag")).toBe(false);
-        expect(await service.get("object")).toEqual({ nested: [ 1, 2 ] });
+        expect(await service.get("object")).toEqual({ nested: [1, 2] });
         expect(await service.getSettings("general")).toEqual({
             flag: false,
-            object: { nested: [ 1, 2 ] },
+            object: { nested: [1, 2] },
         });
 
         // Existing keys keep their type; setSettings only writes matching types.

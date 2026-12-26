@@ -45,7 +45,7 @@ for (const line of lines) {
         continue;
     }
 
-    const [ username, pullRequestURL ] = usernamePullRequesURL.split(" in ");
+    const [username, pullRequestURL] = usernamePullRequesURL.split(" in ");
     const pullRequestID = "#" + pullRequestURL.split("/").pop();
     let message = line.split(" by ").shift();
 

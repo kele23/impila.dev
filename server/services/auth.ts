@@ -1,12 +1,6 @@
 import jwt from "jsonwebtoken";
 import { passwordStrength } from "check-password-strength";
-import {
-    generatePasswordHash,
-    needRehashPassword,
-    SHAKE256_LENGTH,
-    shake256,
-    verifyPassword,
-} from "../password-hash";
+import { generatePasswordHash, needRehashPassword, SHAKE256_LENGTH, shake256, verifyPassword } from "../password-hash";
 import type { UserRepository, UserRow } from "../db/repositories";
 
 export interface JWTDecoded {
@@ -54,10 +48,13 @@ export class AuthService {
     }
 
     createJWT(user: UserRow, jwtSecret: string): string {
-        return jwt.sign({
-            username: user.username,
-            h: shake256(user.password, SHAKE256_LENGTH),
-        }, jwtSecret);
+        return jwt.sign(
+            {
+                username: user.username,
+                h: shake256(user.password, SHAKE256_LENGTH),
+            },
+            jwtSecret,
+        );
     }
 
     verifyToken(token: unknown, jwtSecret: string): TokenResult {

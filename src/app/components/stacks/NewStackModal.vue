@@ -1,11 +1,5 @@
 <template>
-    <BaseModal
-        :open="open"
-        :title="t('stacks.new.title')"
-        size="lg"
-        :closable="!processing"
-        @close="onClose"
-    >
+    <BaseModal :open="open" :title="t('stacks.new.title')" size="lg" :closable="!processing" @close="onClose">
         <div class="new-stack">
             <div v-if="deploying || deployOutput.length > 0" class="new-progress">
                 <StackOperationPanel :running="deploying" :output="deployOutput" :stopping="stopping" @stop="onStopDeploy" />
@@ -22,12 +16,7 @@
                         />
                     </BaseField>
                     <BaseField id="new-stack-endpoint" :label="t('stacks.new.endpoint')">
-                        <BaseSelect
-                            id="new-stack-endpoint"
-                            v-model="selectedEndpoint"
-                            :options="endpointOptions"
-                            :disabled="processing"
-                        />
+                        <BaseSelect id="new-stack-endpoint" v-model="selectedEndpoint" :options="endpointOptions" :disabled="processing" />
                     </BaseField>
                 </div>
 
@@ -215,7 +204,7 @@ const defaultTemplate = [
     "    image: nginx:latest",
     "    restart: unless-stopped",
     "    ports:",
-    "      - \"8080:80\"",
+    '      - "8080:80"',
     "",
 ].join("\n");
 const defaultTemplateDoc = new Document(defaultTemplate);
@@ -236,11 +225,13 @@ const deployingStackName = ref("");
 
 const processing = computed(() => saving.value || deploying.value);
 
-const endpointOptions = computed<SelectOption[]>(() => endpoints.value.map((item) => ({
-    value: item.endpoint,
-    label: item.isLocal ? t("appShell.agent.local") : item.name,
-    disabled: item.status !== "online",
-})));
+const endpointOptions = computed<SelectOption[]>(() =>
+    endpoints.value.map((item) => ({
+        value: item.endpoint,
+        label: item.isLocal ? t("appShell.agent.local") : item.name,
+        disabled: item.status !== "online",
+    })),
+);
 
 const restartOptions = computed<SelectOption[]>(() => [
     {
@@ -315,7 +306,7 @@ function resetForm(): void {
             name: "nginx",
             image: "nginx:latest",
             restart: "unless-stopped",
-            ports: [ "8080:80" ],
+            ports: ["8080:80"],
             volumes: [],
             environment: [],
             networks: [],
@@ -330,13 +321,17 @@ function resetForm(): void {
     stopping.value = false;
 }
 
-watch(() => props.open, (open) => {
-    if (open) {
-        resetForm();
-    }
-}, {
-    immediate: true,
-});
+watch(
+    () => props.open,
+    (open) => {
+        if (open) {
+            resetForm();
+        }
+    },
+    {
+        immediate: true,
+    },
+);
 
 function normalizeName(): void {
     name.value = name.value.trim().toLowerCase();

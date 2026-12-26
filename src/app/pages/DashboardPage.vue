@@ -231,7 +231,7 @@ async function loadStacks(options: { silent?: boolean } = {}): Promise<void> {
             resolve(null);
         }, REQUEST_TIMEOUT_MS);
     });
-    const res = await Promise.race([ requestStackList(requestEndpoint, options), timeoutPromise ]);
+    const res = await Promise.race([requestStackList(requestEndpoint, options), timeoutPromise]);
     if (res === null || requestEndpoint !== endpoint.value) {
         return;
     }
@@ -255,7 +255,7 @@ async function refreshAll(): Promise<void> {
     stacksError[requestEndpoint] = false;
     invalidateStatsRequest();
     try {
-        await Promise.all([ loadStacks(), loadHostStats() ]);
+        await Promise.all([loadStacks(), loadHostStats()]);
     } finally {
         refreshing.value = false;
     }
@@ -371,15 +371,17 @@ const stackSummary = computed<StackSummarySegment[]>(() => {
     return segments;
 });
 
-const stackUnits = computed<string[]>(() => currentStacks.value.map((stack) => {
-    if (stack.status === RUNNING) {
-        return "ok";
-    }
-    if (stack.status === EXITED) {
-        return "warn";
-    }
-    return "mute";
-}));
+const stackUnits = computed<string[]>(() =>
+    currentStacks.value.map((stack) => {
+        if (stack.status === RUNNING) {
+            return "ok";
+        }
+        if (stack.status === EXITED) {
+            return "warn";
+        }
+        return "mute";
+    }),
+);
 
 const stacksValue = computed<string>(() => String(currentStacks.value.length));
 
@@ -406,14 +408,17 @@ watch(endpoint, () => {
     void loadHostStats();
 });
 
-watch(() => connection.connected, (connected) => {
-    if (!connected) {
-        return;
-    }
-    invalidateStatsRequest();
-    void loadStacks({ silent: true });
-    void loadHostStats();
-});
+watch(
+    () => connection.connected,
+    (connected) => {
+        if (!connected) {
+            return;
+        }
+        invalidateStatsRequest();
+        void loadStacks({ silent: true });
+        void loadHostStats();
+    },
+);
 
 onMounted(() => {
     void loadHostStats();
@@ -533,7 +538,10 @@ onBeforeUnmount(() => {
     font-weight: 500;
     text-align: left;
     white-space: nowrap;
-    transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
+    transition:
+        background 0.16s ease,
+        border-color 0.16s ease,
+        color 0.16s ease;
 }
 
 .q-btn:hover {

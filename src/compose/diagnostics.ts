@@ -31,17 +31,15 @@ interface Spot {
 }
 
 /** A string scalar as text + document range, or null. */
-function spot(node : Node | null) : Spot | null {
+function spot(node: Node | null): Spot | null {
     if (node && isScalar(node) && typeof node.value === "string" && node.range) {
-        return { value: node.value,
-            from: node.range[0],
-            to: node.range[1] };
+        return { value: node.value, from: node.range[0], to: node.range[1] };
     }
     return null;
 }
 
 /** Value node for a literal key of a mapping, or null. */
-function valueOf(map : unknown, key : string) : Node | null {
+function valueOf(map: unknown, key: string): Node | null {
     if (!isMap(map)) {
         return null;
     }
@@ -54,8 +52,8 @@ function valueOf(map : unknown, key : string) : Node | null {
     return null;
 }
 
-function keySpots(node : unknown) : Spot[] {
-    const spots : Spot[] = [];
+function keySpots(node: unknown): Spot[] {
+    const spots: Spot[] = [];
     if (isMap(node)) {
         for (const pair of node.items) {
             const k = spot(pair.key as Node | null);
@@ -67,17 +65,20 @@ function keySpots(node : unknown) : Spot[] {
     return spots;
 }
 
-function add(list : ComposeDiagnostic[], severity : DiagnosticSeverity, from : number, to : number, messageKey : string, params : Record<string, string> = {}) {
-    list.push({ from,
-        to: Math.max(to, from + 1),
-        severity,
-        messageKey,
-        params });
+function add(
+    list: ComposeDiagnostic[],
+    severity: DiagnosticSeverity,
+    from: number,
+    to: number,
+    messageKey: string,
+    params: Record<string, string> = {},
+) {
+    list.push({ from, to: Math.max(to, from + 1), severity, messageKey, params });
 }
 
 /** depends_on: list of names | map name -> { condition }. */
-function checkDependsOn(service : string, node : Node | null, known : Set<string>, out : ComposeDiagnostic[]) {
-    const targets : Spot[] = [];
+function checkDependsOn(service: string, node: Node | null, known: Set<string>, out: ComposeDiagnostic[]) {
+    const targets: Spot[] = [];
     if (isSeq(node)) {
         for (const item of node.items) {
             const s = spot(item as Node | null);
@@ -90,14 +91,13 @@ function checkDependsOn(service : string, node : Node | null, known : Set<string
     }
     for (const t of targets) {
         if (!known.has(t.value)) {
-            add(out, "error", t.from, t.to, "composeDiag.undefinedService", { name: t.value,
-                service });
+            add(out, "error", t.from, t.to, "composeDiag.undefinedService", { name: t.value, service });
         }
     }
 }
 
 /** Service volumes entry "name:/path[:mode]"; null for bind paths / long form. */
-function namedVolume(spotValue : Spot) : { name : string; to : number } | null {
+function namedVolume(spotValue: Spot): { name: string; to: number } | null {
     const idx = spotValue.value.indexOf(":");
     if (idx <= 0) {
         return null;
@@ -109,11 +109,10 @@ function namedVolume(spotValue : Spot) : { name : string; to : number } | null {
     if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name)) {
         return null;
     }
-    return { name,
-        to: spotValue.from + idx };
+    return { name, to: spotValue.from + idx };
 }
 
-function checkVolumes(service : string, node : Node | null, declared : Set<string>, out : ComposeDiagnostic[]) {
+function checkVolumes(service: string, node: Node | null, declared: Set<string>, out: ComposeDiagnostic[]) {
     if (!isSeq(node)) {
         return;
     }
@@ -124,15 +123,14 @@ function checkVolumes(service : string, node : Node | null, declared : Set<strin
         }
         const ref = namedVolume(s);
         if (ref && !declared.has(ref.name)) {
-            add(out, "error", s.from, ref.to, "composeDiag.undefinedVolume", { name: ref.name,
-                service });
+            add(out, "error", s.from, ref.to, "composeDiag.undefinedVolume", { name: ref.name, service });
         }
     }
 }
 
 /** networks: list of names | map name -> per-service config. */
-function checkNetworks(service : string, node : Node | null, declared : Set<string>, out : ComposeDiagnostic[]) {
-    const targets : Spot[] = [];
+function checkNetworks(service: string, node: Node | null, declared: Set<string>, out: ComposeDiagnostic[]) {
+    const targets: Spot[] = [];
     if (isSeq(node)) {
         for (const item of node.items) {
             const s = spot(item as Node | null);
@@ -145,8 +143,7 @@ function checkNetworks(service : string, node : Node | null, declared : Set<stri
     }
     for (const t of targets) {
         if (!declared.has(t.value)) {
-            add(out, "error", t.from, t.to, "composeDiag.undefinedNetwork", { name: t.value,
-                service });
+            add(out, "error", t.from, t.to, "composeDiag.undefinedNetwork", { name: t.value, service });
         }
     }
 }
@@ -155,15 +152,15 @@ function checkNetworks(service : string, node : Node | null, declared : Set<stri
  * Collect diagnostics for a compose document. Parse errors short-circuit
  * the reference checks — nothing is trustworthy while the YAML is broken.
  */
-export function collectDiagnostics(text : string) : ComposeDiagnostic[] {
-    const out : ComposeDiagnostic[] = [];
+export function collectDiagnostics(text: string): ComposeDiagnostic[] {
+    const out: ComposeDiagnostic[] = [];
     if (!text.trim()) {
         return out;
     }
 
     const doc = parseDocument(text);
     for (const err of doc.errors) {
-        const [ from, to ] = err.pos ?? [ 0, 1 ];
+        const [from, to] = err.pos ?? [0, 1];
         const firstLine = String(err.message).split("\n")[0];
         add(out, "error", from, to, "composeDiag.parseError", { message: firstLine });
     }
@@ -177,8 +174,8 @@ export function collectDiagnostics(text : string) : ComposeDiagnostic[] {
     }
     const rootMap = root;
     const services = valueOf(rootMap, "services");
-    const declaredVolumes = new Set(keySpots(valueOf(rootMap, "volumes")).map(s => s.value));
-    const declaredNetworks = new Set(keySpots(valueOf(rootMap, "networks")).map(s => s.value));
+    const declaredVolumes = new Set(keySpots(valueOf(rootMap, "volumes")).map((s) => s.value));
+    const declaredNetworks = new Set(keySpots(valueOf(rootMap, "networks")).map((s) => s.value));
 
     if (!isMap(services) || services.items.length === 0) {
         const from = services?.range?.[0] ?? rootMap.range?.[0] ?? 0;
@@ -186,7 +183,7 @@ export function collectDiagnostics(text : string) : ComposeDiagnostic[] {
         return out;
     }
 
-    const knownServices = new Set(keySpots(services).map(s => s.value));
+    const knownServices = new Set(keySpots(services).map((s) => s.value));
     for (const pair of services.items) {
         const name = spot(pair.key as Node | null);
         const body = pair.value as Node | null;
