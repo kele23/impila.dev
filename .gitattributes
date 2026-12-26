@@ -1,0 +1,15 @@
+# Normalize text files to LF on every platform (cross-OS CI and oxfmt).
+* text=auto eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.br binary
+*.gz binary
+*.zst binary
