@@ -12,6 +12,7 @@
                 <EditorFileTree
                     ref="treeRef"
                     :stack-name="stackName"
+                    :endpoint="endpoint"
                     :active-path="activeRelPath"
                     @open="onTreeOpen"
                     @renamed="onFileRenamed"
@@ -230,6 +231,7 @@ import type { ComposeDiagnostic } from "../../../compose/diagnostics";
 import type { StackInfo } from "../../lib/types";
 import { useI18n } from "../../lib/i18n";
 import { confirm } from "../../stores/confirm";
+import { nodeLabel } from "../../stores/nodes";
 import { toastError, toastInfo, toastSuccess } from "../../stores/toasts";
 import { theme } from "../../stores/theme";
 
@@ -289,6 +291,7 @@ let alive = true;
 let autoOpened = false;
 
 const stackName = computed(() => props.stack.name);
+const endpoint = computed(() => props.stack.endpoint ?? "");
 const activeTab = computed<EditorTab | null>(() => tabs.find((tab) => tab.relPath === activeRelPath.value) ?? null);
 const activeIsYaml = computed(() => {
     const tab = activeTab.value;
@@ -380,7 +383,7 @@ const lineColumnLabel = computed(() =>
         column: cursorColumn.value,
     }),
 );
-const localLabel = computed(() => t("appShell.nodes.local"));
+const localLabel = computed(() => (endpoint.value ? nodeLabel(endpoint.value) : t("appShell.nodes.local")));
 
 function modelFor(relPath: string): monaco.editor.ITextModel | null {
     if (!relPath) {
@@ -405,11 +408,15 @@ function isDirty(tab: EditorTab | null): boolean {
 
 function errorMessage(res: { code?: string; message?: string } | null | undefined): string {
     const code = res?.code ?? "error";
-    if (code === "validation" && res?.message) {
-        const detail = String(res.message).split("\n")[0].trim();
+    const message = typeof res?.message === "string" ? res.message.trim() : "";
+    if (code === "validation" && message) {
+        const detail = message.split("\n")[0].trim();
         if (detail) {
             return t("editor.errors.validationDetail", { message: detail });
         }
+    }
+    if (message && (code === "error" || code === "forbidden" || code === "unavailable")) {
+        return message;
     }
     return t(fileErrorKey(code));
 }
@@ -575,8 +582,9 @@ async function openFile(relPath: string, options: { activate?: boolean; silent?:
         activate(relPath);
     }
     const requestStack = stackName.value;
-    const res = await readStackFile(requestStack, relPath);
-    if (!alive || requestStack !== stackName.value) {
+    const requestEndpoint = endpoint.value;
+    const res = await readStackFile(requestStack, relPath, requestEndpoint);
+    if (!alive || requestStack !== stackName.value || requestEndpoint !== endpoint.value) {
         return;
     }
     const tab = tabs.find((open) => open.relPath === relPath);
@@ -732,8 +740,9 @@ async function saveTab(relPath: string, overwrite = false): Promise<SaveOutcome>
     }
     tab.saving = true;
     const requestStack = stackName.value;
-    const res = await writeStackFile(requestStack, relPath, text, overwrite ? null : tab.mtimeMs);
-    if (!alive || requestStack !== stackName.value) {
+    const requestEndpoint = endpoint.value;
+    const res = await writeStackFile(requestStack, relPath, text, overwrite ? null : tab.mtimeMs, requestEndpoint);
+    if (!alive || requestStack !== stackName.value || requestEndpoint !== endpoint.value) {
         return "failed";
     }
     const current = tabs.find((open) => open.relPath === relPath);
@@ -778,10 +787,11 @@ async function reloadConflict(): Promise<void> {
     conflictBusy.value = true;
     conflictAction.value = "reload";
     const requestStack = stackName.value;
-    const res = await readStackFile(requestStack, pending.relPath);
+    const requestEndpoint = endpoint.value;
+    const res = await readStackFile(requestStack, pending.relPath, requestEndpoint);
     conflictBusy.value = false;
     conflictAction.value = "";
-    if (!alive || requestStack !== stackName.value) {
+    if (!alive || requestStack !== stackName.value || requestEndpoint !== endpoint.value) {
         return;
     }
     const tab = tabs.find((open) => open.relPath === pending.relPath);
@@ -955,12 +965,12 @@ function resetForStack(previousStack: string): void {
 }
 
 watch(
-    () => props.stack.name,
-    (name, previous) => {
-        if (!alive) {
+    () => [props.stack.name, endpoint.value] as const,
+    (current, previous) => {
+        if (!alive || (current[0] === previous?.[0] && current[1] === previous?.[1])) {
             return;
         }
-        resetForStack(previous ?? "");
+        resetForStack(previous?.[0] ?? "");
     },
 );
 

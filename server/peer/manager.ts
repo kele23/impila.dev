@@ -16,6 +16,7 @@ import { log } from "../log";
 import type { ClientSession } from "../ws/session";
 import type { RpcContext, RpcHandler } from "../ws/context";
 import { stackHandlers } from "../ws/handlers/stacks";
+import { fileHandlers } from "../ws/handlers/files";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
@@ -688,7 +689,7 @@ export class PeerManager {
             sendAck([result]);
             return;
         }
-        const handler: RpcHandler | undefined = stackHandlers[event] ?? terminalHandlers[event];
+        const handler: RpcHandler | undefined = stackHandlers[event] ?? fileHandlers[event] ?? terminalHandlers[event];
         if (!handler) {
             sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);
             return;

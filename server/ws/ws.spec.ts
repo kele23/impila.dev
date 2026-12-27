@@ -236,6 +236,34 @@ describe("WS envelope handling", () => {
         expect(session.acks).toEqual([{ id: 13, args: [{ ok: true, operation: null }] }]);
     });
 
+    it("dispatches local file callAgent events against the runtime", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        const read = vi.fn(async () => ({ content: "services: {}", size: 12, mtimeMs: 123 }));
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            fileService: { read },
+        };
+        send(session, { t: "callAgent", id: 17, endpoint: "", event: "readStackFile", args: ["demo", "compose.yaml"] });
+        await flush();
+        expect(read).toHaveBeenCalledWith("demo", "compose.yaml");
+        expect(session.acks).toEqual([{ id: 17, args: [{ ok: true, content: "services: {}", size: 12, mtimeMs: 123 }] }]);
+    });
+
+    it("proxies remote file callAgent requests to the peer tunnel", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        const call = vi.fn();
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { hasPeer: (nodeId: string) => nodeId === "node-b", call, broadcast: vi.fn() },
+        };
+        send(session, { t: "callAgent", id: 18, endpoint: "node-b", event: "listStackDir", args: ["demo", ""] });
+        await flush();
+        expect(call).toHaveBeenCalledWith("node-b", "listStackDir", ["demo", ""], expect.any(Function));
+        expect(session.acks).toEqual([]);
+    });
+
     it("denies remote callAgent requests when the user has no instance grant for the peer", async () => {
         const session = new FakeSession();
         session.userID = 2;

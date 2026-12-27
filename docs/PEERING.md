@@ -1,12 +1,10 @@
 # Peer mesh (master-master)
 
-impila can pair independent impila instances ("nodes") and manage the stacks and terminals
-of any paired node from one UI. The mesh covers: node identity, passwordless invite pairing
-with a short confirmation code, LAN discovery, QR pairing, env/CLI auto-pair, an
+impila can pair independent impila instances ("nodes") and manage the stacks, files and
+terminals of any paired node from one UI. The mesh covers: node identity, passwordless invite
+pairing with a short confirmation code, LAN discovery, QR pairing, env/CLI auto-pair, an
 application-layer encrypted persistent tunnel, per-peer scopes, revocation, browser RPC
-routing, MCP `node` routing and the Nodes UI.
-
-Phase 3 (remote file and compose editing in the browser UI) remains a follow-up.
+routing, browser file and compose editing, MCP `node` routing and the Nodes UI.
 
 ## Model
 
@@ -18,8 +16,8 @@ Phase 3 (remote file and compose editing in the browser UI) remains a follow-up.
   tokens.
 - A single persistent encrypted WebSocket tunnel per peer carries calls in both directions,
   so master-master works even if only one of the two nodes can accept inbound connections.
-- Peer calls are restricted to the stack, terminal and MCP events listed in the scopes table;
-  browser file editing, settings and user management are not peer-callable yet.
+- Peer calls are restricted to the stack, file, terminal and MCP events listed in the scopes
+  table; settings and user management are not peer-callable.
 
 ## Node identity
 
@@ -329,8 +327,8 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 
 | Scope | Events |
 |---|---|
-| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal` |
-| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation` |
+| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile` |
+| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile` |
 | `admin` | `deleteStack`, `downStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
@@ -339,8 +337,8 @@ scope is the scope of the requested tool (`read`, `write` or `admin`, see
 calling peer without local user/tag checks; the calling node enforces its MCP token scope,
 the user's instance and stack-tag grants, and keeps stack tags in its own database.
 
-- Events in this table are accepted over the peer tunnel and dispatched to the stack and
-  terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as
+- Events in this table are accepted over the peer tunnel and dispatched to the stack, file
+  and terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as
   described above. Any other event is rejected with
   `Event not allowed over peer tunnel: <event>`.
 - A missing scope is rejected with `Peer lacks required scope: <scope>`.
@@ -548,8 +546,9 @@ Current limitations:
 - Manual pairing via link or URL + code, QR code, nearby LAN nodes and startup auto-pair are
   supported; there is no camera-based QR scanner and no automatic re-pair after a node loses its
   identity.
-- Browser file handlers, compose editing, settings and user management are not exposed over
-  the tunnel; MCP tools reach peers through `mcpCall` with per-tool scope checks.
+- Browser stacks, files, compose editing and terminals, plus MCP tools (`mcpCall`), reach
+  peers over the tunnel with per-event or per-tool scope checks; settings and user management
+  remain local-only.
 - LAN discovery is a UDP broadcast/multicast beacon, not mDNS: it does not cross subnets or
   Docker bridges without a broadcast-capable network path.
 - No key-rotation UI; local identity keys are generated once per data directory.
@@ -563,7 +562,8 @@ Current limitations:
 
 Roadmap:
 
-- **Phase 3**: remote file and compose editor handlers over the peer tunnel for the browser UI.
+- No further peer phases are planned. Settings and user management remain local-only, and
+  node key rotation / automatic re-pair after identity loss are not implemented.
 
 ## Troubleshooting
 
@@ -608,16 +608,22 @@ Roadmap:
   redacted failure; the invite is single-use and expires after 10 minutes, so create a fresh one.
   A consumed invite is remembered in setting `peerAutoPairInviteHash`; restarting with the same
   `IMPILA_PEER_INVITE` skips silently. Check logs for secrets: the invite link is redacted.
+- **Remote compose/file editor fails**: check that the peer row grants at least `read` for
+  listing/opening files and `write` for saving, creating, renaming or deleting, that the
+  signed-in user has the peer instance grant and a `Manage` tag grant for that stack, and
+  that the peer is online. The peer still enforces the same stack-scoped path, symlink and
+  size limits as local edits.
 
 ## Development
 
 Relevant code: `server/peer/` (`crypto.ts`, `discovery.ts`, `tunnel.ts`, `manager.ts`, `scopes.ts`,
 `session.ts`), `server/services/node-identity.ts`, `server/services/peers.ts`,
-`server/services/pairing.ts`, `server/services/pairing-link.ts`, `server/routes/api/peer/pair.ts`,
+`server/services/pairing.ts`, `server/services/pairing-link.ts`, `server/ws/handlers/files.ts`, `server/routes/api/peer/pair.ts`,
 `server/routes/ws/peer.ws.ts`, `server/ws/handlers/peers.ts` and migration v3 in
 `server/db/migrations.ts`; browser side `src/app/pages/NodesPage.vue`,
-`src/app/stores/nodes.ts`, `src/app/lib/peers.ts`, the TopBar node selector and
-`NodePanel.vue`. Specs: `server/peer/*.spec.ts`, `server/services/*.spec.ts`,
+`src/app/stores/nodes.ts`, `src/app/lib/peers.ts`, `src/app/components/editor/` and
+`StackComposeTab.vue`, the TopBar node selector and `NodePanel.vue`. Specs:
+`server/peer/*.spec.ts`, `server/services/*.spec.ts`, `server/ws/ws.spec.ts`,
 `server/ws/handlers/peers.spec.ts`, `server/routes/api/peer/pair.spec.ts` and
 `src/app/lib/peers.spec.ts`.
 

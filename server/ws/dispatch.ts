@@ -31,6 +31,7 @@ const topHandlers: Record<string, RpcHandler> = {
 const agentHandlers: Record<string, RpcHandler> = {
     ...stackHandlers,
     ...terminalHandlers,
+    ...fileHandlers,
 };
 
 const PUBLIC_TOP_EVENTS = new Set([
@@ -108,6 +109,12 @@ const AGENT_RULES: Record<string, AgentRule> = {
     terminalJoin: { kind: "terminal", mode: "view" },
     terminalResize: { kind: "terminal", mode: "manage" },
     leaveCombinedTerminal: { kind: "stack", stackArg: 0, mode: "view" },
+    listStackDir: { kind: "stack", stackArg: 0, mode: "view" },
+    readStackFile: { kind: "stack", stackArg: 0, mode: "view" },
+    writeStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    createStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    renameStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    deleteStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
 };
 
 interface AgentCallInfo {

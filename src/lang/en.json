@@ -364,10 +364,6 @@
             "volumes": "Volumes",
             "networks": "Networks"
         },
-        "remoteUnavailable": {
-            "title": "File editor unavailable",
-            "description": "Stack files can only be browsed and edited on the local impila server. Switch to the local node to edit this stack's compose files."
-        },
         "fileActions": "File actions for {name}",
         "editorAria": "Code editor for {name}",
         "status": {

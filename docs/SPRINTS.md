@@ -341,3 +341,21 @@ Branch `feat/peer-phase2` (worktree `.agents/worktrees/feat/peer-phase2`).
       (43 files / 336 tests), `pnpm build`; two-instance production verification: /pair SPA 200,
       automatic pairing via env, discovery address refresh on both nodes, invite secret 0 hits in
       logs, restart skips the consumed invite and keeps one peer.
+
+## Peer mesh phase 3 — remote file and compose editing (2026-12-27)
+
+Branch `feat/peer-phase3` (worktree `.agents/worktrees/feat/peer-phase3`).
+- [x] Backend: file events added to the agent handler table and `AGENT_RULES`
+      (list/read view, mutations manage), `PEER_EVENT_SCOPES` (read/write) and the
+      `PeerManager` inbound handler lookup; peer sessions skip local per-stack authz while
+      `FileService` path, symlink, canonical-write and size checks stay unchanged.
+- [x] UI: `editor-api` uses `agentAck` with the selected endpoint and normalizes peer errors;
+      `ComposeEditor`/`EditorFileTree` thread the endpoint through reads, writes and file CRUD;
+      `StackComposeTab` renders the editor for paired nodes instead of the remote-unavailable state.
+- [x] Tests: manager scope/relay coverage for file events (read/write scopes, handler lookup,
+      peer authz bypass); ws dispatch coverage for local and remote file `callAgent`; docs
+      updated in PEERING, PLAN and README.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test` (40 files /
+      323 tests), `pnpm build`; two-instance production run (paired over the real tunnel): remote
+      list/read/write/create/rename/delete succeeded, disk content matched, traversal rejected,
+      and a read-only peer scope denied a remote write without touching disk.
