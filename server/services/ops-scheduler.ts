@@ -1,0 +1,134 @@
+import { log } from "../log";
+import type { Runtime } from "../runtime";
+import { runOpsAlertEvaluation } from "./ops-alerts";
+import { getOpsConfig } from "./ops-config";
+import { runOpsHygiene } from "./ops-hygiene";
+import { runOpsPolicyTick } from "./ops-policies";
+import type { OpsConfig } from "./ops-types";
+
+const TICK_INTERVAL_MS = 60_000;
+const ALERTS_INTERVAL_MS = 5 * 60_000;
+
+function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Periodic ops scheduler: evaluates alerts every 5 minutes (immediately on the
+ * first tick), runs update/heal policies and resource hygiene on their own
+ * intervals. The three subsystems have independent in-flight guards so a long
+ * policy run never delays alert evaluation or hygiene. Manual runs are invoked
+ * directly by the WS/MCP handlers and bypass these timers.
+ */
+export class OpsScheduler {
+    private interval?: ReturnType<typeof setInterval>;
+    private stopped = false;
+    private alertsInFlight = false;
+    private policyInFlight = false;
+    private hygieneInFlight = false;
+    // Timestamp 0 means "due on the first tick".
+    private lastAlertsAt = 0;
+    private lastPolicyAt = 0;
+    private lastHygieneAt = 0;
+
+    constructor(private runtime: Runtime) {}
+
+    startInterval(): void {
+        if (this.interval) {
+            return;
+        }
+        this.stopped = false;
+        this.lastAlertsAt = 0;
+        this.lastPolicyAt = 0;
+        this.lastHygieneAt = 0;
+        this.interval = setInterval(() => {
+            void this.tick().catch((error) => {
+                log.error("ops-scheduler", error);
+            });
+        }, TICK_INTERVAL_MS);
+        this.interval.unref?.();
+        // Run the first tick right away; alerts, policies and hygiene all run
+        // once at startup and then follow their own intervals.
+        void this.tick().catch((error) => {
+            log.error("ops-scheduler", error);
+        });
+    }
+
+    stopInterval(): void {
+        this.stopped = true;
+        if (this.interval) {
+            clearInterval(this.interval);
+            this.interval = undefined;
+        }
+    }
+
+    async tick(now: Date = new Date()): Promise<void> {
+        if (this.stopped) {
+            return;
+        }
+        const nowMs = now.getTime();
+        const pending: Promise<void>[] = [];
+
+        if (!this.alertsInFlight && (this.lastAlertsAt === 0 || nowMs - this.lastAlertsAt >= ALERTS_INTERVAL_MS)) {
+            this.lastAlertsAt = nowMs;
+            this.alertsInFlight = true;
+            pending.push(this.runAlerts(now));
+        }
+
+        let config: OpsConfig | undefined;
+        try {
+            config = await getOpsConfig(this.runtime);
+        } catch (error) {
+            log.error("ops-scheduler", "Failed to load ops configuration: " + messageOf(error));
+        }
+        if (!this.stopped && config) {
+            if (
+                !this.policyInFlight &&
+                (this.lastPolicyAt === 0 || nowMs - this.lastPolicyAt >= config.updates.checkIntervalMinutes * 60_000)
+            ) {
+                this.lastPolicyAt = nowMs;
+                this.policyInFlight = true;
+                pending.push(this.runPolicy(now));
+            }
+            if (
+                !this.hygieneInFlight &&
+                (this.lastHygieneAt === 0 || nowMs - this.lastHygieneAt >= config.hygiene.intervalHours * 3_600_000)
+            ) {
+                this.lastHygieneAt = nowMs;
+                this.hygieneInFlight = true;
+                pending.push(this.runHygiene(now));
+            }
+        }
+        await Promise.all(pending);
+    }
+
+    private async runAlerts(now: Date): Promise<void> {
+        try {
+            await runOpsAlertEvaluation(this.runtime, now);
+        } catch (error) {
+            log.error("ops-scheduler", "Alert evaluation failed: " + messageOf(error));
+        } finally {
+            this.alertsInFlight = false;
+        }
+    }
+
+    private async runPolicy(now: Date): Promise<void> {
+        try {
+            await runOpsPolicyTick(this.runtime, now, { manual: false });
+        } catch (error) {
+            log.error("ops-scheduler", "Policy tick failed: " + messageOf(error));
+        } finally {
+            this.policyInFlight = false;
+        }
+    }
+
+    private async runHygiene(now: Date): Promise<void> {
+        try {
+            await runOpsHygiene(this.runtime, now, { manual: false });
+        } catch (error) {
+            log.error("ops-scheduler", "Hygiene run failed: " + messageOf(error));
+        } finally {
+            this.hygieneInFlight = false;
+        }
+    }
+}

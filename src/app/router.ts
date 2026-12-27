@@ -2,6 +2,7 @@ import { createRouter, createWebHistory } from "vue-router";
 import DashboardPage from "./pages/DashboardPage.vue";
 import NodesPage from "./pages/NodesPage.vue";
 import OAuthConsentPage from "./pages/OAuthConsentPage.vue";
+import OpsPage from "./pages/OpsPage.vue";
 import StackDetailPage from "./pages/StackDetailPage.vue";
 import StacksIndexPage from "./pages/StacksIndexPage.vue";
 import StacksLayout from "./pages/StacksLayout.vue";
@@ -45,6 +46,11 @@ export const router = createRouter({
             path: "/users",
             name: "users",
             component: UsersPage,
+        },
+        {
+            path: "/ops",
+            name: "ops",
+            component: OpsPage,
         },
         {
             path: "/oauth/consent",

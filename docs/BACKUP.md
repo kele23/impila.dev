@@ -1,7 +1,6 @@
 # Stack snapshots, backups, migration and ops
 
-Status: phases A, B and C are implemented behind this document; phase D is specified here
-and tracked in docs/PLAN.md.
+Status: phases A, B, C and D are implemented behind this document.
 
 Phase A status (2026-12-27): implemented on `feat/backup-snapshots` — snapshot core,
 local and peer backup stores, manual create/list/restore/delete through the stack UI, agent
@@ -19,7 +18,14 @@ negotiation (`capabilities` in the info frame, SQLite migration v8), volume-pres
 store, target-side restore with checksum verification, `keepSource` clone, progress events,
 staged-snapshot cleanup), peer-only `migrationRestore` event, admin-only local node drain with
 dry-run preflight, MoveStackModal clone/progress support and a node-drain dialog. Phase D
-below is design only.
+is implemented as described below.
+
+Phase D status (2026-12-27): implemented on `feat/backup-ops` — ops settings and generic
+webhook alerts (with history, cooldown dedupe and retries), per-stack update/heal policies
+(notify or pull+recreate with a pre-update local snapshot and in-place rollback), opt-in
+resource hygiene (dangling image/build-cache/orphan-volume prune), a local + peer capacity
+inventory, an admin `/ops` UI, admin WS events and MCP tools, and SQLite migration v9 for
+alert/ops-run history.
 
 ## Why
 
@@ -351,6 +357,81 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
 
 ### Ops (phase D)
 
+Implemented on `feat/backup-ops`. Details and scope decisions:
+
+- **Configuration**: one ops config persisted in the `setting` table (key `ops`), validated
+  server-side and exposed only to admins; the webhook secret is never returned (only
+  `secretSet`), an omitted secret keeps the stored one and an empty string clears it, and
+  setting values are no longer written to debug logs. Defaults: alerts disabled, stale-backup
+  threshold 48 h, store free-space threshold 1024 MiB, host disk 90 %, node-offline and
+  container checks on, alert cooldown 360 min; hygiene off (image/build-cache prune flags on,
+  orphan volumes off, prune when dataDir free space <= 15 %, every 24 h); update checks every
+  360 min, start verification delay 10 s, heal cooldown 30 min.
+- **Alerts**: generic webhook delivery (JSON POST with `X-Impila-Event` and optional HMAC-SHA256
+  `X-Impila-Signature`, 10 s timeout, HTTP/HTTPS URL required, redirects refused; private and
+  loopback/LAN destinations are intentionally allowed because the URL is admin-configured on a
+  self-hosted node). Event kinds: `backup-failed`
+  (from failed snapshot runs), `backup-stale`, `store-low-space`, `host-disk`, `container-down`,
+  `node-offline`, `update-available`, `update-check-failed`, `update-failed`,
+  `update-rolled-back`, `heal-failed`, `prune-failed`. Events are persisted in `alert_event`
+  and deduplicated per key with a minimum repeat window of 60 minutes (the configured cooldown
+  is never shorter for identical conditions; alerts for unique per-run keys such as
+  `backup-failed` are not suppressed); failed deliveries are retried up to 3 attempts on later
+  evaluations, after which a persistent condition may emit a fresh event once 60 minutes have
+  passed; with no webhook configured events are recorded as `skipped`. Payloads contain stack/
+  service identifiers, counts/bytes and truncated error text (<= 500 chars), never absolute
+  host paths; the `node` field is `{ nodeId, name }`. Receivers should verify the HMAC over the
+  exact body and reject stale `timestamp` values. Telegram/email channels are deferred to a
+  follow-up.
+- **Update and heal policies**: per-stack policies (`off`, `notify`, `update`, plus `preBackup`,
+  `rollback`, `heal`) live in the ops config. A policy tick pulls images (image IDs are compared
+  before/after; `notify` reports an available update, `update` acts only on running stacks),
+  then restores the previous image tags whenever the update is not kept (notify mode, abort,
+  failed deploy or rollback) so the local tags do not diverge from the running state and a
+  later tick still detects the update. For `update` it takes a pre-update snapshot into the
+  local store when `preBackup` or `rollback` is set, recreates with `up -d --remove-orphans`,
+  verifies services after the configured delay, and restores the pre-update snapshot in place
+  (previous images retagged first, then checksum-verified files and volume contents) when
+  verification fails and `rollback` is on; the rollback itself is verified before the run is
+  recorded as `rolled-back`. The pre-update snapshot is deleted after a successful update or a
+  successful rollback to bound disk use, and kept (with its id in the run detail) when the
+  rollback fails.
+  `heal` recreates a running stack with unhealthy/exited/dead containers, subject to the heal
+  cooldown. Attempts are recorded in `ops_run` (`updated`, `available`, `failed`,
+  `rolled-back`, `rollback-failed`, `healed`, ...); stacks with an active operation or stack
+  lock are skipped, and a failed rollback is reported separately. In-place rollback verifies
+  every snapshot part (size and sha256) before stopping the stack or touching files/volumes; a
+  failure after mutation attempts to restart the stack and says whether that restart succeeded;
+  a failed start after rollback keeps the restored data. Concurrent browser stack actions are
+  not serialised by the ops stack lock: the policy checks for a running operation before acting,
+  but a browser action racing it can make the operation fail (it is then recorded/rolled back).
+- **Hygiene**: opt-in `docker image prune -f`, `docker builder prune -f` and (opt-in)
+  `docker volume prune -f --filter label=com.docker.compose.project` is NOT used: volume
+  cleanup lists Compose-labelled volumes, inspects each volume's project label and removes only
+  volumes whose project does not match any existing local stack (and skips volume removal if
+  the stack list cannot be read). Automatic runs happen
+  only when hygiene is enabled, the dataDir free percentage is at or below the threshold and
+  the interval has elapsed; a manual run (`ops_run_task` with `prune`) executes the configured
+  prune flags regardless of the threshold and records an `ops_run`. Container log rotation,
+  disk quotas and auto-sleep of idle stacks are not automated here (log rotation/daemon
+  settings remain host-managed).
+- **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
+  load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
+  the admin ops inventory merges the local node with paired peers and marks offline or
+  unreachable peers. No automatic placement or utilisation-threshold admission is implemented
+  yet; node bootstrap remains the existing documented setup path.
+- **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
+  policies and hygiene at their configured intervals; the first tick after startup runs each
+  due subsystem once, then the interval applies; alerts/policy/hygiene have independent
+  in-flight guards so a long update run never blocks alerts or hygiene; manual runs are
+  available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
+  `listAlertEvents`, `listOpsRuns`, `testAlertChannel`, `runOpsTask`, `getOpsInventory`; admin
+  MCP tools: `ops_config_get`, `ops_config_set`, `ops_events_list`, `ops_runs_list`,
+  `ops_inventory`, `ops_run_task`. The admin `/ops` page exposes alerts, policies, hygiene,
+  inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`.
+- **Authz**: all ops WS events and MCP tools are admin-only (dispatcher and `requireAdmin`);
+  `nodeInventory` is an admin-scope peer event.
+
 - Alerts (generic webhook first, then Telegram/email): failed backup, stale backup, store free
   space below threshold, host disk usage, unhealthy/exited containers, node offline.
 - Auto-heal and update policies per stack: notify only vs pull+recreate with a pre-update
@@ -380,6 +461,11 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
   store format (manifest versioning allows it).
 - Compatibility: peer store events require both nodes to understand them; snapshot format is
   versioned and a node refuses to restore a newer format rather than guessing.
+- Outbound webhook delivery follows no redirects and has a 10 s timeout; the URL is configured
+  only by admins and may target LAN/loopback services. Payloads are minimised (identifiers,
+  counts and truncated error text; no absolute host paths). Ops config validation is strict and
+  unknown fields are rejected; `secretSet` is accepted read-only so a fetched public config can
+  be sent back unchanged.
 
 ## Phasing
 
@@ -388,12 +474,15 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
 2. **Phase B (implemented)**: schedules, retention, run history, progress/job events.
    Backup failure/staleness alert delivery is wired in phase D.
 3. **Phase C (implemented)**: migration v2 (volumes, streaming, verify, clone, node drain).
-4. Phase D: ops automation (alerts, update policy with backup, prune, placement).
+4. **Phase D (implemented)**: ops automation (alerts, update policy with backup, prune,
+   inventory). Automatic placement, log rotation and auto-sleep remain follow-ups.
 
 Each phase is a separate stacked feature branch/PR; phase A does not change the existing
 stack-move protocol or database schema (the local store path is configuration; snapshot
 metadata lives in the store manifest). Phase B adds SQLite migration v7 for schedules and
 runs; phase C adds migration v8 for peer capabilities.
+Phase D adds migration v9 for alert and ops-run history; ops configuration lives in the
+settings table.
 
 ## Phase A known limitations
 
@@ -407,4 +496,9 @@ runs; phase C adds migration v8 for peer capabilities.
 - Migration v2 only applies to moves whose source is the local node and whose target advertises
   `move-v2`; moving from a paired source to the local node still uses the legacy file-only
   protocol. Node drain starts on the local node; draining a paired node must be requested from
-  that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
+ that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
+- Phase D limitations: only the generic webhook channel is implemented (no Telegram/email);
+  automatic placement/utilisation thresholds, container log rotation, disk quotas and
+  auto-sleep of idle stacks are not automated. Update detection pulls images, which downloads
+  changed layers even in notify mode; update policy ticks start after one configured interval
+  and can be triggered manually.

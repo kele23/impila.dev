@@ -1,0 +1,199 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { RpcContext, RpcHandler } from "../context";
+import { ValidationError } from "../../util";
+import { opsHandlers } from "./ops";
+
+const configMocks = vi.hoisted(() => ({
+    getOpsConfigPublic: vi.fn(),
+    setOpsConfig: vi.fn(),
+}));
+const alertMocks = vi.hoisted(() => ({
+    listAlertEvents: vi.fn(),
+    testOpsWebhook: vi.fn(),
+}));
+const runMocks = vi.hoisted(() => ({
+    listOpsRuns: vi.fn(),
+}));
+const inventoryMocks = vi.hoisted(() => ({
+    getOpsInventory: vi.fn(),
+}));
+const policyMocks = vi.hoisted(() => ({
+    runOpsPolicyTick: vi.fn(),
+}));
+const hygieneMocks = vi.hoisted(() => ({
+    runOpsHygiene: vi.fn(),
+}));
+
+vi.mock("../../services/ops-config", () => configMocks);
+vi.mock("../../services/ops-alerts", () => alertMocks);
+vi.mock("../../services/ops-runs", () => runMocks);
+vi.mock("../../services/ops-inventory", () => inventoryMocks);
+vi.mock("../../services/ops-policies", () => policyMocks);
+vi.mock("../../services/ops-hygiene", () => hygieneMocks);
+
+function makeContext() {
+    const ctx = {
+        runtime: { authz: {} },
+        session: { userID: 7, endpoint: "" },
+    } as unknown as RpcContext;
+    return ctx;
+}
+
+async function call(handler: RpcHandler | undefined, ctx: RpcContext, args: unknown[] = []) {
+    expect(handler).toBeTypeOf("function");
+    const replies: unknown[] = [];
+    await (handler as RpcHandler)(ctx, args, (...reply: unknown[]) => replies.push(...reply));
+    return replies;
+}
+
+const publicConfig = {
+    alerts: {
+        webhook: { enabled: true, url: "https://hooks.example/impila", secretSet: true },
+        thresholds: {
+            staleBackupHours: 48,
+            storeMinFreeMb: 1024,
+            diskUsedPercent: 85,
+            nodeOffline: true,
+            containers: true,
+        },
+        cooldownMinutes: 30,
+    },
+    policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false } },
+    hygiene: {
+        enabled: false,
+        pruneDanglingImages: true,
+        pruneBuildCache: true,
+        pruneOrphanVolumes: false,
+        minFreePercent: 15,
+        intervalHours: 24,
+    },
+    updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
+};
+
+beforeEach(() => {
+    vi.clearAllMocks();
+});
+
+describe("ops WS handlers", () => {
+    it("exposes the seven top-level admin events", () => {
+        expect(Object.keys(opsHandlers).sort()).toEqual([
+            "getOpsConfig",
+            "getOpsInventory",
+            "listAlertEvents",
+            "listOpsRuns",
+            "runOpsTask",
+            "setOpsConfig",
+            "testAlertChannel",
+        ]);
+    });
+
+    it("returns the public config without exposing the webhook secret", async () => {
+        const ctx = makeContext();
+        configMocks.getOpsConfigPublic.mockResolvedValue(publicConfig);
+        const replies = await call(opsHandlers.getOpsConfig, ctx, []);
+        expect(configMocks.getOpsConfigPublic).toHaveBeenCalledWith(ctx.runtime);
+        expect(replies).toEqual([{ ok: true, config: publicConfig }]);
+        const body = replies[0] as { config: { alerts: { webhook: Record<string, unknown> } } };
+        expect(body.config.alerts.webhook.secretSet).toBe(true);
+        expect("secret" in body.config.alerts.webhook).toBe(false);
+        expect(JSON.stringify(replies)).not.toContain("super-secret");
+    });
+
+    it("sets the config and returns the masked public result", async () => {
+        const ctx = makeContext();
+        const input = {
+            ...publicConfig,
+            alerts: { ...publicConfig.alerts, webhook: { enabled: true, url: "https://hooks.example/impila" } },
+        };
+        configMocks.setOpsConfig.mockResolvedValue(publicConfig);
+        const replies = await call(opsHandlers.setOpsConfig, ctx, [input]);
+        expect(configMocks.setOpsConfig).toHaveBeenCalledWith(ctx.runtime, input);
+        expect(replies).toEqual([{ ok: true, config: publicConfig }]);
+    });
+
+    it("reports invalid config errors without leaking the submitted secret", async () => {
+        const ctx = makeContext();
+        configMocks.setOpsConfig.mockRejectedValue(new ValidationError("Webhook URL must use http or https"));
+        const replies = await call(opsHandlers.setOpsConfig, ctx, [
+            { alerts: { webhook: { enabled: true, url: "ftp://bad", secret: "super-secret" } } },
+        ]);
+        expect(replies).toEqual([{ ok: false, msg: "Webhook URL must use http or https" }]);
+        expect(JSON.stringify(replies)).not.toContain("super-secret");
+    });
+
+    it("passes limit and kind through to alert event and run listings", async () => {
+        const ctx = makeContext();
+        const events = [{ id: 1, kind: "backup-failed", dedupeKey: "backup-failed:1" }];
+        const runs = [{ id: 2, kind: "prune", stackName: null, status: "success" }];
+        alertMocks.listAlertEvents.mockReturnValue(events);
+        runMocks.listOpsRuns.mockReturnValue(runs);
+
+        expect(await call(opsHandlers.listAlertEvents, ctx, [{ limit: 5, kind: "backup-failed" }])).toEqual([{ ok: true, events }]);
+        expect(alertMocks.listAlertEvents).toHaveBeenCalledWith(ctx.runtime, { limit: 5, kind: "backup-failed" });
+        expect(await call(opsHandlers.listAlertEvents, ctx, [])).toEqual([{ ok: true, events }]);
+        expect(alertMocks.listAlertEvents).toHaveBeenLastCalledWith(ctx.runtime, {});
+
+        expect(await call(opsHandlers.listOpsRuns, ctx, [{ limit: 10, kind: "prune" }])).toEqual([{ ok: true, runs }]);
+        expect(runMocks.listOpsRuns).toHaveBeenCalledWith(ctx.runtime, { limit: 10, kind: "prune" });
+        expect(await call(opsHandlers.listOpsRuns, ctx, [])).toEqual([{ ok: true, runs }]);
+        expect(runMocks.listOpsRuns).toHaveBeenLastCalledWith(ctx.runtime, {});
+    });
+
+    it("rejects non-object list options and service errors with ok:false", async () => {
+        const ctx = makeContext();
+        expect(await call(opsHandlers.listAlertEvents, ctx, ["bad"])).toEqual([{ ok: false, msg: "Options must be an object" }]);
+        expect(alertMocks.listAlertEvents).not.toHaveBeenCalled();
+        runMocks.listOpsRuns.mockImplementation(() => {
+            throw new Error("limit must be a number");
+        });
+        expect(await call(opsHandlers.listOpsRuns, ctx, [{ limit: "x" }])).toEqual([{ ok: false, msg: "limit must be a number" }]);
+    });
+
+    it("reports webhook test delivery results with and without an error", async () => {
+        const ctx = makeContext();
+        alertMocks.testOpsWebhook.mockResolvedValue({ ok: true });
+        expect(await call(opsHandlers.testAlertChannel, ctx, [])).toEqual([{ ok: true, delivered: true }]);
+        alertMocks.testOpsWebhook.mockResolvedValue({ ok: false, error: "Webhook returned HTTP 500" });
+        expect(await call(opsHandlers.testAlertChannel, ctx, [])).toEqual([
+            { ok: true, delivered: false, error: "Webhook returned HTTP 500" },
+        ]);
+        expect(alertMocks.testOpsWebhook).toHaveBeenCalledWith(ctx.runtime, expect.any(Date));
+    });
+
+    it("routes manual ops tasks and returns the recorded prune run", async () => {
+        const ctx = makeContext();
+        policyMocks.runOpsPolicyTick.mockResolvedValue(undefined);
+        const run = { id: 3, kind: "prune", stackName: null, status: "success" };
+        hygieneMocks.runOpsHygiene.mockResolvedValue(run);
+
+        expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "update-check" }])).toEqual([
+            { ok: true, task: "update-check", run: null },
+        ]);
+        expect(policyMocks.runOpsPolicyTick).toHaveBeenCalledWith(ctx.runtime, expect.any(Date), { manual: true });
+        expect(hygieneMocks.runOpsHygiene).not.toHaveBeenCalled();
+
+        expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "prune" }])).toEqual([{ ok: true, task: "prune", run }]);
+        expect(hygieneMocks.runOpsHygiene).toHaveBeenCalledWith(ctx.runtime, expect.any(Date), { manual: true });
+    });
+
+    it("rejects unknown tasks, missing options and reports task errors", async () => {
+        const ctx = makeContext();
+        expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "restart-all" }])).toEqual([
+            { ok: false, msg: "Task must be update-check or prune" },
+        ]);
+        expect(await call(opsHandlers.runOpsTask, ctx, [])).toEqual([{ ok: false, msg: "Task options must be an object" }]);
+        expect(policyMocks.runOpsPolicyTick).not.toHaveBeenCalled();
+        expect(hygieneMocks.runOpsHygiene).not.toHaveBeenCalled();
+
+        hygieneMocks.runOpsHygiene.mockRejectedValue(new Error("Docker socket unavailable"));
+        expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "prune" }])).toEqual([{ ok: false, msg: "Docker socket unavailable" }]);
+    });
+
+    it("returns node and peer capacity inventory", async () => {
+        const ctx = makeContext();
+        const inventory = [{ nodeId: "local", name: "Local", status: "local", stacks: 2, runningStacks: 1 }];
+        inventoryMocks.getOpsInventory.mockResolvedValue(inventory);
+        expect(await call(opsHandlers.getOpsInventory, ctx, [])).toEqual([{ ok: true, inventory }]);
+        expect(inventoryMocks.getOpsInventory).toHaveBeenCalledWith(ctx.runtime);
+    });
+});

@@ -19,7 +19,7 @@ impila can pair independent instances ("nodes") with each other and manage the s
 - **Verified pairing** - both nodes derive the same short SAS code, which you compare over a trusted channel before trusting the link (for example in person, over a call or over another known-good channel).
 - **Per-node permissions** - every peer is granted only the `read`, `write` or `admin` scopes you choose, and you can change or revoke them at any time. User access is also scoped per instance.
 - **Encrypted tunnel** - every frame exchanged between paired nodes is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), even over plain `ws://`/`http://`. Use TLS/WSS as an additional layer of defense.
-- **Move stacks between nodes** - from a stack's actions menu, stop the stack on one node, move it to another paired node and remove the source. By default only text files are copied (binary or larger files block the move); enable **Copy local stack data** to stream all files and folders under the stack directory (up to 1 GiB and 5000 entries), including binary and large files for relative bind mounts such as `./data`. Named Docker volumes, images, networks and absolute bind mounts stay where they are; remote endpoints need the `admin` peer scope.
+- **Move stacks between nodes** - from a stack's actions menu, stop the stack on one node, move it to another paired node and remove the source. By default only text files are copied (binary or larger files block the move); enable **Copy local stack data** to stream all files and folders under the stack directory (up to 1 GiB and 5000 entries), including binary and large files for relative bind mounts such as `./data`. When both nodes support migration v2 (current impila), the move instead snapshots the stack directory and its named Docker volumes, restores them on the target and removes the source; the source can be kept as a clone. Older peers fall back to the text-only/file-copy path above. Images, networks and absolute bind mounts are not moved; remote endpoints need the `admin` peer scope.
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
 See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks, files, compose editing and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
@@ -56,9 +56,10 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 
 - Snapshot a stack's compose files and named Docker volumes with a manifest and per-part checksums; the stack is stopped briefly while data is captured.
 - Back up to the local node or to a paired node over the encrypted peer tunnel (no third-party cloud required); list, delete and restore snapshots from the stack menu.
- - Schedule daily or weekly backups per stack in your timezone with retention (last N plus daily/weekly/monthly buckets), run history and live progress; backup status is shown on the stack list and stack page.
+- Schedule daily or weekly backups per stack in your timezone with retention (last N plus daily/weekly/monthly buckets), run history and live progress; backup status is shown on the stack list and stack page.
 - Restore always creates a new stack (never overwrites the original) and verifies every part while extracting.
- - Move stacks between nodes with their named volumes (when both nodes support migration v2), optionally keeping the source as a clone, or drain the local node stack by stack.
+- Move stacks between nodes with their named volumes (when both nodes support migration v2), optionally keeping the source as a clone, or drain the local node stack by stack.
+- Ops page: webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes), per-stack update/heal policies with pre-update snapshots and rollback, opt-in prune hygiene, and local/peer capacity inventory.
 
 ## Screenshots
 

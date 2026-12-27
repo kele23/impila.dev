@@ -6,12 +6,14 @@ import type { AppConfig } from "./config";
 import { Database } from "./db/database";
 import {
     ApiTokenRepository,
+    AlertEventRepository,
     ConsoleAuditRepository,
     McpAuditRepository,
     NodeIdentityRepository,
     OAuthAuthorizationCodeRepository,
     OAuthClientRepository,
     OAuthRefreshTokenRepository,
+    OpsRunRepository,
     PeerInviteRepository,
     PeerRepository,
     RecoveryCodeRepository,
@@ -47,6 +49,7 @@ import { PeerManager } from "./peer/manager";
 import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
 import { SnapshotScheduler } from "./services/snapshot-scheduler";
+import { OpsScheduler } from "./services/ops-scheduler";
 import { detectDockerMode, type DockerMode } from "./services/docker";
 import { ClientSession, type WsPeerLike } from "./ws/session";
 import { isDev } from "../common/util-common";
@@ -123,6 +126,8 @@ export class Runtime {
     readonly mcpAuditRepo: McpAuditRepository;
     readonly snapshotSchedules: SnapshotScheduleRepository;
     readonly snapshotRuns: SnapshotRunRepository;
+    readonly alertEvents: AlertEventRepository;
+    readonly opsRuns: OpsRunRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
     readonly authz: AuthzService;
@@ -143,6 +148,7 @@ export class Runtime {
     readonly discovery: DiscoveryService;
     readonly checkVersion: CheckVersion;
     readonly snapshotScheduler: SnapshotScheduler;
+    readonly opsScheduler: OpsScheduler;
     readonly sessions = new Map<string, ClientSession>();
     /** terminalName -> owning endpoint/stack for cross-instance terminal authorization. */
     readonly terminalStacks = new Map<string, { endpoint: string; stackName: string }>();
@@ -184,6 +190,8 @@ export class Runtime {
         this.mcpAuditRepo = new McpAuditRepository(this.database);
         this.snapshotSchedules = new SnapshotScheduleRepository(this.database);
         this.snapshotRuns = new SnapshotRunRepository(this.database);
+        this.alertEvents = new AlertEventRepository(this.database);
+        this.opsRuns = new OpsRunRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo, config.sessionTtlHours * 60 * 60);
@@ -221,6 +229,7 @@ export class Runtime {
         });
         this.checkVersion = new CheckVersion(this.settings);
         this.snapshotScheduler = new SnapshotScheduler(this);
+        this.opsScheduler = new OpsScheduler(this);
     }
 
     get stacksDir() {
@@ -362,6 +371,7 @@ export class Runtime {
             log.error("update-checker", error);
         });
         this.snapshotScheduler.startInterval();
+        this.opsScheduler.startInterval();
 
         if (isDev) {
             this.devTerminalInterval = setInterval(() => {
@@ -726,6 +736,7 @@ export class Runtime {
         }
         this.checkVersion.stopInterval();
         this.snapshotScheduler.stopInterval();
+        this.opsScheduler.stopInterval();
         this.settings.stopCacheCleaner();
 
         // Close connected browser sessions first.

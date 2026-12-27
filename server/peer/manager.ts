@@ -25,6 +25,7 @@ import { snapshotStoreHandlers } from "../ws/handlers/snapshot-store";
 import { snapshotHandlers } from "../ws/handlers/snapshots";
 import { migrationHandlers } from "../ws/handlers/migration";
 import { terminalHandlers } from "../ws/handlers/terminals";
+import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
 import { requiredPeerScope } from "./scopes";
@@ -88,6 +89,7 @@ export function toPeerWebSocketUrl(base: string): string | null {
 interface PendingCall {
     tunnel: PeerTunnel;
     onReply: (replyArgs: unknown[]) => void;
+    timer?: ReturnType<typeof setTimeout>;
 }
 
 interface PendingPing {
@@ -440,15 +442,29 @@ export class PeerManager {
     // Remote calls and control frames
     // ------------------------------------------------------------------
 
-    call(peerNodeId: string, event: string, args: unknown[], onReply: (replyArgs: unknown[]) => void): void {
+    call(peerNodeId: string, event: string, args: unknown[], onReply: (replyArgs: unknown[]) => void, timeoutMs?: number): void {
         const tunnel = this.states.get(peerNodeId)?.ready;
         if (!tunnel || !tunnel.isReady()) {
             this.replyAsync(onReply, [{ ok: false, msg: "Node is offline" }]);
             return;
         }
         const id = this.nextRequestId++;
-        this.pendingCalls.set(id, { tunnel, onReply });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        if (typeof timeoutMs === "number" && timeoutMs > 0) {
+            timer = setTimeout(() => {
+                if (!this.pendingCalls.has(id)) {
+                    return;
+                }
+                this.pendingCalls.delete(id);
+                this.replyAsync(onReply, [{ ok: false, msg: "Node call timed out" }]);
+            }, timeoutMs);
+            timer.unref?.();
+        }
+        this.pendingCalls.set(id, { tunnel, onReply, timer });
         if (!tunnel.sendFrame({ t: "call", id, event, args })) {
+            if (timer) {
+                clearTimeout(timer);
+            }
             this.pendingCalls.delete(id);
             this.replyAsync(onReply, [{ ok: false, msg: "Node is offline" }]);
         }
@@ -704,7 +720,8 @@ export class PeerManager {
             snapshotStoreHandlers[event] ??
             snapshotHandlers[event] ??
             migrationHandlers[event] ??
-            terminalHandlers[event];
+            terminalHandlers[event] ??
+            nodeInventoryHandlers[event];
         if (!handler) {
             sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);
             return;
@@ -751,6 +768,9 @@ export class PeerManager {
             return;
         }
         this.pendingCalls.delete(id);
+        if (pending.timer) {
+            clearTimeout(pending.timer);
+        }
         const replyArgs = Array.isArray(frame.args) ? frame.args : [];
         try {
             pending.onReply(replyArgs);
@@ -1203,6 +1223,9 @@ export class PeerManager {
                 continue;
             }
             this.pendingCalls.delete(id);
+            if (pending.timer) {
+                clearTimeout(pending.timer);
+            }
             try {
                 pending.onReply([{ ok: false, msg: "Node disconnected" }]);
             } catch (error) {
@@ -1226,6 +1249,9 @@ export class PeerManager {
     private rejectAllPending(message: string): void {
         for (const [id, pending] of this.pendingCalls) {
             this.pendingCalls.delete(id);
+            if (pending.timer) {
+                clearTimeout(pending.timer);
+            }
             try {
                 pending.onReply([{ ok: false, msg: message }]);
             } catch {

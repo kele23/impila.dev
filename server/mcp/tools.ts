@@ -25,6 +25,12 @@ import {
     runStackSnapshot,
     upsertSnapshotSchedule,
 } from "../services/snapshot-jobs";
+import { getOpsConfigPublic, setOpsConfig } from "../services/ops-config";
+import { listAlertEvents } from "../services/ops-alerts";
+import { listOpsRuns } from "../services/ops-runs";
+import { getOpsInventory } from "../services/ops-inventory";
+import { runOpsPolicyTick } from "../services/ops-policies";
+import { runOpsHygiene } from "../services/ops-hygiene";
 
 export interface McpToolDefinition {
     name: string;
@@ -283,6 +289,11 @@ const scheduleInputSchema = {
     keepMonthly: z.number().int().min(0).max(120).optional().describe("Retention: keep one snapshot per month for N months (0-120)."),
 };
 const pathSchema = z.string().min(1);
+const opsLimitSchema = z.number().int().min(1).max(200).optional().describe("Maximum number of entries to return (default 50, max 200).");
+const opsKindSchema = z.string().trim().min(1).max(64).optional().describe("Optional entry kind filter.");
+const opsTaskSchema = z
+    .enum(["update-check", "prune"])
+    .describe('Task to run: "update-check" evaluates stack update/heal policies; "prune" runs resource hygiene.');
 
 export const MCP_TOOLS: McpToolDefinition[] = [
     {
@@ -883,6 +894,89 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             return { ok: true, deleted: true };
         },
     },
+    {
+        name: "ops_config_get",
+        scope: "admin",
+        description:
+            "Get the ops configuration: alert webhook settings (the webhook secret is write-only and reported masked as secretSet), alert thresholds, per-stack policies, hygiene and update settings.",
+        inputSchema: {},
+        annotations: READ,
+        run: async (runtime) => {
+            const config = await getOpsConfigPublic(runtime);
+            return { ok: true, config };
+        },
+    },
+    {
+        name: "ops_config_set",
+        scope: "admin",
+        description:
+            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook and thresholds, per-stack policies, hygiene and update settings. Omit webhook.secret to keep the stored secret, set it to an empty string to clear it; the secret is never returned. The read-only webhook.secretSet flag from ops_config_get is accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
+        inputSchema: {
+            config: z
+                .record(z.string(), z.unknown())
+                .describe(
+                    "Full ops configuration object; a read-only webhook.secretSet value from ops_config_get is accepted and ignored for round-tripping.",
+                ),
+        },
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            const config = await setOpsConfig(runtime, args.config);
+            return { ok: true, config };
+        },
+    },
+    {
+        name: "ops_events_list",
+        scope: "admin",
+        description: "List recent ops alert events (delivery status, subject, message), newest first, optionally filtered by kind.",
+        inputSchema: { limit: opsLimitSchema, kind: opsKindSchema },
+        annotations: READ,
+        run: async (runtime, _principal, args) => {
+            const events = listAlertEvents(runtime, { limit: args.limit, kind: args.kind });
+            return { ok: true, events };
+        },
+    },
+    {
+        name: "ops_runs_list",
+        scope: "admin",
+        description: "List recent ops activity runs (prune, update, heal), newest first, optionally filtered by kind.",
+        inputSchema: { limit: opsLimitSchema, kind: opsKindSchema },
+        annotations: READ,
+        run: async (runtime, _principal, args) => {
+            const runs = listOpsRuns(runtime, { limit: args.limit, kind: args.kind });
+            return { ok: true, runs };
+        },
+    },
+    {
+        name: "ops_inventory",
+        scope: "admin",
+        description: "List capacity inventory for this node and its paired peers: status, CPU, memory, uptime, disks and stack counts.",
+        inputSchema: {},
+        annotations: READ,
+        run: async (runtime) => {
+            const inventory = await getOpsInventory(runtime);
+            return { ok: true, inventory };
+        },
+    },
+    {
+        name: "ops_run_task",
+        scope: "admin",
+        description:
+            'Run an ops task on this node now: "update-check" evaluates per-stack update/heal policies (returns run: null), "prune" runs resource hygiene and returns the recorded ops run.',
+        inputSchema: { task: opsTaskSchema },
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            const now = new Date();
+            if (args.task === "update-check") {
+                await runOpsPolicyTick(runtime, now, { manual: true });
+                return { ok: true, task: "update-check", run: null };
+            }
+            if (args.task === "prune") {
+                const run = await runOpsHygiene(runtime, now, { manual: true });
+                return { ok: true, task: "prune", run };
+            }
+            throw new McpToolError("validation", "Task must be update-check or prune");
+        },
+    },
 ];
 
 const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
@@ -927,6 +1021,8 @@ const SNAPSHOT_TOOL_NAMES = new Set([
     "stack_snapshot_delete",
     "stack_snapshot_schedule_set",
 ]);
+
+const OPS_TOOL_NAMES = new Set(["ops_config_get", "ops_config_set", "ops_events_list", "ops_runs_list", "ops_inventory", "ops_run_task"]);
 
 /** Scope a paired peer needs to relay a node-aware MCP tool; undefined when it may not be relayed. */
 export function mcpToolScopeForPeer(toolName: string): ApiScope | undefined {
@@ -1183,6 +1279,8 @@ async function executeTool(
                 createdTags = toolArgs.tags;
             }
         } else if (tool.name === "docker_stats") {
+            requireMcpAdmin(runtime, principal.userId);
+        } else if (OPS_TOOL_NAMES.has(tool.name)) {
             requireMcpAdmin(runtime, principal.userId);
         } else if (tool.name === "stack_snapshot_restore") {
             const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";

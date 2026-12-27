@@ -35,8 +35,25 @@ const drainWsMocks = vi.hoisted(() => ({
     drainNode: vi.fn(),
 }));
 
+const opsWsMocks = vi.hoisted(() => ({
+    getOpsConfigPublic: vi.fn(),
+    setOpsConfig: vi.fn(),
+    listAlertEvents: vi.fn(),
+    testOpsWebhook: vi.fn(),
+    listOpsRuns: vi.fn(),
+    getOpsInventory: vi.fn(),
+    runOpsPolicyTick: vi.fn(),
+    runOpsHygiene: vi.fn(),
+}));
+
 vi.mock("../services/stack-move", () => stackMoveWsMocks);
 vi.mock("../services/drain", () => drainWsMocks);
+vi.mock("../services/ops-config", () => opsWsMocks);
+vi.mock("../services/ops-alerts", () => opsWsMocks);
+vi.mock("../services/ops-runs", () => opsWsMocks);
+vi.mock("../services/ops-inventory", () => opsWsMocks);
+vi.mock("../services/ops-policies", () => opsWsMocks);
+vi.mock("../services/ops-hygiene", () => opsWsMocks);
 
 class FakeSession {
     id = "session-1";
@@ -186,6 +203,72 @@ describe("WS envelope handling", () => {
         send(session, { t: "call", id: 14, event: "getSettings", args: [] });
         await flush();
         expect(session.acks).toEqual([{ id: 14, args: [{ ok: false, msg: "Administrator access required", msgi18n: true }] }]);
+    });
+
+    it("keeps every ops event admin-only and dispatches them for admins", async () => {
+        for (const fn of Object.values(opsWsMocks)) {
+            fn.mockClear();
+        }
+        const events = [
+            "getOpsConfig",
+            "setOpsConfig",
+            "listAlertEvents",
+            "listOpsRuns",
+            "testAlertChannel",
+            "runOpsTask",
+            "getOpsInventory",
+        ];
+        const nonAdmin = new FakeSession();
+        nonAdmin.userID = 2;
+        events.forEach((event, index) => {
+            const args =
+                event === "setOpsConfig"
+                    ? [{}]
+                    : event === "runOpsTask"
+                      ? [{ task: "update-check" }]
+                      : event === "listAlertEvents" || event === "listOpsRuns"
+                        ? [{}]
+                        : [];
+            send(nonAdmin, { t: "call", id: 100 + index, event, args });
+        });
+        await flush();
+        expect(nonAdmin.acks).toHaveLength(events.length);
+        for (const ack of nonAdmin.acks) {
+            expect(ack.args).toEqual([{ ok: false, msg: "Administrator access required", msgi18n: true }]);
+        }
+        for (const fn of Object.values(opsWsMocks)) {
+            expect(fn).not.toHaveBeenCalled();
+        }
+
+        const admin = new FakeSession();
+        admin.userID = 1;
+        const config = { alerts: { webhook: { enabled: false, url: "", secretSet: false } }, policies: {} };
+        opsWsMocks.getOpsConfigPublic.mockResolvedValue(config);
+        opsWsMocks.listAlertEvents.mockReturnValue([{ id: 1, kind: "backup-failed" }]);
+        opsWsMocks.listOpsRuns.mockReturnValue([{ id: 2, kind: "prune" }]);
+        opsWsMocks.testOpsWebhook.mockResolvedValue({ ok: true });
+        opsWsMocks.getOpsInventory.mockResolvedValue([{ nodeId: "local", status: "local" }]);
+        opsWsMocks.runOpsHygiene.mockResolvedValue({ id: 3, kind: "prune" });
+        opsWsMocks.runOpsPolicyTick.mockResolvedValue(undefined);
+        send(admin, { t: "call", id: 200, event: "getOpsConfig", args: [] });
+        send(admin, { t: "call", id: 201, event: "listAlertEvents", args: [{ limit: 5, kind: "backup-failed" }] });
+        send(admin, { t: "call", id: 202, event: "listOpsRuns", args: [{ limit: 10, kind: "prune" }] });
+        send(admin, { t: "call", id: 203, event: "testAlertChannel", args: [] });
+        send(admin, { t: "call", id: 204, event: "runOpsTask", args: [{ task: "update-check" }] });
+        send(admin, { t: "call", id: 205, event: "runOpsTask", args: [{ task: "prune" }] });
+        send(admin, { t: "call", id: 206, event: "getOpsInventory", args: [] });
+        await flush();
+        expect([...admin.acks].sort((a, b) => a.id - b.id)).toEqual([
+            { id: 200, args: [{ ok: true, config }] },
+            { id: 201, args: [{ ok: true, events: [{ id: 1, kind: "backup-failed" }] }] },
+            { id: 202, args: [{ ok: true, runs: [{ id: 2, kind: "prune" }] }] },
+            { id: 203, args: [{ ok: true, delivered: true }] },
+            { id: 204, args: [{ ok: true, task: "update-check", run: null }] },
+            { id: 205, args: [{ ok: true, task: "prune", run: { id: 3, kind: "prune" } }] },
+            { id: 206, args: [{ ok: true, inventory: [{ nodeId: "local", status: "local" }] }] },
+        ]);
+        expect(opsWsMocks.runOpsPolicyTick).toHaveBeenCalledWith(admin.runtime, expect.any(Date), { manual: true });
+        expect(opsWsMocks.runOpsHygiene).toHaveBeenCalledWith(admin.runtime, expect.any(Date), { manual: true });
     });
 
     it("forwards keepSource on moveStack and exposes drainNode only to admins", async () => {

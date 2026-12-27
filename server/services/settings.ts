@@ -35,7 +35,7 @@ export class SettingsService {
 
         if (key in this.cacheList) {
             const v = this.cacheList[key].value;
-            log.debug("settings", `Get Setting (cache): ${key}: ${v}`);
+            log.debug("settings", `Get Setting (cache): ${key}`);
             return v;
         }
 
@@ -43,7 +43,7 @@ export class SettingsService {
 
         try {
             const v = JSON.parse(value as string);
-            log.debug("settings", `Get Setting: ${key}: ${v}`);
+            log.debug("settings", `Get Setting: ${key}`);
             this.cacheList[key] = {
                 value: v,
                 timestamp: Date.now(),

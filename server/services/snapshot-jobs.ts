@@ -17,6 +17,7 @@ import {
     type SnapshotSummary,
 } from "./snapshot-types";
 import { createStackSnapshot, deleteStackSnapshot, listStackSnapshots, type SnapshotActor } from "./snapshots";
+import { notifyBackupFailed } from "./ops-alerts";
 import type { TerminalSink } from "./terminals";
 
 const DEFAULT_RUN_LIMIT = 20;
@@ -526,13 +527,25 @@ export async function runStackSnapshot(
     } catch (error) {
         const finishedAtMs = Date.now();
         const message = messageOf(error);
+        const finishedAt = new Date(finishedAtMs).toISOString();
+        const durationMs = Math.max(0, finishedAtMs - startedAtMs);
+        let failedRow: SnapshotRunRow = {
+            ...runRow,
+            status: "failed",
+            finished_at: finishedAt,
+            duration_ms: durationMs,
+            error: message,
+        };
         try {
-            runtime.snapshotRuns.update(runId, {
+            const updated = runtime.snapshotRuns.update(runId, {
                 status: "failed",
-                finishedAt: new Date(finishedAtMs).toISOString(),
-                durationMs: Math.max(0, finishedAtMs - startedAtMs),
+                finishedAt,
+                durationMs,
                 error: message,
             });
+            if (updated) {
+                failedRow = updated;
+            }
         } catch (updateError) {
             log.error("snapshot", "Failed to record snapshot run failure: " + messageOf(updateError));
         }
@@ -540,6 +553,14 @@ export async function runStackSnapshot(
             emitSnapshotJob(runtime, { stackName, runId, trigger, status: "failed", phase: "failed", message });
         } catch {
             // Event delivery must not hide the original failure.
+        }
+        try {
+            if (runtime.alertEvents) {
+                await notifyBackupFailed(runtime, toRun(failedRow));
+            }
+        } catch (alertError) {
+            // Alert delivery must never mask the snapshot error.
+            log.warn("snapshot", "Failed to send backup failure alert: " + messageOf(alertError));
         }
         throw error;
     }

@@ -332,7 +332,7 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 |---|---|
 | `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk`, `snapshotTargets`, `listStackSnapshots`, `getSnapshotSchedule`, `listSnapshotRuns`, `listSnapshotStatus` |
 | `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack`, `createStackSnapshot`, `setSnapshotSchedule`, `deleteSnapshotSchedule` |
-| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
+| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `nodeInventory`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
 scope is the scope of the requested tool (`read`, `write` or `admin`, see
@@ -349,6 +349,11 @@ scope as well, because it creates a new stack directory and new volumes on the n
 owns the snapshot.
 Snapshots in a store are namespaced by the owning node id (`<backupDir>/<nodeId>/<stack>/
 <snapshotId>`), so a shared store never exposes one node's snapshots to another.
+The `nodeInventory` admin-scope event returns the host inventory (hostname, platform, CPU,
+memory, disk usage for the data/stacks/backup directories, stack counts and version) to paired
+nodes, so a node granted `admin` can see this node's capacity and host paths. Ops settings, alert delivery
+and update/heal/prune tasks are admin-only on the local node and are not relayed over the
+peer tunnel.
 
 - Events in this table are accepted over the peer tunnel and dispatched to the stack, file
   and terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as

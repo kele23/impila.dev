@@ -50,6 +50,8 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     terminalJoin: "admin",
     leaveCombinedTerminal: "admin",
     terminalResize: "admin",
+    // Inventory exposes host paths and system details, so it requires admin.
+    nodeInventory: "admin",
 
     // snapshots (agent events)
     snapshotTargets: "read",

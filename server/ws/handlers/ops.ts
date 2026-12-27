@@ -1,0 +1,120 @@
+import type { RpcHandler, RpcReply } from "../context";
+import { log } from "../../log";
+import { ValidationError } from "../../util";
+import { getOpsConfigPublic, setOpsConfig } from "../../services/ops-config";
+import { listAlertEvents, testOpsWebhook } from "../../services/ops-alerts";
+import { listOpsRuns } from "../../services/ops-runs";
+import { getOpsInventory } from "../../services/ops-inventory";
+import { runOpsPolicyTick } from "../../services/ops-policies";
+import { runOpsHygiene } from "../../services/ops-hygiene";
+
+function fail(reply: RpcReply, event: string, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    log.warn("ops", event + " failed: " + message);
+    reply({ ok: false, msg: message });
+}
+
+function optionsArg(value: unknown): { limit?: unknown; kind?: unknown } {
+    if (value === undefined || value === null) {
+        return {};
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+        throw new ValidationError("Options must be an object");
+    }
+    const record = value as Record<string, unknown>;
+    return { limit: record.limit, kind: record.kind };
+}
+
+const getOpsConfig: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        const config = await getOpsConfigPublic(ctx.runtime);
+        reply({ ok: true, config });
+    } catch (error) {
+        fail(reply, "getOpsConfig", error);
+    }
+};
+
+const setOpsConfigHandler: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const [config] = args;
+        const saved = await setOpsConfig(ctx.runtime, config);
+        reply({ ok: true, config: saved });
+    } catch (error) {
+        fail(reply, "setOpsConfig", error);
+    }
+};
+
+const listAlertEventsHandler: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const options = optionsArg(args[0]);
+        const events = listAlertEvents(ctx.runtime, options);
+        reply({ ok: true, events });
+    } catch (error) {
+        fail(reply, "listAlertEvents", error);
+    }
+};
+
+const listOpsRunsHandler: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const options = optionsArg(args[0]);
+        const runs = listOpsRuns(ctx.runtime, options);
+        reply({ ok: true, runs });
+    } catch (error) {
+        fail(reply, "listOpsRuns", error);
+    }
+};
+
+const testAlertChannel: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        const result = await testOpsWebhook(ctx.runtime, new Date());
+        const response: Record<string, unknown> = { ok: true, delivered: result.ok };
+        if (!result.ok && result.error !== undefined) {
+            response.error = result.error;
+        }
+        reply(response);
+    } catch (error) {
+        fail(reply, "testAlertChannel", error);
+    }
+};
+
+const runOpsTask: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const [options] = args;
+        if (options === null || typeof options !== "object" || Array.isArray(options)) {
+            throw new ValidationError("Task options must be an object");
+        }
+        const task = (options as Record<string, unknown>).task;
+        if (task !== "update-check" && task !== "prune") {
+            throw new ValidationError("Task must be update-check or prune");
+        }
+        if (task === "update-check") {
+            await runOpsPolicyTick(ctx.runtime, new Date(), { manual: true });
+            reply({ ok: true, task, run: null });
+            return;
+        }
+        const run = await runOpsHygiene(ctx.runtime, new Date(), { manual: true });
+        reply({ ok: true, task, run });
+    } catch (error) {
+        fail(reply, "runOpsTask", error);
+    }
+};
+
+const getOpsInventoryHandler: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        const inventory = await getOpsInventory(ctx.runtime);
+        reply({ ok: true, inventory });
+    } catch (error) {
+        fail(reply, "getOpsInventory", error);
+    }
+};
+
+/** Top-level ops events; the dispatcher keeps every one of them admin-only. */
+export const opsHandlers: Record<string, RpcHandler> = {
+    getOpsConfig,
+    setOpsConfig: setOpsConfigHandler,
+    listAlertEvents: listAlertEventsHandler,
+    listOpsRuns: listOpsRunsHandler,
+    testAlertChannel,
+    runOpsTask,
+    getOpsInventory: getOpsInventoryHandler,
+};

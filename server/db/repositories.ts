@@ -1375,3 +1375,201 @@ export class SnapshotRunRepository {
             .map((row) => row.stack_name);
     }
 }
+
+export interface AlertEventRow {
+    id: number;
+    kind: string;
+    dedupe_key: string;
+    subject: string;
+    message: string;
+    payload: string | null;
+    status: string;
+    attempts: number;
+    error: string | null;
+    created_at: string;
+    sent_at: string | null;
+}
+
+export class AlertEventRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        kind: string;
+        dedupeKey: string;
+        subject: string;
+        message: string;
+        payload?: unknown;
+        status?: string;
+        attempts?: number;
+        error?: string | null;
+        createdAt: string;
+        sentAt?: string | null;
+    }): AlertEventRow {
+        let payload: string | null = null;
+        if (row.payload !== undefined) {
+            try {
+                const serialized = JSON.stringify(row.payload);
+                payload = typeof serialized === "string" ? serialized : null;
+            } catch {
+                payload = null;
+            }
+        }
+        const result = this.db.run(
+            "INSERT INTO alert_event (kind, dedupe_key, subject, message, payload, status, attempts, error, created_at, sent_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.kind,
+                row.dedupeKey,
+                row.subject,
+                row.message,
+                payload,
+                row.status ?? "pending",
+                row.attempts ?? 0,
+                row.error ?? null,
+                row.createdAt,
+                row.sentAt ?? null,
+            ],
+        );
+        return this.getById(result.lastInsertRowid) as AlertEventRow;
+    }
+
+    getById(id: number): AlertEventRow | undefined {
+        return this.db.get<AlertEventRow>("SELECT * FROM alert_event WHERE id = ?", [id]);
+    }
+
+    update(
+        id: number,
+        patch: {
+            status?: string;
+            attempts?: number;
+            error?: string | null;
+            sentAt?: string | null;
+            payload?: unknown;
+        },
+    ): AlertEventRow | undefined {
+        const sets: string[] = [];
+        const params: DbParams = [];
+        const add = (column: string, value: string | number | null) => {
+            sets.push(column + " = ?");
+            params.push(value);
+        };
+        if (patch.status !== undefined) {
+            add("status", patch.status);
+        }
+        if (patch.attempts !== undefined) {
+            add("attempts", patch.attempts);
+        }
+        if (patch.error !== undefined) {
+            add("error", patch.error);
+        }
+        if (patch.sentAt !== undefined) {
+            add("sent_at", patch.sentAt);
+        }
+        if (patch.payload !== undefined) {
+            let payload: string | null = null;
+            try {
+                const serialized = JSON.stringify(patch.payload);
+                payload = typeof serialized === "string" ? serialized : null;
+            } catch {
+                payload = null;
+            }
+            add("payload", payload);
+        }
+        if (sets.length === 0) {
+            return this.getById(id);
+        }
+        params.push(id);
+        this.db.run("UPDATE alert_event SET " + sets.join(", ") + " WHERE id = ?", params);
+        return this.getById(id);
+    }
+
+    list(options: { limit?: number; kind?: string } = {}): AlertEventRow[] {
+        const limit = options.limit ?? 50;
+        if (options.kind !== undefined) {
+            return this.db.all<AlertEventRow>("SELECT * FROM alert_event WHERE kind = ? ORDER BY created_at DESC, id DESC LIMIT ?", [
+                options.kind,
+                limit,
+            ]);
+        }
+        return this.db.all<AlertEventRow>("SELECT * FROM alert_event ORDER BY created_at DESC, id DESC LIMIT ?", [limit]);
+    }
+
+    latestByDedupeKey(dedupeKey: string): AlertEventRow | undefined {
+        return this.db.get<AlertEventRow>("SELECT * FROM alert_event WHERE dedupe_key = ? ORDER BY created_at DESC, id DESC LIMIT 1", [
+            dedupeKey,
+        ]);
+    }
+
+    /** Pending or failed events that still have delivery attempts left, oldest first. */
+    listRetryable(maxAttempts = 3, limit = 100): AlertEventRow[] {
+        return this.db.all<AlertEventRow>(
+            "SELECT * FROM alert_event WHERE status IN ('pending', 'failed') AND attempts < ? ORDER BY created_at ASC, id ASC LIMIT ?",
+            [maxAttempts, limit],
+        );
+    }
+}
+
+export interface OpsRunRow {
+    id: number;
+    kind: string;
+    stack_name: string | null;
+    status: string;
+    detail: string | null;
+    started_at: string;
+    finished_at: string | null;
+    duration_ms: number | null;
+}
+
+export class OpsRunRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        kind: string;
+        stackName?: string | null;
+        status: string;
+        detail?: string | null;
+        startedAt: string;
+        finishedAt?: string | null;
+    }): OpsRunRow {
+        const finishedAt = row.finishedAt ?? null;
+        let durationMs: number | null = null;
+        if (finishedAt !== null) {
+            const startedMs = Date.parse(row.startedAt);
+            const finishedMs = Date.parse(finishedAt);
+            if (Number.isFinite(startedMs) && Number.isFinite(finishedMs)) {
+                durationMs = Math.max(0, finishedMs - startedMs);
+            }
+        }
+        const result = this.db.run(
+            "INSERT INTO ops_run (kind, stack_name, status, detail, started_at, finished_at, duration_ms) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [row.kind, row.stackName ?? null, row.status, row.detail ?? null, row.startedAt, finishedAt, durationMs],
+        );
+        return this.getById(result.lastInsertRowid) as OpsRunRow;
+    }
+
+    getById(id: number): OpsRunRow | undefined {
+        return this.db.get<OpsRunRow>("SELECT * FROM ops_run WHERE id = ?", [id]);
+    }
+
+    list(options: { limit?: number; kind?: string } = {}): OpsRunRow[] {
+        const limit = options.limit ?? 50;
+        if (options.kind !== undefined) {
+            return this.db.all<OpsRunRow>("SELECT * FROM ops_run WHERE kind = ? ORDER BY started_at DESC, id DESC LIMIT ?", [
+                options.kind,
+                limit,
+            ]);
+        }
+        return this.db.all<OpsRunRow>("SELECT * FROM ops_run ORDER BY started_at DESC, id DESC LIMIT ?", [limit]);
+    }
+
+    latestForStack(stackName: string, kind?: string): OpsRunRow | undefined {
+        if (kind !== undefined) {
+            return this.db.get<OpsRunRow>(
+                "SELECT * FROM ops_run WHERE stack_name = ? AND kind = ? ORDER BY started_at DESC, id DESC LIMIT 1",
+                [stackName, kind],
+            );
+        }
+        return this.db.get<OpsRunRow>("SELECT * FROM ops_run WHERE stack_name = ? ORDER BY started_at DESC, id DESC LIMIT 1", [stackName]);
+    }
+}

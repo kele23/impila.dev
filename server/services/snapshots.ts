@@ -1190,6 +1190,104 @@ function extractVolumePart(
     });
 }
 
+/** Remove every entry inside a volume through a fresh, network-disabled helper container. */
+function clearVolumeContents(volumeKey: string, targetVolumeName: string, helperImage: string): Promise<void> {
+    const helperName = newHelperContainerName();
+    return new Promise((resolve, reject) => {
+        let child: ChildProcess;
+        try {
+            child = spawn(
+                "docker",
+                [
+                    "run",
+                    "--rm",
+                    "--name",
+                    helperName,
+                    "--network",
+                    "none",
+                    "--read-only",
+                    "--cap-drop",
+                    "ALL",
+                    "--cap-add",
+                    "CHOWN",
+                    "--cap-add",
+                    "DAC_OVERRIDE",
+                    "--cap-add",
+                    "FOWNER",
+                    "--cap-add",
+                    "SETUID",
+                    "--cap-add",
+                    "SETGID",
+                    "-v",
+                    targetVolumeName + ":/data",
+                    "--entrypoint",
+                    "sh",
+                    helperImage,
+                    "-c",
+                    "find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} +",
+                ],
+                { stdio: ["ignore", "ignore", "pipe"] },
+            );
+        } catch (error) {
+            reject(new SnapshotError("Failed to start the volume cleanup helper for '" + volumeKey + "': " + messageOf(error)));
+            return;
+        }
+        let settled = false;
+        let stderr = "";
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const fail = (error: SnapshotError) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            if (timer) {
+                clearTimeout(timer);
+            }
+            killChild(child);
+            void removeHelperContainer(helperName).finally(() => reject(error));
+        };
+        timer = setTimeout(() => {
+            fail(new SnapshotError("Timed out while clearing volume '" + volumeKey + "' (" + targetVolumeName + ")"));
+        }, HELPER_TIMEOUT_MS);
+        timer.unref?.();
+        child.stderr?.on("data", (raw: Buffer | string) => {
+            if (stderr.length < MAX_HELPER_STDERR) {
+                stderr += raw.toString();
+                if (stderr.length > MAX_HELPER_STDERR) {
+                    stderr = stderr.slice(0, MAX_HELPER_STDERR);
+                }
+            }
+        });
+        child.once("error", (error: Error) => {
+            fail(new SnapshotError("Failed to start the volume cleanup helper for '" + volumeKey + "': " + error.message));
+        });
+        child.once("close", (code) => {
+            if (settled) {
+                return;
+            }
+            if (code !== 0) {
+                const detail = stderr.trim();
+                fail(
+                    new SnapshotError(
+                        "Volume cleanup helper failed for '" +
+                            volumeKey +
+                            "' (" +
+                            targetVolumeName +
+                            ")" +
+                            (detail.length > 0 ? ": " + detail : " (exit code " + (code === null ? "unknown" : code) + ")"),
+                    ),
+                );
+                return;
+            }
+            settled = true;
+            if (timer) {
+                clearTimeout(timer);
+            }
+            resolve();
+        });
+    });
+}
+
 async function resolveTargetFilePath(root: string, rel: string): Promise<string> {
     const validated = validateSnapshotPartRelPath("stack/" + rel);
     if (validated !== "stack/" + rel) {
@@ -1234,6 +1332,151 @@ async function resolveTargetFilePath(root: string, rel: string): Promise<string>
         }
     }
     return resolved;
+}
+
+/**
+ * Resolve a snapshot stack-file path for an in-place overwrite: the path must
+ * stay inside the stack directory and must not traverse a symlink, but an
+ * existing regular file at the destination is replaced instead of rejected.
+ */
+async function resolveInPlaceFilePath(root: string, rel: string): Promise<string> {
+    const validated = validateSnapshotPartRelPath("stack/" + rel);
+    if (validated !== "stack/" + rel) {
+        throw new SnapshotError("Invalid snapshot path");
+    }
+    const absRoot = path.resolve(root);
+    const resolved = path.resolve(absRoot, rel);
+    if (resolved === absRoot || !resolved.startsWith(absRoot + path.sep)) {
+        throw new SnapshotError("Invalid snapshot path");
+    }
+    const segments = rel.split("/");
+    let current = absRoot;
+    for (let index = 0; index < segments.length; index += 1) {
+        current = path.join(current, segments[index]);
+        let stat = await lstatOrNull(current);
+        if (!stat) {
+            if (index < segments.length - 1) {
+                try {
+                    await fsAsync.mkdir(current);
+                } catch (error) {
+                    if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") {
+                        throw new SnapshotError("Failed to create the target stack directory: " + messageOf(error));
+                    }
+                }
+                stat = await lstatOrNull(current);
+                if (!stat) {
+                    throw new SnapshotError("Failed to create the target stack directory");
+                }
+            } else {
+                continue;
+            }
+        }
+        if (stat.isSymbolicLink()) {
+            throw new SnapshotError("Refusing to write through a symbolic link in the target stack: " + rel);
+        }
+        if (index < segments.length - 1) {
+            if (!stat.isDirectory()) {
+                throw new SnapshotError("Invalid snapshot path: " + rel);
+            }
+        } else if (!stat.isFile()) {
+            throw new SnapshotError("Target stack path is not a regular file: " + rel);
+        }
+    }
+    return resolved;
+}
+
+/** Stream one stack-file snapshot part into a confined destination file with size and checksum verification. */
+async function writeStackFilePart(
+    store: SnapshotStoreClient,
+    sourceStackName: string,
+    snapshotId: string,
+    part: SnapshotPart,
+    filePath: string,
+    allowOverwrite: boolean,
+): Promise<void> {
+    if (!allowOverwrite) {
+        await writeStackFilePartToFile(store, sourceStackName, snapshotId, part, filePath);
+        return;
+    }
+    // Verify into a sibling temporary file first so an existing stack file is
+    // only replaced after its size and checksum match the manifest.
+    const tempPath = path.join(path.dirname(filePath), "." + path.basename(filePath) + ".impila-restore-" + randomBytes(6).toString("hex"));
+    try {
+        await writeStackFilePartToFile(store, sourceStackName, snapshotId, part, tempPath);
+        await fsAsync.rename(tempPath, filePath);
+    } catch (error) {
+        try {
+            await fsAsync.rm(tempPath, { force: true });
+        } catch {
+            // best-effort cleanup of the temporary file
+        }
+        throw error;
+    }
+}
+
+async function writeStackFilePartToFile(
+    store: SnapshotStoreClient,
+    sourceStackName: string,
+    snapshotId: string,
+    part: SnapshotPart,
+    filePath: string,
+): Promise<void> {
+    const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW;
+    const hash = createHash("sha256");
+    let written = 0;
+    const handle = await fsAsync.open(filePath, flags, 0o644);
+    try {
+        while (written < part.size) {
+            const length = Math.min(SNAPSHOT_CHUNK_BYTES, part.size - written);
+            const { data } = await store.readChunk(sourceStackName, snapshotId, part.path, written, length);
+            if (!Buffer.isBuffer(data) || data.length === 0) {
+                throw new SnapshotError("Unexpected end of snapshot part: " + part.path);
+            }
+            if (data.length > length) {
+                throw new SnapshotError("Snapshot part returned too many bytes: " + part.path);
+            }
+            hash.update(data);
+            await handle.write(data, 0, data.length, written);
+            written += data.length;
+        }
+    } finally {
+        await handle.close();
+    }
+    if (written !== part.size) {
+        throw new SnapshotError("Snapshot part size mismatch: " + part.path);
+    }
+    if (hash.digest("hex") !== part.sha256) {
+        throw new SnapshotError("Snapshot part checksum mismatch: " + part.path);
+    }
+}
+
+/** Read a snapshot part and verify its size and sha256 without mutating anything. */
+async function verifySnapshotPart(
+    store: SnapshotStoreClient,
+    sourceStackName: string,
+    snapshotId: string,
+    part: SnapshotPart,
+): Promise<void> {
+    const hash = createHash("sha256");
+    let read = 0;
+    while (read < part.size) {
+        const length = Math.min(SNAPSHOT_CHUNK_BYTES, part.size - read);
+        const { data } = await store.readChunk(sourceStackName, snapshotId, part.path, read, length);
+        if (!Buffer.isBuffer(data) || data.length === 0) {
+            throw new SnapshotError("Unexpected end of snapshot part: " + part.path);
+        }
+        if (data.length > length) {
+            throw new SnapshotError("Snapshot part returned too many bytes: " + part.path);
+        }
+        hash.update(data);
+        read += data.length;
+    }
+    if (read !== part.size) {
+        throw new SnapshotError("Snapshot part size mismatch: " + part.path);
+    }
+    if (hash.digest("hex") !== part.sha256) {
+        throw new SnapshotError("Snapshot part checksum mismatch: " + part.path);
+    }
 }
 
 export async function listSnapshotTargets(runtime: Runtime, input: { stackName: unknown }): Promise<SnapshotTargetInfo[]> {
@@ -1533,36 +1776,7 @@ async function restoreSnapshotIntoStack(
                     throw new SnapshotError("Invalid snapshot path");
                 }
                 const filePath = await resolveTargetFilePath(targetDir, rel);
-                const hash = createHash("sha256");
-                let written = 0;
-                const handle = await fsAsync.open(
-                    filePath,
-                    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
-                    0o644,
-                );
-                try {
-                    while (written < part.size) {
-                        const length = Math.min(SNAPSHOT_CHUNK_BYTES, part.size - written);
-                        const { data } = await store.readChunk(sourceStackName, snapshotId, part.path, written, length);
-                        if (!Buffer.isBuffer(data) || data.length === 0) {
-                            throw new SnapshotError("Unexpected end of snapshot part: " + part.path);
-                        }
-                        if (data.length > length) {
-                            throw new SnapshotError("Snapshot part returned too many bytes: " + part.path);
-                        }
-                        hash.update(data);
-                        await handle.write(data, 0, data.length, written);
-                        written += data.length;
-                    }
-                } finally {
-                    await handle.close();
-                }
-                if (written !== part.size) {
-                    throw new SnapshotError("Snapshot part size mismatch: " + part.path);
-                }
-                if (hash.digest("hex") !== part.sha256) {
-                    throw new SnapshotError("Snapshot part checksum mismatch: " + part.path);
-                }
+                await writeStackFilePart(store, sourceStackName, snapshotId, part, filePath, false);
             }
             const composeArgs = getComposeCommandArgs("config", ["--format", "json"], {
                 globalEnv: fs.existsSync(path.join(stacksDir, "global.env")),
@@ -1687,6 +1901,176 @@ export async function restoreStackSnapshot(
         copyTags: true,
         cleanupOnStartFailure: false,
     });
+}
+
+/**
+ * Overwrite an existing local stack with a snapshot from the local backup store.
+ *
+ * Used by update policy rollback: every manifest part is read and verified
+ * (size and sha256) before the stack is stopped or anything is mutated, then
+ * stack files present in the snapshot are overwritten atomically (files absent
+ * from the snapshot are left alone), named volume contents are cleared and
+ * restored, and stack tags are never copied. The stack is stopped first and,
+ * unless `start` is false, started again afterwards. A failure after mutation
+ * triggers a best-effort restart and is reported together with the restart
+ * state; when the final start fails the restored data is kept as-is (no
+ * cleanup) and the error is thrown so the policy can report a failed rollback.
+ */
+export async function restoreSnapshotInPlace(
+    runtime: Runtime,
+    sink: TerminalSink,
+    actor: SnapshotActor,
+    input: { stackName: unknown; snapshotId: unknown; start?: unknown; lock?: boolean },
+): Promise<{ stackName: string }> {
+    void actor;
+    const stackName = validateSnapshotStackName(input.stackName);
+    const snapshotId = validateSnapshotId(input.snapshotId);
+    if (input.start !== undefined && typeof input.start !== "boolean") {
+        throw new SnapshotError("start must be a boolean");
+    }
+    const start = input.start !== false;
+    const nodeId = localNodeId(runtime);
+    const store = createLocalStoreClient(runtime.config.backupDir, nodeId);
+    const run = async (): Promise<{ stackName: string }> => {
+        const manifest = validateSnapshotManifest(await store.readManifest(stackName, snapshotId));
+        if (manifest.stackName !== stackName || manifest.snapshotId !== snapshotId) {
+            throw new SnapshotError("Snapshot manifest does not match the requested stack or snapshot");
+        }
+        if (manifest.nodeId !== nodeId) {
+            throw new SnapshotError("Snapshot belongs to a different node");
+        }
+        let stack: SourceStack;
+        try {
+            stack = (await runtime.stackService.getStack(stackName)) as unknown as SourceStack;
+        } catch (error) {
+            throw new SnapshotError("Stack not found: " + messageOf(error));
+        }
+        if (!stack.isManagedByDockge) {
+            throw new SnapshotError("Stack is not managed by Impila: " + stackName);
+        }
+        if (stack.getOperation("")) {
+            throw new SnapshotError("Another compose operation is already running for stack " + stackName);
+        }
+        const stackPath = path.resolve(stack.path);
+        const volumeParts = manifest.parts.filter((part) => part.kind === "volume");
+        let helperImage: string | undefined;
+        if (volumeParts.length > 0) {
+            helperImage = await resolveHelperImage(runtime);
+        }
+        for (const part of manifest.parts) {
+            await verifySnapshotPart(store, stackName, snapshotId, part);
+        }
+        try {
+            await stack.stop(sink);
+        } catch (error) {
+            throw new SnapshotError("Failed to stop the stack before restoring the snapshot: " + messageOf(error));
+        }
+        notifyStackList(runtime);
+        try {
+            for (const part of manifest.parts) {
+                if (part.kind !== "stack-file") {
+                    continue;
+                }
+                const rel = part.path.startsWith("stack/") ? part.path.slice("stack/".length) : "";
+                if (rel.length === 0) {
+                    throw new SnapshotError("Invalid snapshot path");
+                }
+                const filePath = await resolveInPlaceFilePath(stackPath, rel);
+                await writeStackFilePart(store, stackName, snapshotId, part, filePath, true);
+            }
+            if (volumeParts.length > 0) {
+                let configRes: CommandResult;
+                try {
+                    configRes = await runCommand("docker", stack.getComposeOptions("config", "--format", "json"), {
+                        cwd: stackPath,
+                        timeoutMs: COMMAND_TIMEOUT_MS,
+                    });
+                } catch (error) {
+                    throw new SnapshotError("Failed to read the restored stack compose configuration: " + messageOf(error));
+                }
+                if (configRes.error || configRes.code !== 0) {
+                    throw new SnapshotError("Failed to read the restored stack compose configuration: " + commandErrorText(configRes));
+                }
+                let rawConfig: unknown;
+                try {
+                    rawConfig = JSON.parse(configRes.stdout);
+                } catch {
+                    throw new SnapshotError("Failed to parse the restored stack compose configuration");
+                }
+                if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) {
+                    throw new SnapshotError("Failed to parse the restored stack compose configuration");
+                }
+                const targetVolumes = parseComposeVolumes(rawConfig as Record<string, unknown>, stackPath);
+                const volumeTargets: Array<{ part: SnapshotPart; volumeKey: string; volumeName: string }> = [];
+                for (const part of volumeParts) {
+                    const volumeKey = part.volumeKey as string;
+                    const declaredVolume = targetVolumes.declared.get(volumeKey);
+                    if (!declaredVolume) {
+                        throw new SnapshotError("Compose configuration does not declare volume '" + volumeKey + "'");
+                    }
+                    if (declaredVolume.external) {
+                        throw new SnapshotError("Cannot restore into the external volume " + declaredVolume.name);
+                    }
+                    if (!TARGET_VOLUME_NAME_RE.test(declaredVolume.name)) {
+                        throw new SnapshotError("Invalid target volume name");
+                    }
+                    volumeTargets.push({ part, volumeKey, volumeName: declaredVolume.name });
+                }
+                for (const entry of volumeTargets) {
+                    if (await volumeExists(entry.volumeName)) {
+                        await clearVolumeContents(entry.volumeKey, entry.volumeName, helperImage as string);
+                    } else {
+                        const createRes = await runCommand(
+                            "docker",
+                            [
+                                "volume",
+                                "create",
+                                "--label",
+                                "com.docker.compose.project=" + targetVolumes.projectName,
+                                "--label",
+                                "com.docker.compose.volume=" + entry.volumeKey,
+                                entry.volumeName,
+                            ],
+                            { timeoutMs: COMMAND_TIMEOUT_MS },
+                        );
+                        if (createRes.error || createRes.code !== 0) {
+                            throw new SnapshotError(
+                                "Failed to create target volume '" + entry.volumeName + "': " + commandErrorText(createRes),
+                            );
+                        }
+                    }
+                    await extractVolumePart(store, stackName, snapshotId, entry.part, entry.volumeName, helperImage as string);
+                }
+            }
+            notifyStackList(runtime);
+        } catch (error) {
+            let restartState: string;
+            try {
+                await stack.start(sink);
+                notifyStackList(runtime);
+                restartState = " The stack was restarted";
+            } catch (restartError) {
+                notifyStackList(runtime);
+                restartState = " Restarting the stack also failed: " + messageOf(restartError);
+            }
+            const message = error instanceof SnapshotError ? error.message : "Failed to restore snapshot in place: " + messageOf(error);
+            throw new SnapshotError(message + "." + restartState);
+        }
+        if (start) {
+            try {
+                await stack.start(sink);
+                notifyStackList(runtime);
+            } catch (error) {
+                notifyStackList(runtime);
+                throw new SnapshotError("Stack was restored but failed to start: " + messageOf(error));
+            }
+        }
+        return { stackName };
+    };
+    if (input.lock === false) {
+        return run();
+    }
+    return withStackLocks([stackName], run);
 }
 
 /**

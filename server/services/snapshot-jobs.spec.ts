@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
-import { SnapshotRunRepository, SnapshotScheduleRepository } from "../db/repositories";
+import { AlertEventRepository, SnapshotRunRepository, SnapshotScheduleRepository } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import { createStackSnapshot, deleteStackSnapshot, listStackSnapshots } from "./snapshots";
 import {
@@ -254,6 +254,69 @@ describe("runStackSnapshot", () => {
         expect(await listSnapshotRuns(ctx.runtime, { stackName: "missing" })).toEqual([]);
         expect(createStackSnapshot).not.toHaveBeenCalled();
         expect(session.emitAgent).not.toHaveBeenCalled();
+    });
+
+    it("records a backup-failed alert after a failed run without masking the snapshot error", async () => {
+        const ctx = makeContext();
+        const runtime = ctx.runtime as unknown as { alertEvents?: unknown; settings?: unknown };
+        const alertEvents = new AlertEventRepository(ctx.db);
+        runtime.alertEvents = alertEvents;
+        runtime.settings = { get: async () => undefined, set: async () => undefined };
+        vi.mocked(createStackSnapshot).mockRejectedValue(new Error("disk full"));
+
+        await expect(
+            runStackSnapshot(ctx.runtime, sink, { userId: 1, endpoint: "" }, { stackName: "demo", target: "peer-a", trigger: "schedule" }),
+        ).rejects.toThrow("disk full");
+
+        const runs = await listSnapshotRuns(ctx.runtime, { stackName: "demo" });
+        const rows = alertEvents.list();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+            kind: "backup-failed",
+            dedupe_key: "backup-failed:" + runs[0].id,
+            subject: "demo",
+            status: "skipped",
+            error: "No alert webhook configured",
+        });
+        expect(JSON.parse(rows[0].payload as string)).toMatchObject({
+            stackName: "demo",
+            runId: runs[0].id,
+            trigger: "schedule",
+            target: "peer-a",
+            error: "disk full",
+        });
+    });
+
+    it("keeps the snapshot error when alert recording fails", async () => {
+        const ctx = makeContext();
+        const runtime = ctx.runtime as unknown as { alertEvents?: unknown; settings?: unknown };
+        runtime.alertEvents = {
+            latestByDedupeKey: () => {
+                throw new Error("alert store down");
+            },
+            insert: () => {
+                throw new Error("alert store down");
+            },
+            update: () => {
+                throw new Error("alert store down");
+            },
+        };
+        runtime.settings = { get: async () => undefined, set: async () => undefined };
+        vi.mocked(createStackSnapshot).mockRejectedValue(new Error("disk full"));
+
+        await expect(runStackSnapshot(ctx.runtime, sink, { userId: 1, endpoint: "" }, { stackName: "demo" })).rejects.toThrow("disk full");
+    });
+
+    it("does not record a backup-failed alert for a successful run", async () => {
+        const ctx = makeContext();
+        const runtime = ctx.runtime as unknown as { alertEvents?: unknown; settings?: unknown };
+        const alertEvents = new AlertEventRepository(ctx.db);
+        runtime.alertEvents = alertEvents;
+        runtime.settings = { get: async () => undefined, set: async () => undefined };
+        vi.mocked(createStackSnapshot).mockResolvedValue(summary("20260101-000000-abcd", "2026-01-01T00:00:05.000Z"));
+
+        await runStackSnapshot(ctx.runtime, sink, { userId: 1, endpoint: "" }, { stackName: "demo" });
+        expect(alertEvents.list()).toEqual([]);
     });
 
     it("links a scheduled run to its stack schedule and rejects invalid triggers", async () => {

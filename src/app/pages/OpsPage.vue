@@ -1,0 +1,409 @@
+<template>
+    <div class="ops-page">
+        <header class="page-head">
+            <div>
+                <h1>{{ t("ops.title") }}</h1>
+                <p class="page-sub">{{ t("ops.subtitle") }}</p>
+            </div>
+            <div v-if="isAdmin" class="page-actions">
+                <BaseButton
+                    variant="secondary"
+                    icon="rotate"
+                    :loading="refreshing"
+                    :disabled="offline || refreshing"
+                    data-cy="ops-refresh"
+                    @click="refreshAll"
+                >
+                    {{ t("ops.refresh") }}
+                </BaseButton>
+            </div>
+        </header>
+
+        <section v-if="session.role === null" class="ops-card card">
+            <div class="ops-loading" role="status">
+                <BaseSpinner size="sm" />
+                <span>{{ t("ops.loading") }}</span>
+            </div>
+        </section>
+
+        <section v-else-if="!isAdmin" class="ops-card card" data-cy="ops-admin-only">
+            <BaseEmptyState icon="shield" :title="t('ops.adminOnly.title')" :description="t('ops.adminOnly.description')" />
+        </section>
+
+        <template v-else>
+            <div v-if="offline" class="ops-offline" role="status">
+                <Icon name="alert" :size="14" />
+                <span>{{ t("ops.offline") }}</span>
+            </div>
+
+            <section v-if="configLoading && !config" class="ops-card card">
+                <div class="ops-loading" role="status" data-cy="ops-loading">
+                    <BaseSpinner size="sm" />
+                    <span>{{ t("ops.loading") }}</span>
+                </div>
+            </section>
+
+            <section v-else-if="configError && !config" class="ops-card card">
+                <div class="ops-error" role="alert" data-cy="ops-config-error">
+                    <Icon name="alert" :size="14" />
+                    <span class="ops-error-text">{{ configError }}</span>
+                    <BaseButton
+                        size="sm"
+                        variant="secondary"
+                        icon="rotate"
+                        :disabled="offline"
+                        data-cy="ops-config-retry"
+                        @click="loadConfig"
+                    >
+                        {{ t("ops.retry") }}
+                    </BaseButton>
+                </div>
+            </section>
+
+            <template v-else-if="config">
+                <div v-if="configError" class="ops-offline" role="alert">
+                    <Icon name="alert" :size="14" />
+                    <span>{{ configError }}</span>
+                </div>
+                <BaseTabs :model-value="activeTab" :tabs="tabs" :label="t('ops.tabs.label')" @update:model-value="setTab" />
+                <div class="ops-tab-panel">
+                    <OpsAlertsSection
+                        v-if="activeTab === 'alerts'"
+                        :config="config"
+                        :events="events"
+                        :loading="eventsLoading"
+                        :error="eventsError"
+                        :limit="eventsLimit"
+                        :disabled="offline"
+                        @saved="onConfigSaved"
+                        @refresh-events="loadEvents"
+                        @update:limit="setEventsLimit"
+                    />
+                    <OpsPoliciesSection
+                        v-else-if="activeTab === 'policies'"
+                        :config="config"
+                        :disabled="offline"
+                        @saved="onConfigSaved"
+                        @ran="onTaskRan"
+                    />
+                    <OpsHygieneSection
+                        v-else-if="activeTab === 'hygiene'"
+                        :config="config"
+                        :disabled="offline"
+                        @saved="onConfigSaved"
+                        @ran="onTaskRan"
+                    />
+                    <OpsInventorySection
+                        v-else-if="activeTab === 'inventory'"
+                        :inventory="inventory"
+                        :loading="inventoryLoading"
+                        :error="inventoryError"
+                        :disabled="offline"
+                        @refresh="loadInventory"
+                    />
+                    <OpsActivitySection
+                        v-else-if="activeTab === 'activity'"
+                        :runs="runs"
+                        :loading="runsLoading"
+                        :error="runsError"
+                        :limit="runsLimit"
+                        :disabled="offline"
+                        @refresh="loadRuns"
+                        @update:limit="setRunsLimit"
+                    />
+                </div>
+            </template>
+
+            <section v-else class="ops-card card">
+                <div class="ops-loading" role="status">
+                    <BaseSpinner size="sm" />
+                    <span>{{ t("ops.loading") }}</span>
+                </div>
+            </section>
+        </template>
+    </div>
+</template>
+
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import BaseButton from "../components/ui/BaseButton.vue";
+import BaseEmptyState from "../components/ui/BaseEmptyState.vue";
+import BaseSpinner from "../components/ui/BaseSpinner.vue";
+import BaseTabs from "../components/ui/BaseTabs.vue";
+import Icon from "../components/ui/Icon.vue";
+import OpsActivitySection from "../components/ops/OpsActivitySection.vue";
+import OpsAlertsSection from "../components/ops/OpsAlertsSection.vue";
+import OpsHygieneSection from "../components/ops/OpsHygieneSection.vue";
+import OpsInventorySection from "../components/ops/OpsInventorySection.vue";
+import OpsPoliciesSection from "../components/ops/OpsPoliciesSection.vue";
+import { translateMessage, useI18n } from "../lib/i18n";
+import { OPS_LIST_DEFAULT_LIMIT, getOpsConfig, getOpsInventory, listAlertEvents, listOpsRuns } from "../lib/ops";
+import type { OpsAlertEvent, OpsConfigPublic, OpsInventoryNode, OpsRun } from "../lib/ops";
+import { connection } from "../lib/socket";
+import type { TabItem } from "../lib/types";
+import { session } from "../stores/session";
+
+const { t } = useI18n();
+
+type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "activity";
+
+const activeTab = ref<OpsTab>("alerts");
+const isAdmin = computed(() => session.role === "admin");
+const offline = computed(() => !connection.connected);
+
+const config = ref<OpsConfigPublic | null>(null);
+const configLoading = ref(false);
+const configError = ref("");
+
+const events = ref<OpsAlertEvent[]>([]);
+const eventsLoading = ref(false);
+const eventsError = ref("");
+const eventsLimit = ref(OPS_LIST_DEFAULT_LIMIT);
+
+const runs = ref<OpsRun[]>([]);
+const runsLoading = ref(false);
+const runsError = ref("");
+const runsLimit = ref(OPS_LIST_DEFAULT_LIMIT);
+
+const inventory = ref<OpsInventoryNode[]>([]);
+const inventoryLoading = ref(false);
+const inventoryError = ref("");
+
+const refreshing = ref(false);
+
+let configRequest = 0;
+let eventsRequest = 0;
+let runsRequest = 0;
+let inventoryRequest = 0;
+
+const tabs = computed<TabItem[]>(() => [
+    { key: "alerts", label: t("ops.tabs.alerts"), icon: "alert" },
+    { key: "policies", label: t("ops.tabs.policies"), icon: "sliders" },
+    { key: "hygiene", label: t("ops.tabs.hygiene"), icon: "boxes" },
+    { key: "inventory", label: t("ops.tabs.inventory"), icon: "server" },
+    { key: "activity", label: t("ops.tabs.activity"), icon: "activity" },
+]);
+
+function errorText(res: { msg?: string; msgi18n?: boolean }, fallbackKey: string): string {
+    return translateMessage(res.msg, res.msgi18n === true) || t(fallbackKey);
+}
+
+function isOpsTab(value: string): value is OpsTab {
+    return value === "alerts" || value === "policies" || value === "hygiene" || value === "inventory" || value === "activity";
+}
+
+function setTab(value: string): void {
+    if (isOpsTab(value)) {
+        activeTab.value = value;
+    }
+}
+
+async function loadConfig(): Promise<void> {
+    if (!isAdmin.value || offline.value) {
+        return;
+    }
+    const current = ++configRequest;
+    configLoading.value = true;
+    const res = await getOpsConfig();
+    if (current !== configRequest) {
+        return;
+    }
+    configLoading.value = false;
+    if (!res.ok || !res.config) {
+        configError.value = errorText(res, "ops.errors.loadConfig");
+        return;
+    }
+    configError.value = "";
+    config.value = res.config;
+}
+
+async function loadEvents(): Promise<void> {
+    if (!isAdmin.value || offline.value) {
+        return;
+    }
+    const current = ++eventsRequest;
+    eventsLoading.value = true;
+    eventsError.value = "";
+    const res = await listAlertEvents({ limit: eventsLimit.value });
+    if (current !== eventsRequest) {
+        return;
+    }
+    eventsLoading.value = false;
+    if (!res.ok) {
+        eventsError.value = errorText(res, "ops.errors.loadEvents");
+        return;
+    }
+    events.value = res.events ?? [];
+}
+
+async function loadRuns(): Promise<void> {
+    if (!isAdmin.value || offline.value) {
+        return;
+    }
+    const current = ++runsRequest;
+    runsLoading.value = true;
+    runsError.value = "";
+    const res = await listOpsRuns({ limit: runsLimit.value });
+    if (current !== runsRequest) {
+        return;
+    }
+    runsLoading.value = false;
+    if (!res.ok) {
+        runsError.value = errorText(res, "ops.errors.loadRuns");
+        return;
+    }
+    runs.value = res.runs ?? [];
+}
+
+async function loadInventory(): Promise<void> {
+    if (!isAdmin.value || offline.value) {
+        return;
+    }
+    const current = ++inventoryRequest;
+    inventoryLoading.value = true;
+    inventoryError.value = "";
+    const res = await getOpsInventory();
+    if (current !== inventoryRequest) {
+        return;
+    }
+    inventoryLoading.value = false;
+    if (!res.ok) {
+        inventoryError.value = errorText(res, "ops.errors.loadInventory");
+        return;
+    }
+    inventory.value = res.inventory ?? [];
+}
+
+async function refreshAll(): Promise<void> {
+    if (!isAdmin.value || offline.value || refreshing.value) {
+        return;
+    }
+    refreshing.value = true;
+    await Promise.all([loadConfig(), loadEvents(), loadRuns(), loadInventory()]);
+    refreshing.value = false;
+}
+
+function onConfigSaved(updated: OpsConfigPublic): void {
+    config.value = updated;
+    configError.value = "";
+}
+
+function setEventsLimit(limit: number): void {
+    eventsLimit.value = limit;
+    void loadEvents();
+}
+
+function setRunsLimit(limit: number): void {
+    runsLimit.value = limit;
+    void loadRuns();
+}
+
+function onTaskRan(): void {
+    void loadRuns();
+    void loadEvents();
+}
+
+watch(
+    () => [session.role, connection.connected] as const,
+    ([role, online]) => {
+        if (role !== "admin" || !online) {
+            return;
+        }
+        void refreshAll();
+    },
+    { immediate: true },
+);
+</script>
+
+<style scoped>
+.ops-page {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: 100%;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 20px 24px 26px;
+}
+
+.page-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+.page-head h1 {
+    font-size: 20px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    line-height: 1.2;
+}
+
+.page-sub {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+.page-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.ops-card {
+    padding: 14px 16px;
+}
+
+.ops-loading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 13px 4px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.ops-offline {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 7px 9px;
+    border: 1px solid var(--warn-line);
+    border-radius: 4px;
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11.5px;
+}
+
+.ops-error {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--err-line);
+    border-radius: 4px;
+    background: var(--err-soft);
+    color: var(--err);
+    font-size: 12px;
+}
+
+.ops-error-text {
+    flex: 1;
+    min-width: 160px;
+}
+
+.ops-tab-panel {
+    min-width: 0;
+}
+
+@media (max-width: 767px) {
+    .ops-page {
+        padding: 14px 12px 22px;
+    }
+}
+</style>

@@ -16,6 +16,7 @@ import { accessHandlers } from "./handlers/access";
 import { oauthHandlers } from "./handlers/oauth";
 import { stackMoveHandlers } from "./handlers/stack-move";
 import { snapshotHandlers } from "./handlers/snapshots";
+import { opsHandlers } from "./handlers/ops";
 import { normalizeSnapshotTarget, snapshotTargetId } from "../services/snapshot-types";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -31,6 +32,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...accessHandlers,
     ...oauthHandlers,
     ...stackMoveHandlers,
+    ...opsHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */

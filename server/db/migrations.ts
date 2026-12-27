@@ -370,4 +370,42 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 9,
+        name: "ops-alerts-and-runs",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS alert_event (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT,
+                    dedupe_key TEXT,
+                    subject TEXT,
+                    message TEXT,
+                    payload TEXT,
+                    status TEXT,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    error TEXT,
+                    created_at TEXT NOT NULL,
+                    sent_at TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS index_alert_event_dedupe_created ON alert_event(dedupe_key, created_at);
+                CREATE INDEX IF NOT EXISTS index_alert_event_status_created ON alert_event(status, created_at);
+
+                CREATE TABLE IF NOT EXISTS ops_run (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT,
+                    stack_name TEXT,
+                    status TEXT,
+                    detail TEXT,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    duration_ms INTEGER
+                );
+
+                CREATE INDEX IF NOT EXISTS index_ops_run_kind_started ON ops_run(kind, started_at);
+                CREATE INDEX IF NOT EXISTS index_ops_run_stack_started ON ops_run(stack_name, started_at);
+            `);
+        },
+    },
 ];

@@ -16,6 +16,7 @@ import {
     deleteStackSnapshot,
     listSnapshotTargets,
     listStackSnapshots,
+    restoreSnapshotInPlace,
     restoreStackSnapshot,
     restoreStagedSnapshot,
 } from "./snapshots";
@@ -308,6 +309,27 @@ function makeRestoreChild(options: { exitCode?: number; stderrText?: string } = 
         setImmediate(() => child.emit("close", options.exitCode ?? 0, null));
     });
     return { child, getCaptured: () => captured };
+}
+
+function makeCloseChild(options: { exitCode?: number; stderrText?: string } = {}) {
+    const child = new EventEmitter() as EventEmitter & {
+        stdout: PassThrough;
+        stderr: PassThrough;
+        stdin: PassThrough;
+        kill: ReturnType<typeof vi.fn>;
+    };
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.stdin = new PassThrough();
+    child.kill = vi.fn();
+    setImmediate(() => {
+        if (options.stderrText) {
+            child.stderr.write(options.stderrText);
+        }
+        child.stderr.end();
+        setImmediate(() => child.emit("close", options.exitCode ?? 0, null));
+    });
+    return child;
 }
 
 function sha256Hex(data: Buffer): string {
@@ -1629,5 +1651,306 @@ describe("deleteStackSnapshot and validation", () => {
         releaseAgain();
         await deleteStackSnapshot(harness.typed, { stackName: "web", snapshotId });
         expect(await listStackSnapshots(harness.typed, { stackName: "web" })).toEqual([]);
+    });
+});
+
+describe("restoreSnapshotInPlace", () => {
+    const snapshotId = "20260101-120000-abcd";
+
+    it("overwrites stack files, clears existing volumes, extracts and starts without copying tags", async () => {
+        const harness = makeHarness();
+        const volumeBytes = Buffer.from("stored-volume-tar-gz");
+        const newCompose = "services:\n  app:\n    image: nginx:2\n";
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": newCompose, "config/app.conf": "new-config\n" },
+            volumes: { data: volumeBytes },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(path.join(demoDir, "config"), { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-compose\n");
+        await fsAsync.writeFile(path.join(demoDir, "config", "app.conf"), "old-config\n");
+        await fsAsync.writeFile(path.join(demoDir, "keep.txt"), "keep");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+        const docker = installDocker({
+            configs: [{ cwd: demoDir, config: { name: "demo", volumes: { data: {} }, services: {} } }],
+            volumes: ["demo_data"],
+        });
+        let extractChild: ReturnType<typeof makeRestoreChild> | undefined;
+        spawnMock.mockImplementation(((_file: string, args: string[]) => {
+            if (Array.isArray(args) && args.includes("--entrypoint") && args[args.indexOf("--entrypoint") + 1] === "sh") {
+                return makeCloseChild();
+            }
+            extractChild = makeRestoreChild();
+            return extractChild.child;
+        }) as never);
+
+        const result = await restoreSnapshotInPlace(harness.typed, sink, { userId: 7, endpoint: "" }, { stackName: "demo", snapshotId });
+        expect(result).toEqual({ stackName: "demo" });
+        expect(stack.stop).toHaveBeenCalledTimes(1);
+        expect(stack.start).toHaveBeenCalledTimes(1);
+        expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe(newCompose);
+        expect(await fsAsync.readFile(path.join(demoDir, "config", "app.conf"), "utf8")).toBe("new-config\n");
+        expect(await fsAsync.readFile(path.join(demoDir, "keep.txt"), "utf8")).toBe("keep");
+        expect(docker.createdVolumes).toHaveLength(0);
+        expect(docker.volumes.has("demo_data")).toBe(true);
+        expect(spawnMock).toHaveBeenCalledTimes(2);
+        const clearArgs = spawnMock.mock.calls[0][1] as string[];
+        expect(clearArgs).toContain("demo_data:/data");
+        expect(clearArgs).toContain("sh");
+        expect(clearArgs).toContain("find /data -mindepth 1 -maxdepth 1 -exec rm -rf {} +");
+        const extractArgs = spawnMock.mock.calls[1][1] as string[];
+        expect(extractArgs).toContain("demo_data:/data");
+        expect(extractArgs).toContain("tar");
+        expect(extractChild?.getCaptured().equals(volumeBytes)).toBe(true);
+        expect(harness.runtime.authz.getStackTags).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.setStackTagsInternal).not.toHaveBeenCalled();
+        const entries = await fsAsync.readdir(demoDir);
+        expect(entries.some((entry) => entry.includes("impila-restore"))).toBe(false);
+    });
+
+    it("creates a missing volume before extracting", async () => {
+        const harness = makeHarness();
+        const volumeBytes = Buffer.from("volume-bytes");
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "services: {}\n" },
+            volumes: { data: volumeBytes },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old\n");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+        const docker = installDocker({
+            configs: [{ cwd: demoDir, config: { name: "demo", volumes: { data: {} }, services: {} } }],
+        });
+        const extractChild = makeRestoreChild();
+        spawnMock.mockImplementation((() => extractChild.child) as never);
+
+        await restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId });
+        expect(docker.createdVolumes).toHaveLength(1);
+        expect(docker.createdVolumes[0].name).toBe("demo_data");
+        expect(docker.createdVolumes[0].args).toContain("com.docker.compose.project=demo");
+        expect(docker.createdVolumes[0].args).toContain("com.docker.compose.volume=data");
+        expect(spawnMock).toHaveBeenCalledTimes(1);
+        expect(extractChild.getCaptured().equals(volumeBytes)).toBe(true);
+    });
+
+    it("keeps the existing file when the snapshot checksum does not match", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+        });
+        const manifestPath = path.join(backupDir, "node-a", "demo", snapshotId, "manifest.json");
+        const manifest = JSON.parse(await fsAsync.readFile(manifestPath, "utf8")) as SnapshotManifest;
+        manifest.parts[0].sha256 = "0".repeat(64);
+        await fsAsync.writeFile(manifestPath, JSON.stringify(manifest));
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+
+        await expect(
+            restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+        ).rejects.toThrow(/checksum mismatch/);
+        expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe("old-content\n");
+        const entries = await fsAsync.readdir(demoDir);
+        expect(entries).toEqual(["compose.yaml"]);
+        expect(stack.stop).not.toHaveBeenCalled();
+        expect(stack.start).not.toHaveBeenCalled();
+    });
+
+    it("validates volume archives before stopping the stack or touching volumes", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+            volumes: { data: Buffer.from("bad-archive") },
+        });
+        const manifestPath = path.join(backupDir, "node-a", "demo", snapshotId, "manifest.json");
+        const manifest = JSON.parse(await fsAsync.readFile(manifestPath, "utf8")) as SnapshotManifest;
+        const volumePart = manifest.parts.find((part) => part.kind === "volume");
+        volumePart!.sha256 = "1".repeat(64);
+        await fsAsync.writeFile(manifestPath, JSON.stringify(manifest));
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+        const docker = installDocker({
+            configs: [{ cwd: demoDir, config: { name: "demo", volumes: { data: {} }, services: {} } }],
+            volumes: ["demo_data"],
+        });
+        spawnMock.mockImplementation((() => {
+            throw new Error("helper must not run before validation");
+        }) as never);
+
+        await expect(
+            restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+        ).rejects.toThrow(/checksum mismatch/);
+        expect(stack.stop).not.toHaveBeenCalled();
+        expect(stack.start).not.toHaveBeenCalled();
+        expect(spawnMock).not.toHaveBeenCalled();
+        expect(docker.createdVolumes).toHaveLength(0);
+        expect(docker.removedVolumes).toHaveLength(0);
+        expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe("old-content\n");
+    });
+
+    it("best-effort restarts the stack when extraction fails after mutation", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+            volumes: { data: Buffer.from("archive-bytes") },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+        installDocker({
+            configs: [{ cwd: demoDir, config: { name: "demo", volumes: { data: {} }, services: {} } }],
+            volumes: ["demo_data"],
+        });
+        spawnMock.mockImplementation(((_file: string, args: string[]) => {
+            if (Array.isArray(args) && args.includes("--entrypoint") && args[args.indexOf("--entrypoint") + 1] === "sh") {
+                return makeCloseChild();
+            }
+            return makeRestoreChild({ exitCode: 1, stderrText: "tar failed" }).child;
+        }) as never);
+
+        let caught: unknown;
+        try {
+            await restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId });
+        } catch (error) {
+            caught = error;
+        }
+        expect(messageOf(caught)).toContain("tar failed");
+        expect(messageOf(caught)).toMatch(/restarted/i);
+        expect(stack.stop).toHaveBeenCalledTimes(1);
+        expect(stack.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("reports a failed best-effort restart after an extraction error", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+            volumes: { data: Buffer.from("archive-bytes") },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        const stack = makeFakeStack("demo", demoDir, {
+            start: vi.fn(async () => {
+                throw new Error("restart exploded");
+            }),
+        });
+        harness.stacks.set("demo", stack);
+        installDocker({
+            configs: [{ cwd: demoDir, config: { name: "demo", volumes: { data: {} }, services: {} } }],
+            volumes: ["demo_data"],
+        });
+        spawnMock.mockImplementation(((_file: string, args: string[]) => {
+            if (Array.isArray(args) && args.includes("--entrypoint") && args[args.indexOf("--entrypoint") + 1] === "sh") {
+                return makeCloseChild();
+            }
+            return makeRestoreChild({ exitCode: 1, stderrText: "tar failed" }).child;
+        }) as never);
+
+        await expect(
+            restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+        ).rejects.toThrow(/Restarting the stack also failed: restart exploded/);
+        expect(stack.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("refuses to write through a symlink and leaves files outside the stack untouched", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "aaa/evil.txt": "pwn", "compose.yaml": "new-content\n" },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        const outsideDir = path.join(root, "outside");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.mkdir(outsideDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        await fsAsync.symlink(outsideDir, path.join(demoDir, "aaa"), "dir");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+
+        await expect(
+            restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+        ).rejects.toThrow(/symbolic link/);
+        await expect(fsAsync.stat(path.join(outsideDir, "evil.txt"))).rejects.toThrow();
+        expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe("old-content\n");
+    });
+
+    it("keeps restored data and throws when the stack fails to start", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        const stack = makeFakeStack("demo", demoDir, {
+            start: vi.fn(async () => {
+                throw new Error("start exploded");
+            }),
+        });
+        harness.stacks.set("demo", stack);
+
+        await expect(
+            restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+        ).rejects.toThrow(/failed to start: start exploded/);
+        expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe("new-content\n");
+        expect(stack.stop).toHaveBeenCalledTimes(1);
+        expect(stack.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("locks by default and supports lock:false", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+        });
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        await fsAsync.writeFile(path.join(demoDir, "compose.yaml"), "old-content\n");
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+        const release = acquireStackLocks(["demo"]);
+        try {
+            await expect(
+                restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+            ).rejects.toThrow(/Another stack operation is already in progress for stack demo/);
+            const result = await restoreSnapshotInPlace(
+                harness.typed,
+                sink,
+                { userId: 1, endpoint: "" },
+                { stackName: "demo", snapshotId, lock: false },
+            );
+            expect(result).toEqual({ stackName: "demo" });
+            expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe("new-content\n");
+        } finally {
+            release();
+        }
+    });
+
+    it("rejects a snapshot manifest owned by a different node", async () => {
+        const harness = makeHarness();
+        await writeSnapshotFixture(backupDir, "demo", snapshotId, {
+            files: { "compose.yaml": "new-content\n" },
+        });
+        const manifestPath = path.join(backupDir, "node-a", "demo", snapshotId, "manifest.json");
+        const manifest = JSON.parse(await fsAsync.readFile(manifestPath, "utf8")) as SnapshotManifest;
+        manifest.nodeId = "node-b";
+        await fsAsync.writeFile(manifestPath, JSON.stringify(manifest));
+        const demoDir = path.join(stacksDir, "demo");
+        await fsAsync.mkdir(demoDir, { recursive: true });
+        const stack = makeFakeStack("demo", demoDir);
+        harness.stacks.set("demo", stack);
+
+        await expect(
+            restoreSnapshotInPlace(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "demo", snapshotId }),
+        ).rejects.toThrow(/does not match snapshot|different node/);
+        expect(stack.stop).not.toHaveBeenCalled();
     });
 });

@@ -1,0 +1,392 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const { emitTopAck } = vi.hoisted(() => ({ emitTopAck: vi.fn() }));
+
+vi.mock("./socket", () => ({ emitTopAck }));
+
+import {
+    OPS_LIST_DEFAULT_LIMIT,
+    OPS_LIST_MAX_LIMIT,
+    OPS_POLICY_MODES,
+    OPS_REQUEST_TIMEOUT_MS,
+    OPS_STACK_NAME_RE,
+    OPS_TASK_TIMEOUT_MS,
+    defaultStackOpsPolicy,
+    getOpsConfig,
+    getOpsInventory,
+    listAlertEvents,
+    listOpsRuns,
+    normalizeInventory,
+    normalizeInventoryNode,
+    normalizeOpsResult,
+    opsConfigToInput,
+    runOpsTask,
+    setOpsConfig,
+    testAlertChannel,
+    withOpsTimeout,
+} from "./ops";
+import type { OpsAlertEvent, OpsConfigInput, OpsConfigPublic, OpsInventoryNode, OpsRun, OpsRunTaskRes } from "./ops";
+
+function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic {
+    return {
+        alerts: {
+            webhook: { enabled: true, url: "https://example.com/hook", secretSet: true },
+            thresholds: {
+                staleBackupHours: 24,
+                storeMinFreeMb: 512,
+                diskUsedPercent: 85,
+                nodeOffline: true,
+                containers: true,
+            },
+            cooldownMinutes: 30,
+        },
+        policies: {
+            demo: { mode: "update", preBackup: true, rollback: true, heal: false },
+        },
+        hygiene: {
+            enabled: true,
+            pruneDanglingImages: true,
+            pruneBuildCache: false,
+            pruneOrphanVolumes: false,
+            minFreePercent: 15,
+            intervalHours: 24,
+        },
+        updates: {
+            checkIntervalMinutes: 60,
+            verifyDelaySeconds: 30,
+            healCooldownMinutes: 10,
+        },
+        ...overrides,
+    };
+}
+
+function alertEvent(overrides: Partial<OpsAlertEvent> = {}): OpsAlertEvent {
+    return {
+        id: 1,
+        kind: "backup-failed",
+        dedupeKey: "backup-failed:7",
+        subject: "demo",
+        message: "Backup failed",
+        payload: { stackName: "demo" },
+        status: "sent",
+        attempts: 1,
+        error: null,
+        createdAt: "2026-12-27T00:00:00.000Z",
+        sentAt: "2026-12-27T00:00:01.000Z",
+        ...overrides,
+    };
+}
+
+function opsRun(overrides: Partial<OpsRun> = {}): OpsRun {
+    return {
+        id: 3,
+        kind: "prune",
+        stackName: null,
+        status: "success",
+        detail: "Pruned 2 images",
+        startedAt: "2026-12-27T00:00:00.000Z",
+        finishedAt: "2026-12-27T00:00:05.000Z",
+        durationMs: 5000,
+        ...overrides,
+    };
+}
+
+function inventoryNode(overrides: Partial<OpsInventoryNode> = {}): OpsInventoryNode {
+    return {
+        nodeId: "node-a",
+        name: "Primary",
+        status: "local",
+        hostname: "host-a",
+        platform: "linux",
+        cpus: 8,
+        cpuModel: "Test CPU",
+        load1: 0.42,
+        totalMemBytes: 16 * 1024 * 1024 * 1024,
+        freeMemBytes: 8 * 1024 * 1024 * 1024,
+        uptimeSeconds: 3600,
+        disk: [{ path: "/data", totalBytes: 1000, freeBytes: 400, usedPercent: 60 }],
+        stacks: 5,
+        runningStacks: 3,
+        version: "1.5.0",
+        ...overrides,
+    };
+}
+
+beforeEach(() => {
+    emitTopAck.mockReset();
+});
+
+afterEach(() => {
+    vi.useRealTimers();
+});
+
+describe("ops RPC wrappers", () => {
+    it("exposes standard and task timeouts plus list limits", () => {
+        expect(OPS_REQUEST_TIMEOUT_MS).toBe(30 * 1000);
+        expect(OPS_TASK_TIMEOUT_MS).toBe(30 * 60 * 1000);
+        expect(OPS_LIST_DEFAULT_LIMIT).toBe(50);
+        expect(OPS_LIST_MAX_LIMIT).toBe(200);
+        expect(OPS_POLICY_MODES).toEqual(["off", "notify", "update"]);
+    });
+
+    it("accepts server stack names and rejects invalid policy keys", () => {
+        expect(OPS_STACK_NAME_RE.test("demo")).toBe(true);
+        expect(OPS_STACK_NAME_RE.test("my_stack-2.0")).toBe(true);
+        expect(OPS_STACK_NAME_RE.test("-leading")).toBe(false);
+        expect(OPS_STACK_NAME_RE.test("has space")).toBe(false);
+        expect(OPS_STACK_NAME_RE.test("a".repeat(65))).toBe(false);
+    });
+
+    it("loads the public config without extra arguments", async () => {
+        const config = publicConfig();
+        emitTopAck.mockResolvedValue({ ok: true, config });
+        await expect(getOpsConfig()).resolves.toEqual({ ok: true, config });
+        expect(emitTopAck).toHaveBeenCalledWith("getOpsConfig");
+    });
+
+    it("treats a successful reply without a config object as a failure", async () => {
+        emitTopAck.mockResolvedValue({ ok: true });
+        await expect(getOpsConfig()).resolves.toEqual({ ok: false, msg: "ops.errors.failed", msgi18n: true });
+        emitTopAck.mockResolvedValue({ ok: true, config: "nope" });
+        await expect(getOpsConfig()).resolves.toEqual({ ok: false, msg: "ops.errors.failed", msgi18n: true });
+    });
+
+    it("sends setOpsConfig as a single object and returns the public config", async () => {
+        const config = publicConfig();
+        const input = opsConfigToInput(config);
+        emitTopAck.mockResolvedValue({ ok: true, config });
+        await expect(setOpsConfig(input)).resolves.toEqual({ ok: true, config });
+        expect(emitTopAck).toHaveBeenCalledWith("setOpsConfig", input);
+    });
+
+    it("strips secretSet when converting public config to a write payload", () => {
+        const config = publicConfig();
+        const input = opsConfigToInput(config);
+        expect(input.alerts.webhook).toEqual({ enabled: true, url: "https://example.com/hook" });
+        expect("secret" in input.alerts.webhook).toBe(false);
+        expect("secretSet" in input.alerts.webhook).toBe(false);
+        expect(input.policies).toEqual(config.policies);
+        expect(input.hygiene).toEqual(config.hygiene);
+        expect(input.updates).toEqual(config.updates);
+        input.policies.demo.mode = "off";
+        input.alerts.thresholds.staleBackupHours = 1;
+        expect(config.policies.demo.mode).toBe("update");
+        expect(config.alerts.thresholds.staleBackupHours).toBe(24);
+    });
+
+    it("accepts an explicit empty secret for clearing the stored secret", () => {
+        const input: OpsConfigInput = {
+            ...opsConfigToInput(publicConfig()),
+            alerts: {
+                ...opsConfigToInput(publicConfig()).alerts,
+                webhook: { enabled: false, url: "", secret: "" },
+            },
+        };
+        expect(input.alerts.webhook).toEqual({ enabled: false, url: "", secret: "" });
+    });
+
+    it("lists alert events with an empty query by default", async () => {
+        emitTopAck.mockResolvedValueOnce({ ok: true, events: [alertEvent()] });
+        await expect(listAlertEvents()).resolves.toEqual({ ok: true, events: [alertEvent()] });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listAlertEvents", {});
+
+        emitTopAck.mockResolvedValueOnce({ ok: true });
+        await expect(listAlertEvents({})).resolves.toEqual({ ok: true, events: [] });
+    });
+
+    it("forwards trimmed kind and clamped limits for alert events", async () => {
+        emitTopAck.mockResolvedValue({ ok: true, events: [] });
+        await listAlertEvents({ limit: 25, kind: " backup-failed " });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listAlertEvents", { limit: 25, kind: "backup-failed" });
+        await listAlertEvents({ limit: 250 });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listAlertEvents", { limit: 200 });
+        await listAlertEvents({ limit: 12.9 });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listAlertEvents", { limit: 12 });
+        await listAlertEvents({ limit: 0, kind: "   " });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listAlertEvents", {});
+        await listAlertEvents({ limit: Number.NaN });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listAlertEvents", {});
+    });
+
+    it("lists ops runs and normalizes a missing runs array", async () => {
+        emitTopAck.mockResolvedValueOnce({ ok: true, runs: [opsRun()] });
+        await expect(listOpsRuns()).resolves.toEqual({ ok: true, runs: [opsRun()] });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listOpsRuns", {});
+
+        emitTopAck.mockResolvedValueOnce({ ok: true });
+        await expect(listOpsRuns({ limit: 10, kind: "prune" })).resolves.toEqual({ ok: true, runs: [] });
+        expect(emitTopAck).toHaveBeenLastCalledWith("listOpsRuns", { limit: 10, kind: "prune" });
+    });
+
+    it("tests the alert channel and normalizes delivered/error", async () => {
+        emitTopAck.mockResolvedValueOnce({ ok: true, delivered: true });
+        await expect(testAlertChannel()).resolves.toEqual({ ok: true, delivered: true });
+        expect(emitTopAck).toHaveBeenCalledWith("testAlertChannel");
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, delivered: false, error: "HTTP 500" });
+        await expect(testAlertChannel()).resolves.toEqual({ ok: true, delivered: false, error: "HTTP 500" });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true });
+        await expect(testAlertChannel()).resolves.toEqual({ ok: true, delivered: false });
+
+        emitTopAck.mockResolvedValueOnce({ ok: false, msg: "ops.errors.test", msgi18n: true });
+        await expect(testAlertChannel()).resolves.toEqual({ ok: false, msg: "ops.errors.test", msgi18n: true });
+    });
+
+    it("runs ops tasks as a single object and fills a missing run/task", async () => {
+        emitTopAck.mockResolvedValueOnce({ ok: true, task: "prune", run: opsRun() });
+        await expect(runOpsTask({ task: "prune" })).resolves.toEqual({ ok: true, task: "prune", run: opsRun() });
+        expect(emitTopAck).toHaveBeenLastCalledWith("runOpsTask", { task: "prune" });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, task: "update-check", run: null });
+        await expect(runOpsTask({ task: "update-check" })).resolves.toEqual({ ok: true, task: "update-check", run: null });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true });
+        await expect(runOpsTask({ task: "update-check" })).resolves.toEqual({ ok: true, task: "update-check", run: null });
+    });
+
+    it("loads inventory with normalized nodes and drops malformed entries", async () => {
+        const node = inventoryNode();
+        emitTopAck.mockResolvedValueOnce({
+            ok: true,
+            inventory: [node, { name: "no id" }, { nodeId: "node-b", status: "weird", disk: [{ path: "" }, "bad"] }],
+        });
+        const res = await getOpsInventory();
+        expect(emitTopAck).toHaveBeenCalledWith("getOpsInventory");
+        expect(res.ok).toBe(true);
+        expect(res.inventory).toHaveLength(2);
+        expect(res.inventory?.[0]).toEqual(node);
+        expect(res.inventory?.[1]).toEqual({
+            nodeId: "node-b",
+            name: "node-b",
+            status: "offline",
+            hostname: "",
+            platform: "",
+            cpus: 0,
+            cpuModel: "",
+            load1: 0,
+            totalMemBytes: 0,
+            freeMemBytes: 0,
+            uptimeSeconds: 0,
+            disk: [],
+            stacks: 0,
+            runningStacks: 0,
+            version: null,
+        });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true });
+        await expect(getOpsInventory()).resolves.toEqual({ ok: true, inventory: [] });
+    });
+
+    it("normalizes inventory disk defaults and statuses", () => {
+        const node = normalizeInventoryNode({
+            nodeId: "node-c",
+            name: "  Edge  ",
+            status: "unreachable",
+            cpus: 4.8,
+            disk: [{ path: "/", totalBytes: 200, freeBytes: 50 }],
+            version: "",
+        });
+        expect(node).toMatchObject({
+            nodeId: "node-c",
+            name: "Edge",
+            status: "unreachable",
+            cpus: 4,
+            disk: [{ path: "/", totalBytes: 200, freeBytes: 50, usedPercent: 75 }],
+            version: null,
+        });
+        expect(normalizeInventoryNode(null)).toBeNull();
+        expect(normalizeInventoryNode({ nodeId: "   " })).toBeNull();
+        expect(normalizeInventory("not-an-array")).toEqual([]);
+        expect(normalizeInventory([inventoryNode({ nodeId: "n1", version: null })])).toHaveLength(1);
+    });
+
+    it("keeps backend errors and normalizes plain messages", () => {
+        expect(normalizeOpsResult(null)).toEqual({ ok: false, msg: "ops.errors.failed", msgi18n: true });
+        expect(normalizeOpsResult({ ok: false })).toEqual({ ok: false, msg: "ops.errors.failed", msgi18n: true });
+        expect(normalizeOpsResult({ ok: false, msg: "ops.errors.save", msgi18n: true })).toEqual({
+            ok: false,
+            msg: "ops.errors.save",
+            msgi18n: true,
+        });
+        expect(normalizeOpsResult({ ok: false, message: "Something broke" })).toEqual({
+            ok: false,
+            msg: "Something broke",
+            msgi18n: false,
+            message: "Something broke",
+        });
+        expect(normalizeOpsResult({ ok: true, extra: 1 })).toEqual({ ok: true, extra: 1 });
+        expect(normalizeOpsResult({ ok: false }, "ops.errors.loadConfig")).toEqual({
+            ok: false,
+            msg: "ops.errors.loadConfig",
+            msgi18n: true,
+        });
+    });
+
+    it("passes handler failures through list and task wrappers", async () => {
+        emitTopAck.mockResolvedValue({ ok: false, msg: "ops.errors.save", msgi18n: true });
+        await expect(listAlertEvents()).resolves.toEqual({ ok: false, msg: "ops.errors.save", msgi18n: true });
+        await expect(listOpsRuns()).resolves.toEqual({ ok: false, msg: "ops.errors.save", msgi18n: true });
+        await expect(getOpsInventory()).resolves.toEqual({ ok: false, msg: "ops.errors.save", msgi18n: true });
+        await expect(runOpsTask({ task: "prune" })).resolves.toEqual({ ok: false, msg: "ops.errors.save", msgi18n: true });
+        await expect(setOpsConfig(opsConfigToInput(publicConfig()))).resolves.toEqual({
+            ok: false,
+            msg: "ops.errors.save",
+            msgi18n: true,
+        });
+    });
+
+    it("times out standard requests and maps rejections to translated errors", async () => {
+        vi.useFakeTimers();
+        emitTopAck.mockReturnValue(new Promise(() => {}));
+        const pending = getOpsConfig();
+        await vi.advanceTimersByTimeAsync(OPS_REQUEST_TIMEOUT_MS - 1);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(pending).resolves.toEqual({ ok: false, msg: "ops.errors.timeout", msgi18n: true });
+
+        vi.useRealTimers();
+        emitTopAck.mockRejectedValue(new Error("boom"));
+        await expect(getOpsConfig()).resolves.toEqual({ ok: false, msg: "ops.errors.generic", msgi18n: true });
+    });
+
+    it("uses the 30 minute timeout for ops tasks", async () => {
+        vi.useFakeTimers();
+        emitTopAck.mockReturnValue(new Promise(() => {}));
+        let settled = false;
+        const pending = runOpsTask({ task: "update-check" }).then((res: OpsRunTaskRes) => {
+            settled = true;
+            return res;
+        });
+        await vi.advanceTimersByTimeAsync(OPS_REQUEST_TIMEOUT_MS + 1000);
+        expect(settled).toBe(false);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(OPS_TASK_TIMEOUT_MS - (OPS_REQUEST_TIMEOUT_MS + 1000));
+        await expect(pending).resolves.toEqual({ ok: false, msg: "ops.errors.timeout", msgi18n: true });
+        expect(settled).toBe(true);
+    });
+
+    it("ignores late replies after a timeout and clears timers on success", async () => {
+        vi.useFakeTimers();
+        let resolveRequest: ((value: { ok: boolean }) => void) | undefined;
+        const request = new Promise<{ ok: boolean }>((resolve) => {
+            resolveRequest = resolve;
+        });
+        const timedOut = withOpsTimeout(request, 1000);
+        await vi.advanceTimersByTimeAsync(1000);
+        await expect(timedOut).resolves.toEqual({ ok: false, msg: "ops.errors.timeout", msgi18n: true });
+        resolveRequest?.({ ok: true });
+        await expect(withOpsTimeout(Promise.resolve({ ok: true, config: publicConfig() }), 1000)).resolves.toMatchObject({
+            ok: true,
+        });
+        expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("returns fresh default policies", () => {
+        const first = defaultStackOpsPolicy();
+        const second = defaultStackOpsPolicy();
+        expect(first).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
+        first.mode = "off";
+        expect(second.mode).toBe("notify");
+    });
+});

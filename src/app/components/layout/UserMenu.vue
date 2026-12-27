@@ -48,6 +48,10 @@
                 <Icon name="user" :size="15" />
                 <span>{{ t("users.menu") }}</span>
             </button>
+            <RouterLink v-if="isAdmin" to="/ops" class="menu-item ops-item" role="menuitem" @click="menuOpen = false">
+                <Icon name="activity" :size="15" />
+                <span>{{ t("ops.menu") }}</span>
+            </RouterLink>
             <button type="button" class="menu-item tokens-item" role="menuitem" @click="openTokens">
                 <Icon name="key" :size="15" />
                 <span>{{ t("apiTokens.menu") }}</span>

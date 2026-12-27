@@ -5,8 +5,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Database } from "./database";
 import {
+    AlertEventRepository,
     ConsoleAuditRepository,
     NodeIdentityRepository,
+    OpsRunRepository,
     PeerInviteRepository,
     PeerRepository,
     SettingRepository,
@@ -68,11 +70,13 @@ describe("greenfield node:sqlite database", () => {
                 "oauth_refresh_token",
                 "snapshot_schedule",
                 "snapshot_run",
+                "alert_event",
+                "ops_run",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(9);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -91,6 +95,10 @@ describe("greenfield node:sqlite database", () => {
                 "index_oauth_refresh_family",
                 "index_oauth_refresh_user",
                 "index_snapshot_run_stack_started",
+                "index_alert_event_dedupe_created",
+                "index_alert_event_status_created",
+                "index_ops_run_kind_started",
+                "index_ops_run_stack_started",
             ]),
         );
         expect(indexes).toEqual(
@@ -122,7 +130,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(9);
         second.close();
     });
 
@@ -151,12 +159,14 @@ describe("greenfield node:sqlite database", () => {
                 "console_audit",
                 "api_token",
                 "mcp_audit",
+                "alert_event",
+                "ops_run",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(9);
         db.close();
     });
 
@@ -196,6 +206,8 @@ describe("greenfield node:sqlite database", () => {
                 "stack_tag",
                 "api_token",
                 "mcp_audit",
+                "alert_event",
+                "ops_run",
                 ...MESH_TABLES,
             ]),
         );
@@ -209,7 +221,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(9);
         db.close();
     });
 
@@ -245,9 +257,11 @@ describe("greenfield node:sqlite database", () => {
                 "user_tag_grant",
                 "user_instance",
                 "stack_tag",
+                "alert_event",
+                "ops_run",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(9);
         db.close();
     });
 });
@@ -707,6 +721,150 @@ describe("snapshot schedule and run repositories", () => {
         expect(runs.deleteByStack("demo")).toBe(3);
         expect(runs.listByStack("demo")).toEqual([]);
         expect(runs.latestSuccessByStack("other")?.started_at).toBe("2026-01-04T00:00:00.000Z");
+        db.close();
+    });
+});
+
+describe("alert event and ops run repositories", () => {
+    it("persists, updates, filters and retries alert events", () => {
+        const { db } = openTemp();
+        const events = new AlertEventRepository(db);
+        const first = events.insert({
+            kind: "backup-failed",
+            dedupeKey: "backup-failed:1",
+            subject: "demo",
+            message: "disk full",
+            payload: { stackName: "demo", runId: 1 },
+            createdAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(first.id).toBeGreaterThan(0);
+        expect(first.status).toBe("pending");
+        expect(first.attempts).toBe(0);
+        expect(first.error).toBeNull();
+        expect(first.sent_at).toBeNull();
+        expect(JSON.parse(first.payload as string)).toEqual({ stackName: "demo", runId: 1 });
+
+        const failed = events.update(first.id, {
+            status: "failed",
+            attempts: 1,
+            error: "Webhook returned HTTP 500",
+            sentAt: null,
+        });
+        expect(failed?.status).toBe("failed");
+        expect(failed?.attempts).toBe(1);
+        expect(failed?.error).toBe("Webhook returned HTTP 500");
+        expect(events.update(9999, { status: "sent" })).toBeUndefined();
+
+        events.insert({
+            kind: "backup-failed",
+            dedupeKey: "backup-failed:1",
+            subject: "demo",
+            message: "again",
+            status: "pending",
+            attempts: 3,
+            createdAt: "2026-01-02T00:00:00.000Z",
+        });
+        events.insert({
+            kind: "backup-stale",
+            dedupeKey: "backup-stale:demo",
+            subject: "demo",
+            message: "stale",
+            status: "pending",
+            attempts: 1,
+            createdAt: "2026-01-03T00:00:00.000Z",
+        });
+        events.insert({
+            kind: "store-low-space",
+            dedupeKey: "store-low-space",
+            subject: "Backup store",
+            message: "full",
+            status: "sent",
+            attempts: 1,
+            createdAt: "2026-01-04T00:00:00.000Z",
+            sentAt: "2026-01-04T00:00:01.000Z",
+        });
+        events.insert({
+            kind: "host-disk",
+            dedupeKey: "host-disk",
+            subject: "Host disk",
+            message: "skipped",
+            status: "skipped",
+            attempts: 0,
+            error: "No alert webhook configured",
+            createdAt: "2026-01-05T00:00:00.000Z",
+        });
+
+        expect(events.list().map((row) => row.kind)).toEqual([
+            "host-disk",
+            "store-low-space",
+            "backup-stale",
+            "backup-failed",
+            "backup-failed",
+        ]);
+        expect(events.list({ kind: "backup-failed" }).map((row) => row.created_at)).toEqual([
+            "2026-01-02T00:00:00.000Z",
+            "2026-01-01T00:00:00.000Z",
+        ]);
+        expect(events.list({ limit: 2 })).toHaveLength(2);
+        expect(events.latestByDedupeKey("backup-failed:1")?.message).toBe("again");
+        expect(events.latestByDedupeKey("missing")).toBeUndefined();
+
+        // Only pending/failed rows with attempts below the cap are retried, oldest first.
+        expect(events.listRetryable(3).map((row) => row.message)).toEqual(["disk full", "stale"]);
+        const sent = events.update(first.id, { status: "sent", attempts: 2, error: null, sentAt: "2026-01-06T00:00:00.000Z" });
+        expect(sent?.sent_at).toBe("2026-01-06T00:00:00.000Z");
+        expect(events.listRetryable(3).map((row) => row.message)).toEqual(["stale"]);
+        db.close();
+    });
+
+    it("records ops runs with durations and looks up the latest run per stack", () => {
+        const { db } = openTemp();
+        const runs = new OpsRunRepository(db);
+        const update = runs.insert({
+            kind: "update",
+            stackName: "demo",
+            status: "success",
+            detail: "updated 2 images",
+            startedAt: "2026-01-01T00:00:00.000Z",
+            finishedAt: "2026-01-01T00:00:05.000Z",
+        });
+        expect(update.duration_ms).toBe(5000);
+        expect(update.stack_name).toBe("demo");
+        expect(update.finished_at).toBe("2026-01-01T00:00:05.000Z");
+
+        const prune = runs.insert({
+            kind: "prune",
+            status: "failed",
+            detail: "docker unavailable",
+            startedAt: "2026-01-02T00:00:00.000Z",
+        });
+        expect(prune.stack_name).toBeNull();
+        expect(prune.finished_at).toBeNull();
+        expect(prune.duration_ms).toBeNull();
+
+        runs.insert({
+            kind: "heal",
+            stackName: "demo",
+            status: "success",
+            startedAt: "2026-01-03T00:00:00.000Z",
+            finishedAt: "2026-01-03T00:00:02.000Z",
+        });
+        runs.insert({
+            kind: "update",
+            stackName: "other",
+            status: "failed",
+            startedAt: "2026-01-04T00:00:00.000Z",
+        });
+
+        expect(runs.getById(update.id)?.detail).toBe("updated 2 images");
+        expect(runs.list().map((row) => row.kind)).toEqual(["update", "heal", "prune", "update"]);
+        expect(runs.list({ kind: "update" }).map((row) => row.stack_name)).toEqual(["other", "demo"]);
+        expect(runs.list({ limit: 2 })).toHaveLength(2);
+        expect(runs.latestForStack("demo")?.kind).toBe("heal");
+        expect(runs.latestForStack("demo", "update")?.status).toBe("success");
+        expect(runs.latestForStack("demo", "heal")?.started_at).toBe("2026-01-03T00:00:00.000Z");
+        expect(runs.latestForStack("demo", "prune")).toBeUndefined();
+        expect(runs.latestForStack("missing")).toBeUndefined();
         db.close();
     });
 });

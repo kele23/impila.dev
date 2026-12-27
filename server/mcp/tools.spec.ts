@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -42,8 +42,40 @@ const drainMocks = vi.hoisted(() => ({
     drainNode: vi.fn(),
 }));
 
+const opsConfigMocks = vi.hoisted(() => ({
+    getOpsConfigPublic: vi.fn(),
+    setOpsConfig: vi.fn(),
+}));
+
+const opsAlertMocks = vi.hoisted(() => ({
+    listAlertEvents: vi.fn(),
+    testOpsWebhook: vi.fn(),
+}));
+
+const opsRunMocks = vi.hoisted(() => ({
+    listOpsRuns: vi.fn(),
+}));
+
+const opsInventoryMocks = vi.hoisted(() => ({
+    getOpsInventory: vi.fn(),
+}));
+
+const opsPolicyMocks = vi.hoisted(() => ({
+    runOpsPolicyTick: vi.fn(),
+}));
+
+const opsHygieneMocks = vi.hoisted(() => ({
+    runOpsHygiene: vi.fn(),
+}));
+
 vi.mock("../services/stack-move", () => moveMocks);
 vi.mock("../services/drain", () => drainMocks);
+vi.mock("../services/ops-config", () => opsConfigMocks);
+vi.mock("../services/ops-alerts", () => opsAlertMocks);
+vi.mock("../services/ops-runs", () => opsRunMocks);
+vi.mock("../services/ops-inventory", () => opsInventoryMocks);
+vi.mock("../services/ops-policies", () => opsPolicyMocks);
+vi.mock("../services/ops-hygiene", () => opsHygieneMocks);
 
 const tempDirs: string[] = [];
 
@@ -260,6 +292,12 @@ describe("MCP tool registration", () => {
             "node_drain",
             "stack_snapshot_restore",
             "stack_snapshot_delete",
+            "ops_config_get",
+            "ops_config_set",
+            "ops_events_list",
+            "ops_runs_list",
+            "ops_inventory",
+            "ops_run_task",
         ]);
 
         const readTools = await withClient(runtime, principal(["read"]), async (client) => (await client.listTools()).tools);
@@ -298,6 +336,13 @@ describe("MCP tool registration", () => {
         expect(annotations.stack_snapshot_runs?.readOnlyHint).toBe(true);
         expect(annotations.stack_move?.destructiveHint).toBe(true);
         expect(annotations.node_drain?.destructiveHint).toBe(true);
+        expect(annotations.ops_config_get?.readOnlyHint).toBe(true);
+        expect(annotations.ops_events_list?.readOnlyHint).toBe(true);
+        expect(annotations.ops_runs_list?.readOnlyHint).toBe(true);
+        expect(annotations.ops_inventory?.readOnlyHint).toBe(true);
+        expect(annotations.ops_config_set?.readOnlyHint).toBe(false);
+        expect(annotations.ops_run_task?.readOnlyHint).toBe(false);
+        expect(annotations.ops_run_task?.destructiveHint).toBe(false);
     });
 });
 
@@ -1407,5 +1452,239 @@ describe("MCP move and drain tools", () => {
             error: { message: "Target node is offline" },
         });
         expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({ tool: "node_drain", requiredScope: "admin", ok: false }));
+    });
+});
+
+const opsPublicConfig = {
+    alerts: {
+        webhook: { enabled: true, url: "https://hooks.example/impila", secretSet: true },
+        thresholds: {
+            staleBackupHours: 48,
+            storeMinFreeMb: 1024,
+            diskUsedPercent: 85,
+            nodeOffline: true,
+            containers: true,
+        },
+        cooldownMinutes: 30,
+    },
+    policies: { demo: { mode: "update", preBackup: true, rollback: true, heal: true } },
+    hygiene: {
+        enabled: true,
+        pruneDanglingImages: true,
+        pruneBuildCache: true,
+        pruneOrphanVolumes: false,
+        minFreePercent: 15,
+        intervalHours: 24,
+    },
+    updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
+};
+
+describe("ops MCP tools", () => {
+    beforeEach(() => {
+        for (const mock of [opsConfigMocks, opsAlertMocks, opsRunMocks, opsInventoryMocks, opsPolicyMocks, opsHygieneMocks]) {
+            for (const fn of Object.values(mock)) {
+                fn.mockReset();
+            }
+        }
+    });
+
+    it("registers the ops tools only for admin-scoped tokens", async () => {
+        const { runtime } = makeRuntime();
+        const opsTools = ["ops_config_get", "ops_config_set", "ops_events_list", "ops_runs_list", "ops_inventory", "ops_run_task"];
+        for (const scopes of [["read"], ["read", "write"]] as ApiScope[][]) {
+            const names = await withClient(runtime, principal(scopes), async (client) =>
+                (await client.listTools()).tools.map((tool) => tool.name),
+            );
+            for (const name of opsTools) {
+                expect(names).not.toContain(name);
+            }
+        }
+        const denied = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "ops_config_get", arguments: {} }),
+        );
+        expect(denied.isError).toBe(true);
+        expect((denied.content as Array<{ type: string; text?: string }>)[0]?.text).toContain("Tool ops_config_get not found");
+        expect(opsConfigMocks.getOpsConfigPublic).not.toHaveBeenCalled();
+
+        const { runtime: nonAdminRuntime } = makeRuntime();
+        nonAdminRuntime.authz.requireAdmin = vi.fn(() => {
+            throw new Error("Administrator access required");
+        }) as unknown as Runtime["authz"]["requireAdmin"];
+        const forbidden = await withClient(nonAdminRuntime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_config_get", arguments: {} }),
+        );
+        expect(forbidden.isError).toBe(true);
+        expect(parseText(forbidden)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "Administrator access required" },
+        });
+        expect(opsConfigMocks.getOpsConfigPublic).not.toHaveBeenCalled();
+
+        const adminNames = await withClient(runtime, principal(["read", "write", "admin"]), async (client) =>
+            (await client.listTools()).tools.map((tool) => tool.name),
+        );
+        expect(adminNames).toEqual(expect.arrayContaining(opsTools));
+    });
+
+    it("gets and sets the masked ops configuration", async () => {
+        const { runtime, mcpAudit } = makeRuntime();
+        const tool = MCP_TOOLS.find((entry) => entry.name === "ops_config_set");
+        expect(tool?.description).toContain("accepted and ignored");
+        expect(tool?.description).toContain("secretSet");
+        expect(tool?.description).not.toContain("must not be sent");
+        opsConfigMocks.getOpsConfigPublic.mockResolvedValue(opsPublicConfig);
+        const got = await withClient(runtime, principal(["admin"]), (client) => client.callTool({ name: "ops_config_get", arguments: {} }));
+        expect(got.isError).not.toBe(true);
+        expect(opsConfigMocks.getOpsConfigPublic).toHaveBeenCalledWith(runtime);
+        const gotBody = parseText(got);
+        expect(gotBody).toEqual({ ok: true, config: opsPublicConfig });
+        const webhook = (gotBody.config as { alerts: { webhook: Record<string, unknown> } }).alerts.webhook;
+        expect(webhook.secretSet).toBe(true);
+        expect("secret" in webhook).toBe(false);
+
+        opsConfigMocks.setOpsConfig.mockResolvedValue(opsPublicConfig);
+        const input = {
+            ...opsPublicConfig,
+            alerts: {
+                ...opsPublicConfig.alerts,
+                webhook: { ...opsPublicConfig.alerts.webhook, secret: "super-secret" },
+            },
+        };
+        const saved = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_config_set", arguments: { config: input } }),
+        );
+        expect(saved.isError).not.toBe(true);
+        expect(opsConfigMocks.setOpsConfig).toHaveBeenCalledWith(runtime, input);
+        expect(parseText(saved)).toEqual({ ok: true, config: opsPublicConfig });
+        expect(JSON.stringify(parseText(saved))).not.toContain("super-secret");
+        expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({ tool: "ops_config_set", requiredScope: "admin", ok: true }));
+    });
+
+    it("validates the config argument and maps service validation errors", async () => {
+        const { runtime, mcpAudit } = makeRuntime();
+        const badShape = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_config_set", arguments: { config: "not-an-object" } }),
+        );
+        expect(badShape.isError).toBe(true);
+        expect(opsConfigMocks.setOpsConfig).not.toHaveBeenCalled();
+
+        opsConfigMocks.setOpsConfig.mockRejectedValue(
+            Object.assign(new Error("Webhook URL must use http or https"), { code: "validation" }),
+        );
+        const invalid = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_config_set", arguments: { config: { alerts: {} } } }),
+        );
+        expect(invalid.isError).toBe(true);
+        expect(parseText(invalid)).toMatchObject({
+            ok: false,
+            error: { code: "validation", message: "Webhook URL must use http or https" },
+        });
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({ tool: "ops_config_set", requiredScope: "admin", ok: false, errorCode: "validation" }),
+        );
+    });
+
+    it("lists alert events and ops runs with filter validation", async () => {
+        const { runtime } = makeRuntime();
+        const events = [{ id: 1, kind: "backup-failed", dedupeKey: "backup-failed:1", status: "sent" }];
+        const runs = [{ id: 2, kind: "prune", stackName: null, status: "success" }];
+        opsAlertMocks.listAlertEvents.mockReturnValue(events);
+        opsRunMocks.listOpsRuns.mockReturnValue(runs);
+
+        const filteredEvents = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_events_list", arguments: { limit: 5, kind: "backup-failed" } }),
+        );
+        expect(filteredEvents.isError).not.toBe(true);
+        expect(parseText(filteredEvents)).toEqual({ ok: true, events });
+        expect(opsAlertMocks.listAlertEvents).toHaveBeenCalledWith(runtime, { limit: 5, kind: "backup-failed" });
+
+        const allEvents = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_events_list", arguments: {} }),
+        );
+        expect(allEvents.isError).not.toBe(true);
+        expect(opsAlertMocks.listAlertEvents).toHaveBeenLastCalledWith(runtime, { limit: undefined, kind: undefined });
+
+        const filteredRuns = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_runs_list", arguments: { limit: 10, kind: "prune" } }),
+        );
+        expect(filteredRuns.isError).not.toBe(true);
+        expect(parseText(filteredRuns)).toEqual({ ok: true, runs });
+        expect(opsRunMocks.listOpsRuns).toHaveBeenCalledWith(runtime, { limit: 10, kind: "prune" });
+
+        opsAlertMocks.listAlertEvents.mockClear();
+        opsRunMocks.listOpsRuns.mockClear();
+        for (const [name, args] of [
+            ["ops_events_list", { limit: 0 }],
+            ["ops_events_list", { limit: 201 }],
+            ["ops_events_list", { limit: 1.5 }],
+            ["ops_events_list", { limit: "5" }],
+            ["ops_events_list", { kind: "" }],
+            ["ops_events_list", { kind: "   " }],
+            ["ops_runs_list", { limit: 500 }],
+            ["ops_runs_list", { kind: 7 }],
+        ] as Array<[string, Record<string, unknown>]>) {
+            const result = await withClient(runtime, principal(["admin"]), (client) => client.callTool({ name, arguments: args }));
+            expect(result.isError).toBe(true);
+        }
+        expect(opsAlertMocks.listAlertEvents).not.toHaveBeenCalled();
+        expect(opsRunMocks.listOpsRuns).not.toHaveBeenCalled();
+    });
+
+    it("returns node and peer inventory", async () => {
+        const { runtime } = makeRuntime();
+        const inventory = [{ nodeId: "local", name: "Local", status: "local", stacks: 2, runningStacks: 1 }];
+        opsInventoryMocks.getOpsInventory.mockResolvedValue(inventory);
+        const result = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_inventory", arguments: {} }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result)).toEqual({ ok: true, inventory });
+        expect(opsInventoryMocks.getOpsInventory).toHaveBeenCalledWith(runtime);
+    });
+
+    it("routes manual ops tasks and reports task errors", async () => {
+        const { runtime, mcpAudit } = makeRuntime();
+        opsPolicyMocks.runOpsPolicyTick.mockResolvedValue(undefined);
+        const run = { id: 3, kind: "prune", stackName: null, status: "success" };
+        opsHygieneMocks.runOpsHygiene.mockResolvedValue(run);
+
+        const update = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_run_task", arguments: { task: "update-check" } }),
+        );
+        expect(update.isError).not.toBe(true);
+        expect(parseText(update)).toEqual({ ok: true, task: "update-check", run: null });
+        expect(opsPolicyMocks.runOpsPolicyTick).toHaveBeenCalledWith(runtime, expect.any(Date), { manual: true });
+        expect(opsHygieneMocks.runOpsHygiene).not.toHaveBeenCalled();
+
+        const prune = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_run_task", arguments: { task: "prune" } }),
+        );
+        expect(prune.isError).not.toBe(true);
+        expect(parseText(prune)).toEqual({ ok: true, task: "prune", run });
+        expect(opsHygieneMocks.runOpsHygiene).toHaveBeenCalledWith(runtime, expect.any(Date), { manual: true });
+
+        opsPolicyMocks.runOpsPolicyTick.mockClear();
+        opsHygieneMocks.runOpsHygiene.mockClear();
+        for (const args of [{ task: "restart-all" }, {}, { task: 1 }] as Array<Record<string, unknown>>) {
+            const invalid = await withClient(runtime, principal(["admin"]), (client) =>
+                client.callTool({ name: "ops_run_task", arguments: args }),
+            );
+            expect(invalid.isError).toBe(true);
+        }
+        expect(opsPolicyMocks.runOpsPolicyTick).not.toHaveBeenCalled();
+        expect(opsHygieneMocks.runOpsHygiene).not.toHaveBeenCalled();
+
+        opsHygieneMocks.runOpsHygiene.mockRejectedValue(new Error("Docker socket unavailable"));
+        const failed = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_run_task", arguments: { task: "prune" } }),
+        );
+        expect(failed.isError).toBe(true);
+        expect(parseText(failed)).toMatchObject({
+            ok: false,
+            error: { code: "internal", message: "Docker socket unavailable" },
+        });
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({ tool: "ops_run_task", requiredScope: "admin", ok: false, errorCode: "internal" }),
+        );
     });
 });

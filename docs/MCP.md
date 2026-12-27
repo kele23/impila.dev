@@ -161,6 +161,12 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_snapshot_delete` | `stack`, `snapshotId`, `target?` | Delete one snapshot from the local or paired-node backup store |
 | `stack_move` | `stack`, `target`, `source?`, `keepSource?`, `copyData?` | Move (or clone with `keepSource`) a stack between this node and a paired node; volume-preserving v2 when the target supports it, legacy file-only move otherwise. `source` defaults to `""` (this node). Admin scope because it can delete the source stack |
 | `node_drain` | `target`, `dryRun?`, `keepSource?`, `stacks?` | Move local managed stacks sequentially to a paired node (admin-only); `dryRun` preflights and reports planned/failed stacks without moving, a real run stops at the first failure |
+| `ops_config_get` | — | Get the public ops config (webhook secret masked as `secretSet`) |
+| `ops_config_set` | `config` (object) | Replace the ops config: alert webhook/thresholds/cooldown, per-stack update/heal policies, hygiene settings and update timings. Validate fields server-side; omit the webhook secret to keep the stored one or pass `""` to clear it |
+| `ops_events_list` | `limit?` (1–200, default 50), `kind?` | Recent alert events (kind, subject, message, status, attempts, error, timestamps) |
+| `ops_runs_list` | `limit?` (1–200, default 50), `kind?` | Recent ops runs (update, heal, prune) with status and bounded detail |
+| `ops_inventory` | — | Local and paired-peer capacity/host inventory |
+| `ops_run_task` | `task` (`update-check` or `prune`) | Run the update/heal policy tick or configured prune commands manually |
 
 ### Limits and safety
 
@@ -180,9 +186,13 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 - One stack operation at a time: concurrent operations on the same stack return a `busy`
   error. Log/exec commands use bounded `runCommand` timeouts and never leave keep-alive
   terminals attached.
- - Move v2 requires both nodes to advertise it; peers without the capability keep the legacy
-   file-only move. `stack_move` and `node_drain` act on the node serving the request (no
-   `node` relay); node drain is admin-only and stops at the first failed stack.
+- Move v2 requires both nodes to advertise it; peers without the capability keep the legacy
+  file-only move. `stack_move` and `node_drain` act on the node serving the request (no
+  `node` relay); node drain is admin-only and stops at the first failed stack.
+ - Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
+   HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
+   pull images and take snapshots, and prune tasks may remove unused images/build cache and
+   (when enabled) Compose-labelled orphan volumes; run them deliberately.
 - Files are confined to their stack directory with the same validation as the web UI
   (path traversal, symlink and size rules: read up to 256 KiB, write up to 768 KiB).
 - `stack_save` validates `.env` before writing and requires `expectedMtimeMs` when
