@@ -19,6 +19,7 @@ impila can pair independent instances ("nodes") with each other and manage the s
 - **Verified pairing** - both nodes derive the same short SAS code, which you compare over a trusted channel before trusting the link (for example in person, over a call or over another known-good channel).
 - **Per-node permissions** - every peer is granted only the `read`, `write` or `admin` scopes you choose, and you can change or revoke them at any time. User access is also scoped per instance.
 - **Encrypted tunnel** - every frame exchanged between paired nodes is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), even over plain `ws://`/`http://`. Use TLS/WSS as an additional layer of defense.
+- **Move stacks between nodes** - from a stack's actions menu, stop the stack on one node, copy its text files, start it on another paired node and remove the source. Docker volumes, images and absolute bind mounts stay where they are; remote endpoints need the `admin` peer scope.
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
 See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks, files, compose editing and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.

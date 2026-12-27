@@ -32,6 +32,7 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     createStackFile: "write",
     renameStackFile: "write",
     deleteStackFile: "write",
+    importStack: "write",
 
     // admin
     deleteStack: "admin",

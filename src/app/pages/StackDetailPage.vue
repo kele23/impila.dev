@@ -19,6 +19,7 @@
                                     :disabled="busy"
                                     @deploy-build="onDeploy(true)"
                                     @update="onUpdate"
+                                    @move="moveOpen = true"
                                     @down="onDown"
                                     @delete="onDelete"
                                 />
@@ -222,6 +223,7 @@
                                 :disabled="busy"
                                 @deploy-build="onDeploy(true)"
                                 @update="onUpdate"
+                                @move="moveOpen = true"
                                 @down="onDown"
                                 @delete="onDelete"
                             />
@@ -307,6 +309,7 @@
             @close="tagsOpen = false"
             @saved="onTagsSaved"
         />
+        <MoveStackModal :open="moveOpen" :stack-name="stackName" :source="endpoint" @close="moveOpen = false" />
     </div>
 </template>
 
@@ -353,6 +356,7 @@ import StackServicesTab from "../components/stacks/StackServicesTab.vue";
 import StackStatusChip from "../components/stacks/StackStatusChip.vue";
 import StackTerminalTab from "../components/stacks/StackTerminalTab.vue";
 import StackTagsModal from "../components/stacks/StackTagsModal.vue";
+import MoveStackModal from "../components/stacks/MoveStackModal.vue";
 import TerminalDock from "../components/terminal/TerminalDock.vue";
 import { useMobile } from "../components/stacks/useMobile";
 import {
@@ -401,6 +405,7 @@ const loadError = ref("");
 const serviceStatusMap = ref<ServiceStatusMap>({});
 const myAccess = ref<MyAccessRes | null>(null);
 const tagsOpen = ref(false);
+const moveOpen = ref(false);
 const activeTab = computed<TabKey>(() => {
     const raw = route.query.tab;
     const value = Array.isArray(raw) ? raw[0] : raw;

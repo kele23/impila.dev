@@ -328,7 +328,7 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 | Scope | Events |
 |---|---|
 | `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile` |
-| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile` |
+| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack` |
 | `admin` | `deleteStack`, `downStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
@@ -538,6 +538,38 @@ with an explicit `baseUrl`; the Nodes page itself always uses the browser origin
   caller-side token/user grants and the peer scope granted on the remote node (see MCP.md).
 - **Legacy agents**: the `agent` table (old URL/username/password rows) is dropped by migration
   v3; passwords are not migrated. Legacy remote agents and Socket.IO are no longer supported.
+
+## Moving stacks between nodes
+
+The browser can move a stack from one node to another (local or paired) with the top-level
+WS RPC `moveStack` and the **Move stack…** action in the stack menu. The orchestrating node
+performs the whole move:
+
+1. Check that the user has `Manage` on the source stack and `Create` on the target for the
+   source stack's tag set, that source and target are different, that the source has no
+   running compose operation and that no stack with that name exists on the target. Remote
+   endpoints must be online and grant this node the `admin` peer scope (needed for source
+   cleanup).
+2. Read the source stack's text files (recursive `listStackDir`/`readStackFile`, at most
+   100 files and 4 MiB total; binary, larger and deeply nested stacks are rejected before
+   anything is stopped or changed).
+3. Stop the source stack.
+4. Send the file map to the target with the internal `importStack` peer event (or import
+   locally). The target creates the stack directory exclusively, validates canonical
+   compose/.env content, imports the files and starts the stack with `docker compose up -d`.
+   If import or start fails, the target stops any partial services and removes the imported
+   directory; the source is restarted best-effort.
+5. Remove the source stack (`docker compose down --remove-orphans` plus directory removal),
+   move the stack's tag assignments from the source endpoint to the target endpoint in the
+   primary database and refresh the stack lists.
+
+Docker volumes, images, networks, container state and absolute bind-mount host paths are
+**not** moved: a stack that depends on host-local data must have matching paths and data on
+the target. Moving is only supported for text files under the stack directory; permissions,
+mtime, ownership, symlinks and empty directories are not preserved. If the source removal
+fails after the target is running, the RPC returns an error naming the partially moved
+state (target running, source still present) instead of hiding it. A process-local lock
+rejects concurrent moves of the same stack name.
 
 ## Limitations and roadmap
 

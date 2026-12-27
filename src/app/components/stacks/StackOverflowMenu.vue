@@ -19,6 +19,9 @@
             <button type="button" role="menuitem" class="ov-item" :disabled="disabled" @click="run('update')">
                 {{ t("updateStack") }}
             </button>
+            <button type="button" role="menuitem" class="ov-item" :disabled="disabled" data-cy="stack-move" @click="run('move')">
+                {{ t("stacks.move.action") }}
+            </button>
             <button type="button" role="menuitem" class="ov-item" :disabled="disabled" @click="run('down')">
                 {{ t("downStack") }}
             </button>
@@ -36,7 +39,7 @@ import MoreIcon from "./MoreIcon.vue";
 import { useDismiss } from "../../lib/dom";
 import { useI18n } from "../../lib/i18n";
 
-type MenuAction = "deploy-build" | "update" | "down" | "delete";
+type MenuAction = "deploy-build" | "update" | "move" | "down" | "delete";
 
 const props = withDefaults(defineProps<{ disabled?: boolean }>(), {
     disabled: false,
@@ -45,6 +48,7 @@ const props = withDefaults(defineProps<{ disabled?: boolean }>(), {
 const emit = defineEmits<{
     (e: "deploy-build"): void;
     (e: "update"): void;
+    (e: "move"): void;
     (e: "down"): void;
     (e: "delete"): void;
 }>();
@@ -75,6 +79,9 @@ function run(action: MenuAction): void {
             break;
         case "update":
             emit("update");
+            break;
+        case "move":
+            emit("move");
             break;
         case "down":
             emit("down");

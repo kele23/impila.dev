@@ -414,3 +414,26 @@ Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hard
       and bumping auth_version.
 - [ ] Follow-ups: universal step-up for sensitive admin RPCs, per-session JWT denylist/
       logout endpoint, audit attribution on the shared host console.
+
+## Cross-node stack move (2026-12-27)
+
+Branch `feat/stack-migration` (worktree `.agents/worktrees/feat/stack-migration`, stacked on
+`feat/peer-phase3`).
+- [x] Backend: new self-service `moveStack` RPC and `server/services/stack-move.ts`
+      orchestration: source/target authz, target-collision and source-operation preflight,
+      remote `admin` peer scope check, recursive text-file collection (100 files / 4 MiB,
+      binary/truncated rejected before stopping anything), stop source, atomic
+      `importStack`/`FileService.importStack` on the target (validates compose/.env, exclusive
+      directory creation, cleans up and restarts source on failure), source delete, tag
+      migration and stack-list refresh; process-local per-stack move lock.
+- [x] Peer scope `importStack` (write) and inbound handler; handler not exposed to browser
+      RPCs. UI: **Move stack…** action and `MoveStackModal` (target picker, warnings, busy and
+      error states), long-timeout client wrapper, refresh both endpoints, select target node
+      and navigate to the moved stack.
+- [x] Tests: stack move orchestration (local->peer, peer->local, rollback, authz/preflight,
+      collision/offline/missing scope, tag migration), FileService import atomicity and limits,
+      peer `importStack` relay/scope, UI helper tests.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test` (43 files /
+      339 tests), `pnpm build`; two-instance production run with a fake Docker CLI: stack
+      moved peer->local and local->peer with nested files, source removed, target collision
+      rejected with both copies preserved, unknown target rejected.

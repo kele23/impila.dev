@@ -8,6 +8,18 @@ export interface BaseRes {
     msgi18n?: boolean;
 }
 
+export interface MoveStackInput {
+    stackName: string;
+    source: string;
+    target: string;
+}
+
+export interface MoveStackRes extends BaseRes {
+    stackName?: string;
+    source?: string;
+    target?: string;
+}
+
 export type UserRole = "admin" | "user";
 
 export interface SessionUser {
