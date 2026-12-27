@@ -144,6 +144,23 @@ describe("Worker HTTP API", () => {
     expect(similar.headers.get("content-type")).toBe("text/html; charset=utf-8");
   });
 
+  it("redirects www requests to the apex domain preserving path and query", async () => {
+    const { env, counters } = createTestEnv();
+    const response = await worker.fetch(
+      new Request("https://www.impila.dev/demo/?tab=mcp"),
+      env,
+    );
+
+    expect(response.status).toBe(301);
+    expect(response.headers.get("location")).toBe("https://impila.dev/demo/?tab=mcp");
+    expect(response.headers.get("x-frame-options")).toBe("DENY");
+    expect(counters.idFromName).toBe(0);
+
+    const apex = await worker.fetch(apiRequest("/"), env);
+    expect(apex.status).toBe(200);
+    expect(apex.headers.get("location")).toBeNull();
+  });
+
   it("seeds a session, persists mutations and runs MCP through the Durable Object", async () => {
     const { env, sessions } = createTestEnv();
 

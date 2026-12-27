@@ -15,12 +15,25 @@ const SECURITY_HEADERS: Record<string, string> = {
   "X-Frame-Options": "DENY",
 };
 
+const APEX_HOST = "impila.dev";
+const WWW_HOST = "www.impila.dev";
+
 function withSecurityHeaders(source: Headers): Headers {
   const headers = new Headers(source);
   for (const [name, value] of Object.entries(SECURITY_HEADERS)) {
     headers.set(name, value);
   }
   return headers;
+}
+
+function redirectToApex(url: URL): Response {
+  url.protocol = "https:";
+  url.hostname = APEX_HOST;
+  url.port = "";
+  return new Response(null, {
+    status: 301,
+    headers: withSecurityHeaders(new Headers({ Location: url.toString() })),
+  });
 }
 
 function apiJson(
@@ -111,6 +124,9 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (url.hostname === WWW_HOST) {
+      return redirectToApex(url);
+    }
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       return handleApi(request, env);
     }

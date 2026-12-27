@@ -77,13 +77,11 @@ Alternatively set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the envi
 
 `.github/workflows/site-deploy.yml` deploys automatically on pushes to `main` once the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured. Without those secrets the workflow succeeds with a notice and skips the deploy step, so forks and fresh clones are not blocked.
 
-### Attaching impila.dev
+### Custom domains (`impila.dev` and `www.impila.dev`)
 
-At the time of writing the domain is not yet active in a Cloudflare account, so the custom-domain routes in `wrangler.jsonc` are commented out to keep the first deploy working anywhere.
+`wrangler.jsonc` declares both `impila.dev` and `www.impila.dev` as custom-domain routes. The zone `impila.dev` must be active in the Cloudflare account that owns the Worker, with the registrar pointing at Cloudflare's nameservers; a deploy then attaches the domains and creates their DNS records.
 
-1. Add `impila.dev` as a zone in the Cloudflare account that will own the Worker and switch the registrar to the assigned Cloudflare nameservers.
-2. Uncomment the `routes` block in `site/wrangler.jsonc` (apex and `www`) or attach the custom domains from **Workers & Pages -> impila-site -> Settings -> Domains & Routes**. If attaching in the dashboard, add `impila.dev` first and point `www` at it with a redirect rule (or let both serve the site).
-3. Run `pnpm --dir site deploy` from the repository root.
+Requests to `www.impila.dev` answer with a `301` redirect to the same path and query on `https://impila.dev`; the apex serves the site. The Worker handles the redirect, so it also applies to API and asset paths.
 
 No application secrets or runtime environment variables are required. The custom-domain step must happen in the Cloudflare account that holds the `impila.dev` zone; it cannot be done from this repository alone.
 
