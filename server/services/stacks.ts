@@ -22,6 +22,7 @@ import type { SettingsService } from "./settings";
 import { runCommand } from "./commands";
 import { getComposeCommandArgs } from "../../common/compose-command";
 import { isCanonicalComposeFile, isCanonicalRootFile, isStackEnvFile } from "../../common/stack-file-policy";
+import { detectOwnComposeProject } from "./self-stack";
 
 async function fileExists(file: string): Promise<boolean> {
     try {
@@ -535,6 +536,7 @@ export class Stack {
 
 export class StackService {
     protected managedStackList: Map<string, Stack> = new Map();
+    private ownComposeProject?: Promise<string | undefined>;
 
     constructor(
         readonly stacksDir: string,
@@ -544,6 +546,14 @@ export class StackService {
 
     static async composeFileExists(stacksDir: string, filename: string): Promise<boolean> {
         return Stack.composeFileExists(stacksDir, filename);
+    }
+
+    /** Compose project that runs this Impila instance, detected once and cached. */
+    private getOwnComposeProject(): Promise<string | undefined> {
+        if (!this.ownComposeProject) {
+            this.ownComposeProject = detectOwnComposeProject().catch(() => undefined);
+        }
+        return this.ownComposeProject;
     }
 
     /** Get the stack object from a stack name, optionally without FS checks. */
@@ -574,6 +584,7 @@ export class StackService {
 
     async getStackList(useCacheForManaged = false): Promise<Map<string, Stack>> {
         const stacksDir = this.stacksDir;
+        const ownComposeProject = await this.getOwnComposeProject();
         let stackList: Map<string, Stack>;
 
         // Use cached stack list?
@@ -593,6 +604,9 @@ export class StackService {
             }
 
             for (const filename of filenameList) {
+                if (filename === ownComposeProject) {
+                    continue;
+                }
                 try {
                     // Check if it is a directory
                     const stat = await fsAsync.stat(path.join(stacksDir, filename));
@@ -641,8 +655,9 @@ export class StackService {
 
             // This stack probably is not managed by Dockge, but we still want to show it
             if (!stack) {
-                // Skip the dockge stack if it is not managed by Dockge
-                if (composeStack.Name === "dockge") {
+                // Never list the Impila instance itself. The legacy "dockge" name stays
+                // skipped for instances that were renamed but still use that project name.
+                if (composeStack.Name === ownComposeProject || composeStack.Name === "dockge") {
                     continue;
                 }
                 stack = new Stack(this, composeStack.Name);
