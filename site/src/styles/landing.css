@@ -711,24 +711,13 @@ dd code {
   letter-spacing: 0.04em;
 }
 
-/* Light MCP section */
-.section--light {
-  --ink: #0f1720;
-  --muted: #526173;
-  --subtle: #697b8e;
-  --line: #d7e0ea;
-  --line-strong: #c2cedb;
-  --accent: #0a7ea4;
-  --accent-soft: rgba(10, 126, 164, 0.1);
-  --accent-line: rgba(10, 126, 164, 0.35);
-  background: #f3f6f9;
-  color: var(--ink);
-}
-.section--light p code,
-.section--light li code {
-  border-color: rgba(10, 126, 164, 0.16);
-  background: rgba(10, 126, 164, 0.08);
-  color: #0b4f68;
+/* MCP section — dark contrast band */
+.section--contrast {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background:
+    radial-gradient(ellipse 55% 80% at 85% 25%, rgba(76, 194, 255, 0.07), transparent 62%),
+    var(--surface-2);
 }
 .mcp {
   overflow: hidden;
@@ -784,12 +773,6 @@ dd code {
 }
 .checklist--dark li strong {
   color: var(--ink);
-}
-.text-link--light {
-  color: var(--ink);
-}
-.text-link--light:hover {
-  color: var(--accent);
 }
 .code-window {
   overflow: hidden;
@@ -880,22 +863,22 @@ dd code {
   gap: 10px;
   margin-top: 12px;
   padding: 11px 14px;
-  border: 1px solid #d5dee8;
+  border: 1px solid var(--line);
   border-radius: 8px;
-  background: #ffffff;
-  color: #526173;
+  background: var(--surface);
+  color: var(--muted);
   font-family: var(--mono);
   font-size: 10px;
 }
 .mcp__audit .mono {
-  color: #0f1720;
+  color: var(--ink);
 }
 .mcp__audit-tag {
   margin-left: auto;
   padding: 3px 6px;
   border-radius: 4px;
-  background: rgba(26, 127, 55, 0.12);
-  color: #1a7f37;
+  background: rgba(63, 185, 80, 0.12);
+  color: #3fb950;
   font-size: 9px;
   letter-spacing: 0.08em;
   text-transform: uppercase;

@@ -15,10 +15,10 @@
   },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DemoSession"] }],
   "observability": { "enabled": true }
-  // After implia.dev is active on this Cloudflare account, uncomment the routes
+  // After impila.dev is active on this Cloudflare account, uncomment the routes
   // below (or attach the custom domains from the dashboard) and run `pnpm deploy`.
   // "routes": [
-  //   { "pattern": "implia.dev", "custom_domain": true },
-  //   { "pattern": "www.implia.dev", "custom_domain": true }
+  //   { "pattern": "impila.dev", "custom_domain": true },
+  //   { "pattern": "www.impila.dev", "custom_domain": true }
   // ]
 }

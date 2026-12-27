@@ -22,7 +22,7 @@ const {
   noindex = false,
   jsonLd,
 } = Astro.props;
-const origin = Astro.site ?? new URL("https://implia.dev/");
+const origin = Astro.site ?? new URL("https://impila.dev/");
 const canonical = new URL(path, origin).href;
 const imageUrl = new URL(image, origin).href;
 const jsonLdString = jsonLd ? JSON.stringify(jsonLd).replace(/</g, "\\u003c") : null;
