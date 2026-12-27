@@ -7,6 +7,7 @@ import { parseStoredPeerScopes, type LocalNodeInfo, type PeerInfo, type PeerServ
 import type { ClientSession } from "../ws/session";
 import { stackHandlers } from "../ws/handlers/stacks";
 import { fileHandlers } from "../ws/handlers/files";
+import { stackImportHandlers } from "../ws/handlers/stack-import";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { generateNodeKeys, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
@@ -184,6 +185,8 @@ interface FakeRuntime {
         create: ReturnType<typeof vi.fn>;
         rename: ReturnType<typeof vi.fn>;
         delete: ReturnType<typeof vi.fn>;
+        importStack: ReturnType<typeof vi.fn>;
+        removeStackDir: ReturnType<typeof vi.fn>;
     };
     sendStackList: ReturnType<typeof vi.fn>;
     accessControl: { cleanupEndpoint: ReturnType<typeof vi.fn> };
@@ -231,6 +234,8 @@ function setupNode(nodeId: string): TestNode {
         updateStatus: vi.fn(async () => {}),
         toJSON: vi.fn(async (endpoint: string) => ({ name: "demo", endpoint })),
         getOperation: vi.fn((endpoint: string) => ({ endpoint })),
+        start: vi.fn(async () => 0),
+        stop: vi.fn(async () => 0),
         joinCombinedTerminal: vi.fn(async () => {}),
         joinOperationTerminal: vi.fn(),
     };
@@ -249,6 +254,8 @@ function setupNode(nodeId: string): TestNode {
             create: vi.fn(async () => ({})),
             rename: vi.fn(async () => ({})),
             delete: vi.fn(async () => ({})),
+            importStack: vi.fn(async () => {}),
+            removeStackDir: vi.fn(async () => {}),
         },
         sendStackList: vi.fn(async () => {}),
         accessControl: { cleanupEndpoint: vi.fn() },
@@ -507,16 +514,22 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("createStackFile")).toBe("write");
         expect(requiredPeerScope("renameStackFile")).toBe("write");
         expect(requiredPeerScope("deleteStackFile")).toBe("write");
+        expect(requiredPeerScope("importStack")).toBe("write");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(31);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(32);
     });
 
     it("covers every stack, file and terminal handler with a scope", () => {
-        for (const event of [...Object.keys(stackHandlers), ...Object.keys(fileHandlers), ...Object.keys(terminalHandlers)]) {
+        for (const event of [
+            ...Object.keys(stackHandlers),
+            ...Object.keys(fileHandlers),
+            ...Object.keys(stackImportHandlers),
+            ...Object.keys(terminalHandlers),
+        ]) {
             expect(requiredPeerScope(event), event).toBeDefined();
         }
     });
@@ -731,6 +744,16 @@ describe("PeerManager", () => {
         expect(lastAck(raw.frames, 3)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: write" });
         expect(b.runtime.fileService.write).not.toHaveBeenCalled();
 
+        raw.tunnel.sendFrame({
+            t: "call",
+            id: 5,
+            event: "importStack",
+            args: ["demo", { "compose.yaml": "services: {}", ".env": "A=1" }],
+        });
+        await waitFor(() => lastAck(raw.frames, 5) !== undefined);
+        expect(lastAck(raw.frames, 5)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: write" });
+        expect(b.runtime.fileService.importStack).not.toHaveBeenCalled();
+
         // Write scope allows the mutation and the reply carries the file metadata.
         b.manager.updatePeer("node-a", { scopes: ["write"] });
         raw.tunnel.sendFrame({
@@ -743,6 +766,21 @@ describe("PeerManager", () => {
         expect(lastAck(raw.frames, 4)?.[0]).toEqual({ ok: true, mtimeMs: 456, size: 34 });
         expect(b.runtime.fileService.write).toHaveBeenCalledWith("demo", "compose.yaml", "services: {}", null, { userId: 0 });
         expect(b.runtime.authz.requireStackAccess).not.toHaveBeenCalled();
+
+        raw.tunnel.sendFrame({
+            t: "call",
+            id: 6,
+            event: "importStack",
+            args: ["demo", { "compose.yaml": "services: {}", ".env": "A=1" }],
+        });
+        await waitFor(() => lastAck(raw.frames, 6) !== undefined);
+        expect(lastAck(raw.frames, 6)?.[0]).toEqual({ ok: true });
+        expect(b.runtime.fileService.importStack).toHaveBeenCalledWith(
+            "demo",
+            { "compose.yaml": "services: {}", ".env": "A=1" },
+            { userId: 0 },
+        );
+        expect(b.runtime.stackService.getStack).toHaveBeenCalledWith("demo");
 
         raw.tunnel.close(1000, "test-close");
     });

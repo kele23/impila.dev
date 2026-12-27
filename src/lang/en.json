@@ -531,6 +531,27 @@
             "downTitle": "Stop & Inactive",
             "downBody": "Stop and remove the containers of {name}? Volumes and files stay on disk."
         },
+        "move": {
+            "action": "Move stack…",
+            "title": "Move stack",
+            "description": "Move {name} to another node. The stack is stopped on the source, copied to the target and started there; the source copy is then removed.",
+            "stackLabel": "Stack",
+            "sourceLabel": "Source node",
+            "targetLabel": "Destination node",
+            "targetHint": "Only text stack files are copied. Choose an online node other than the source.",
+            "noTargets": "No other reachable node is available to move this stack to.",
+            "warningMove": "The source stack is stopped and removed after the target starts successfully.",
+            "warningData": "Named volumes, images and absolute bind mounts are not moved. Make sure the target node already has the images and any data it needs.",
+            "confirm": "Move stack",
+            "moving": "Moving stack…",
+            "busyHint": "This can take several minutes. Keep this window open until the move finishes.",
+            "success": "Stack \"{name}\" moved.",
+            "errors": {
+                "failed": "Could not move the stack.",
+                "timeout": "The move did not finish in time. Refresh the nodes to check its state.",
+                "generic": "Could not move the stack because the connection failed."
+            }
+        },
         "new": {
             "title": "New stack",
             "nameHint": "Lowercase letters, numbers, - and _ only. Leave empty to use the first service name.",
