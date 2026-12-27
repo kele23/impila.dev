@@ -1,0 +1,32 @@
+---
+import DemoConsole from "../components/demo/DemoConsole.vue";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import "../styles/demo.css";
+---
+
+<BaseLayout
+  title="Live demo — impila"
+  description="Try the impila console with a fake backend: start and stop stacks, ping paired nodes and call MCP tools with read or admin scopes. No signup, no Docker."
+  path="/demo/"
+>
+  <SiteHeader />
+  <main id="main" class="demo-page">
+    <div class="demo-wrap">
+      <header class="demo-intro">
+        <div>
+          <p class="eyebrow">Live demo</p>
+          <h1>Kick the tires.</h1>
+        </div>
+        <p>
+          This console runs on a fake backend served by a Cloudflare Worker. State is seeded per
+          visitor, stored in a Durable Object and reset whenever you like. No Docker, no signup,
+          nothing to break.
+        </p>
+      </header>
+      <DemoConsole client:load />
+    </div>
+  </main>
+  <SiteFooter />
+</BaseLayout>

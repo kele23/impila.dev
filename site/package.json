@@ -1,0 +1,33 @@
+{
+  "name": "impila-site",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Public website and interactive demo for impila.",
+  "scripts": {
+    "dev": "concurrently -k -n web,api -c cyan,magenta \"astro dev\" \"wrangler dev --port 8787\"",
+    "dev:web": "astro dev",
+    "dev:api": "wrangler dev --port 8787",
+    "build": "astro build",
+    "preview": "pnpm build && wrangler dev --port 8787",
+    "check": "astro check && vue-tsc --noEmit -p tsconfig.vue.json && tsc --noEmit -p worker/tsconfig.json",
+    "test": "vitest run",
+    "deploy": "pnpm build && wrangler deploy",
+    "deploy:dry-run": "pnpm build && wrangler deploy --dry-run --outdir /tmp/impila-site-worker"
+  },
+  "dependencies": {
+    "@astrojs/vue": "^7.1.7",
+    "astro": "^7.5.3",
+    "vue": "^3.5.48"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.12",
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "@types/node": "^24.19.5",
+    "concurrently": "^10.1.0",
+    "typescript": "~6.0.3",
+    "vitest": "^5.1.2",
+    "vue-tsc": "^3.4.5",
+    "wrangler": "^4.177.0"
+  }
+}

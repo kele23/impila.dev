@@ -1,0 +1,20 @@
+---
+import Brand from "./Brand.astro";
+import Icon from "./Icon.astro";
+---
+<header class="site-header" data-site-header>
+  <div class="container nav">
+    <Brand />
+    <nav class="nav__links" aria-label="Primary">
+      <a href="/#features">Features</a>
+      <a href="/#mesh">Mesh</a>
+      <a href="/#security">Security</a>
+      <a href="/#mcp">MCP</a>
+      <a href="/#install">Install</a>
+    </nav>
+    <div class="nav__actions">
+      <a class="nav__github" href="https://github.com/kele23/impila.dev" target="_blank" rel="noreferrer">GitHub <Icon name="external" /></a>
+      <a class="btn btn--primary btn--sm" href="/demo/">Live demo <Icon name="arrow-right" /></a>
+    </div>
+  </div>
+</header>

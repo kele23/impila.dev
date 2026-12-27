@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "impila-site",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-27",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "DEMO_SESSION", "class_name": "DemoSession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DemoSession"] }],
+  "observability": { "enabled": true }
+  // After implia.dev is active on this Cloudflare account, uncomment the routes
+  // below (or attach the custom domains from the dashboard) and run `pnpm deploy`.
+  // "routes": [
+  //   { "pattern": "implia.dev", "custom_domain": true },
+  //   { "pattern": "www.implia.dev", "custom_domain": true }
+  // ]
+}

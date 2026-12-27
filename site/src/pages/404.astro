@@ -1,0 +1,75 @@
+---
+import Icon from "../components/Icon.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import BaseLayout from "../layouts/BaseLayout.astro";
+import "../styles/landing.css";
+---
+
+<BaseLayout
+  title="Page not found — impila"
+  description="The page you were looking for is not here."
+  path="/404.html"
+  noindex
+>
+  <SiteHeader />
+  <main id="main" class="not-found">
+    <div class="container not-found__inner">
+      <p class="eyebrow">Error 404</p>
+      <h1>This stack doesn’t exist.</h1>
+      <p>The page may have been moved, or the compose file was never deployed. The dashboard is still up.</p>
+      <div class="not-found__actions">
+        <a class="btn btn--primary" href="/">Back to home <Icon name="arrow-right" /></a>
+        <a class="btn btn--ghost" href="/demo/">Open the live demo <Icon name="external" /></a>
+      </div>
+    </div>
+  </main>
+  <SiteFooter />
+</BaseLayout>
+
+<style>
+  .not-found {
+    position: relative;
+    overflow: hidden;
+    padding: 120px 0 140px;
+  }
+  .not-found::before {
+    content: "";
+    position: absolute;
+    top: -220px;
+    left: 50%;
+    width: 900px;
+    height: 600px;
+    transform: translateX(-50%);
+    background: radial-gradient(closest-side, rgba(76, 194, 255, 0.16), transparent 72%);
+    pointer-events: none;
+  }
+  .not-found__inner {
+    position: relative;
+    max-width: 720px;
+    margin-inline: auto;
+    text-align: center;
+  }
+  .not-found .eyebrow {
+    justify-content: center;
+    margin-bottom: 24px;
+  }
+  .not-found h1 {
+    font-size: clamp(2.8rem, 6vw, 5rem);
+    letter-spacing: -0.045em;
+  }
+  .not-found p:not(.eyebrow) {
+    max-width: 520px;
+    margin: 22px auto 0;
+    color: var(--muted);
+    font-size: 17px;
+    line-height: 1.7;
+  }
+  .not-found__actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 12px;
+    margin-top: 34px;
+  }
+</style>

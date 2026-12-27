@@ -24,6 +24,7 @@
         "tmp-logs/**",
         ".pnpm-store/**",
         "pnpm-lock.yaml",
+        "site/**",
         "src/lang/**"
     ],
     "quoteProps": "preserve"
