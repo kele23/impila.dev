@@ -227,4 +227,93 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 6,
+        name: "mcp-oauth",
+        up(db: DatabaseSync) {
+            const apiTokenTable = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'api_token'").get();
+            if (apiTokenTable) {
+                db.exec(`
+                    ALTER TABLE api_token ADD COLUMN kind TEXT NOT NULL DEFAULT 'pat';
+                    ALTER TABLE api_token ADD COLUMN oauth_client_id TEXT;
+                    ALTER TABLE api_token ADD COLUMN oauth_family_id TEXT;
+                    ALTER TABLE api_token ADD COLUMN resource TEXT;
+                `);
+            } else {
+                db.exec(`
+                    CREATE TABLE IF NOT EXISTS api_token (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        user_id INTEGER NOT NULL,
+                        label TEXT NOT NULL,
+                        prefix TEXT NOT NULL,
+                        token_hash TEXT NOT NULL UNIQUE,
+                        scopes TEXT NOT NULL,
+                        expires_at TEXT,
+                        revoked_at TEXT,
+                        last_used_at TEXT,
+                        created_at TEXT NOT NULL,
+                        kind TEXT NOT NULL DEFAULT 'pat',
+                        oauth_client_id TEXT,
+                        oauth_family_id TEXT,
+                        resource TEXT
+                    );
+                    CREATE INDEX IF NOT EXISTS index_api_token_user_id ON api_token(user_id);
+                    CREATE INDEX IF NOT EXISTS index_api_token_prefix ON api_token(prefix);
+                `);
+            }
+            db.exec(`
+                CREATE INDEX IF NOT EXISTS index_api_token_oauth_client ON api_token(oauth_client_id);
+                CREATE INDEX IF NOT EXISTS index_api_token_oauth_family ON api_token(oauth_family_id);
+
+                CREATE TABLE IF NOT EXISTS oauth_client (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    client_id TEXT NOT NULL UNIQUE,
+                    client_name TEXT NOT NULL,
+                    client_secret_hash TEXT,
+                    redirect_uris TEXT NOT NULL,
+                    grant_types TEXT NOT NULL,
+                    response_types TEXT NOT NULL,
+                    token_endpoint_auth_method TEXT NOT NULL,
+                    scope TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    last_used_at TEXT
+                );
+
+                CREATE TABLE IF NOT EXISTS oauth_authorization_code (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    code_hash TEXT NOT NULL UNIQUE,
+                    client_id TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    redirect_uri TEXT NOT NULL,
+                    scopes TEXT NOT NULL,
+                    resource TEXT NOT NULL,
+                    code_challenge TEXT NOT NULL,
+                    code_challenge_method TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    used_at TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS index_oauth_auth_code_client ON oauth_authorization_code(client_id);
+                CREATE INDEX IF NOT EXISTS index_oauth_auth_code_expires ON oauth_authorization_code(expires_at);
+
+                CREATE TABLE IF NOT EXISTS oauth_refresh_token (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    client_id TEXT NOT NULL,
+                    user_id INTEGER NOT NULL,
+                    family_id TEXT NOT NULL,
+                    scopes TEXT NOT NULL,
+                    resource TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS index_oauth_refresh_client ON oauth_refresh_token(client_id);
+                CREATE INDEX IF NOT EXISTS index_oauth_refresh_family ON oauth_refresh_token(family_id);
+                CREATE INDEX IF NOT EXISTS index_oauth_refresh_user ON oauth_refresh_token(user_id);
+            `);
+        },
+    },
 ];

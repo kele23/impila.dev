@@ -17,6 +17,7 @@ export interface AppConfig {
     peerDiscoveryPort: number;
     peerInvite?: string;
     peerUrl?: string;
+    publicUrl?: string;
 }
 
 interface CliArguments {
@@ -32,6 +33,7 @@ interface CliArguments {
     peerDiscoveryPort?: number;
     peerInvite?: string;
     peerUrl?: string;
+    publicUrl?: string;
 }
 
 function defaultStacksDir() {
@@ -93,6 +95,14 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
                 }
                 break;
             }
+            case "publicUrl": {
+                const [value, consumed] = readValue(i, inline);
+                if (value !== undefined) {
+                    args.publicUrl = value;
+                    i = consumed;
+                }
+                break;
+            }
             case "port": {
                 const [value, consumed] = readValue(i, inline);
                 const port = Number(value);
@@ -148,6 +158,8 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
     const peerInvite = rawPeerInvite?.trim() ? rawPeerInvite.trim() : undefined;
     const rawPeerUrl = args.peerUrl ?? process.env.IMPILA_PEER_URL ?? undefined;
     const peerUrl = rawPeerUrl?.trim() ? rawPeerUrl.trim() : undefined;
+    const rawPublicUrl = args.publicUrl ?? process.env.IMPILA_PUBLIC_URL ?? undefined;
+    const publicUrl = rawPublicUrl?.trim() ? rawPublicUrl.trim() : undefined;
 
     return {
         sslKey: args.sslKey ?? process.env.IMPILA_SSL_KEY ?? undefined,
@@ -162,6 +174,7 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
         peerDiscoveryPort,
         peerInvite,
         peerUrl,
+        publicUrl,
     };
 }
 

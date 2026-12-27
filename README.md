@@ -27,6 +27,7 @@ See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations gu
 
 impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`, so MCP clients can inspect and operate stacks with a scoped personal access token.
 
+- **OAuth 2.1** - OAuth-capable MCP clients can discover the authorization server, register dynamically, sign in with an impila account on the consent page and use short-lived access tokens with rotating refresh tokens; personal access tokens remain supported.
 - **Scoped tokens** - tokens start with `imp_`, are shown only once, stored as SHA-256 hashes and expire after 30, 90 or 365 days (or never). Scopes are hierarchical: `read`, `write`, `admin`.
 - **26 stack, file, container and node tools** - list this node and paired peers, inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion and `stack_exec`.
 - **Safe by default** - MCP always requires a token, even when normal authentication is disabled, and tokens inherit the owner's instance and tag grants. Per-token rate limits apply and calls are recorded in the `mcp_audit` table.
@@ -191,13 +192,14 @@ Rules to keep in mind:
 | `IMPILA_WEBAUTHN_ORIGINS` | same origin | Comma-separated allowed origins for passkeys behind a reverse proxy |
 | `IMPILA_WEBAUTHN_RP_ID` | request hostname | WebAuthn relying-party ID (for example `example.com`) |
 | `IMPILA_WEBAUTHN_RP_NAME` | `impila` | WebAuthn relying-party display name |
-| `IMPILA_PEER_DISCOVERY` | on | Signed UDP LAN discovery for nearby nodes (`false` disables it) |
-| `IMPILA_PEER_DISCOVERY_PORT` | `5355` | UDP port used to announce and listen for discovery beacons |
-| `IMPILA_PEER_INVITE` | - | Pairing link consumed at startup (single-use, remembered after success) |
-| `IMPILA_PEER_URL` | saved node URL | Reachable base URL advertised to peers and sent when consuming the startup invite |
-| `PUID` / `PGID` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
+| \`IMPILA_PUBLIC_URL\` | request origin | Canonical public origin for MCP OAuth metadata, redirects and token audience (set this behind a reverse proxy, for example \`https://impila.example.com\`) |
+| \`IMPILA_PEER_DISCOVERY\` | on | Signed UDP LAN discovery for nearby nodes (\`false\` disables it) |
+| \`IMPILA_PEER_DISCOVERY_PORT\` | \`5355\` | UDP port used to announce and listen for discovery beacons |
+| \`IMPILA_PEER_INVITE\` | - | Pairing link consumed at startup (single-use, remembered after success) |
+| \`IMPILA_PEER_URL\` | saved node URL | Reachable base URL advertised to peers and sent when consuming the startup invite |
+| \`PUID\` / \`PGID\` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
 
-The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase`, `--enableConsole`, `--peerDiscovery`, `--peerDiscoveryPort`, `--peerInvite` and `--peerUrl`.
+The built server also accepts matching CLI flags: \`--port\`, \`--hostname\`, \`--dataDir\`, \`--stacksDir\`, \`--sslKey\`, \`--sslCert\`, \`--sslKeyPassphrase\`, \`--enableConsole\`, \`--peerDiscovery\`, \`--peerDiscoveryPort\`, \`--peerInvite\`, \`--peerUrl\` and \`--publicUrl\`.
 
 Compatibility flags still recognized: `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`, `TEST_CHECK_VERSION=1`.
 
@@ -254,6 +256,8 @@ Create a personal access token from the account menu (**API tokens**), then poin
 ```
 
 The token travels in the `Authorization` header and is never accepted as a query parameter; use HTTPS whenever impila is reachable from other machines. See [docs/MCP.md](./docs/MCP.md) for all tools, scopes and limits.
+
+OAuth-capable clients can omit the static token and use the standard discovery flow instead: `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` advertise the endpoints, registration is at `/oauth/register`, the browser opens `/oauth/authorize` (which redirects to the `/oauth/consent` page after sign-in), and tokens/revocation live at `/oauth/token` and `/oauth/revoke`. Set `IMPILA_PUBLIC_URL` to the external origin when impila sits behind a reverse proxy.
 
 ### Pairing nodes
 

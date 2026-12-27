@@ -1033,5 +1033,44 @@
             "stepUpCancelled": "Re-authentication with a passkey was cancelled.",
             "stepUpFailed": "Re-authentication with a passkey failed. Try again."
         }
+    },
+    "oauth": {
+        "title": "Authorize access",
+        "subtitle": "An MCP client is requesting permission to act on your impila account.",
+        "loading": "Loading authorization request…",
+        "processing": "Processing…",
+        "client": "Client",
+        "resource": "Target server",
+        "redirectUri": "Redirect URI",
+        "scopesTitle": "Requested permissions",
+        "scopes": {
+            "read": {
+                "label": "Read",
+                "description": "List stacks and nodes, inspect files, and read logs, service status and stats."
+            },
+            "write": {
+                "label": "Write",
+                "description": "Create, edit and save stacks and files; deploy, start, stop, restart and update stacks; run bounded stack commands."
+            },
+            "admin": {
+                "label": "Admin",
+                "description": "Run destructive actions such as deleting stacks or docker compose down, open a terminal on a stack, and perform admin-only operations. Includes write and read."
+            },
+            "unknown": {
+                "description": "This scope is not described by impila. Review the client before granting it."
+            }
+        },
+        "warningWrite": "This client will be able to change your stacks and files on this server. Only authorize it if you trust it.",
+        "warningAdmin": "This client can delete stacks, tear them down, run admin-only operations and open a terminal on this server. Only authorize it if you fully trust it.",
+        "approve": "Authorize",
+        "deny": "Deny",
+        "invalidTitle": "Invalid authorization request",
+        "invalidHint": "Close this page and start the authorization again from your MCP client.",
+        "invalidDescription": "This authorization request could not be loaded. It may be incomplete or expired.",
+        "errors": {
+            "missingParams": "This authorization request is missing required parameters.",
+            "timeout": "The server did not respond in time. Try again.",
+            "generic": "The request failed. Try again."
+        }
     }
 }

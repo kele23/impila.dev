@@ -359,3 +359,28 @@ Branch `feat/peer-phase3` (worktree `.agents/worktrees/feat/peer-phase3`).
       323 tests), `pnpm build`; two-instance production run (paired over the real tunnel): remote
       list/read/write/create/rename/delete succeeded, disk content matched, traversal rejected,
       and a read-only peer scope denied a remote write without touching disk.
+
+## MCP OAuth 2.1 (2026-12-27)
+
+Branch `feat/mcp-oauth` (worktree `.agents/worktrees/feat/mcp-oauth`).
+- [x] Storage: migration v6 adds `api_token.kind/oauth_client_id/oauth_family_id/resource`
+      plus `oauth_client`, `oauth_authorization_code` and `oauth_refresh_token` (legacy-safe
+      for version-2 databases); OAuth access tokens reuse hashed `api_token` rows with
+      `kind='oauth'` so existing scope, user-grant, rate-limit and audit paths apply.
+- [x] Endpoints: RFC 9728 protected-resource metadata (`/.well-known/oauth-protected-resource`
+      and `/mcp` variant), RFC 8414 authorization-server metadata, RFC 7591 dynamic client
+      registration, PKCE S256 authorization with `/oauth/authorize` -> `/oauth/consent`,
+      token endpoint (`authorization_code` + rotating `refresh_token` with family reuse
+      revocation and scope narrowing), RFC 7009 revocation and
+      `IMPILA_PUBLIC_URL`/`--publicUrl` canonical origin handling.
+- [x] Consent UI and RPCs: `OAuthConsentPage` on `/oauth/consent` with scope warnings and
+      approve/deny actions over authenticated `getOAuthConsentRequest`/`decideOAuthConsent`;
+      access tokens are resource-bound and never bypass `IMPILA_DISABLE_AUTH`.
+- [x] Tests: OAuth service (registration, validation, PKCE, single-use codes, refresh
+      rotation/reuse, scope downgrade/upgrade, client auth, revocation, rate limits), HTTP
+      routes (metadata, DCR, authorize redirect, token/revoke, origin/errors), consent RPCs,
+      migration version/table assertions and MCP 401 metadata header.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test`
+      (43 files / 343 tests), `pnpm build`; production two-process verification of metadata,
+      DCR, authorize redirect, consent RPC, token exchange, MCP `initialize` with the OAuth
+      access token, refresh rotation, revocation and post-revoke 401.

@@ -13,6 +13,7 @@ import { tokenHandlers } from "./handlers/tokens";
 import { userHandlers } from "./handlers/users";
 import { passkeyHandlers } from "./handlers/passkeys";
 import { accessHandlers } from "./handlers/access";
+import { oauthHandlers } from "./handlers/oauth";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -25,6 +26,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...userHandlers,
     ...passkeyHandlers,
     ...accessHandlers,
+    ...oauthHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
@@ -60,6 +62,8 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "finishPasskeyStepUp",
     "removePasskey",
     "getMyAccess",
+    "getOAuthConsentRequest",
+    "decideOAuthConsent",
     // File handlers enforce per-stack view/manage grants inside the handler.
     "listStackDir",
     "readStackFile",

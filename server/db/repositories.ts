@@ -117,6 +117,10 @@ export interface ApiTokenRow {
     revoked_at: string | null;
     last_used_at: string | null;
     created_at: string;
+    kind: string;
+    oauth_client_id: string | null;
+    oauth_family_id: string | null;
+    resource: string | null;
 }
 
 export interface McpAuditRow {
@@ -799,12 +803,16 @@ export class ApiTokenRepository {
         return this.db.get<ApiTokenRow>("SELECT * FROM api_token WHERE id = ?", [id]);
     }
 
+    findByTokenHash(tokenHash: string): ApiTokenRow | undefined {
+        return this.db.get<ApiTokenRow>("SELECT * FROM api_token WHERE token_hash = ?", [tokenHash]);
+    }
+
     findByPrefix(prefix: string): ApiTokenRow[] {
         return this.db.all<ApiTokenRow>("SELECT * FROM api_token WHERE prefix = ?", [prefix]);
     }
 
     listByUser(userId: number): ApiTokenRow[] {
-        return this.db.all<ApiTokenRow>("SELECT * FROM api_token WHERE user_id = ? ORDER BY id DESC", [userId]);
+        return this.db.all<ApiTokenRow>("SELECT * FROM api_token WHERE user_id = ? AND kind = 'pat' ORDER BY id DESC", [userId]);
     }
 
     updateLastUsed(id: number, lastUsedAt: string) {
@@ -818,6 +826,45 @@ export class ApiTokenRepository {
             userId,
         ]);
         return result.changes > 0;
+    }
+
+    insertOAuth(row: {
+        userId: number;
+        label: string;
+        prefix: string;
+        tokenHash: string;
+        scopes: string;
+        expiresAt: string;
+        createdAt: string;
+        oauthClientId: string;
+        familyId: string;
+        resource: string;
+    }): ApiTokenRow {
+        const result = this.db.run(
+            "INSERT INTO api_token (user_id, label, prefix, token_hash, scopes, expires_at, revoked_at, last_used_at, created_at, kind, oauth_client_id, oauth_family_id, resource) " +
+                "VALUES (?, ?, ?, ?, ?, ?, NULL, NULL, ?, 'oauth', ?, ?, ?)",
+            [
+                row.userId,
+                row.label,
+                row.prefix,
+                row.tokenHash,
+                row.scopes,
+                row.expiresAt,
+                row.createdAt,
+                row.oauthClientId,
+                row.familyId,
+                row.resource,
+            ],
+        );
+        return this.findById(result.lastInsertRowid) as ApiTokenRow;
+    }
+
+    revokeOAuthFamily(familyId: string, revokedAt: string): number {
+        const result = this.db.run(
+            "UPDATE api_token SET revoked_at = ? WHERE oauth_family_id = ? AND kind = 'oauth' AND revoked_at IS NULL",
+            [revokedAt, familyId],
+        );
+        return result.changes;
     }
 }
 
@@ -848,5 +895,181 @@ export class McpAuditRepository {
     count(): number {
         const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM mcp_audit");
         return Number(row?.count ?? 0);
+    }
+}
+
+export interface OAuthClientRow {
+    id: number;
+    client_id: string;
+    client_name: string;
+    client_secret_hash: string | null;
+    redirect_uris: string;
+    grant_types: string;
+    response_types: string;
+    token_endpoint_auth_method: string;
+    scope: string;
+    created_at: string;
+    last_used_at: string | null;
+}
+
+export class OAuthClientRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        clientId: string;
+        clientName: string;
+        clientSecretHash: string | null;
+        redirectUris: string;
+        grantTypes: string;
+        responseTypes: string;
+        tokenEndpointAuthMethod: string;
+        scope: string;
+        createdAt: string;
+    }): OAuthClientRow {
+        this.db.run(
+            "INSERT INTO oauth_client (client_id, client_name, client_secret_hash, redirect_uris, grant_types, response_types, token_endpoint_auth_method, scope, created_at, last_used_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+            [
+                row.clientId,
+                row.clientName,
+                row.clientSecretHash,
+                row.redirectUris,
+                row.grantTypes,
+                row.responseTypes,
+                row.tokenEndpointAuthMethod,
+                row.scope,
+                row.createdAt,
+            ],
+        );
+        return this.findByClientId(row.clientId) as OAuthClientRow;
+    }
+
+    findByClientId(clientId: string): OAuthClientRow | undefined {
+        return this.db.get<OAuthClientRow>("SELECT * FROM oauth_client WHERE client_id = ?", [clientId]);
+    }
+
+    count(): number {
+        const row = this.db.get<{ count: number }>("SELECT COUNT(*) AS count FROM oauth_client");
+        return Number(row?.count ?? 0);
+    }
+
+    touch(clientId: string, lastUsedAt: string) {
+        this.db.run("UPDATE oauth_client SET last_used_at = ? WHERE client_id = ?", [lastUsedAt, clientId]);
+    }
+}
+
+export interface OAuthAuthorizationCodeRow {
+    id: number;
+    code_hash: string;
+    client_id: string;
+    user_id: number;
+    redirect_uri: string;
+    scopes: string;
+    resource: string;
+    code_challenge: string;
+    code_challenge_method: string;
+    expires_at: string;
+    used_at: string | null;
+    created_at: string;
+}
+
+export class OAuthAuthorizationCodeRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        codeHash: string;
+        clientId: string;
+        userId: number;
+        redirectUri: string;
+        scopes: string;
+        resource: string;
+        codeChallenge: string;
+        codeChallengeMethod: string;
+        expiresAt: string;
+        createdAt: string;
+    }): OAuthAuthorizationCodeRow {
+        this.db.run(
+            "INSERT INTO oauth_authorization_code (code_hash, client_id, user_id, redirect_uri, scopes, resource, code_challenge, code_challenge_method, expires_at, used_at, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            [
+                row.codeHash,
+                row.clientId,
+                row.userId,
+                row.redirectUri,
+                row.scopes,
+                row.resource,
+                row.codeChallenge,
+                row.codeChallengeMethod,
+                row.expiresAt,
+                row.createdAt,
+            ],
+        );
+        return this.findByCodeHash(row.codeHash) as OAuthAuthorizationCodeRow;
+    }
+
+    findByCodeHash(codeHash: string): OAuthAuthorizationCodeRow | undefined {
+        return this.db.get<OAuthAuthorizationCodeRow>("SELECT * FROM oauth_authorization_code WHERE code_hash = ?", [codeHash]);
+    }
+
+    consume(id: number, usedAt: string): boolean {
+        const result = this.db.run("UPDATE oauth_authorization_code SET used_at = ? WHERE id = ? AND used_at IS NULL", [usedAt, id]);
+        return result.changes > 0;
+    }
+
+    deleteExpired(nowIso: string): number {
+        const result = this.db.run("DELETE FROM oauth_authorization_code WHERE expires_at <= ?", [nowIso]);
+        return result.changes;
+    }
+}
+
+export interface OAuthRefreshTokenRow {
+    id: number;
+    token_hash: string;
+    client_id: string;
+    user_id: number;
+    family_id: string;
+    scopes: string;
+    resource: string;
+    expires_at: string;
+    revoked_at: string | null;
+    created_at: string;
+}
+
+export class OAuthRefreshTokenRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        tokenHash: string;
+        clientId: string;
+        userId: number;
+        familyId: string;
+        scopes: string;
+        resource: string;
+        expiresAt: string;
+        createdAt: string;
+    }): OAuthRefreshTokenRow {
+        this.db.run(
+            "INSERT INTO oauth_refresh_token (token_hash, client_id, user_id, family_id, scopes, resource, expires_at, revoked_at, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            [row.tokenHash, row.clientId, row.userId, row.familyId, row.scopes, row.resource, row.expiresAt, row.createdAt],
+        );
+        return this.findByTokenHash(row.tokenHash) as OAuthRefreshTokenRow;
+    }
+
+    findByTokenHash(tokenHash: string): OAuthRefreshTokenRow | undefined {
+        return this.db.get<OAuthRefreshTokenRow>("SELECT * FROM oauth_refresh_token WHERE token_hash = ?", [tokenHash]);
+    }
+
+    revoke(id: number, revokedAt: string): boolean {
+        const result = this.db.run("UPDATE oauth_refresh_token SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", [revokedAt, id]);
+        return result.changes > 0;
+    }
+
+    revokeFamily(familyId: string, revokedAt: string): number {
+        const result = this.db.run("UPDATE oauth_refresh_token SET revoked_at = ? WHERE family_id = ? AND revoked_at IS NULL", [
+            revokedAt,
+            familyId,
+        ]);
+        return result.changes;
     }
 }

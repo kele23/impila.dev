@@ -180,7 +180,7 @@ export class ApiTokenService {
         }
 
         const existing = this.tokens.findById(id);
-        if (!existing || existing.user_id !== userId) {
+        if (!existing || existing.user_id !== userId || (existing.kind ?? "pat") !== "pat") {
             throw new Error("API token not found");
         }
 
@@ -191,7 +191,11 @@ export class ApiTokenService {
         return toMeta(updated);
     }
 
-    async authenticate(rawToken: unknown): Promise<ApiTokenPrincipal | null> {
+    /**
+     * Authenticate a PAT or OAuth access token. OAuth tokens are bound to the
+     * canonical MCP resource and are only accepted when the caller asserts it.
+     */
+    async authenticate(rawToken: unknown, expectedResource?: string): Promise<ApiTokenPrincipal | null> {
         if (
             typeof rawToken !== "string" ||
             rawToken.length === 0 ||
@@ -220,6 +224,14 @@ export class ApiTokenService {
 
         const now = this.now();
         if (matched.revoked_at !== null) {
+            return null;
+        }
+        const kind = matched.kind ?? "pat";
+        if (kind === "oauth") {
+            if (!expectedResource || matched.resource !== expectedResource) {
+                return null;
+            }
+        } else if (kind !== "pat") {
             return null;
         }
         if (matched.expires_at !== null) {
