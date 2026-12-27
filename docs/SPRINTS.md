@@ -384,3 +384,33 @@ Branch `feat/mcp-oauth` (worktree `.agents/worktrees/feat/mcp-oauth`).
       (43 files / 343 tests), `pnpm build`; production two-process verification of metadata,
       DCR, authorize redirect, consent RPC, token exchange, MCP `initialize` with the OAuth
       access token, refresh rotation, revocation and post-revoke 401.
+
+## Security hardening pass (2026-12-27)
+
+Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hardening`).
+- [x] Sessions/JWT: `IMPILA_SESSION_TTL_HOURS`/`--sessionTtlHours` (default 168 h),
+      `expiresIn`, HS256 allow-list on verify, fresh token + user returned from
+      `changePassword`, `resetAllSessions` admin RPC (rotates the secret live, bumps every
+      auth_version, disconnects other sockets) and `pnpm reset-sessions` CLI; invite
+      redemption disconnects existing sockets.
+- [x] Auth/2FA review: legacy TOTP columns are ignored so stale flags no longer lock out
+      password login (passkeys are the supported second factor); password login limited per
+      IP+username and per IP without counting successes; passkey/recovery/invite attempts
+      per IP; passkey finish challenges bound to the session user; reset-password enforces
+      strength.
+- [x] Console/audit: kill-switch now rejects input on an already-open main console and
+      `consoleAllow=false` terminates the console PTY; console audit log handler is
+      explicitly admin-only; `global.env` is preserved unless explicitly supplied.
+- [x] Transport: MCP rate-limit IP obeys `trustProxy`; Nitro middleware adds nosniff,
+      frame-deny/frame-ancestors, referrer, permissions and COOP headers.
+- [x] Tests/docs: JWT expiry/rotation/revocation and console kill-switch specs; audit
+      findings, residual risks and hardened deployment checklist in docs/HARDENING.md, with
+      README/SECURITY/PLAN updates.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test`
+      (41 files / 323 tests), `pnpm build`; live header check on `/` and `/api/health`;
+      production server check of the 1 h JWT TTL, changePassword token rotation (old token
+      rejected/new accepted), resetAllSessions wrong-password denial + secret/av rotation and
+      token swap, login throttling, and the reset-sessions CLI rotating the stored secret
+      and bumping auth_version.
+- [ ] Follow-ups: universal step-up for sensitive admin RPCs, per-session JWT denylist/
+      logout endpoint, audit attribution on the shared host console.

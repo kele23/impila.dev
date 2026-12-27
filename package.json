@@ -37,7 +37,8 @@
         "start-docker": "docker run --rm -p 5001:5001 --name impila ghcr.io/kele23/impila.dev:latest",
         "mark-as-nightly": "tsx ./scripts/mark-as-nightly.ts",
         "reformat-changelog": "tsx ./scripts/reformat-changelog.ts",
-        "reset-password": "tsx ./scripts/reset-password.ts"
+        "reset-password": "tsx ./scripts/reset-password.ts",
+        "reset-sessions": "tsx ./scripts/reset-sessions.ts"
     },
     "dependencies": {
         "@homebridge/node-pty-prebuilt-multiarch": "0.15.0",

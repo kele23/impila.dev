@@ -46,8 +46,8 @@ import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
 import { detectDockerMode, type DockerMode } from "./services/docker";
 import { ClientSession, type WsPeerLike } from "./ws/session";
-import { generatePasswordHash } from "./password-hash";
-import { genSecret, isDev } from "../common/util-common";
+import { isDev } from "../common/util-common";
+import { ensureJwtSecret } from "./services/session-security";
 import { log } from "./log";
 
 const ERROR_HANDLERS_KEY = Symbol.for("dockge.error-handlers");
@@ -178,7 +178,7 @@ export class Runtime {
         this.mcpAuditRepo = new McpAuditRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
-        this.auth = new AuthService(this.userRepo);
+        this.auth = new AuthService(this.userRepo, config.sessionTtlHours * 60 * 60);
         this.authz = new AuthzService(this.userRepo, this.tagRepo, this.userTagGrantRepo, this.userInstanceRepo, this.stackTagRepo);
         this.accessControl = new AccessControlService(
             this.userRepo,
@@ -308,14 +308,7 @@ export class Runtime {
         const existing = this.settingRepo.getValue("jwtSecret");
         if (!existing) {
             log.info("server", "JWT secret is not found, generate one.");
-            const value = generatePasswordHash(genSecret());
-            const bean = this.settingRepo.findByKey("jwtSecret");
-            if (bean) {
-                this.settingRepo.updateValueByKey("jwtSecret", value);
-            } else {
-                this.settingRepo.insert("jwtSecret", value, null);
-            }
-            this.jwtSecret = value;
+            this.jwtSecret = ensureJwtSecret(this.settingRepo);
             log.info("server", "Stored JWT secret into database");
         } else {
             log.debug("server", "Load JWT secret from database.");

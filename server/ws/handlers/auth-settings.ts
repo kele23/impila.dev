@@ -4,10 +4,12 @@ import * as path from "node:path";
 import { callbackError, checkLogin, ValidationError } from "../../util";
 import type { RpcHandler } from "../context";
 import type { ClientSession } from "../session";
-import { loginRateLimiter } from "../../rate-limiter";
+import { passwordLoginFailureLimiter, passwordLoginIpLimiter } from "../../rate-limiter";
 import { composerizeDockerRun } from "../../services/composerize";
+import { MainTerminal } from "../../services/terminals";
 import { log } from "../../log";
 import type { LooseObject } from "../../../common/util-common";
+import { revokeAllSessions, rotateJwtSecret } from "../../services/session-security";
 
 const GLOBAL_ENV_PLACEHOLDER = "# VARIABLE=value #comment";
 
@@ -39,54 +41,45 @@ const login: RpcHandler = async (ctx, args, reply) => {
 
     log.info("auth", `Login by username + password. IP=${clientIP}`);
 
+    const data = rawData as LooseObject;
     if (!rawData) {
         return;
     }
-
-    // Login Rate Limit
-    if (!(await loginRateLimiter.pass(reply as (err: object) => void))) {
-        log.info("auth", `Too many failed requests. IP=${clientIP}`);
+    const usernameKey = typeof data.username === "string" ? data.username.trim().toLowerCase() : "";
+    const accountKey = clientIP + "|" + usernameKey;
+    const ipBlocked = passwordLoginIpLimiter.blocked(clientIP);
+    const accountBlocked = passwordLoginFailureLimiter.blocked(accountKey);
+    if (!ipBlocked.allowed || !accountBlocked.allowed) {
+        log.info("auth", `Too many failed login requests. IP=${clientIP}`);
+        reply({
+            ok: false,
+            msg: "Too frequently, try again later.",
+        });
         return;
     }
-
-    const data = rawData as LooseObject;
     const user = runtime.auth.login(data.username, data.password);
 
     if (user) {
-        if (user.twofa_status === 0) {
-            void runtime.afterLogin(session, user).catch((error) => {
-                log.error("server", error);
-            });
-
-            log.info("auth", `Successfully logged in user ${data.username}. IP=${clientIP}`);
-
-            reply({
-                ok: true,
-                token: runtime.auth.createJWT(user, runtime.jwtSecret),
-                user: runtime.users.getSessionUser(user.id),
-            });
-            return;
+        if (user.twofa_status === 1) {
+            // Legacy TOTP was never implemented in this tree; passkeys are the
+            // supported second factor. Do not lock out accounts with a stale flag.
+            log.warn("auth", `Ignoring legacy TOTP flag for user ${data.username}; passkeys are the supported second factor.`);
         }
-
-        if (user.twofa_status === 1 && !data.token) {
-            log.info("auth", `2FA token required for user ${data.username}. IP=${clientIP}`);
-
-            reply({
-                tokenRequired: true,
-            });
-            return;
-        }
-
-        // Two-factor authentication is not implemented: the legacy code
-        // referenced an undeclared `notp` module. Reject tokens cleanly
-        // instead of crashing the handler.
-        log.warn("auth", `Invalid token provided for user ${data.username}. IP=${clientIP}`);
-        reply({
-            ok: false,
-            msg: "authInvalidToken",
-            msgi18n: true,
+        void runtime.afterLogin(session, user).catch((error) => {
+            log.error("server", error);
         });
+
+        log.info("auth", `Successfully logged in user ${data.username}. IP=${clientIP}`);
+
+        reply({
+            ok: true,
+            token: runtime.auth.createJWT(user, runtime.jwtSecret),
+            user: runtime.users.getSessionUser(user.id),
+        });
+        return;
     } else {
+        passwordLoginFailureLimiter.hit(accountKey);
+        passwordLoginIpLimiter.hit(clientIP);
         log.warn("auth", `Incorrect username or password for user ${data.username}. IP=${clientIP}`);
 
         reply({
@@ -164,6 +157,8 @@ const changePassword: RpcHandler = async (ctx, args, reply) => {
         reply({
             ok: true,
             msg: "Password has been updated successfully.",
+            token: ctx.runtime.auth.createJWT(user, ctx.runtime.jwtSecret),
+            user: ctx.runtime.users.getSessionUser(user.id),
         });
     } catch (e) {
         if (e instanceof Error) {
@@ -203,7 +198,7 @@ const getSettings: RpcHandler = async (ctx, args, reply) => {
 const getConsoleAuditLog: RpcHandler = async (ctx, args, reply) => {
     const [limit, offset] = args;
     try {
-        checkLogin(ctx.session);
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
 
         const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 200);
         const safeOffset = Math.max(Number(offset) || 0, 0);
@@ -242,19 +237,27 @@ const setSettings: RpcHandler = async (ctx, args, reply) => {
             runtime.auth.verifyCurrentPassword(session.userID as number, currentPassword);
         }
 
-        // Handle global.env
-        const envPath = path.join(runtime.stacksDir, "global.env");
-        if (data.globalENV && data.globalENV !== GLOBAL_ENV_PLACEHOLDER) {
-            await fsAsync.writeFile(envPath, data.globalENV);
-        } else {
-            await fsAsync.rm(envPath, {
-                recursive: true,
-                force: true,
-            });
+        // Handle global.env only when the caller actually provided it.
+        if (Object.prototype.hasOwnProperty.call(data, "globalENV")) {
+            const envPath = path.join(runtime.stacksDir, "global.env");
+            if (data.globalENV && data.globalENV !== GLOBAL_ENV_PLACEHOLDER) {
+                await fsAsync.writeFile(envPath, data.globalENV);
+            } else {
+                await fsAsync.rm(envPath, {
+                    recursive: true,
+                    force: true,
+                });
+            }
+            delete data.globalENV;
         }
-        delete data.globalENV;
 
         await runtime.settings.setSettings("general", data);
+        if (data.consoleAllow === false) {
+            const terminal = runtime.terminalService.getTerminal("console");
+            if (terminal instanceof MainTerminal) {
+                terminal.forceKill();
+            }
+        }
 
         reply({
             ok: true,
@@ -305,6 +308,26 @@ const composerize: RpcHandler = async (ctx, args, reply) => {
     }
 };
 
+const resetAllSessions: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const admin = ctx.runtime.authz.requireAdmin(ctx.session.userID);
+        const [currentPassword] = args;
+        const currentDisabledAuth = await ctx.runtime.settings.get("disableAuth");
+        if (!currentDisabledAuth) {
+            ctx.runtime.auth.verifyCurrentPassword(admin.id, currentPassword);
+        }
+        const secret = rotateJwtSecret(ctx.runtime.settingRepo);
+        ctx.runtime.jwtSecret = secret;
+        const users = revokeAllSessions(ctx.runtime.userRepo);
+        const updated = ctx.runtime.userRepo.findById(admin.id);
+        ctx.runtime.disconnectAllSocketClients(undefined, ctx.session.id);
+        const token = updated ? ctx.runtime.auth.createJWT(updated, secret) : undefined;
+        reply({ ok: true, users, token });
+    } catch (e) {
+        callbackError(e, reply);
+    }
+};
+
 export const mainHandlers: Record<string, RpcHandler> = {
     setup,
     login,
@@ -315,4 +338,5 @@ export const mainHandlers: Record<string, RpcHandler> = {
     getConsoleAuditLog,
     disconnectOtherSocketClients,
     composerize,
+    resetAllSessions,
 };

@@ -3,10 +3,11 @@ import { loadConfig } from "../server/config";
 import { Database } from "../server/db/database";
 import { RecoveryCodeRepository, SettingRepository, UserRepository, WebAuthnCredentialRepository } from "../server/db/repositories";
 import { generatePasswordHash } from "../server/password-hash";
-import { genSecret } from "../common/util-common";
+import { rotateJwtSecret } from "../server/services/session-security";
+import { assertStrongPassword } from "../server/services/auth";
 import { log } from "../server/log";
 
-console.log("== Dockge Reset Password Tool ==");
+console.log("== impila Reset Password Tool ==");
 
 const rl = readline.createInterface({
     input: process.stdin,
@@ -46,7 +47,7 @@ export const main = async () => {
                 const confirmPassword = await question("Confirm New Password: ");
 
                 if (password === confirmPassword) {
-                    userRepo.updatePassword(user.id, generatePasswordHash(password));
+                    userRepo.updatePassword(user.id, generatePasswordHash(assertStrongPassword(password)));
                     userRepo.setPasswordLoginEnabled(user.id, true);
                     userRepo.bumpAuthVersion(user.id);
                     // A forgotten passkey must not survive a break-glass password reset.
@@ -80,13 +81,7 @@ export const main = async () => {
 };
 
 function resetJwtSecret() {
-    const value = generatePasswordHash(genSecret());
-    const existing = settingRepo.findByKey("jwtSecret");
-    if (existing) {
-        settingRepo.updateValueByKey("jwtSecret", value);
-    } else {
-        settingRepo.insert("jwtSecret", value, null);
-    }
+    rotateJwtSecret(settingRepo);
 }
 
 /**

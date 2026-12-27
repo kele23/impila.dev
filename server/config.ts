@@ -18,6 +18,7 @@ export interface AppConfig {
     peerInvite?: string;
     peerUrl?: string;
     publicUrl?: string;
+    sessionTtlHours: number;
 }
 
 interface CliArguments {
@@ -34,7 +35,11 @@ interface CliArguments {
     peerInvite?: string;
     peerUrl?: string;
     publicUrl?: string;
+    sessionTtlHours?: number;
 }
+
+const DEFAULT_SESSION_TTL_HOURS = 168;
+const MAX_SESSION_TTL_HOURS = 8760;
 
 function defaultStacksDir() {
     return process.platform === "win32" ? "./stacks" : "/opt/stacks";
@@ -112,6 +117,15 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
                 }
                 break;
             }
+            case "sessionTtlHours": {
+                const [value, consumed] = readValue(i, inline);
+                const hours = Number(value);
+                if (value !== undefined && Number.isInteger(hours) && hours >= 1 && hours <= MAX_SESSION_TTL_HOURS) {
+                    args.sessionTtlHours = hours;
+                    i = consumed;
+                }
+                break;
+            }
             case "enableConsole":
             case "peerDiscovery": {
                 let value: boolean;
@@ -160,6 +174,12 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
     const peerUrl = rawPeerUrl?.trim() ? rawPeerUrl.trim() : undefined;
     const rawPublicUrl = args.publicUrl ?? process.env.IMPILA_PUBLIC_URL ?? undefined;
     const publicUrl = rawPublicUrl?.trim() ? rawPublicUrl.trim() : undefined;
+    const rawSessionTtl = args.sessionTtlHours ?? process.env.IMPILA_SESSION_TTL_HOURS;
+    const parsedSessionTtl = rawSessionTtl === undefined ? Number.NaN : Number(rawSessionTtl);
+    const sessionTtlHours =
+        Number.isInteger(parsedSessionTtl) && parsedSessionTtl >= 1 && parsedSessionTtl <= MAX_SESSION_TTL_HOURS
+            ? parsedSessionTtl
+            : DEFAULT_SESSION_TTL_HOURS;
 
     return {
         sslKey: args.sslKey ?? process.env.IMPILA_SSL_KEY ?? undefined,
@@ -175,6 +195,7 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
         peerInvite,
         peerUrl,
         publicUrl,
+        sessionTtlHours,
     };
 }
 
