@@ -48,6 +48,22 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - File-based layout: impila does not hide your compose files, they stay on your disk under the stacks directory and work with plain `docker compose` commands too.
 - Scan the stacks folder to adopt existing stacks; progress for pull/up/down and terminal output are streamed in real time.
 
+## Screenshots
+
+**Dashboard** - host health, stack status and node summary.
+
+![impila dashboard](./docs/screenshots/dashboard.png)
+
+**Stack workspace** - services, live terminal and the compose editor.
+
+![impila stack services](./docs/screenshots/stack-services.png)
+
+![impila compose editor](./docs/screenshots/stack-editor.png)
+
+**Nodes** - pair instances and manage them from the same UI.
+
+![impila nodes](./docs/screenshots/nodes.png)
+
 ## Quick start
 
 Requirements:
