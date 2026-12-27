@@ -1,54 +1,68 @@
-<div align="center" width="100%">
-    <img src="./public/icon.svg" width="128" alt="impila mark" />
-</div>
-
 # impila
 
-A self-hosted Docker Compose stack manager — a fancy, easy-to-use and reactive manager for your `compose.yaml` stacks.
+A self-hosted Docker Compose stack manager for home labs and small teams.
 
-[impila.dev](https://impila.dev) · Built on [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam) (MIT, see [LICENSE](./LICENSE)). impila is a rebrand of this fork; the upstream project and its community remain the source of the original app.
+[impila.dev](https://impila.dev)
 
-> [!NOTE]
-> The Docker image is published as `ghcr.io/kele23/impila.dev`. Environment variables use the `IMPILA_` prefix (renamed from the upstream `DOCKGE_` names, with no fallback); some on-disk and protocol names still use the upstream Dockge names (`data/dockge.db`, `x-dockge` YAML key, `isManagedByDockge`) so existing stacks keep working.
+## Why impila
 
-## Brand
+At home I run a few small computers and servers on local machines. For a long time I looked for a system that would let me manage Docker at home the way I wanted. [Dockge](https://github.com/louislam/dockge) helped me for a while, but its interface and some of its workflows felt dated. So I rebuilt it as impila: I kept the file-based approach I liked and replaced the rest with a modern UI, real multi-user support and the tooling I was missing for managing more than one machine.
 
-- **Name:** `impila`, always lowercase — from the Italian *impilare*, "to stack".
-- **Mark:** Offset Panes — three 27 × 14 panes stepping 6 × 10 on a 48-unit grid with 2.4-unit cut gaps; the front pane is accent.
-- **Wordmark:** lowercase system sans, `impil` at 500 and `a` at 700, tracking -0.035em.
-- **Palette:** Direction A Console (`--canvas #0b0f14`, `--surface #101720`, `--ink #e6edf3`, `--accent #4cc2ff`; light theme in [DESIGN.md](./docs/DESIGN.md)).
-- **Kit:** the [brand sheet](./docs/brand/impila/brand-sheet.png), SVG lockups/marks, favicon PNGs and icon sources live in [`docs/brand/impila/`](./docs/brand/impila/). Runtime assets are in [`public/`](./public/).
+## What it supports
 
-## ⭐ Features
+### Multiple instances from one place
 
-- 🧑‍💼 Manage your `compose.yaml` files
-  - Create/Edit/Start/Stop/Restart/Delete
-  - Update Docker Images
-- ⌨️ Interactive Editor for `compose.yaml`
-- 🦦 Interactive Web Terminal
-- 🔌 MCP server - expose stacks, files, containers and bounded exec to MCP clients over Streamable HTTP with scoped API tokens (see [docs/MCP.md](./docs/MCP.md))
-- 🕸️ Master-master peer mesh - Pair impila nodes with a one-time link or code and manage their stacks and terminals from one UI through an application-encrypted tunnel (see [docs/PEERING.md](./docs/PEERING.md))
-- 🏪 Convert `docker run ...` commands into `compose.yaml`
-- 📙 File based structure - impila won't kidnap your compose files, they are stored on your drive as usual. You can interact with them using normal `docker compose` commands
+impila can pair independent instances ("nodes") with each other and manage the stacks and terminals of every granted node from a single UI.
 
-- 🚄 Reactive - Everything is just responsive. Progress (Pull/Up/Down) and terminal output are in real-time
-- 🐣 Easy-to-use & fancy UI - If you love Uptime Kuma's UI/UX, you will love this one too
+- **Master-master peer mesh** - pair nodes from the **Nodes** page with a one-time link or code. Invites expire after 10 minutes, are single-use and never transmit or store a password or a shared account.
+- **Verified pairing** - both nodes derive the same short SAS code, which you compare over a trusted channel before trusting the link (for example in person, over a call or over another known-good channel).
+- **Per-node permissions** - every peer is granted only the `read`, `write` or `admin` scopes you choose, and you can change or revoke them at any time. User access is also scoped per instance.
+- **Encrypted tunnel** - every frame exchanged between paired nodes is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), even over plain `ws://`/`http://`. Use TLS/WSS as an additional layer of defense.
+- **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
-## 🔧 How to Install
+See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. Mesh v1 covers node pairing, stacks and terminals; MCP and settings remain local for now.
+
+### MCP server
+
+impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`, so MCP clients can inspect and operate stacks with a scoped personal access token.
+
+- **Scoped tokens** - tokens start with `imp_`, are shown only once, stored as SHA-256 hashes and expire after 30, 90 or 365 days (or never). Scopes are hierarchical: `read`, `write`, `admin`.
+- **25 stack, file and container tools** - list and inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion and `stack_exec`.
+- **Safe by default** - MCP always requires a token, even when normal authentication is disabled, and tokens inherit the owner's instance and tag grants. Per-token rate limits apply and calls are recorded in the `mcp_audit` table.
+- **Local scope** - MCP v1 manages only the local impila instance; mesh peers are not reachable through MCP yet.
+
+### Security for small teams
+
+- **Accounts, roles and invites** - admins create users, one-time invite links, tags and per-user permissions. There is no shared admin password.
+- **Passkeys (WebAuthn)** - sign in with a passkey, with recovery codes and a CLI password reset (`pnpm reset-password`) as fallbacks. Enrolling the first passkey disables password login until an admin resets the credentials.
+- **Fine-grained authorization** - a regular user sees only stacks on assigned instances whose tags have a **View** grant; operations, file edits and terminals require **Manage**; creating a stack requires **Create** on every chosen tag. API tokens and MCP tools inherit these grants, and token scopes can only narrow them.
+- **Hardened deployment** - the rootless Docker profile is recommended, the container runs with `no-new-privileges`, the host console is off by default and HTTPS/WSS is supported natively.
+- **HTTPS and passkey origins** - serve TLS directly or put impila behind a reverse proxy and configure the allowed WebAuthn origins/RP ID explicitly.
+
+### Day-to-day stack management
+
+- Create, edit, start, stop, restart, update and delete stacks from the UI.
+- Interactive Monaco editor for `compose.yaml` with schema completion, diagnostics and formatting.
+- Interactive web terminal and real-time logs for every stack.
+- Convert `docker run ...` commands into a `compose.yaml`.
+- File-based layout: impila does not hide your compose files, they stay on your disk under the stacks directory and work with plain `docker compose` commands too.
+- Scan the stacks folder to adopt existing stacks; progress for pull/up/down and terminal output are streamed in real time.
+
+## Quick start
 
 Requirements:
-- [Docker](https://docs.docker.com/engine/install/) 20+ / Podman
-- (Podman only) podman-docker (Debian: `apt install podman-docker`)
-- OS: major Linux distros able to run Docker/Podman (Ubuntu, Debian Bullseye or newer, Raspbian, CentOS, Fedora, ArchLinux); Docker Desktop on Windows/macOS works for the web UI, but impila needs access to the Docker socket
-- Arch: amd64, arm64
-
-Rootless Docker is recommended for new Linux installs: the daemon, impila and its stacks then run under your unprivileged user account. The dashboard reports the daemon mode and warns when Docker is running as root.
+- [Docker](https://docs.docker.com/engine/install/) 20+ or Podman (with `podman-docker`)
+- OS: major Linux distributions able to run Docker/Podman (Ubuntu, Debian Bullseye or newer, Raspbian, CentOS, Fedora, ArchLinux). Docker Desktop on Windows/macOS works for the web UI, but impila needs access to the Docker socket.
+- Architecture: `amd64`, `arm64`
+- Browser with WebSocket and WebAuthn support for passkeys
 
 ### Rootless Docker (recommended)
 
+Rootless Docker keeps the daemon, impila and its stacks under your unprivileged user account. The dashboard reports the detected daemon mode and warns when Docker is running as root.
+
 The repository includes a bootstrap script and a dedicated compose profile. Rootless Docker must be installed for the unprivileged user who will own impila; the script never calls `sudo` and prints the exact root commands when packages are missing.
 
-Requirements: Linux with cgroup v2, enabled unprivileged user namespaces, an `/etc/subuid` and `/etc/subgid` range for your user, `newuidmap`/`newgidmap` (the `uidmap` package; `shadow-utils` on Fedora/RHEL), the Docker CLI, and a systemd user session. Docker Desktop and Podman are not supported by this profile.
+Requirements: Linux with cgroup v2, enabled unprivileged user namespaces, an `/etc/subuid` and `/etc/subgid` range for your user, `newuidmap`/`newgidmap` (the `uidmap` package; `shadow-utils` on Fedora/RHEL), the Docker CLI and a systemd user session. Docker Desktop and Podman are not supported by this profile.
 
 ```bash
 git clone https://github.com/kele23/impila.dev.git
@@ -67,11 +81,11 @@ export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
 docker compose --env-file .env.rootless -f compose.rootless.yaml up -d
 ```
 
-Open http://localhost:5001 and create the admin account on the first run. The script is idempotent; it checks the host prerequisites, installs or reuses rootless Docker, enables linger, verifies that the daemon reports `rootless`, runs `hello-world`, and confirms that a container process runs under an unprivileged host UID. It writes `.env.rootless` with the socket path and user-owned `data` and `stacks` directories (override with `--data-dir`, `--stacks-dir` and `--env-file`). Use `--dry-run` to preview, `--skip-smoke` to skip container/network checks (for example offline), and `--upstream` to install the static rootless binaries from `https://get.docker.com/rootless` when no distro package is available. Run `./scripts/setup-rootless.sh --help` for all options.
+Open http://localhost:5001 and create the admin account on the first run. The script is idempotent: it checks the host prerequisites, installs or reuses rootless Docker, enables linger, verifies that the daemon reports `rootless`, runs `hello-world` and confirms that a container process runs under an unprivileged host UID. It writes `.env.rootless` with the socket path and user-owned `data` and `stacks` directories (override with `--data-dir`, `--stacks-dir` and `--env-file`). Use `--dry-run` to preview, `--skip-smoke` to skip container/network checks (for example offline) and `--upstream` to install the static rootless binaries from https://get.docker.com/rootless when no distro package is available. Run `./scripts/setup-rootless.sh --help` for all options.
 
-**Why `user: "0:0"` in the rootless profile?** Rootless Docker maps container UID 0 to the unprivileged host user, so your socket, data and stack files appear root-owned inside the container. Keeping namespace root is what lets impila use the user-owned socket and write stack files, while the processes on the host remain your normal account, never host root. `compose.rootless.yaml` mounts only the rootless socket, keeps the console off, sets `no-new-privileges`, and does not set `PUID`/`PGID` (chown would move files to a subordinate UID). Never mount `/var/run/docker.sock` in this profile.
+**Why `user: "0:0"` in the rootless profile?** Rootless Docker maps container UID 0 to your unprivileged host user, so your socket, data and stack files appear root-owned inside the container. Keeping namespace root lets impila use the user-owned socket and write stack files while the processes on the host remain your normal account, never host root. `compose.rootless.yaml` mounts only the rootless socket, keeps the console off, sets `no-new-privileges` and does not set `PUID`/`PGID` (chown would move files to a subordinate UID). Never mount `/var/run/docker.sock` in this profile.
 
-Rootless limits to know about: publishing ports below 1024 requires additional configuration (publish higher ports); if container networking or port publishing fails, install `slirp4netns` or `pasta` for your distribution. Linger must stay enabled for the daemon to start at boot without an active login. Passkeys still require a secure context (HTTPS or localhost). The dashboard shows `rootless`, `rootful`, `unavailable` or `unknown` for the detected Docker daemon, and the server logs the same result at startup. For updates, use `docker compose --env-file .env.rootless -f compose.rootless.yaml pull` followed by `up -d` with the same `DOCKER_HOST`.
+Rootless limits: publishing ports below 1024 requires extra configuration (publish higher ports); if container networking or port publishing fails, install `slirp4netns` or `pasta`. Linger must stay enabled for the daemon to start at boot without an active login. Passkeys still require a secure context (HTTPS or localhost).
 
 Already running on rootful Docker? [Migrating from rootful to rootless Docker](./docs/ROOTLESS-MIGRATION.md) walks through adding a rootless node, pairing the nodes and moving stacks one at a time with rollback.
 
@@ -93,18 +107,6 @@ docker compose up -d
 
 Open http://localhost:5001 and create the admin account on the first run.
 
-### Build from source with Docker
-
-```bash
-git clone https://github.com/kele23/impila.dev.git
-cd impila.dev
-
-# Build the image from docker/Dockerfile and start it
-docker compose -f compose.build.yaml up -d --build
-```
-
-Published images support `linux/amd64` and `linux/arm64`.
-
 ### docker run
 
 ```bash
@@ -117,22 +119,21 @@ docker run -d --name impila --restart unless-stopped \
   ghcr.io/kele23/impila.dev:latest
 ```
 
-### Configuration
+### Build from source with Docker
 
-- **Stacks directory**: the host path and the container path must be identical (for example `/opt/stacks:/opt/stacks`) and `IMPILA_STACKS_DIR` must match. Never map different paths (e.g. `/docker:/my-stacks`).
-- **Data**: `./data:/app/data` stores the SQLite database (`dockge.db`) and settings.
-- **Host console**: `IMPILA_ENABLE_CONSOLE=true` enables the web console (a root shell inside the container with the mounted Docker socket — use with care).
-- **Port and host**: `IMPILA_PORT` (default `5001`) and `IMPILA_HOSTNAME`; the container exposes port `5001`.
-- **HTTPS/WSS**: `IMPILA_SSL_KEY`, `IMPILA_SSL_CERT` and `IMPILA_SSL_KEY_PASSPHRASE` (for an encrypted private key).
-- **Passkeys**: passkey sign-in requires a secure context (HTTPS or localhost). By default the RP ID is the request hostname and only the same origin is accepted; behind a reverse proxy set `IMPILA_WEBAUTHN_ORIGINS` (comma-separated, e.g. `https://impila.example.com`), optionally `IMPILA_WEBAUTHN_RP_ID` (e.g. `example.com`) and `IMPILA_WEBAUTHN_RP_NAME`. After the first passkey is enrolled, password login is disabled until an admin resets the credentials; recovery codes and the CLI `pnpm reset-password` are the fallbacks.
- - **Stack ownership**: `PUID` and `PGID` set the owner of stack files created by impila in rootful setups. Leave them unset in rootless mode: stack files already belong to your host user and chown would move them to a subordinate UID.
-- **Private registries**: mount `/root/.docker/:/root/.docker`.
+```bash
+git clone https://github.com/kele23/impila.dev.git
+cd impila.dev
 
-### Users, roles and tags
+# Build the image from docker/Dockerfile and start it
+docker compose -f compose.build.yaml up -d --build
+```
 
-Admins manage accounts, one-time invite links, tags and per-user permissions from the **Users** page. Only admins create tags or change a stack's tags. A regular user only sees stacks on assigned instances whose tags have a **View** grant; stack operations, file edits and terminals require **Manage**, and creating a stack requires every chosen tag to have **Create**. The same grants scope personal API tokens/MCP tools, and MCP token scopes can only narrow access. Grant **View** if a user should inspect a stack without operating it.
+Published images support `linux/amd64` and `linux/arm64`.
 
-Example `compose.yaml`:
+## Configuration
+
+### Compose example
 
 ```yaml
 services:
@@ -147,12 +148,101 @@ services:
       - /opt/stacks:/opt/stacks
     environment:
       - IMPILA_STACKS_DIR=/opt/stacks
-      # - IMPILA_ENABLE_CONSOLE=true
       # - PUID=1000
       # - PGID=1000
+      # - IMPILA_ENABLE_CONSOLE=true
 ```
 
-## How to Update
+Rules to keep in mind:
+
+- **Stacks directory** - the host path and container path must be identical (for example `/opt/stacks:/opt/stacks`) and `IMPILA_STACKS_DIR` must match. Never map different paths (for example `/docker:/my-stacks`).
+- **Data** - `./data:/app/data` stores the SQLite database, settings and the node identity keys. Back it up and keep it private: it contains the private keys used by the peer mesh.
+- **Compatibility** - the database file is still named `dockge.db` and stack files may keep the legacy `x-dockge` key, so existing stacks and tooling keep working. Environment variables use the `IMPILA_` prefix.
+- **Private registries** - mount `/root/.docker/:/root/.docker` to reuse Docker credentials.
+
+### Environment variables
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `IMPILA_PORT` | `5001` | HTTP listen port |
+| `IMPILA_HOSTNAME` | all interfaces | HTTP listen host |
+| `IMPILA_DATA_DIR` | `./data` (`/app/data` in the container) | SQLite data directory |
+| `IMPILA_STACKS_DIR` | `/opt/stacks` (`./stacks` on Windows) | Stacks directory |
+| `IMPILA_ENABLE_CONSOLE` | off | Enable the web host console (a root shell inside the container with the Docker socket; use with care) |
+| `IMPILA_SSL_KEY` + `IMPILA_SSL_CERT` | off | Serve HTTPS/WSS |
+| `IMPILA_SSL_KEY_PASSPHRASE` | - | Decrypt an encrypted TLS private key at startup |
+| `IMPILA_WEBAUTHN_ORIGINS` | same origin | Comma-separated allowed origins for passkeys behind a reverse proxy |
+| `IMPILA_WEBAUTHN_RP_ID` | request hostname | WebAuthn relying-party ID (for example `example.com`) |
+| `IMPILA_WEBAUTHN_RP_NAME` | `impila` | WebAuthn relying-party display name |
+| `PUID` / `PGID` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
+
+The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase` and `--enableConsole`.
+
+Compatibility flags still recognized: `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`, `TEST_CHECK_VERSION=1`.
+
+### HTTPS example
+
+```yaml
+services:
+  impila:
+    image: ghcr.io/kele23/impila.dev:latest
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./data:/app/data
+      - /opt/stacks:/opt/stacks
+      - ./certs:/certs:ro
+    environment:
+      - IMPILA_STACKS_DIR=/opt/stacks
+      - IMPILA_SSL_KEY=/certs/key.pem
+      - IMPILA_SSL_CERT=/certs/cert.pem
+      # - IMPILA_SSL_KEY_PASSPHRASE=change-me
+```
+
+### Passkeys behind a reverse proxy
+
+Passkeys require a secure context (HTTPS or localhost). By default the RP ID is the request hostname and only the same origin is accepted.
+
+```yaml
+environment:
+  - IMPILA_WEBAUTHN_ORIGINS=https://impila.example.com
+  - IMPILA_WEBAUTHN_RP_ID=example.com
+  - IMPILA_WEBAUTHN_RP_NAME=impila
+```
+
+After the first passkey is enrolled, password login is disabled until an admin resets the credentials. Recovery codes and the CLI `pnpm reset-password` are the fallbacks.
+
+### MCP client example
+
+Create a personal access token from the account menu (**API tokens**), then point a Streamable HTTP MCP client at `/mcp`:
+
+```json
+{
+  "mcpServers": {
+    "impila": {
+      "type": "http",
+      "url": "https://impila.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer imp_..."
+      }
+    }
+  }
+}
+```
+
+The token travels in the `Authorization` header and is never accepted as a query parameter; use HTTPS whenever impila is reachable from other machines. See [docs/MCP.md](./docs/MCP.md) for all tools, scopes and limits.
+
+### Pairing nodes
+
+1. On one node open the **Nodes** page and create an invite, choosing the permissions granted to the joining node and confirming its base URL.
+2. On the other node use **Pair a node** with the pairing link or the node URL and pairing code (valid for 10 minutes, single use).
+3. Compare the SAS code shown on both nodes over a trusted channel, then adjust permissions or revoke the peer from the **Nodes** page whenever needed.
+
+See [docs/PEERING.md](./docs/PEERING.md) for details on identity, scopes and revocation.
+
+## How to update
 
 ```bash
 cd /opt/impila
@@ -168,16 +258,20 @@ docker compose --env-file .env.rootless -f compose.rootless.yaml pull
 docker compose --env-file .env.rootless -f compose.rootless.yaml up -d
 ```
 
+## Users, roles and tags
+
+Admins manage accounts, one-time invite links, tags and per-user permissions from the **Users** page. Only admins create tags or change a stack's tags. A regular user only sees stacks on assigned instances whose tags have a **View** grant; stack operations, file edits and terminals require **Manage**, and creating a stack requires every chosen tag to have **Create**. The same grants scope personal API tokens and MCP tools, and MCP token scopes can only narrow access. Grant **View** if a user should inspect a stack without operating it.
+
 ## Development
 
 Project layout (single package at the repository root):
 
-- `src/` — Vue 3 client (`src/app/` is the active app)
-- `server/` — Nitro v3 backend (`server/routes/` HTTP + WebSocket routes for `/ws`, `/ws/peer`, `/api/peer/pair` and `/mcp`; `server/plugins/` startup/close hooks; `server/services/` auth/settings/stacks/files/terminals/peers; `server/peer/` node crypto, encrypted peer tunnel and manager; `server/db/` node:sqlite schema + migrations; `server/ws/` WebSocket RPC dispatch)
-- `common/` — shared code and tests
-- `public/` — static assets (favicons, manifest, `robots.txt`)
- - `scripts/` — build, release and maintenance helpers (including `setup-rootless.sh`, `reset-password.ts` and the Go healthcheck)
-- `docs/` — design, planning and contribution documents
+- `src/` - Vue 3 client (`src/app/` is the active app)
+- `server/` - Nitro v3 backend (`server/routes/` HTTP + WebSocket routes for `/ws`, `/ws/peer`, `/api/peer/pair` and `/mcp`; `server/plugins/` startup/close hooks; `server/services/` auth/settings/stacks/files/terminals/peers; `server/peer/` node crypto, encrypted peer tunnel and manager; `server/db/` node:sqlite schema + migrations; `server/ws/` WebSocket RPC dispatch)
+- `common/` - shared code and tests
+- `public/` - static assets (favicons, manifest, `robots.txt`)
+- `scripts/` - build, release and maintenance helpers (including `setup-rootless.sh`, `reset-password.ts` and the Go healthcheck)
+- `docs/` - design, planning and contribution documents
 
 Requirements: Node.js >= 24 and pnpm 11.
 
@@ -192,112 +286,57 @@ pnpm preview    # serve the production build
 pnpm start      # run the production server: node .output/server/index.mjs
 ```
 
-The Docker image is self-contained in `docker/Dockerfile` (multi-stage: Node 24 base with the
-Docker CLI and console tooling, a Go healthcheck binary, the `pnpm install` + `pnpm build`
-stage, and a release stage that copies `.output/` and starts `node .output/server/index.mjs`
-with `HOST=0.0.0.0` and `PORT=5001`). Build it with
-`docker build -f docker/Dockerfile -t ghcr.io/kele23/impila.dev:latest .` (or
-`pnpm run build:image-local`), then run `docker compose up -d`; or build and run from source
-with `docker compose -f compose.build.yaml up -d --build`. Images for `linux/amd64` and
-`linux/arm64` are published to `ghcr.io/kele23/impila.dev` by `.github/workflows/docker.yml`
-on `main` and `v*` tags.
+The Docker image is self-contained in `docker/Dockerfile` (multi-stage: Node 24 base with the Docker CLI and console tooling, a Go healthcheck binary, the `pnpm install` + `pnpm build` stage, and a release stage that copies `.output/` and starts `node .output/server/index.mjs` with `HOST=0.0.0.0` and `PORT=5001`). Build it with `docker build -f docker/Dockerfile -t ghcr.io/kele23/impila.dev:latest .` (or `pnpm run build:image-local`), then run `docker compose up -d`; or build and run from source with `docker compose -f compose.build.yaml up -d --build`. Images for `linux/amd64` and `linux/arm64` are published to `ghcr.io/kele23/impila.dev` by `.github/workflows/docker.yml` on `main` and `v*` tags.
 
 Backend notes:
 
-- The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The
-  database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in
-  `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
-- Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`,
-  envelope and dispatch in `server/ws/`). Paired nodes connect through `/ws/peer` and pair
-  through `POST /api/peer/pair`; every peer frame is application-layer encrypted and nodes must
-  run the compatible peer protocol (v1). Legacy password-based agents and Socket.IO are removed;
-  upgrade all nodes together. See [docs/PEERING.md](./docs/PEERING.md).
-- Migration v3 (`peer-mesh`) adds the node identity, peer and invite tables and drops the legacy
-  `agent` table (old agent rows and passwords are not migrated; re-pair the nodes).
-- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens
-  (`read`/`write`/`admin` scopes, managed from the account menu), 25 stack/file/container
-  tools, per-token rate limits and an `mcp_audit` table. See [docs/MCP.md](./docs/MCP.md).
-  The v1 endpoint manages the local instance only; mesh peers are not reachable through MCP yet.
-- Runtime configuration (environment variables; the built server also accepts the matching
-  `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`,
-  `--sslKeyPassphrase` and `--enableConsole` CLI flags):
-  - `IMPILA_PORT` / `IMPILA_HOSTNAME` — listen port/host (mapped to Nitro's `PORT`/`HOST`;
-    defaults `5001` and all interfaces). `PORT`, `HOST`, `NITRO_PORT` and `NITRO_HOST` are
-    honoured too.
-  - `IMPILA_DATA_DIR` — SQLite data directory (default `./data`)
-  - `IMPILA_STACKS_DIR` — stacks directory (default `/opt/stacks`, `./stacks` on Windows)
-  - `IMPILA_ENABLE_CONSOLE=true` — enable the host console (also gated by the
-    `consoleAllow` setting)
-  - `IMPILA_SSL_KEY` + `IMPILA_SSL_CERT` — serve HTTPS/WSS;
-    `IMPILA_SSL_KEY_PASSPHRASE` decrypts an encrypted private key at startup
-    (applied by the built server with `pnpm start`; the Vite dev/preview server stays HTTP
-    unless TLS is configured in Vite)
-  - `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`,
-    `TEST_CHECK_VERSION=1` — existing compatibility flags
-- `pnpm reset-password` works directly against the SQLite database (no running impila server
-  is needed): it resets the first user's password and the JWT secret and, when the server is
-  reachable, disconnects existing browser sessions over `/ws`.
+- The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
+- Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`, envelope and dispatch in `server/ws/`). Paired nodes connect through `/ws/peer` and pair through `POST /api/peer/pair`; every peer frame is application-layer encrypted and nodes must run the compatible peer protocol (v1). Legacy password-based agents and Socket.IO are removed; upgrade all nodes together. See [docs/PEERING.md](./docs/PEERING.md).
+- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens (`read`/`write`/`admin` scopes, managed from the account menu), 25 stack/file/container tools, per-token rate limits and an `mcp_audit` table. See [docs/MCP.md](./docs/MCP.md).
+- `pnpm reset-password` works directly against the SQLite database (no running impila server is needed): it resets the first user's password and the JWT secret and, when the server is reachable, disconnects existing browser sessions over `/ws`.
 
-## Screenshots
+## Community and contributing
 
-Fresh screenshots of the Direction A console UI will be added here once the redesign is released. The [impila brand sheet](./docs/brand/impila/brand-sheet.png) is the current visual reference; legacy Dockge screenshots remain in the [upstream repository](https://github.com/louislam/dockge#screenshots).
+- Issues: https://github.com/kele23/impila.dev/issues
+- Discussions: https://github.com/kele23/impila.dev/discussions
+- Translation guide: [src/lang/README.md](./src/lang/README.md)
+- Pull requests: read [docs/CONTRIBUTING.md](./docs/CONTRIBUTING.md) first.
 
-<img src="./docs/brand/impila/brand-sheet.png" width="800" alt="impila brand sheet" />
-
-## Motivations
-
-- I have been using Portainer for some time, but for the stack management, I am sometimes not satisfied with it. For example, sometimes when I try to deploy a stack, the loading icon keeps spinning for a few minutes without progress. And sometimes error messages are not clear.
-- Try to develop with ES Module + TypeScript
-
-If you love this project, please consider giving it a ⭐.
-
-
-## 🗣️ Community and Contribution
-
-### Bug Report
-Issue tracker: https://github.com/kele23/impila.dev/issues
-
-### Ask for Help / Discussions
-Discussions: https://github.com/kele23/impila.dev/discussions
-
-### Translation
-If you want to translate impila into your language, please read the [Translation Guide](./src/lang/README.md)
-
-### Create a Pull Request
-
-Be sure to read the [guide](./docs/CONTRIBUTING.md), as we don't accept all types of pull requests and don't want to waste your time.
+If this project is useful to you, please consider giving it a star.
 
 ## FAQ
 
-#### "impila"?
+#### What does "impila" mean?
 
-"impila" is the Italian imperative of *impilare*, "to stack", and it is always written in lowercase. The origin of the upstream name "Dockge" is described in the [upstream FAQ](https://github.com/louislam/dockge#faq).
+"impila" is the Italian imperative of *impilare*, "to stack", and it is always written in lowercase.
 
 #### Can I manage a single container without `compose.yaml`?
 
-The main objective of impila is to try to use the docker `compose.yaml` for everything. If you want to manage a single container, you can just use Portainer or Docker CLI.
+The main objective of impila is to use Docker `compose.yaml` for everything. If you want to manage a single container, use Portainer or the Docker CLI.
 
 #### Can I manage existing stacks?
 
-Yes, you can. However, you need to move your compose file into the stacks directory:
+Yes. Move the compose file into the stacks directory and scan the folder:
 
-1. Stop your stack
-2. Move your compose file into `/opt/stacks/<stackName>/compose.yaml`
-3. In impila, click the " Scan Stacks Folder" button in the top-right corner's dropdown menu
-4. Now you should see your stack in the list
+1. Stop your stack.
+2. Move your compose file into `/opt/stacks/<stackName>/compose.yaml`.
+3. In impila, click **Scan Stacks Folder** in the top-right corner's dropdown menu.
+4. Your stack now appears in the list.
 
 #### Is impila a Portainer replacement?
 
-Yes or no. Portainer provides a lot of Docker features. While impila is currently only focusing on docker-compose with a better user interface and better user experience.
-
-If you want to manage your container with docker-compose only, the answer may be yes.
-
-If you still need to manage something like docker networks, single containers, the answer may be no.
+Yes or no. Portainer provides many Docker features, while impila focuses on Docker Compose with a better user interface and user experience. If you manage containers with Compose only, the answer may be yes. If you need to manage networks, single containers or other Docker objects, the answer may be no.
 
 #### Can I install both impila and Portainer?
 
 Yes, you can.
 
-## Others
+## Background
 
-impila is built on top of [Compose V2](https://docs.docker.com/compose/migrate/). `compose.yaml`  also known as `docker-compose.yml`.
+impila is built on top of [Compose V2](https://docs.docker.com/compose/migrate/); `compose.yaml` is also known as `docker-compose.yml`.
+
+## Credits
+
+impila started as a fork of and is inspired by [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam), released under the MIT license (see [LICENSE](./LICENSE)). Thank you, Louis, and the entire Dockge community: Dockge showed that managing Compose stacks can be simple and pleasant, and it gave impila the starting point it was built from.
+
+*Written by an AI agent on behalf of @kele23.*
