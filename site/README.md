@@ -73,7 +73,7 @@ pnpm --dir site exec wrangler login
 pnpm --dir site deploy
 ```
 
-Alternatively set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment and run `pnpm --dir site deploy` from the repository root. The first deploy publishes a `*.workers.dev` URL and requires no custom domain.
+Alternatively set `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in the environment and run `pnpm --dir site deploy` from the repository root. The Worker is served on the custom domains declared in `wrangler.jsonc`; `workers.dev` and preview URLs are disabled.
 
 `.github/workflows/site-deploy.yml` deploys automatically on pushes to `main` once the repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are configured. Without those secrets the workflow succeeds with a notice and skips the deploy step, so forks and fresh clones are not blocked.
 
