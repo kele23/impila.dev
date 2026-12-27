@@ -8,6 +8,7 @@ const ENV_KEYS = [
     "IMPILA_STACKS_DIR",
     "IMPILA_ENABLE_CONSOLE",
     "IMPILA_PUBLIC_URL",
+    "IMPILA_SESSION_TTL_HOURS",
     "IMPILA_SSL_KEY",
     "IMPILA_SSL_CERT",
     "IMPILA_SSL_KEY_PASSPHRASE",
@@ -68,6 +69,7 @@ describe("loadConfig", () => {
             peerInvite: undefined,
             peerUrl: undefined,
             publicUrl: undefined,
+            sessionTtlHours: 168,
         });
     });
 
@@ -77,6 +79,7 @@ describe("loadConfig", () => {
         process.env.IMPILA_DATA_DIR = "/data";
         process.env.IMPILA_STACKS_DIR = "/stacks";
         process.env.IMPILA_ENABLE_CONSOLE = "true";
+        process.env.IMPILA_SESSION_TTL_HOURS = "24";
         process.env.IMPILA_SSL_KEY = "key.pem";
         process.env.IMPILA_SSL_CERT = "cert.pem";
         process.env.IMPILA_SSL_KEY_PASSPHRASE = "secret";
@@ -100,6 +103,7 @@ describe("loadConfig", () => {
             peerInvite: "http://node-a:5001/pair#secret",
             peerUrl: "https://node-b.example",
             publicUrl: "https://impila.example.com",
+            sessionTtlHours: 24,
         });
     });
 
@@ -170,5 +174,16 @@ describe("loadConfig", () => {
         process.env.IMPILA_PUBLIC_URL = "https://env.example.com";
         expect(loadConfig([]).publicUrl).toBe("https://env.example.com");
         expect(loadConfig(["--publicUrl", "https://cli.example.com/"]).publicUrl).toBe("https://cli.example.com/");
+    });
+
+    it("reads and validates the session TTL from env or CLI", () => {
+        expect(loadConfig([]).sessionTtlHours).toBe(168);
+        expect(loadConfig(["--sessionTtlHours", "12"]).sessionTtlHours).toBe(12);
+        process.env.IMPILA_SESSION_TTL_HOURS = "0";
+        expect(loadConfig([]).sessionTtlHours).toBe(168);
+        process.env.IMPILA_SESSION_TTL_HOURS = "99999";
+        expect(loadConfig([]).sessionTtlHours).toBe(168);
+        process.env.IMPILA_SESSION_TTL_HOURS = "48";
+        expect(loadConfig([]).sessionTtlHours).toBe(48);
     });
 });

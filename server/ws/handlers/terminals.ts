@@ -47,6 +47,12 @@ const terminalInput: RpcHandler = async (ctx, args, reply) => {
         }
 
         const terminal = ctx.runtime.terminalService.getTerminal(terminalName);
+        if (terminal instanceof MainTerminal) {
+            const state = await consoleState(ctx.runtime);
+            if (!state.enabled) {
+                throw new ValidationError("Console is not enabled.");
+            }
+        }
         // Interactive terminals always accept input; stack operation
         // terminals opt in so Ctrl-C reaches docker compose.
         if (terminal && (terminal instanceof InteractiveTerminal || terminal.acceptsInput)) {

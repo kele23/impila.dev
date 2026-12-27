@@ -242,6 +242,11 @@ export class UserRepository {
         this.db.run("UPDATE `user` SET auth_version = auth_version + 1 WHERE id = ?", [id]);
         return this.findById(id)?.auth_version ?? 0;
     }
+
+    bumpAllAuthVersions(): number {
+        const result = this.db.run("UPDATE `user` SET auth_version = auth_version + 1");
+        return result.changes;
+    }
 }
 
 export class UserInviteRepository {

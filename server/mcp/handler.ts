@@ -38,6 +38,24 @@ function extractBearerToken(request: Request): string | null {
     return match ? match[1] : null;
 }
 
+async function resolveClientIp(runtime: Runtime, request: Request): Promise<string> {
+    let trustProxy = false;
+    try {
+        const settings = (runtime as unknown as { settings?: { get?: (key: string) => Promise<unknown> } }).settings;
+        trustProxy = (await settings?.get?.("trustProxy")) === true;
+    } catch {
+        trustProxy = false;
+    }
+    if (trustProxy) {
+        return getUpgradeRequestIP(request) || "unknown";
+    }
+    const direct = (request as Request & { ip?: unknown }).ip;
+    if (typeof direct === "string" && direct.length > 0) {
+        return direct.replace(/^::ffff:/, "");
+    }
+    return "unknown";
+}
+
 export async function handleMcpRequest(request: Request, options: McpHandlerOptions = {}): Promise<Response> {
     try {
         const origin = checkOrigin(request, { logMissingOrigin: false });
@@ -70,7 +88,7 @@ export async function handleMcpRequest(request: Request, options: McpHandlerOpti
 
         const rateLimits = options.rateLimits ?? defaultMcpRateLimits;
         const now = options.now ?? (() => Date.now());
-        const ip = getUpgradeRequestIP(request) || "unknown";
+        const ip = await resolveClientIp(runtime, request);
 
         const ipBlocked = rateLimits.authFailures.blocked(ip, now());
         if (!ipBlocked.allowed) {

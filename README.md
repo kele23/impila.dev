@@ -39,6 +39,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - **Passkeys (WebAuthn)** - sign in with a passkey, with recovery codes and a CLI password reset (`pnpm reset-password`) as fallbacks. Enrolling the first passkey disables password login until an admin resets the credentials.
 - **Fine-grained authorization** - a regular user sees only stacks on assigned instances whose tags have a **View** grant; operations, file edits and terminals require **Manage**; creating a stack requires **Create** on every chosen tag. API tokens and MCP tools inherit these grants, and token scopes can only narrow them.
 - **Hardened deployment** - the rootless Docker profile is recommended, the container runs with `no-new-privileges`, the host console is off by default and HTTPS/WSS is supported natively.
+- **Session and deployment hardening** - login JWTs expire after `IMPILA_SESSION_TTL_HOURS` (default 7 days), password changes rotate the current token, and `pnpm reset-sessions` (or the `resetAllSessions` admin RPC) rotates the signing secret and invalidates every session. Browser security headers are sent on every response; see [docs/HARDENING.md](./docs/HARDENING.md) for the threat model, audit findings and the loopback/Tailscale/reverse-proxy recipe.
 - **HTTPS and passkey origins** - serve TLS directly or put impila behind a reverse proxy and configure the allowed WebAuthn origins/RP ID explicitly.
 
 ### Day-to-day stack management
@@ -177,6 +178,7 @@ Rules to keep in mind:
 - **Data** - `./data:/app/data` stores the SQLite database, settings and the node identity keys. Back it up and keep it private: it contains the private keys used by the peer mesh.
 - **Compatibility** - the database file is still named `dockge.db` and stack files may keep the legacy `x-dockge` key, so existing stacks and tooling keep working. Environment variables use the `IMPILA_` prefix.
 - **Private registries** - mount `/root/.docker/:/root/.docker` to reuse Docker credentials.
+- **Exposure** - prefer publishing the port on loopback (`127.0.0.1:5001:5001`) and reaching impila via Tailscale or a TLS reverse proxy; do not expose the raw port to untrusted networks. See [docs/HARDENING.md](./docs/HARDENING.md).
 
 ### Environment variables
 
@@ -189,17 +191,18 @@ Rules to keep in mind:
 | `IMPILA_ENABLE_CONSOLE` | off | Enable the web host console (a root shell inside the container with the Docker socket; use with care) |
 | `IMPILA_SSL_KEY` + `IMPILA_SSL_CERT` | off | Serve HTTPS/WSS |
 | `IMPILA_SSL_KEY_PASSPHRASE` | - | Decrypt an encrypted TLS private key at startup |
+| `IMPILA_SESSION_TTL_HOURS` | `168` (7 days) | Login session lifetime in hours (1–8760); expired sessions must sign in again |
 | `IMPILA_WEBAUTHN_ORIGINS` | same origin | Comma-separated allowed origins for passkeys behind a reverse proxy |
 | `IMPILA_WEBAUTHN_RP_ID` | request hostname | WebAuthn relying-party ID (for example `example.com`) |
 | `IMPILA_WEBAUTHN_RP_NAME` | `impila` | WebAuthn relying-party display name |
-| \`IMPILA_PUBLIC_URL\` | request origin | Canonical public origin for MCP OAuth metadata, redirects and token audience (set this behind a reverse proxy, for example \`https://impila.example.com\`) |
-| \`IMPILA_PEER_DISCOVERY\` | on | Signed UDP LAN discovery for nearby nodes (\`false\` disables it) |
-| \`IMPILA_PEER_DISCOVERY_PORT\` | \`5355\` | UDP port used to announce and listen for discovery beacons |
-| \`IMPILA_PEER_INVITE\` | - | Pairing link consumed at startup (single-use, remembered after success) |
-| \`IMPILA_PEER_URL\` | saved node URL | Reachable base URL advertised to peers and sent when consuming the startup invite |
-| \`PUID\` / \`PGID\` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
+| `IMPILA_PUBLIC_URL` | request origin | Canonical public origin for MCP OAuth metadata, redirects and token audience (set this behind a reverse proxy, for example `https://impila.example.com`) |
+| `IMPILA_PEER_DISCOVERY` | on | Signed UDP LAN discovery for nearby nodes (`false` disables it) |
+| `IMPILA_PEER_DISCOVERY_PORT` | `5355` | UDP port used to announce and listen for discovery beacons |
+| `IMPILA_PEER_INVITE` | - | Pairing link consumed at startup (single-use, remembered after success) |
+| `IMPILA_PEER_URL` | saved node URL | Reachable base URL advertised to peers and sent when consuming the startup invite |
+| `PUID` / `PGID` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
 
-The built server also accepts matching CLI flags: \`--port\`, \`--hostname\`, \`--dataDir\`, \`--stacksDir\`, \`--sslKey\`, \`--sslCert\`, \`--sslKeyPassphrase\`, \`--enableConsole\`, \`--peerDiscovery\`, \`--peerDiscoveryPort\`, \`--peerInvite\`, \`--peerUrl\` and \`--publicUrl\`.
+The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase`, `--enableConsole`, `--peerDiscovery`, `--peerDiscoveryPort`, `--peerInvite`, `--peerUrl`, `--publicUrl` and `--sessionTtlHours`.
 
 Compatibility flags still recognized: `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`, `TEST_CHECK_VERSION=1`.
 
