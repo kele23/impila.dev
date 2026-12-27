@@ -3,7 +3,7 @@ import { defineConfig } from "astro/config";
 
 // https://astro.build/config
 export default defineConfig({
-  site: "https://implia.dev",
+  site: "https://impila.dev",
   output: "static",
   trailingSlash: "ignore",
   integrations: [vue()],
