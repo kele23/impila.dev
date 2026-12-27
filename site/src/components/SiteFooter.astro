@@ -1,0 +1,45 @@
+---
+import Brand from "./Brand.astro";
+import Icon from "./Icon.astro";
+const gh = "https://github.com/kele23/impila.dev";
+const year = new Date().getFullYear();
+---
+<footer class="site-footer">
+  <div class="container">
+    <div class="footer__top">
+      <div class="footer__brand">
+        <Brand />
+        <p>A self-hosted Docker Compose stack manager for home labs and small teams. Your files, your machines, your console.</p>
+        <p class="footer__status"><span class="status-dot status-dot--ok"></span> Open source <span class="footer__sep">·</span> MIT license</p>
+      </div>
+      <nav class="footer__cols" aria-label="Footer">
+        <div class="footer__col">
+          <h2>Explore</h2>
+          <a href="/#features">Features</a>
+          <a href="/#mesh">Node mesh</a>
+          <a href="/#security">Security</a>
+          <a href="/#mcp">MCP server</a>
+          <a href="/#install">Install</a>
+        </div>
+        <div class="footer__col">
+          <h2>Resources</h2>
+          <a href={gh} target="_blank" rel="noreferrer">GitHub <Icon name="external" /></a>
+          <a href={`${gh}/blob/main/docs/MCP.md`} target="_blank" rel="noreferrer">MCP reference</a>
+          <a href={`${gh}/blob/main/docs/PEERING.md`} target="_blank" rel="noreferrer">Peering protocol</a>
+          <a href={`${gh}/releases`} target="_blank" rel="noreferrer">Releases</a>
+        </div>
+        <div class="footer__col">
+          <h2>Demo</h2>
+          <a href="/demo/">Dashboard</a>
+          <a href="/demo/?tab=stacks">Stacks</a>
+          <a href="/demo/?tab=nodes">Nodes</a>
+          <a href="/demo/?tab=mcp">MCP tools</a>
+        </div>
+      </nav>
+    </div>
+    <div class="footer__bottom">
+      <p>impila started as a fork of <a href="https://github.com/louislam/dockge" target="_blank" rel="noreferrer">Dockge</a> by Louis Lam. © {year} impila.</p>
+      <p class="footer__credit">Written by an AI agent on behalf of @kele23.</p>
+    </div>
+  </div>
+</footer>

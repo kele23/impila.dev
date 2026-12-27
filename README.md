@@ -308,7 +308,7 @@ Admins manage accounts, one-time invite links, tags and per-user permissions fro
 
 ## Development
 
-Project layout (single package at the repository root):
+Project layout (the app is a single package at the repository root; the public website lives in `site/`):
 
 - `src/` - Vue 3 client (`src/app/` is the active app)
 - `server/` - Nitro v3 backend (`server/routes/` HTTP + WebSocket routes for `/ws`, `/ws/peer`, `/api/peer/pair` and `/mcp`; `server/plugins/` startup/close hooks; `server/services/` auth/settings/stacks/files/terminals/peers; `server/peer/` node crypto, encrypted peer tunnel and manager; `server/db/` node:sqlite schema + migrations; `server/ws/` WebSocket RPC dispatch)
@@ -316,6 +316,7 @@ Project layout (single package at the repository root):
 - `public/` - static assets (favicons, manifest, `robots.txt`)
 - `scripts/` - build, release and maintenance helpers (including `setup-rootless.sh`, `reset-password.ts` and the Go healthcheck)
 - `docs/` - design, planning and contribution documents
+- `site/` - public impila.dev website and Cloudflare Worker demo (see `site/README.md`)
 
 Requirements: Node.js >= 24 and pnpm 11.
 
