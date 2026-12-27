@@ -9,6 +9,8 @@ import { stackHandlers } from "../ws/handlers/stacks";
 import { fileHandlers } from "../ws/handlers/files";
 import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
+import { snapshotStoreHandlers } from "../ws/handlers/snapshot-store";
+import { snapshotHandlers } from "../ws/handlers/snapshots";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { generateNodeKeys, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
@@ -533,20 +535,30 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("importStackFiles")).toBe("write");
         expect(requiredPeerScope("startImportedStack")).toBe("write");
         expect(requiredPeerScope("removeImportedStack")).toBe("admin");
+        expect(requiredPeerScope("snapshotStoreInfo")).toBe("admin");
+        expect(requiredPeerScope("snapshotStoreWriteChunk")).toBe("admin");
+        expect(requiredPeerScope("snapshotStoreDelete")).toBe("admin");
+        expect(requiredPeerScope("snapshotTargets")).toBe("read");
+        expect(requiredPeerScope("listStackSnapshots")).toBe("read");
+        expect(requiredPeerScope("createStackSnapshot")).toBe("write");
+        expect(requiredPeerScope("restoreStackSnapshot")).toBe("admin");
+        expect(requiredPeerScope("deleteStackSnapshot")).toBe("admin");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(38);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(52);
     });
 
-    it("covers every stack, file and terminal handler with a scope", () => {
+    it("covers every stack, file, snapshot and terminal handler with a scope", () => {
         for (const event of [
             ...Object.keys(stackHandlers),
             ...Object.keys(fileHandlers),
             ...Object.keys(stackDataHandlers),
             ...Object.keys(stackImportHandlers),
+            ...Object.keys(snapshotStoreHandlers),
+            ...Object.keys(snapshotHandlers),
             ...Object.keys(terminalHandlers),
         ]) {
             expect(requiredPeerScope(event), event).toBeDefined();
@@ -567,6 +579,7 @@ describe("PeerSession framing", () => {
         const session = new PeerSession(runtime, "node-b", (frame) => frames.push(frame));
 
         expect(session.id).toBe("peer:node-b");
+        expect(session.peerNodeId).toBe("node-b");
         expect(session.endpoint).toBe("node-a");
         expect(session.userID).toBe(0);
         expect(session.peerAuthorized).toBe(true);

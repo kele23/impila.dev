@@ -1,5 +1,6 @@
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
+import * as path from "node:path";
 import { log } from "./log";
 
 const DEFAULT_PEER_DISCOVERY_PORT = 5355;
@@ -12,6 +13,8 @@ export interface AppConfig {
     hostname?: string;
     dataDir: string;
     stacksDir: string;
+    backupDir: string;
+    snapshotHelperImage?: string;
     enableConsole: boolean;
     peerDiscovery: boolean;
     peerDiscoveryPort: number;
@@ -180,6 +183,11 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
         Number.isInteger(parsedSessionTtl) && parsedSessionTtl >= 1 && parsedSessionTtl <= MAX_SESSION_TTL_HOURS
             ? parsedSessionTtl
             : DEFAULT_SESSION_TTL_HOURS;
+    const dataDir = args.dataDir ?? process.env.IMPILA_DATA_DIR ?? "./data/";
+    const rawBackupDir = process.env.IMPILA_BACKUP_DIR;
+    const backupDir = rawBackupDir?.trim() ? rawBackupDir.trim() : path.join(dataDir, "backups");
+    const rawSnapshotHelperImage = process.env.IMPILA_SNAPSHOT_HELPER_IMAGE;
+    const snapshotHelperImage = rawSnapshotHelperImage?.trim() ? rawSnapshotHelperImage.trim() : undefined;
 
     return {
         sslKey: args.sslKey ?? process.env.IMPILA_SSL_KEY ?? undefined,
@@ -187,8 +195,10 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
         sslKeyPassphrase: args.sslKeyPassphrase ?? process.env.IMPILA_SSL_KEY_PASSPHRASE ?? undefined,
         port,
         hostname,
-        dataDir: args.dataDir ?? process.env.IMPILA_DATA_DIR ?? "./data/",
+        dataDir,
         stacksDir: args.stacksDir ?? process.env.IMPILA_STACKS_DIR ?? defaultStacksDir(),
+        backupDir,
+        snapshotHelperImage,
         enableConsole: args.enableConsole ?? process.env.IMPILA_ENABLE_CONSOLE === "true",
         peerDiscovery,
         peerDiscoveryPort,

@@ -1,4 +1,5 @@
 import type { ApiScope } from "../services/api-tokens";
+import { SNAPSHOT_STORE_EVENTS } from "../services/snapshot-types";
 
 /**
  * Events a paired peer is allowed to invoke over the encrypted tunnel, mapped
@@ -49,6 +50,24 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     terminalJoin: "admin",
     leaveCombinedTerminal: "admin",
     terminalResize: "admin",
+
+    // snapshots (agent events)
+    snapshotTargets: "read",
+    listStackSnapshots: "read",
+    createStackSnapshot: "write",
+    restoreStackSnapshot: "admin",
+    deleteStackSnapshot: "admin",
+
+    // snapshot backup store (peer-only, admin scope)
+    [SNAPSHOT_STORE_EVENTS.info]: "admin",
+    [SNAPSHOT_STORE_EVENTS.begin]: "admin",
+    [SNAPSHOT_STORE_EVENTS.writeChunk]: "admin",
+    [SNAPSHOT_STORE_EVENTS.readChunk]: "admin",
+    [SNAPSHOT_STORE_EVENTS.readManifest]: "admin",
+    [SNAPSHOT_STORE_EVENTS.finalize]: "admin",
+    [SNAPSHOT_STORE_EVENTS.abort]: "admin",
+    [SNAPSHOT_STORE_EVENTS.list]: "admin",
+    [SNAPSHOT_STORE_EVENTS.delete]: "admin",
 };
 
 export const PEER_DEFAULT_SCOPES: ApiScope[] = ["read", "write", "admin"];

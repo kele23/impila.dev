@@ -327,15 +327,25 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 
 | Scope | Events |
 |---|---|
-| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk` |
-| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack` |
-| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
+| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk`, `snapshotTargets`, `listStackSnapshots` |
+| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack`, `createStackSnapshot` |
+| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
 scope is the scope of the requested tool (`read`, `write` or `admin`, see
 `server/mcp/tools.ts`); `nodes_list` is not relayable. The remote node runs the tool for the
 calling peer without local user/tag checks; the calling node enforces its MCP token scope,
 the user's instance and stack-tag grants, and keeps stack tags in its own database.
+
+Snapshot backup stores (see [BACKUP.md](./BACKUP.md)) live on a node and are reached through
+the `snapshotStore*` events. They are peer-only and require the `admin` scope because snapshot
+contents include named-volume data; browser sessions never call them directly. A node that
+owns a stack can target its own store or a paired node's store (`snapshotTargets` lists the
+available targets). The `restoreStackSnapshot` agent event is granted to peers with `admin`
+scope as well, because it creates a new stack directory and new volumes on the node that
+owns the snapshot.
+Snapshots in a store are namespaced by the owning node id (`<backupDir>/<nodeId>/<stack>/
+<snapshotId>`), so a shared store never exposes one node's snapshots to another.
 
 - Events in this table are accepted over the peer tunnel and dispatched to the stack, file
   and terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as

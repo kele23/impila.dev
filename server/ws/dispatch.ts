@@ -15,6 +15,7 @@ import { passkeyHandlers } from "./handlers/passkeys";
 import { accessHandlers } from "./handlers/access";
 import { oauthHandlers } from "./handlers/oauth";
 import { stackMoveHandlers } from "./handlers/stack-move";
+import { snapshotHandlers } from "./handlers/snapshots";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -36,6 +37,7 @@ const agentHandlers: Record<string, RpcHandler> = {
     ...stackHandlers,
     ...terminalHandlers,
     ...fileHandlers,
+    ...snapshotHandlers,
 };
 
 const PUBLIC_TOP_EVENTS = new Set([
@@ -122,6 +124,19 @@ const AGENT_RULES: Record<string, AgentRule> = {
     createStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
     renameStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
     deleteStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    snapshotTargets: { kind: "stack", stackArg: 0, mode: "view" },
+    listStackSnapshots: { kind: "stack", stackArg: 0, mode: "view" },
+    createStackSnapshot: { kind: "stack", stackArg: 0, mode: "manage" },
+    restoreStackSnapshot: { kind: "stack", stackArg: 0, mode: "manage" },
+    deleteStackSnapshot: { kind: "stack", stackArg: 0, mode: "manage" },
+};
+
+/** Positional argument holding the optional backup-store target for snapshot agent events. */
+const SNAPSHOT_TARGET_STORE_ARGS: Record<string, number> = {
+    createStackSnapshot: 1,
+    listStackSnapshots: 1,
+    restoreStackSnapshot: 3,
+    deleteStackSnapshot: 2,
 };
 
 interface AgentCallInfo {
@@ -191,6 +206,23 @@ function prepareAgentCall(session: ClientSession, user: UserRow, endpoint: strin
             throw new Error("Stack name must be a string");
         }
         runtime.authz.requireStackAccess(user.id, endpoint, name, rule.mode);
+        if (event === "restoreStackSnapshot") {
+            const targetStackName = args[2];
+            if (typeof targetStackName !== "string" || targetStackName.length === 0) {
+                throw new Error("Target stack name must be a string");
+            }
+            runtime.authz.requireStackCreate(user.id, endpoint, runtime.authz.getStackTags(endpoint, name));
+        }
+        const targetStoreArg = SNAPSHOT_TARGET_STORE_ARGS[event];
+        if (targetStoreArg !== undefined) {
+            const rawTarget = args[targetStoreArg];
+            if (typeof rawTarget === "string") {
+                const target = rawTarget.trim();
+                if (target.length > 0 && target !== "local") {
+                    runtime.authz.requireInstanceAccess(user.id, target);
+                }
+            }
+        }
         registerStackTerminals(session, endpoint, name);
         if (rule.interactive) {
             const serviceName = args[1];
@@ -220,12 +252,22 @@ function applyAgentSuccess(
     endpoint: string,
     event: string,
     info: AgentCallInfo,
+    args: unknown[],
     response: Record<string, unknown>,
 ) {
+    const runtime = session.runtime;
+    if (event === "restoreStackSnapshot") {
+        const sourceStack = args[0];
+        const targetStack = args[2];
+        if (typeof sourceStack === "string" && typeof targetStack === "string") {
+            const tags = runtime.authz.getStackTags(endpoint, sourceStack);
+            runtime.accessControl.clearStackTags(endpoint, targetStack);
+            runtime.accessControl.setStackTagsInternal(session.userID ?? null, endpoint, targetStack, tags);
+        }
+    }
     if (!info.stackName) {
         return;
     }
-    const runtime = session.runtime;
     if ((event === "saveStack" || event === "deployStack") && info.isAdd && info.tags !== undefined) {
         runtime.accessControl.setStackTagsInternal(session.userID ?? null, endpoint, info.stackName, info.tags);
     }
@@ -253,7 +295,14 @@ function makeReply(session: ClientSession, id: number | undefined): RpcReply {
     };
 }
 
-function makeAgentReply(session: ClientSession, endpoint: string, event: string, info: AgentCallInfo, reply: RpcReply): RpcReply {
+function makeAgentReply(
+    session: ClientSession,
+    endpoint: string,
+    event: string,
+    info: AgentCallInfo,
+    args: unknown[],
+    reply: RpcReply,
+): RpcReply {
     let replied = false;
     return (...ackArgs: unknown[]) => {
         if (replied) {
@@ -265,7 +314,7 @@ function makeAgentReply(session: ClientSession, endpoint: string, event: string,
             const typed = response as Record<string, unknown>;
             if (typed.ok === true) {
                 try {
-                    applyAgentSuccess(session, endpoint, event, info, typed);
+                    applyAgentSuccess(session, endpoint, event, info, args, typed);
                 } catch (error) {
                     log.error("access", error instanceof Error ? error.message : String(error));
                 }
@@ -335,7 +384,7 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
         }
 
         const info = prepareAgentCall(session, user, endpoint, eventName, args);
-        const wrappedReply = makeAgentReply(session, endpoint, eventName, info, reply);
+        const wrappedReply = makeAgentReply(session, endpoint, eventName, info, args, reply);
 
         if (!endpoint || endpoint === session.endpoint) {
             log.debug("peer", "Matched endpoint: " + eventName);

@@ -11,6 +11,7 @@ import type { PeerRpcFrame } from "./tunnel";
  */
 export class PeerSession implements TerminalSink {
     readonly id: string;
+    readonly peerNodeId: string;
     readonly endpoint: string;
     readonly userID = 0;
     readonly peerAuthorized = true;
@@ -23,6 +24,7 @@ export class PeerSession implements TerminalSink {
         private readonly send: (frame: PeerRpcFrame) => void,
     ) {
         this.runtime = runtime;
+        this.peerNodeId = peerNodeId;
         this.id = "peer:" + peerNodeId;
         this.endpoint = runtime.peerManager.localNodeId;
     }

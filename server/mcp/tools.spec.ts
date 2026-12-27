@@ -10,7 +10,17 @@ import { StackService } from "../services/stacks";
 import type { SettingsService } from "../services/settings";
 import type { TerminalService } from "../services/terminals";
 import type { ApiScope, ApiTokenPrincipal } from "../services/api-tokens";
-import { buildMcpServer, executeMcpToolForPeer, MCP_TOOLS, mcpToolScopeForPeer } from "./tools";
+import { buildMcpServer, executeMcpToolForPeer, MCP_SNAPSHOT_REMOTE_TIMEOUT_MS, MCP_TOOLS, mcpToolScopeForPeer } from "./tools";
+
+const snapshotMocks = vi.hoisted(() => ({
+    listSnapshotTargets: vi.fn(),
+    createStackSnapshot: vi.fn(),
+    listStackSnapshots: vi.fn(),
+    restoreStackSnapshot: vi.fn(),
+    deleteStackSnapshot: vi.fn(),
+}));
+
+vi.mock("../services/snapshots", () => snapshotMocks);
 
 const tempDirs: string[] = [];
 
@@ -194,6 +204,7 @@ describe("MCP tool registration", () => {
             "docker_stats",
             "files_list",
             "file_read",
+            "stack_snapshot_list",
         ];
         const writeOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "write").map((tool) => tool.name);
         const adminOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "admin").map((tool) => tool.name);
@@ -212,8 +223,9 @@ describe("MCP tool registration", () => {
             "file_create",
             "file_rename",
             "file_delete",
+            "stack_snapshot_create",
         ]);
-        expect(adminOnlyNames).toEqual(["stack_down", "stack_delete", "stack_exec"]);
+        expect(adminOnlyNames).toEqual(["stack_down", "stack_delete", "stack_exec", "stack_snapshot_restore", "stack_snapshot_delete"]);
 
         const readTools = await withClient(runtime, principal(["read"]), async (client) => (await client.listTools()).tools);
         expect(readTools.map((tool) => tool.name)).toEqual(readNames);
@@ -241,6 +253,10 @@ describe("MCP tool registration", () => {
         expect(annotations.file_write?.destructiveHint).toBe(true);
         expect(annotations.file_create?.destructiveHint).toBe(false);
         expect(annotations.stack_deploy?.destructiveHint).toBe(false);
+        expect(annotations.stack_snapshot_list?.readOnlyHint).toBe(true);
+        expect(annotations.stack_snapshot_create?.destructiveHint).toBe(false);
+        expect(annotations.stack_snapshot_restore?.destructiveHint).toBe(true);
+        expect(annotations.stack_snapshot_delete?.destructiveHint).toBe(true);
     });
 });
 
@@ -899,5 +915,142 @@ describe("MCP peer relay execution", () => {
             ok: false,
             error: { code: "conflict", message: "stale file" },
         });
+    });
+});
+
+describe("MCP snapshot tools", () => {
+    it("lists, creates, restores, and deletes snapshots through the snapshot service", async () => {
+        const { runtime } = makeRuntime();
+        snapshotMocks.listStackSnapshots.mockResolvedValue([{ snapshotId: "20260101-000000-abcd", stackName: "demo" }]);
+        snapshotMocks.createStackSnapshot.mockResolvedValue({ snapshotId: "20260101-000000-abcd", stackName: "demo" });
+        snapshotMocks.restoreStackSnapshot.mockResolvedValue({ stackName: "restored" });
+        snapshotMocks.deleteStackSnapshot.mockResolvedValue(undefined);
+        await withClient(runtime, principal(["read", "write", "admin"]), async (client) => {
+            const listed = await client.callTool({ name: "stack_snapshot_list", arguments: { stack: "demo", target: "local" } });
+            expect(listed.isError).not.toBe(true);
+            expect(parseText(listed)).toEqual({ ok: true, snapshots: [{ snapshotId: "20260101-000000-abcd", stackName: "demo" }] });
+
+            const created = await client.callTool({ name: "stack_snapshot_create", arguments: { stack: "demo", target: "local" } });
+            expect(created.isError).not.toBe(true);
+            expect(parseText(created)).toEqual({ ok: true, snapshot: { snapshotId: "20260101-000000-abcd", stackName: "demo" } });
+
+            const restored = await client.callTool({
+                name: "stack_snapshot_restore",
+                arguments: { stack: "demo", snapshotId: "20260101-000000-abcd", targetStack: "restored" },
+            });
+            expect(restored.isError).not.toBe(true);
+            expect(parseText(restored)).toEqual({ ok: true, stackName: "restored", restored: true });
+
+            const deleted = await client.callTool({
+                name: "stack_snapshot_delete",
+                arguments: { stack: "demo", snapshotId: "20260101-000000-abcd" },
+            });
+            expect(deleted.isError).not.toBe(true);
+            expect(parseText(deleted)).toEqual({ ok: true, deleted: true });
+        });
+        expect(runtime.stackService.getStack).toHaveBeenCalledWith("demo");
+        expect(runtime.stackService.getStack).toHaveBeenCalledTimes(1);
+        expect(snapshotMocks.listStackSnapshots).toHaveBeenCalledWith(runtime, { stackName: "demo", target: "local" });
+        expect(snapshotMocks.createStackSnapshot).toHaveBeenCalledWith(
+            runtime,
+            expect.any(Object),
+            { userId: 7, endpoint: "" },
+            { stackName: "demo", target: "local" },
+        );
+        expect(snapshotMocks.restoreStackSnapshot).toHaveBeenCalledWith(
+            runtime,
+            expect.any(Object),
+            { userId: 7, endpoint: "" },
+            {
+                stackName: "demo",
+                snapshotId: "20260101-000000-abcd",
+                targetStackName: "restored",
+                target: undefined,
+                start: undefined,
+            },
+        );
+        expect(snapshotMocks.deleteStackSnapshot).toHaveBeenCalledWith(runtime, {
+            stackName: "demo",
+            snapshotId: "20260101-000000-abcd",
+            target: undefined,
+        });
+        expect(runtime.authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "view");
+        expect(runtime.authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "manage");
+        expect(runtime.authz.requireStackCreate).toHaveBeenCalledWith(7, "", []);
+    });
+
+    it("checks target create access and copies source tags after a remote restore", async () => {
+        const { runtime, peerManager, authz, accessControl } = remoteRuntime();
+        peerManager.call.mockImplementation((_nodeId: string, _event: string, args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+            const toolName = (args as unknown[])[0];
+            if (toolName === "stack_snapshot_restore") {
+                reply([{ ok: true, stackName: "restored", restored: true }]);
+                return;
+            }
+            reply([{ ok: true }]);
+        });
+        const result = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({
+                name: "stack_snapshot_restore",
+                arguments: {
+                    stack: "demo",
+                    snapshotId: "20260101-000000-abcd",
+                    targetStack: "restored",
+                    node: "peer-a",
+                },
+            }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result)).toEqual({ ok: true, stackName: "restored", restored: true });
+        expect(peerManager.call).toHaveBeenCalledWith(
+            "peer-a",
+            "mcpCall",
+            ["stack_snapshot_restore", { stack: "demo", snapshotId: "20260101-000000-abcd", targetStack: "restored" }],
+            expect.any(Function),
+        );
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "peer-a", "demo", "manage");
+        expect(authz.requireStackCreate).toHaveBeenCalledWith(7, "peer-a", ["peer-a:demo"]);
+        expect(accessControl.setStackTagsInternal).toHaveBeenCalledWith(7, "peer-a", "restored", ["peer-a:demo"]);
+    });
+
+    it("denies a restore when the user cannot create a stack with the source tags", async () => {
+        const { runtime, peerManager, authz } = remoteRuntime();
+        authz.requireStackCreate.mockImplementation(() => {
+            throw new Error("Choose at least one tag you are allowed to use.");
+        });
+        const result = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({
+                name: "stack_snapshot_restore",
+                arguments: { stack: "demo", snapshotId: "20260101-000000-abcd", targetStack: "restored", node: "peer-a" },
+            }),
+        );
+        expect(parseText(result)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "Choose at least one tag you are allowed to use." },
+        });
+        expect(peerManager.call).not.toHaveBeenCalled();
+    });
+
+    it("requires instance access for a paired backup-store target", async () => {
+        const { runtime, peerManager } = remoteRuntime({
+            peers: [
+                { nodeId: "peer-a", name: "Peer A", status: "online" },
+                { nodeId: "peer-store", name: "Store peer", status: "online" },
+            ],
+            instanceAllowed: (endpoint) => endpoint !== "peer-store",
+        });
+        const result = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "stack_snapshot_list", arguments: { stack: "demo", target: "peer-store" } }),
+        );
+        expect(result.isError).toBe(true);
+        expect(parseText(result)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "You do not have access to this instance." },
+        });
+        expect(peerManager.call).not.toHaveBeenCalled();
+    });
+
+    it("uses an extended remote timeout for long snapshot operations", () => {
+        expect(MCP_SNAPSHOT_REMOTE_TIMEOUT_MS).toBe(30 * 60 * 1000);
     });
 });

@@ -20,6 +20,7 @@
                                     @deploy-build="onDeploy(true)"
                                     @update="onUpdate"
                                     @move="moveOpen = true"
+                                    @backup="backupOpen = true"
                                     @down="onDown"
                                     @delete="onDelete"
                                 />
@@ -224,6 +225,7 @@
                                 @deploy-build="onDeploy(true)"
                                 @update="onUpdate"
                                 @move="moveOpen = true"
+                                @backup="backupOpen = true"
                                 @down="onDown"
                                 @delete="onDelete"
                             />
@@ -310,6 +312,13 @@
             @saved="onTagsSaved"
         />
         <MoveStackModal :open="moveOpen" :stack-name="stackName" :source="endpoint" @close="moveOpen = false" />
+        <BackupModal
+            :open="backupOpen"
+            :stack-name="stackName"
+            :endpoint="endpoint"
+            @close="backupOpen = false"
+            @updated="onBackupUpdated"
+        />
     </div>
 </template>
 
@@ -357,6 +366,7 @@ import StackStatusChip from "../components/stacks/StackStatusChip.vue";
 import StackTerminalTab from "../components/stacks/StackTerminalTab.vue";
 import StackTagsModal from "../components/stacks/StackTagsModal.vue";
 import MoveStackModal from "../components/stacks/MoveStackModal.vue";
+import BackupModal from "../components/stacks/BackupModal.vue";
 import TerminalDock from "../components/terminal/TerminalDock.vue";
 import { useMobile } from "../components/stacks/useMobile";
 import {
@@ -406,6 +416,7 @@ const serviceStatusMap = ref<ServiceStatusMap>({});
 const myAccess = ref<MyAccessRes | null>(null);
 const tagsOpen = ref(false);
 const moveOpen = ref(false);
+const backupOpen = ref(false);
 const activeTab = computed<TabKey>(() => {
     const raw = route.query.tab;
     const value = Array.isArray(raw) ? raw[0] : raw;
@@ -969,6 +980,10 @@ async function loadAccess(): Promise<void> {
 }
 
 function onTagsSaved(): void {
+    void requestStackList(endpoint.value, { silent: true });
+}
+
+function onBackupUpdated(): void {
     void requestStackList(endpoint.value, { silent: true });
 }
 

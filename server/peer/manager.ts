@@ -19,6 +19,8 @@ import { stackHandlers } from "../ws/handlers/stacks";
 import { fileHandlers } from "../ws/handlers/files";
 import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
+import { snapshotStoreHandlers } from "../ws/handlers/snapshot-store";
+import { snapshotHandlers } from "../ws/handlers/snapshots";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
@@ -696,6 +698,8 @@ export class PeerManager {
             fileHandlers[event] ??
             stackDataHandlers[event] ??
             stackImportHandlers[event] ??
+            snapshotStoreHandlers[event] ??
+            snapshotHandlers[event] ??
             terminalHandlers[event];
         if (!handler) {
             sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);

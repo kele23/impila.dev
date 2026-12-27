@@ -5,6 +5,7 @@ import { hasScope } from "./api-tokens";
 import { MAX_DATA_CHUNK_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_FILES, MAX_READ_BYTES, STACK_NAME_RE } from "./files";
 import { parseStoredPeerScopes } from "./peers";
 import { importAndStartStack, importStackFiles, removeImportedStack, startImportedStack } from "./stack-import";
+import { acquireStackLocks } from "./stack-locks";
 import type { TerminalSink } from "./terminals";
 
 const FILE_CALL_TIMEOUT_MS = 30_000;
@@ -13,7 +14,6 @@ const DATA_CALL_TIMEOUT_MS = 60_000;
 const MAX_DEPTH = 16;
 export const MAX_STACK_DATA_BYTES = 1024 * 1024 * 1024;
 export const MAX_STACK_DATA_ENTRIES = 5000;
-const activeStackMoves = new Set<string>();
 
 export class StackMoveError extends Error {
     constructor(message: string) {
@@ -649,10 +649,15 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     if (target) {
         requireRemoteEndpoint(runtime, target, "target");
     }
-    if (activeStackMoves.has(stackName)) {
-        throw new StackMoveError("Another move is already in progress for stack " + stackName);
+    let releaseStackLock: () => void;
+    try {
+        releaseStackLock = acquireStackLocks([stackName]);
+    } catch (error) {
+        if (error instanceof Error) {
+            throw new StackMoveError("Another move is already in progress for stack " + stackName);
+        }
+        throw error;
     }
-    activeStackMoves.add(stackName);
     try {
         runtime.authz.requireStackAccess(userId, source, stackName, "manage");
         const tags = runtime.authz.getStackTags(source, stackName);
@@ -702,6 +707,6 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
         notifyStackList(runtime);
         return { stackName, source, target };
     } finally {
-        activeStackMoves.delete(stackName);
+        releaseStackLock();
     }
 }

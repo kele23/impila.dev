@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import * as path from "node:path";
 import { loadConfig } from "./config";
 
 const ENV_KEYS = [
@@ -6,6 +7,8 @@ const ENV_KEYS = [
     "IMPILA_HOSTNAME",
     "IMPILA_DATA_DIR",
     "IMPILA_STACKS_DIR",
+    "IMPILA_BACKUP_DIR",
+    "IMPILA_SNAPSHOT_HELPER_IMAGE",
     "IMPILA_ENABLE_CONSOLE",
     "IMPILA_PUBLIC_URL",
     "IMPILA_SESSION_TTL_HOURS",
@@ -63,6 +66,8 @@ describe("loadConfig", () => {
             hostname: undefined,
             dataDir: "./data/",
             stacksDir: defaultStacksDir,
+            backupDir: path.join("./data/", "backups"),
+            snapshotHelperImage: undefined,
             enableConsole: false,
             peerDiscovery: true,
             peerDiscoveryPort: 5355,
@@ -78,6 +83,8 @@ describe("loadConfig", () => {
         process.env.IMPILA_HOSTNAME = "127.0.0.2";
         process.env.IMPILA_DATA_DIR = "/data";
         process.env.IMPILA_STACKS_DIR = "/stacks";
+        process.env.IMPILA_BACKUP_DIR = "/backups";
+        process.env.IMPILA_SNAPSHOT_HELPER_IMAGE = "impila/snapshot-helper:1";
         process.env.IMPILA_ENABLE_CONSOLE = "true";
         process.env.IMPILA_SESSION_TTL_HOURS = "24";
         process.env.IMPILA_SSL_KEY = "key.pem";
@@ -97,6 +104,8 @@ describe("loadConfig", () => {
             hostname: "127.0.0.2",
             dataDir: "/data",
             stacksDir: "/stacks",
+            backupDir: "/backups",
+            snapshotHelperImage: "impila/snapshot-helper:1",
             enableConsole: true,
             peerDiscovery: false,
             peerDiscoveryPort: 15355,
@@ -120,6 +129,8 @@ describe("loadConfig", () => {
         expect(config.hostname).toBeUndefined();
         expect(config.dataDir).toBe("./data/");
         expect(config.stacksDir).toBe(defaultStacksDir);
+        expect(config.backupDir).toBe(path.join("./data/", "backups"));
+        expect(config.snapshotHelperImage).toBeUndefined();
         expect(config.enableConsole).toBe(false);
         expect(config.sslKey).toBeUndefined();
     });
@@ -185,5 +196,18 @@ describe("loadConfig", () => {
         expect(loadConfig([]).sessionTtlHours).toBe(168);
         process.env.IMPILA_SESSION_TTL_HOURS = "48";
         expect(loadConfig([]).sessionTtlHours).toBe(48);
+    });
+
+    it("derives the backup dir from dataDir and ignores blank backup env values", () => {
+        process.env.IMPILA_DATA_DIR = "/srv/impila";
+        expect(loadConfig([]).backupDir).toBe(path.join("/srv/impila", "backups"));
+        process.env.IMPILA_BACKUP_DIR = "   ";
+        process.env.IMPILA_SNAPSHOT_HELPER_IMAGE = "   ";
+        expect(loadConfig([]).backupDir).toBe(path.join("/srv/impila", "backups"));
+        expect(loadConfig([]).snapshotHelperImage).toBeUndefined();
+        process.env.IMPILA_BACKUP_DIR = "  /var/backups/impila ";
+        process.env.IMPILA_SNAPSHOT_HELPER_IMAGE = "  impila/helper:2 ";
+        expect(loadConfig([]).backupDir).toBe("/var/backups/impila");
+        expect(loadConfig([]).snapshotHelperImage).toBe("impila/helper:2");
     });
 });

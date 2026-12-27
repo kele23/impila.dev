@@ -52,6 +52,12 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - File-based layout: impila does not hide your compose files, they stay on your disk under the stacks directory and work with plain `docker compose` commands too.
 - Scan the stacks folder to adopt existing stacks; progress for pull/up/down and terminal output are streamed in real time.
 
+### Backups and snapshots
+
+- Snapshot a stack's compose files and named Docker volumes with a manifest and per-part checksums; the stack is stopped briefly while data is captured.
+- Back up to the local node or to a paired node over the encrypted peer tunnel (no third-party cloud required); list, delete and restore snapshots from the stack menu.
+- Restore always creates a new stack (never overwrites the original) and verifies every part while extracting.
+
 ## Screenshots
 
 **Dashboard** - host health, stack status and node summary.
@@ -189,6 +195,8 @@ Rules to keep in mind:
 | `IMPILA_HOSTNAME` | all interfaces | HTTP listen host |
 | `IMPILA_DATA_DIR` | `./data` (`/app/data` in the container) | SQLite data directory |
 | `IMPILA_STACKS_DIR` | `/opt/stacks` (`./stacks` on Windows) | Stacks directory |
+| `IMPILA_BACKUP_DIR` | `<dataDir>/backups` | Directory of the local snapshot/backup store |
+| `IMPILA_SNAPSHOT_HELPER_IMAGE` | image of the running impila container | Helper image used for volume tar capture/restore (must contain `tar`) |
 | `IMPILA_ENABLE_CONSOLE` | off | Enable the web host console (a root shell inside the container with the Docker socket; use with care) |
 | `IMPILA_SSL_KEY` + `IMPILA_SSL_CERT` | off | Serve HTTPS/WSS |
 | `IMPILA_SSL_KEY_PASSPHRASE` | - | Decrypt an encrypted TLS private key at startup |

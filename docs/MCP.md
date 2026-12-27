@@ -129,6 +129,7 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `docker_stats` | — | Docker container stats |
 | `files_list` | `stack`, `path?` | List files inside a stack directory |
 | `file_read` | `stack`, `path` | Read a text file inside a stack directory |
+| `stack_snapshot_list` | `stack`, `target?` | List snapshots of the stack on the local node or on a paired node (`target`: `local` or peer nodeId, default `local`) |
 
 ### Write scope
 
@@ -143,6 +144,7 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `file_create` | `stack`, `path`, `content?` | Create a file (optionally with content) |
 | `file_rename` | `stack`, `from`, `to` | Move/rename within the stack |
 | `file_delete` | `stack`, `path` | Delete a file or empty folder inside the stack |
+| `stack_snapshot_create` | `stack`, `target?` | Create a snapshot of the stack directory and its named volumes on the selected backup store; the stack is stopped briefly while data is captured |
 
 ### Admin scope
 
@@ -151,11 +153,18 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_down` | `stack` | `docker compose down` (containers/networks removed) |
 | `stack_delete` | `stack` | `docker compose down` and delete the stack directory |
 | `stack_exec` | `stack`, `service`, `command`, `timeoutMs?` (1–60000, default 30000) | Non-interactive `docker compose exec -T <service> sh -lc <command>` with bounded output/timeout |
+| `stack_snapshot_restore` | `stack`, `snapshotId`, `targetStack`, `target?`, `start?` | Restore a snapshot into a NEW stack (`targetStack`) without overwriting the original; requires create access for the source stack's tags and checksums every part |
+| `stack_snapshot_delete` | `stack`, `snapshotId`, `target?` | Delete one snapshot from the local or paired-node backup store |
 
 ### Limits and safety
 
 - Stack operations use a headless terminal sink and time out after 120 s; output is capped at
   256 KiB (ANSI stripped). A timeout kills the process group and returns a `timeout` error.
+- Snapshot create/restore capture files and named Docker volumes using a short-lived helper
+  container (the impila image by default, or `IMPILA_SNAPSHOT_HELPER_IMAGE`). Restoring
+   creates a new stack and never overwrites existing stacks or volumes. Node-relayed snapshot
+   create/restore calls use a 30-minute remote timeout; other node-relayed calls keep the
+   existing 150 s timeout.
 - One stack operation at a time: concurrent operations on the same stack return a `busy`
   error. Log/exec commands use bounded `runCommand` timeouts and never leave keep-alive
   terminals attached.

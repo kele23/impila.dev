@@ -1,0 +1,304 @@
+# Stack snapshots, backups, migration and ops
+
+Status: design for phase A (manual snapshots/backup/restore) is implemented behind this
+document; later phases are specified here and tracked in docs/PLAN.md.
+
+Phase A status (2026-12-27): implemented on `feat/backup-snapshots` — snapshot core,
+local and peer backup stores, manual create/list/restore/delete through the stack UI, agent
+RPCs and MCP tools (`stack_snapshot_*`). Phases B-D below are design only.
+
+## Why
+
+impila manages Docker Compose stacks on one or more paired nodes. Two things are missing for
+running it as a small hosting setup (and for using it at home without losing data):
+
+1. **Data protection**: named Docker volumes hold the real data (databases, uploads), and
+   nothing on the backend enumerates, snapshots, restores or ships them today.
+2. **Safe relocation**: `moveStack` copies only files inside the stack directory (max 1 GiB,
+   5000 entries) and never moves named volumes; migrations therefore lose the data.
+
+The same primitive solves both: a **stack snapshot** of the stack directory plus its named
+volumes, streamed to a **backup store** on the local node or on a paired node (zero external
+cost by default, no third-party cloud required). Migration v2 reuses the same snapshot pipeline
+over the peer tunnel.
+
+## Goals
+
+- One primitive: capture the data set of a stack (directory + named volumes) as a verified,
+  self-describing snapshot; restore it as a new stack; stream it to a backup store.
+- Safe defaults: stack stopped during capture, backups stay on your own nodes, restore never
+  overwrites a live stack, full path/name validation, checksums, cleanup on failure.
+- Works today on a single node (local store) and across paired nodes (peer store).
+- Serve the operator first; leave clean hooks for scheduling, retention, migration and ops.
+
+## Non-goals (phase A)
+
+- No VMs, no Kubernetes, no S3/object-storage backend yet (store interface allows adding it).
+- No continuous backup, no point-in-time recovery, no application-specific hooks.
+- No encryption at rest yet (transport between nodes is already encrypted by the peer tunnel;
+  snapshots on a node's disk are as protected as the node's data directory).
+- No automatic scheduling or retention yet (phase B).
+- No live/hot snapshots yet; capture requires stopping the stack (crash-consistency is not
+  offered as a silent default, a future `live` option must be explicit and documented).
+
+## Core concepts
+
+### Stack data set
+
+For a stack `<stacksDir>/<name>`:
+
+- every regular file and directory inside the stack directory (same restrictions as the
+  existing data copy: symlinks and special files are rejected, not followed);
+- every **named volume** declared in the resolved Compose configuration of that stack, except
+  `external: true` volumes (shared, not owned by the stack; reported as a warning in the
+  manifest);
+- absolute bind mounts outside the stack directory and anonymous volumes are not captured;
+  bind mounts inside the stack directory are captured with the directory and flagged in the
+  manifest when detected.
+
+Compose is the source of truth for volumes: the backend runs `docker compose config --format
+json` in the stack directory (with the same env-file ordering as other compose commands) and
+reads the resolved project name and the declared volumes, resolving each volume's Docker name
+(explicit `name` or `<project>_<key>`). A declared volume that does not exist yet on the node
+is skipped with a warning; nothing is created during snapshot.
+
+### Snapshot
+
+A snapshot is a directory in a backup store, identified by `<stackName>/<snapshotId>`, where
+`snapshotId` is `YYYYMMDD-HHMMSS-<4 random base32 chars>`:
+
+```
+<backupRoot>/<stackName>/<snapshotId>/
+  manifest.json                 written last, atomic; presence of a valid manifest = complete
+  stack/...                     copy of the stack directory (files only, no symlinks)
+  volumes/<volumeKey>.tar.gz    one gzip-compressed tar per declared named volume
+```
+
+`manifest.json` fields (format 1):
+
+- `format`, `snapshotId`, `stackName`, `createdAt` (ISO), `nodeId`, `impilaVersion`;
+- `consistency`: `stopped`;
+- `compose`: `{ projectName, volumes: [{ key, name, external }] }`;
+- `parts`: list of `{ path, kind: "stack-file" | "volume", volumeKey?, size, sha256 }`;
+- `warnings`: list of human-readable strings (excluded external volumes, skipped missing
+  volumes, excluded bind mounts).
+
+All `path` values are store-relative, POSIX-style and validated against traversal; `size` and
+`sha256` cover the stored bytes (compressed for volumes, raw for stack files) and are verified
+while streaming on restore.
+
+Capturing a volume uses a short-lived helper container on the node's Docker engine: the same
+impila image that is running (fallback/override via `IMPILA_SNAPSHOT_HELPER_IMAGE`), with
+`--network none`, no host mounts except the single volume mounted read-only at `/data`, and
+`tar -C /data -czf - .`; the process streams the archive from the helper's stdout into the
+store while hashing and gzip is handled by tar. Restore pipes the stream back into a fresh
+helper container `tar -C /data -xzf -`. The host filesystem path of Docker volumes is never
+needed, so this works for rootful and rootless Docker and when impila itself runs in a
+container. Helper failures surface as clear errors; the helper image is resolved from the
+local self-container inspect and can be configured when impila runs outside Docker.
+
+The helper container runs with `--cap-drop ALL` plus `DAC_OVERRIDE` and `DAC_READ_SEARCH`
+on capture (so root inside the helper can read files owned by service UIDs, e.g. postgres
+data), and gets a unique `--name`; on timeout or failure the CLI is killed and the container
+is removed with `docker rm -f` so it cannot linger or hold a volume.
+
+Stack files are copied byte for byte: permissions, ownership and mtime are not preserved and
+empty directories are not kept (same restrictions as the existing stack-move data mode).
+Volume archives keep their tar metadata (owner, mode, mtime) because extraction runs as root
+inside the helper container.
+
+### Backup store
+
+A store is a directory on a node, default `<dataDir>/backups`, overridable with
+`IMPILA_BACKUP_DIR`. In phase A:
+
+- **local store**: the node that owns the stack writes directly to its own directory;
+- **peer store**: the node that owns the stack streams the same snapshot to a paired node's
+  store over the encrypted peer tunnel, using chunked RPCs (same base64 chunk pattern and
+  frame limits as stack data: 1 MiB chunks, well below the 16 MiB frame cap).
+
+Peer store events live in `PEER_EVENT_SCOPES` and require the **admin** peer scope (snapshot
+contents include volume data, which is more sensitive than stack text files). They are
+peer-only and never exposed to browser sessions: a browser only calls its orchestrating node,
+which talks to the store peer on its behalf.
+
+Snapshots are namespaced by the owning node: `<root>/<nodeId>/<stackName>/<snapshotId>`.
+Peer store handlers derive the owner from the calling peer session, and `manifest.nodeId`
+must equal that owner on finalize, read and list; a node can only list, restore or delete its
+own snapshots even when several nodes share one store. Browser and MCP requests that target a
+paired store also require the caller to have instance access to that node.
+
+Store operations are safe by construction: stack names use `STACK_NAME_RE`, snapshot ids a
+strict regex, part paths are validated and confined to the snapshot root (same safe-path
+strategy as FileService), `begin` creates exclusively (EEXIST is an error), chunks must be
+sequential per part, `finalize` validates the manifest and size/hash claims of the uploaded
+parts before writing `manifest.json`, and `abort`/failure removes only the in-progress
+snapshot directory (if a manifest already exists, `abort` is a no-op and `finalize` is
+idempotent for the same manifest, so a lost acknowledgement cannot destroy a completed
+backup). Store info reports total/free bytes (`statfs`) so the orchestrator can fail fast
+before stopping the stack. Store directories are created 0700 and part files/manifest 0600.
+
+In phase A the fail-fast threshold is 64 MiB of free space; the store additionally refuses a
+chunk write when free space drops below 16 MiB (`SNAPSHOT_STORE_MIN_FREE_BYTES`), and the
+orchestrator aborts the partial snapshot and restarts the stack.
+
+### Backup and restore flows
+
+Create snapshot (on the node that owns the stack):
+
+1. Authorize: user needs manage access to the stack; target store peer (if any) must be
+   online and grant this node the admin peer scope. Reject if the stack has a running compose
+   operation or another snapshot/move/restore for the same stack is active (one shared
+   in-process per-stack lock registry used by snapshots and stack moves).
+2. Resolve the data set (compose config, volumes, stack directory) and warn about exclusions.
+3. Check the store exists, is writable and has enough free space.
+4. Record whether any service was running (`docker compose ps --format json`); stop the
+   stack when it was running (`docker compose stop`).
+5. `begin` the snapshot on the store; upload stack files, then volume archives, hashing and
+   enforcing sequential chunks; verify total bytes against the store limits.
+6. Write the manifest (atomic finalize).
+7. Best-effort restart the stack if it was running before; always release the lock.
+8. On any failure: abort the snapshot on the store, restart the source stack best-effort, and
+   return an error that names what was left behind. No manifest is ever left for a partial
+   snapshot.
+
+Restore snapshot as a new stack (same node and store as the snapshot, or the selected store):
+
+1. Authorize: manage on the source stack (or admin); target stack name must pass stack name
+   validation, must not exist (on the node), and must not collide with a reserved name.
+2. Read and validate the manifest (format, safe paths, expected parts), verify each part's
+   size and sha256 while streaming.
+3. Create the target stack directory exclusively and write stack files (no symlinks); on
+   failure remove it.
+4. Resolve the target project's volume names from its compose config; create each target
+   volume with Docker Compose-compatible labels (`com.docker.compose.project`,
+   `com.docker.compose.volume`) if it does not exist, then extract the volume archive into it;
+   pre-existing target volumes are never overwritten (restore fails instead). Target volume
+   names are validated against Docker's volume-name rules, and a manifest volume part that
+   maps to an `external: true` target volume is rejected.
+5. Copy stack tags from the source stack when it still exists in the local database; refresh
+   stack lists. The new stack is left stopped unless the caller asked to start it (optional
+   `start` flag). The new stack is left stopped unless `start` is true; if starting fails, the
+   restored data is kept and the error says the stack was restored but did not start.
+   Restores executed through the browser on a paired node and through the MCP relay copy the
+   source tags into the originating node's ACL database for the restored stack.
+6. On failure: remove created volumes, stop/remove partial services, remove the target
+   directory; never touch the source stack.
+
+Delete snapshot: remove one snapshot directory from the local or peer store (admin scope on
+the store peer); the source stack is untouched.
+
+### API surface
+
+Browser actions are agent-scoped WS RPCs (routed to the node that owns the stack through the
+existing `callAgent` path, with `AGENT_RULES` and per-stack manage grants):
+
+| Event | Arguments | Result |
+|---|---|---|
+| `snapshotTargets` | `{ stackName }` | `{ ok, targets: [{ id: "local" | nodeId, label, online }] }` |
+| `createStackSnapshot` | `{ stackName, target? }` | `{ ok, snapshot: SnapshotSummary }` |
+| `listStackSnapshots` | `{ stackName, target? }` | `{ ok, snapshots: SnapshotSummary[] }` |
+| `restoreStackSnapshot` | `{ stackName, snapshotId, targetStackName, target?, start? }` | `{ ok, stackName: targetStackName }` |
+| `deleteStackSnapshot` | `{ stackName, snapshotId, target? }` | `{ ok }` |
+
+`target` is `"local"` (default) or a paired node id. MCP tools mirror the same operations
+with existing scope and stack-access conventions (`stack_snapshot_list` read,
+`stack_snapshot_create` write, `stack_snapshot_restore` and `stack_snapshot_delete` admin or
+the same scopes as existing stack create/delete tools), node-aware so they can target a
+paired node with the `node` parameter. Long-running calls use the client timeout pattern of
+stack moves; progress reporting (job ids and events) is deferred to phase B together with
+scheduling.
+ (Implemented: `stack_snapshot_list` read, `stack_snapshot_create` write,
+ `stack_snapshot_restore` admin, `stack_snapshot_delete` admin; all node-aware. Browser
+ handlers and MCP tools use the same service; MCP results include `ok: true` for peer relay.
+ Node-relayed snapshot create and restore use a 30-minute remote timeout; other MCP relay
+ calls keep the existing 150 s timeout. Progress reporting (job ids and events) is deferred
+ to phase B together with scheduling.)
+
+```
+createStackSnapshot -> snapshotEngine -> SnapshotStore (local fs | peer RPC)
+snapshotEngine: compose config (project/volumes) + stack dir walk + docker helper tar
+peer RPC (admin scope): storeInfo | storeBegin | storeWriteChunk | storeReadChunk |
+                        storeFinalize | storeAbort | storeList | storeDelete
+```
+
+### Scheduling and retention (phase B)
+
+- Per-stack or global schedule (cron-like daily/weekly at a local time) executed by the node
+  that owns the stack; each run creates a new snapshot on the configured target store and
+  records a run row for status and alerting.
+- Retention policy (keep last N + daily/weekly/monthly buckets) applied after a successful
+  run; deletion goes through the same store API (with safety never to delete the last
+  successful snapshot).
+- UI: last backup status/size/age per stack, failures surfaced; alerts (phase Ops) on failed
+  runs and on "no successful backup in X days".
+- Runs and schedules persist in SQLite (new migration) keyed by stack name; the store remains
+  the source of truth for snapshot contents and metadata.
+
+### Migration v2 (phase C)
+
+- Reuse the snapshot pipeline for `moveStack`: capture the stack data set (directory + named
+  volumes), stream it to the target node through the peer tunnel, restore as the stack there
+  with volume names resolved for the target project, verify checksums, then remove the source.
+- Remove the 1 GiB / 5000-entry limits of the old length-limited protocol by streaming parts
+  with sequential chunk RPCs (same framing limits); add real progress, resumable retry for
+  failed transfers where safe, preflight of target free space and capacity, a `keepSource`
+  (clone) option and explicit rollback/cleanup semantics.
+- Node drain: move all stacks off a node sequentially, reporting per-stack results and
+  stopping at the first failure (or continuing in a dry-run report).
+- Old text-only move stays for compatibility until both nodes support v2; peer capability is
+  detected from the peer version/info handshake.
+
+### Ops (phase D)
+
+- Alerts (generic webhook first, then Telegram/email): failed backup, stale backup, store free
+  space below threshold, host disk usage, unhealthy/exited containers, node offline.
+- Auto-heal and update policies per stack: notify only vs pull+recreate with a pre-update
+  snapshot and rollback on failed start.
+- Resource hygiene: prune dangling images/build cache/orphan volumes with thresholds, log
+  rotation per container, disk quotas/alerts; optional auto-sleep of idle stacks.
+- Node bootstrap in one command and capacity inventory/placement for moves and restores; add
+  nodes only above a utilisation threshold (cost control).
+- Future selling hooks: metering and quotas build on the same node inventory and resource
+  labels; not part of this design.
+
+## Security and limits
+
+- Authz: browser actions require manage on the stack (and create/manage as applicable for
+  restores); peer store events require the admin peer scope; MCP tools reuse token scopes and
+  stack access checks. All store paths and snapshot ids are validated server-side.
+- Untrusted restore input: manifest paths must be relative POSIX paths without `..`, empty or
+  absolute components; part hashes are verified before extraction; stack files are written
+  through the same symlink-safe confinement used by FileService; volume extraction happens
+  only inside a fresh, network-disabled helper container with the target volume mounted.
+- Resource limits: streaming chunks keep memory bounded (1 MiB chunks, helper stdout piped);
+  free-space preflight (64 MiB) and a per-chunk minimum-free guard (16 MiB) are enforced (there
+  is no total snapshot size cap yet); helper processes have a timeout and are killed and
+  removed on abort.
+- Snapshot contents are plain files on the store node: treat the backup directory like the
+  data directory (host access = data access); encryption at rest is a later addition to the
+  store format (manifest versioning allows it).
+- Compatibility: peer store events require both nodes to understand them; snapshot format is
+  versioned and a node refuses to restore a newer format rather than guessing.
+
+## Phasing
+
+1. **Phase A (implemented here)**: snapshot core, local and peer store, manual create/list/
+   restore/delete through agent RPCs, MCP tools and a minimal stack UI; tests.
+2. Phase B: schedules, retention, run history, alerts for backups, progress/job events.
+3. Phase C: migration v2 (volumes, streaming, verify, clone, node drain).
+4. Phase D: ops automation (alerts, update policy with backup, prune, placement).
+
+Each phase is a separate feature branch/PR; phase A does not change the existing stack-move
+protocol or database schema (the local store path is configuration; snapshot metadata lives in
+the store manifest).
+
+## Phase A known limitations
+
+- Stack file permissions/ownership/mtime and empty directories are not preserved; volumes
+  are preserved through tar.
+- Captures are stop-the-stack only (no live/hot mode) and uploads are not resumable.
+- No encryption at rest, no scheduling/retention, no progress events, no job history yet.
+- Named volumes declared `external: true` are intentionally skipped and reported as warnings.
+- Browser UI and agent RPCs are limited to the node that owns the stack: a user must address
+  that node (the UI does this through the selected endpoint).

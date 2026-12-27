@@ -13,6 +13,8 @@ import type { ApiScope, ApiTokenPrincipal } from "../services/api-tokens";
 import { hasScope } from "../services/api-tokens";
 import { McpToolError, toToolError } from "./errors";
 import { runStackExec, runStackLogs, runStackOperation, type OperationResult } from "./operations";
+import { OutputBuffer } from "./output";
+import { createStackSnapshot, deleteStackSnapshot, listStackSnapshots, restoreStackSnapshot } from "../services/snapshots";
 
 export interface McpToolDefinition {
     name: string;
@@ -32,6 +34,7 @@ export interface McpToolRunOptions {
 
 export const MCP_PEER_CALL_EVENT = "mcpCall";
 export const MCP_REMOTE_TIMEOUT_MS = 150_000;
+export const MCP_SNAPSHOT_REMOTE_TIMEOUT_MS = 30 * 60 * 1000;
 
 const NODE_SCHEMA = z
     .string()
@@ -247,6 +250,7 @@ async function fileCreate(runtime: Runtime, principal: ApiTokenPrincipal, args: 
 }
 
 const stackSchema = z.string().min(1).max(128);
+const snapshotTargetSchema = z.string().max(128).optional().describe('Backup store target: "local" or a paired nodeId (default: local).');
 const pathSchema = z.string().min(1);
 
 export const MCP_TOOLS: McpToolDefinition[] = [
@@ -394,6 +398,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             assertExistingStack(runtime, args.stack);
             const result = await runtime.fileService.read(args.stack, args.path);
             return { ok: true, content: result.content, size: result.size, mtimeMs: result.mtimeMs };
+        },
+    },
+    {
+        name: "stack_snapshot_list",
+        nodeAware: true,
+        scope: "read",
+        description: "List snapshots of a stack in a backup store. Snapshots include the stack directory and its named volumes.",
+        inputSchema: { stack: stackSchema, target: snapshotTargetSchema },
+        annotations: READ,
+        run: async (runtime, _principal, args) => {
+            const snapshots = await listStackSnapshots(runtime, { stackName: args.stack, target: args.target });
+            return { ok: true, snapshots };
         },
     },
     {
@@ -591,6 +607,26 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
     },
     {
+        name: "stack_snapshot_create",
+        nodeAware: true,
+        scope: "write",
+        description:
+            "Create a snapshot of a stack (stack directory and named volumes) in a backup store. The stack is stopped during capture.",
+        inputSchema: { stack: stackSchema, target: snapshotTargetSchema },
+        annotations: WRITE,
+        run: async (runtime, principal, args) => {
+            await runtime.stackService.getStack(args.stack);
+            const sink = new OutputBuffer("mcp-snapshot-" + args.stack + "-" + Date.now());
+            const snapshot = await createStackSnapshot(
+                runtime,
+                sink,
+                { userId: principal.userId, endpoint: "" },
+                { stackName: args.stack, target: args.target },
+            );
+            return { ok: true, snapshot };
+        },
+    },
+    {
         name: "stack_down",
         nodeAware: true,
         scope: "admin",
@@ -636,6 +672,53 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             return { ...result };
         },
     },
+    {
+        name: "stack_snapshot_restore",
+        nodeAware: true,
+        scope: "admin",
+        description:
+            "Restore a snapshot into a NEW stack name without overwriting an existing stack. Snapshots include named volumes; set start to start the restored stack.",
+        inputSchema: {
+            stack: stackSchema,
+            snapshotId: z.string().min(1).max(64),
+            targetStack: z.string().min(1).max(64),
+            target: snapshotTargetSchema,
+            start: z.boolean().optional(),
+        },
+        annotations: OVERWRITE,
+        run: async (runtime, principal, args) => {
+            const sink = new OutputBuffer("mcp-snapshot-" + args.stack + "-" + Date.now());
+            const result = await restoreStackSnapshot(
+                runtime,
+                sink,
+                { userId: principal.userId, endpoint: "" },
+                {
+                    stackName: args.stack,
+                    snapshotId: args.snapshotId,
+                    targetStackName: args.targetStack,
+                    target: args.target,
+                    start: args.start,
+                },
+            );
+            return { ok: true, stackName: result.stackName, restored: true };
+        },
+    },
+    {
+        name: "stack_snapshot_delete",
+        nodeAware: true,
+        scope: "admin",
+        description: "Delete a snapshot from a backup store. The source stack is untouched.",
+        inputSchema: { stack: stackSchema, snapshotId: z.string().min(1).max(64), target: snapshotTargetSchema },
+        annotations: OVERWRITE,
+        run: async (runtime, _principal, args) => {
+            await deleteStackSnapshot(runtime, {
+                stackName: args.stack,
+                snapshotId: args.snapshotId,
+                target: args.target,
+            });
+            return { ok: true, deleted: true };
+        },
+    },
 ];
 
 const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
@@ -661,9 +744,15 @@ const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
     stack_down: "manage",
     stack_delete: "manage",
     stack_exec: "manage",
+    stack_snapshot_list: "view",
+    stack_snapshot_create: "manage",
+    stack_snapshot_restore: "manage",
+    stack_snapshot_delete: "manage",
 };
 
 export const MCP_TOOL_BY_NAME = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
+
+const SNAPSHOT_TOOL_NAMES = new Set(["stack_snapshot_list", "stack_snapshot_create", "stack_snapshot_restore", "stack_snapshot_delete"]);
 
 /** Scope a paired peer needs to relay a node-aware MCP tool; undefined when it may not be relayed. */
 export function mcpToolScopeForPeer(toolName: string): ApiScope | undefined {
@@ -686,6 +775,14 @@ function requireMcpStack(runtime: Runtime, userId: number, endpoint: string, sta
 function requireMcpCreate(runtime: Runtime, userId: number, endpoint: string, tags: unknown) {
     try {
         runtime.authz.requireStackCreate(userId, endpoint, tags);
+    } catch (error) {
+        throw forbidden(error);
+    }
+}
+
+function requireMcpInstance(runtime: Runtime, userId: number, endpoint: string) {
+    try {
+        runtime.authz.requireInstanceAccess(userId, endpoint);
     } catch (error) {
         throw forbidden(error);
     }
@@ -731,6 +828,7 @@ function callRemoteTool(
     nodeId: string,
     toolName: string,
     toolArgs: Record<string, unknown>,
+    timeoutMs: number = MCP_REMOTE_TIMEOUT_MS,
 ): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
         let settled = false;
@@ -746,8 +844,8 @@ function callRemoteTool(
             next();
         };
         timer = setTimeout(() => {
-            settle(() => reject(new McpToolError("timeout", "Remote node request timed out after " + MCP_REMOTE_TIMEOUT_MS + " ms")));
-        }, MCP_REMOTE_TIMEOUT_MS);
+            settle(() => reject(new McpToolError("timeout", "Remote node request timed out after " + timeoutMs + " ms")));
+        }, timeoutMs);
         timer.unref?.();
         try {
             runtime.peerManager.call(nodeId, MCP_PEER_CALL_EVENT, [toolName, toolArgs], (replyArgs) => {
@@ -881,6 +979,18 @@ async function executeTool(
         }
         const { node: rawNode, ...toolArgs } = args;
         const endpoint = tool.nodeAware ? resolveTargetNode(runtime, principal, rawNode) : "";
+        if (SNAPSHOT_TOOL_NAMES.has(tool.name)) {
+            const rawTarget = toolArgs.target;
+            if (rawTarget !== undefined && rawTarget !== null) {
+                if (typeof rawTarget !== "string") {
+                    throw new McpToolError("validation", "Target store must be a string");
+                }
+                const targetStore = rawTarget.trim();
+                if (targetStore.length > 0 && targetStore !== "local") {
+                    requireMcpInstance(runtime, principal.userId, targetStore);
+                }
+            }
+        }
         let createdStack: string | null = null;
         let createdTags: unknown;
         if (tool.name === "stack_save") {
@@ -900,6 +1010,17 @@ async function executeTool(
             }
         } else if (tool.name === "docker_stats") {
             requireMcpAdmin(runtime, principal.userId);
+        } else if (tool.name === "stack_snapshot_restore") {
+            const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
+            if (!STACK_NAME_RE.test(stackName)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            const targetStack = toolArgs.targetStack;
+            if (typeof targetStack !== "string" || targetStack.length === 0) {
+                throw new McpToolError("validation", "Invalid target stack name");
+            }
+            requireMcpStack(runtime, principal.userId, endpoint, stackName, "manage");
+            requireMcpCreate(runtime, principal.userId, endpoint, runtime.authz.getStackTags(endpoint, stackName));
         } else if (tool.name in MCP_STACK_ACCESS) {
             const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
             if (!STACK_NAME_RE.test(stackName)) {
@@ -921,7 +1042,15 @@ async function executeTool(
                 tool.name,
                 endpoint,
                 toolArgs,
-                await callRemoteTool(runtime, endpoint, tool.name, forwardArgs),
+                await callRemoteTool(
+                    runtime,
+                    endpoint,
+                    tool.name,
+                    forwardArgs,
+                    tool.name === "stack_snapshot_create" || tool.name === "stack_snapshot_restore"
+                        ? MCP_SNAPSHOT_REMOTE_TIMEOUT_MS
+                        : MCP_REMOTE_TIMEOUT_MS,
+                ),
             );
         } else {
             payload = await tool.run(runtime, principal, toolArgs);
@@ -931,6 +1060,15 @@ async function executeTool(
         }
         if (tool.name === "stack_delete" && typeof toolArgs.stack === "string") {
             runtime.accessControl.clearStackTags(endpoint, toolArgs.stack);
+        }
+        if (tool.name === "stack_snapshot_restore" && endpoint && typeof toolArgs.targetStack === "string") {
+            const sourceStack = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
+            runtime.accessControl.setStackTagsInternal(
+                principal.userId,
+                endpoint,
+                toolArgs.targetStack,
+                runtime.authz.getStackTags(endpoint, sourceStack),
+            );
         }
         return { content: [{ type: "text", text: JSON.stringify(payload) }] };
     } catch (error) {
