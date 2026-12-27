@@ -57,6 +57,11 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     createStackSnapshot: "write",
     restoreStackSnapshot: "admin",
     deleteStackSnapshot: "admin",
+    getSnapshotSchedule: "read",
+    listSnapshotRuns: "read",
+    listSnapshotStatus: "read",
+    setSnapshotSchedule: "write",
+    deleteSnapshotSchedule: "write",
 
     // snapshot backup store (peer-only, admin scope)
     [SNAPSHOT_STORE_EVENTS.info]: "admin",

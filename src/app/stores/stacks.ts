@@ -2,8 +2,10 @@ import { computed, reactive } from "vue";
 import { agentAck, onAgentEvent } from "../lib/socket";
 import { stackKey } from "../lib/format";
 import { translate } from "../lib/i18n";
+import { SNAPSHOT_JOB_EVENT, listSnapshotStatus } from "../lib/stack-backup";
 import { endpoints } from "./nodes";
 import { notify, notifyAck } from "./toasts";
+import type { SnapshotJobPayload, SnapshotStackStatus } from "../lib/stack-backup";
 import type { BaseRes, DockerStatsRes, GetStackRes, ServiceStatusListRes, StackInfo, StackListPush, StackOperationRes } from "../lib/types";
 
 /** Flat reactive map keyed by stackKey(name, endpoint) (`name_` local, `name_endpoint` remote). */
@@ -17,6 +19,42 @@ export const stackListLoading = reactive<Record<string, boolean>>({});
 
 /** Last time a stackList push arrived for an endpoint. */
 export const stackListUpdatedAt = reactive<Record<string, number>>({});
+
+/** Last snapshot run/status per stack, keyed by endpoint then stack name. */
+export const backupStatusByEndpoint = reactive<Record<string, Record<string, SnapshotStackStatus>>>({});
+
+/** Per-endpoint backup status loading flag. */
+export const backupStatusLoading = reactive<Record<string, boolean>>({});
+
+const backupStatusRequests: Record<string, number> = {};
+
+/** Status for one stack on an endpoint, or null when not loaded yet. */
+export function backupStatusFor(name: string, endpoint = ""): SnapshotStackStatus | null {
+    return backupStatusByEndpoint[endpoint]?.[name] ?? null;
+}
+
+/** Load the last backup status of every stack on a node. */
+export async function refreshBackupStatuses(endpoint: string, options: { silent?: boolean } = {}): Promise<void> {
+    const request = (backupStatusRequests[endpoint] ?? 0) + 1;
+    backupStatusRequests[endpoint] = request;
+    if (!options.silent) {
+        backupStatusLoading[endpoint] = true;
+    }
+    const res = await listSnapshotStatus(endpoint);
+    if (backupStatusRequests[endpoint] !== request) {
+        return;
+    }
+    backupStatusLoading[endpoint] = false;
+    if (!res.ok) {
+        return;
+    }
+    backupStatusByEndpoint[endpoint] = res.statuses ?? {};
+}
+
+function refreshStatusesAfterJob(payload: SnapshotJobPayload): void {
+    const endpoint = typeof payload.endpoint === "string" ? payload.endpoint : "";
+    void refreshBackupStatuses(endpoint, { silent: true });
+}
 
 export function getStackEntry(name: string, endpoint = ""): StackInfo | undefined {
     return stacks[stackKey(name, endpoint)];
@@ -76,6 +114,15 @@ export function resetStacks(): void {
     for (const endpoint of Object.keys(stackListUpdatedAt)) {
         delete stackListUpdatedAt[endpoint];
     }
+    for (const endpoint of Object.keys(backupStatusByEndpoint)) {
+        delete backupStatusByEndpoint[endpoint];
+    }
+    for (const endpoint of Object.keys(backupStatusLoading)) {
+        delete backupStatusLoading[endpoint];
+    }
+    for (const endpoint of Object.keys(backupStatusRequests)) {
+        delete backupStatusRequests[endpoint];
+    }
 }
 
 let initialized = false;
@@ -94,6 +141,19 @@ export function initStacks(): void {
         if (push.ok && push.stackList) {
             applyStackList(push.endpoint ?? "", push.stackList);
         }
+    });
+    onAgentEvent(SNAPSHOT_JOB_EVENT, (raw) => {
+        if (!raw || typeof raw !== "object") {
+            return;
+        }
+        const payload = raw as SnapshotJobPayload;
+        if (payload.ok === false || !payload.job) {
+            return;
+        }
+        if (payload.job.status === "running") {
+            return;
+        }
+        refreshStatusesAfterJob(payload);
     });
 }
 

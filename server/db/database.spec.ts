@@ -10,6 +10,8 @@ import {
     PeerInviteRepository,
     PeerRepository,
     SettingRepository,
+    SnapshotRunRepository,
+    SnapshotScheduleRepository,
     UserRepository,
 } from "./repositories";
 import { SettingsService } from "../services/settings";
@@ -63,11 +65,13 @@ describe("greenfield node:sqlite database", () => {
                 "oauth_client",
                 "oauth_authorization_code",
                 "oauth_refresh_token",
+                "snapshot_schedule",
+                "snapshot_run",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -85,6 +89,7 @@ describe("greenfield node:sqlite database", () => {
                 "index_oauth_refresh_client",
                 "index_oauth_refresh_family",
                 "index_oauth_refresh_user",
+                "index_snapshot_run_stack_started",
             ]),
         );
         expect(indexes).toEqual(
@@ -116,7 +121,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
         second.close();
     });
 
@@ -150,7 +155,7 @@ describe("greenfield node:sqlite database", () => {
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
         db.close();
     });
 
@@ -203,7 +208,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
         db.close();
     });
 
@@ -241,7 +246,7 @@ describe("greenfield node:sqlite database", () => {
                 "stack_tag",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(6);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
         db.close();
     });
 });
@@ -493,6 +498,182 @@ describe("AuthService", () => {
         // Tokens are invalidated by the password hash fingerprint.
         expect(auth.verifyToken(token, secret).reason).toBe("invalid");
         expect(auth.verifyToken(token, secret).message).toContain("password change");
+        db.close();
+    });
+});
+
+describe("snapshot schedule and run repositories", () => {
+    it("persists schedules, lists due schedules and claims atomically", () => {
+        const { db } = openTemp();
+        const schedules = new SnapshotScheduleRepository(db);
+        const base = {
+            target: "local",
+            frequency: "daily",
+            atTime: "03:30",
+            weekday: null,
+            timezone: "Europe/Rome",
+            enabled: true,
+            keepLast: 7,
+            keepDaily: 0,
+            keepWeekly: 0,
+            keepMonthly: 0,
+            nextRunAt: "2026-01-02T02:30:00.000Z",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+        };
+        const inserted = schedules.upsert({ ...base, stackName: "alpha" });
+        expect(inserted.id).toBeGreaterThan(0);
+        expect(inserted.enabled).toBe(1);
+        expect(inserted.weekday).toBeNull();
+
+        const updated = schedules.upsert({
+            ...base,
+            stackName: "alpha",
+            atTime: "04:00",
+            enabled: false,
+            nextRunAt: "2026-01-02T03:00:00.000Z",
+            updatedAt: "2026-01-01T01:00:00.000Z",
+        });
+        expect(updated.id).toBe(inserted.id);
+        expect(updated.created_at).toBe("2026-01-01T00:00:00.000Z");
+        expect(updated.at_time).toBe("04:00");
+        expect(updated.enabled).toBe(0);
+        expect(updated.updated_at).toBe("2026-01-01T01:00:00.000Z");
+
+        schedules.upsert({ ...base, stackName: "beta", nextRunAt: "2026-01-01T12:00:00.000Z" });
+        expect(schedules.list().map((row) => row.stack_name)).toEqual(["alpha", "beta"]);
+        expect(schedules.get("missing")).toBeUndefined();
+
+        // Disabled alpha is never due; beta is due once its next run time passed.
+        expect(schedules.listDue("2026-01-02T00:00:00.000Z").map((row) => row.stack_name)).toEqual(["beta"]);
+        expect(schedules.listDue("2026-01-01T00:00:00.000Z")).toEqual([]);
+
+        // claim advances only when the observed next_run_at still matches and the schedule is enabled.
+        expect(
+            schedules.claim(inserted.id, "2026-01-02T03:00:00.000Z", "2026-01-03T03:00:00.000Z", "2026-01-02T03:00:01.000Z"),
+        ).toBeUndefined();
+        const beta = schedules.get("beta") as NonNullable<ReturnType<SnapshotScheduleRepository["get"]>>;
+        const claimed = schedules.claim(beta.id, "2026-01-01T12:00:00.000Z", "2026-01-02T12:00:00.000Z", "2026-01-01T12:00:01.000Z");
+        expect(claimed?.next_run_at).toBe("2026-01-02T12:00:00.000Z");
+        expect(claimed?.updated_at).toBe("2026-01-01T12:00:01.000Z");
+        expect(
+            schedules.claim(beta.id, "2026-01-01T12:00:00.000Z", "2026-01-03T12:00:00.000Z", "2026-01-01T12:00:02.000Z"),
+        ).toBeUndefined();
+
+        expect(schedules.deleteByStack("alpha")).toBe(1);
+        expect(schedules.deleteByStack("alpha")).toBe(0);
+        expect(schedules.delete("beta")).toBe(true);
+        expect(schedules.delete("beta")).toBe(false);
+        expect(schedules.list()).toEqual([]);
+        db.close();
+    });
+
+    it("records, updates, lists and summarizes snapshot runs", () => {
+        const { db } = openTemp();
+        const runs = new SnapshotRunRepository(db);
+        const first = runs.insert({
+            scheduleId: 3,
+            stackName: "demo",
+            trigger: "schedule",
+            target: "local",
+            status: "running",
+            startedAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(first.id).toBeGreaterThan(0);
+        expect(first.snapshot_id).toBeNull();
+        expect(first.warnings).toBe(0);
+        expect(first.retention_deleted).toBe(0);
+        expect(first.retention_error).toBeNull();
+
+        runs.insert({
+            scheduleId: null,
+            stackName: "demo",
+            trigger: "manual",
+            target: "peer-a",
+            status: "success",
+            startedAt: "2026-01-02T00:00:00.000Z",
+            snapshotId: "20260102-000000-abcd",
+            sizeBytes: 100,
+            warnings: 2,
+            finishedAt: "2026-01-02T00:00:05.000Z",
+            durationMs: 5000,
+        });
+        runs.insert({
+            scheduleId: 3,
+            stackName: "demo",
+            trigger: "schedule",
+            target: "local",
+            status: "failed",
+            startedAt: "2026-01-03T00:00:00.000Z",
+            error: "boom",
+            finishedAt: "2026-01-03T00:00:01.000Z",
+            durationMs: 1000,
+        });
+        runs.insert({
+            scheduleId: null,
+            stackName: "other",
+            trigger: "manual",
+            target: "local",
+            status: "success",
+            startedAt: "2026-01-04T00:00:00.000Z",
+        });
+
+        const updated = runs.update(first.id, {
+            status: "success",
+            snapshotId: "20260101-000000-abcd",
+            finishedAt: "2026-01-01T00:00:02.000Z",
+            durationMs: 2000,
+            sizeBytes: 50,
+            warnings: 0,
+            retentionDeleted: 4,
+            retentionError: "retention boom",
+        });
+        expect(updated?.status).toBe("success");
+        expect(updated?.snapshot_id).toBe("20260101-000000-abcd");
+        expect(updated?.retention_deleted).toBe(4);
+        expect(updated?.retention_error).toBe("retention boom");
+        expect(runs.update(9999, { status: "failed" })).toBeUndefined();
+
+        expect(runs.listByStack("demo", 10).map((row) => row.started_at)).toEqual([
+            "2026-01-03T00:00:00.000Z",
+            "2026-01-02T00:00:00.000Z",
+            "2026-01-01T00:00:00.000Z",
+        ]);
+        expect(runs.listByStack("demo", 2)).toHaveLength(2);
+        expect(runs.listByStack("demo")).toHaveLength(3);
+        expect(runs.latestByStack("demo")?.status).toBe("failed");
+        expect(runs.latestSuccessByStack("demo")?.started_at).toBe("2026-01-02T00:00:00.000Z");
+        expect(runs.latestSuccessByStack("missing")).toBeUndefined();
+        expect(runs.listStackNames()).toEqual(["demo", "other"]);
+
+        // Interrupted runs are marked failed with a duration when starting again.
+        expect(runs.failRunning("Interrupted", "2026-01-05T00:00:10.000Z")).toBe(0);
+        const crashed = runs.insert({
+            scheduleId: 7,
+            stackName: "crashed",
+            trigger: "schedule",
+            target: "local",
+            status: "running",
+            startedAt: "2026-01-05T00:00:00.000Z",
+        });
+        expect(runs.failRunning("Interrupted", "2026-01-05T00:00:10.000Z")).toBe(1);
+        const recovered = runs.getById(crashed.id);
+        expect(recovered?.status).toBe("failed");
+        expect(recovered?.error).toBe("Interrupted");
+        expect(recovered?.finished_at).toBe("2026-01-05T00:00:10.000Z");
+        expect(recovered?.duration_ms).toBe(10000);
+        expect(runs.latestByStack("demo")?.status).toBe("failed");
+
+        // Detaching a schedule keeps run history but clears dangling schedule ids.
+        expect(runs.detachSchedule("demo")).toBe(2);
+        for (const row of runs.listByStack("demo")) {
+            expect(row.schedule_id).toBeNull();
+        }
+        expect(runs.detachSchedule("demo")).toBe(0);
+
+        expect(runs.deleteByStack("demo")).toBe(3);
+        expect(runs.listByStack("demo")).toEqual([]);
+        expect(runs.latestSuccessByStack("other")?.started_at).toBe("2026-01-04T00:00:00.000Z");
         db.close();
     });
 });

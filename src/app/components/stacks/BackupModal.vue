@@ -133,9 +133,25 @@
                 </ul>
             </section>
 
+            <BackupScheduleSection
+                :endpoint="endpoint"
+                :stack-name="stackName"
+                :targets="targets"
+                :targets-loading="targetsLoading"
+                :disabled="busy"
+                @saved="onScheduleChanged"
+                @deleted="onScheduleChanged"
+            />
+
+            <BackupRunsSection :endpoint="endpoint" :stack-name="stackName" :refresh-token="runsRefreshToken" :targets="targets" />
+
             <p v-if="busy" class="backup-busy" role="status" data-cy="backup-busy">
                 <BaseSpinner size="sm" />
                 <span>{{ busyLabel }}</span>
+            </p>
+            <p v-if="liveJob && !busy" class="backup-busy" role="status" data-cy="backup-job-progress">
+                <BaseSpinner size="sm" />
+                <span>{{ jobLabel(liveJob) }}</span>
             </p>
             <p v-if="busyKind === 'create' || busyKind === 'restore'" class="backup-busy-hint">{{ t("stacks.backup.busyHint") }}</p>
             <p v-if="actionError" class="backup-error" role="alert" data-cy="backup-error">{{ actionError }}</p>
@@ -159,8 +175,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import BackupRunsSection from "./BackupRunsSection.vue";
+import BackupScheduleSection from "./BackupScheduleSection.vue";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import BaseEmptyState from "../ui/BaseEmptyState.vue";
@@ -173,19 +191,22 @@ import Icon from "../ui/Icon.vue";
 import { confirm } from "../../stores/confirm";
 import { formatBytes, formatDateTime } from "../../lib/format";
 import { translate, translateMessage, useI18n } from "../../lib/i18n";
+import { onAgentEvent } from "../../lib/socket";
 import {
+    SNAPSHOT_JOB_EVENT,
     backupTargetOptions,
     createStackSnapshot,
     defaultBackupTarget,
     defaultRestoreStackName,
     deleteStackSnapshot,
     isValidRestoreStackName,
+    isSnapshotJobForStack,
     listBackupTargets,
     listStackSnapshots,
     restoreStackSnapshot,
 } from "../../lib/stack-backup";
-import type { SnapshotSummary, SnapshotTargetInfo } from "../../lib/stack-backup";
-import { getStackEntry, requestStackList } from "../../stores/stacks";
+import type { SnapshotJobEvent, SnapshotJobPayload, SnapshotSummary, SnapshotTargetInfo } from "../../lib/stack-backup";
+import { getStackEntry, refreshBackupStatuses, requestStackList } from "../../stores/stacks";
 import { toastSuccess } from "../../stores/toasts";
 
 const props = defineProps<{ open: boolean; stackName: string; endpoint: string }>();
@@ -199,6 +220,8 @@ type BusyKind = "" | "create" | "restore" | "delete";
 const busyKind = ref<BusyKind>("");
 const busy = computed(() => busyKind.value !== "");
 const actionError = ref("");
+const runsRefreshToken = ref(0);
+const activeJob = ref<SnapshotJobEvent | null>(null);
 
 const targets = ref<SnapshotTargetInfo[]>([]);
 const targetsLoading = ref(false);
@@ -242,6 +265,14 @@ const busyLabel = computed(() => {
         default:
             return "";
     }
+});
+
+const liveJob = computed(() => {
+    const job = activeJob.value;
+    if (!job || job.status !== "running") {
+        return null;
+    }
+    return job;
 });
 
 const restoreNameError = computed(() => {
@@ -300,6 +331,8 @@ function resetRestore(): void {
 function resetState(): void {
     targetRequest += 1;
     snapshotRequest += 1;
+    runsRefreshToken.value += 1;
+    activeJob.value = null;
     actionError.value = "";
     targets.value = [];
     targetsLoading.value = false;
@@ -372,6 +405,8 @@ async function createBackup(): Promise<void> {
         return;
     }
     toastSuccess(translate("stacks.backup.created"));
+    runsRefreshToken.value += 1;
+    void refreshBackupStatuses(props.endpoint, { silent: true });
     emit("updated");
     if (selectedTarget.value === target) {
         await loadSnapshots();
@@ -430,6 +465,8 @@ async function restoreSnapshot(snapshot: SnapshotSummary): Promise<void> {
     const restoredName = res.stackName || targetStackName;
     toastSuccess(translate("stacks.backup.restored", { name: restoredName }));
     resetRestore();
+    runsRefreshToken.value += 1;
+    void refreshBackupStatuses(props.endpoint, { silent: true });
     emit("updated");
     await requestStackList(props.endpoint, { silent: true });
     emit("close");
@@ -470,10 +507,71 @@ async function removeSnapshot(snapshot: SnapshotSummary): Promise<void> {
     if (restoreId.value === snapshot.snapshotId) {
         resetRestore();
     }
+    runsRefreshToken.value += 1;
+    void refreshBackupStatuses(props.endpoint, { silent: true });
     emit("updated");
     if (selectedTarget.value === target) {
         await loadSnapshots();
     }
+}
+
+function onScheduleChanged(): void {
+    void refreshBackupStatuses(props.endpoint, { silent: true });
+    emit("updated");
+}
+
+function phaseLabel(phase: string): string {
+    const key = `stacks.backup.job.phases.${phase}`;
+    const translated = translate(key);
+    return translated === key ? phase : translated;
+}
+
+function jobLabel(job: SnapshotJobEvent): string {
+    const parts = [t("stacks.backup.job.running")];
+    parts.push(job.message ? job.message : phaseLabel(job.phase));
+    if (typeof job.processedBytes === "number" && typeof job.totalBytes === "number" && job.totalBytes > 0) {
+        parts.push(`${formatBytes(job.processedBytes)} / ${formatBytes(job.totalBytes)}`);
+    }
+    return parts.join(" · ");
+}
+
+let offSnapshotJob: (() => void) | undefined;
+
+function subscribeSnapshotJob(): void {
+    if (offSnapshotJob) {
+        return;
+    }
+    offSnapshotJob = onAgentEvent(SNAPSHOT_JOB_EVENT, onSnapshotJob);
+}
+
+function unsubscribeSnapshotJob(): void {
+    offSnapshotJob?.();
+    offSnapshotJob = undefined;
+}
+
+function onSnapshotJob(raw: unknown): void {
+    if (!raw || typeof raw !== "object") {
+        return;
+    }
+    const payload = raw as SnapshotJobPayload;
+    if (!isSnapshotJobForStack(payload, props.stackName, props.endpoint)) {
+        return;
+    }
+    const job = payload.job;
+    if (!job) {
+        return;
+    }
+    activeJob.value = job;
+    if (job.status === "running") {
+        return;
+    }
+    activeJob.value = null;
+    runsRefreshToken.value += 1;
+    void refreshBackupStatuses(props.endpoint, { silent: true });
+    if (job.status === "success") {
+        void loadSnapshots();
+    }
+    emit("updated");
 }
 
 function requestClose(): void {
@@ -504,6 +602,23 @@ watch(selectedTarget, (target, previous) => {
     resetRestore();
     actionError.value = "";
     void loadSnapshots();
+});
+
+watch(
+    () => props.open,
+    (open) => {
+        if (open) {
+            subscribeSnapshotJob();
+        } else {
+            unsubscribeSnapshotJob();
+            activeJob.value = null;
+        }
+    },
+    { immediate: true },
+);
+
+onBeforeUnmount(() => {
+    unsubscribeSnapshotJob();
 });
 </script>
 

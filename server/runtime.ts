@@ -16,6 +16,8 @@ import {
     PeerRepository,
     RecoveryCodeRepository,
     SettingRepository,
+    SnapshotRunRepository,
+    SnapshotScheduleRepository,
     StackTagRepository,
     TagRepository,
     UserInviteRepository,
@@ -44,6 +46,7 @@ import { DiscoveryService } from "./peer/discovery";
 import { PeerManager } from "./peer/manager";
 import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
+import { SnapshotScheduler } from "./services/snapshot-scheduler";
 import { detectDockerMode, type DockerMode } from "./services/docker";
 import { ClientSession, type WsPeerLike } from "./ws/session";
 import { isDev } from "../common/util-common";
@@ -118,6 +121,8 @@ export class Runtime {
     readonly oauthCodeRepo: OAuthAuthorizationCodeRepository;
     readonly oauthRefreshRepo: OAuthRefreshTokenRepository;
     readonly mcpAuditRepo: McpAuditRepository;
+    readonly snapshotSchedules: SnapshotScheduleRepository;
+    readonly snapshotRuns: SnapshotRunRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
     readonly authz: AuthzService;
@@ -137,6 +142,7 @@ export class Runtime {
     readonly peerManager: PeerManager;
     readonly discovery: DiscoveryService;
     readonly checkVersion: CheckVersion;
+    readonly snapshotScheduler: SnapshotScheduler;
     readonly sessions = new Map<string, ClientSession>();
     /** terminalName -> owning endpoint/stack for cross-instance terminal authorization. */
     readonly terminalStacks = new Map<string, { endpoint: string; stackName: string }>();
@@ -176,6 +182,8 @@ export class Runtime {
         this.oauthCodeRepo = new OAuthAuthorizationCodeRepository(this.database);
         this.oauthRefreshRepo = new OAuthRefreshTokenRepository(this.database);
         this.mcpAuditRepo = new McpAuditRepository(this.database);
+        this.snapshotSchedules = new SnapshotScheduleRepository(this.database);
+        this.snapshotRuns = new SnapshotRunRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo, config.sessionTtlHours * 60 * 60);
@@ -212,6 +220,7 @@ export class Runtime {
             onChange: () => this.pushDiscovered(),
         });
         this.checkVersion = new CheckVersion(this.settings);
+        this.snapshotScheduler = new SnapshotScheduler(this);
     }
 
     get stacksDir() {
@@ -352,6 +361,7 @@ export class Runtime {
         void this.checkVersion.startInterval().catch((error) => {
             log.error("update-checker", error);
         });
+        this.snapshotScheduler.startInterval();
 
         if (isDev) {
             this.devTerminalInterval = setInterval(() => {
@@ -715,6 +725,7 @@ export class Runtime {
             this.devTerminalInterval = undefined;
         }
         this.checkVersion.stopInterval();
+        this.snapshotScheduler.stopInterval();
         this.settings.stopCacheCleaner();
 
         // Close connected browser sessions first.

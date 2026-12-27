@@ -1252,14 +1252,22 @@ export async function createStackSnapshot(
     runtime: Runtime,
     sink: TerminalSink,
     actor: SnapshotActor,
-    input: { stackName: unknown; target?: unknown },
+    input: { stackName: unknown; target?: unknown; onProgress?: (phase: string) => void },
 ): Promise<SnapshotSummary> {
     void actor;
     const stackName = validateSnapshotStackName(input.stackName);
     const target = normalizeSnapshotTarget(input.target);
+    const reportProgress = (phase: string) => {
+        try {
+            input.onProgress?.(phase);
+        } catch {
+            // Progress reporting must never break a snapshot.
+        }
+    };
     const nodeId = localNodeId(runtime);
     const store = resolveStoreClient(runtime, target, nodeId);
     return withStackLocks([stackName], async () => {
+        reportProgress("starting");
         let stack: SourceStack;
         try {
             stack = (await runtime.stackService.getStack(stackName)) as unknown as SourceStack;
@@ -1321,11 +1329,14 @@ export async function createStackSnapshot(
         try {
             if (wasRunning) {
                 stopAttempted = true;
+                reportProgress("stopping");
                 await stack.stop(sink);
                 notifyStackList(runtime);
             }
             beginAttempted = true;
+            reportProgress("capturing");
             await store.begin(stackName, snapshotId);
+            reportProgress("uploading");
             const parts: SnapshotPart[] = [];
             for (const file of files) {
                 parts.push(await uploadStackFile(store, stackName, snapshotId, file.path, file.absPath));
@@ -1345,6 +1356,7 @@ export async function createStackSnapshot(
                 parts,
                 warnings: dataset.warnings,
             };
+            reportProgress("finalizing");
             await store.finalize(stackName, snapshotId, manifest);
         } catch (error) {
             let message = "Failed to create snapshot: " + messageOf(error);
@@ -1357,6 +1369,7 @@ export async function createStackSnapshot(
             }
             if (wasRunning && stopAttempted) {
                 try {
+                    reportProgress("restarting");
                     await stack.start(sink);
                     notifyStackList(runtime);
                     message += ". The source stack was restarted";
@@ -1368,6 +1381,7 @@ export async function createStackSnapshot(
         }
         if (wasRunning && stopAttempted) {
             try {
+                reportProgress("restarting");
                 await stack.start(sink);
                 notifyStackList(runtime);
             } catch (error) {

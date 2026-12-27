@@ -1078,3 +1078,292 @@ export class OAuthRefreshTokenRepository {
         return result.changes;
     }
 }
+
+export interface SnapshotScheduleRow {
+    id: number;
+    stack_name: string;
+    target: string;
+    frequency: string;
+    at_time: string;
+    weekday: number | null;
+    timezone: string;
+    enabled: number;
+    keep_last: number;
+    keep_daily: number;
+    keep_weekly: number;
+    keep_monthly: number;
+    next_run_at: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export class SnapshotScheduleRepository {
+    constructor(private db: Database) {}
+
+    get(stackName: string): SnapshotScheduleRow | undefined {
+        return this.db.get<SnapshotScheduleRow>("SELECT * FROM snapshot_schedule WHERE stack_name = ?", [stackName]);
+    }
+
+    getById(id: number): SnapshotScheduleRow | undefined {
+        return this.db.get<SnapshotScheduleRow>("SELECT * FROM snapshot_schedule WHERE id = ?", [id]);
+    }
+
+    upsert(row: {
+        stackName: string;
+        target: string;
+        frequency: string;
+        atTime: string;
+        weekday: number | null;
+        timezone: string;
+        enabled: boolean;
+        keepLast: number;
+        keepDaily: number;
+        keepWeekly: number;
+        keepMonthly: number;
+        nextRunAt: string | null;
+        createdAt: string;
+        updatedAt: string;
+    }): SnapshotScheduleRow {
+        this.db.run(
+            "INSERT INTO snapshot_schedule (stack_name, target, frequency, at_time, weekday, timezone, enabled, " +
+                "keep_last, keep_daily, keep_weekly, keep_monthly, next_run_at, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                "ON CONFLICT(stack_name) DO UPDATE SET target = excluded.target, frequency = excluded.frequency, " +
+                "at_time = excluded.at_time, weekday = excluded.weekday, timezone = excluded.timezone, " +
+                "enabled = excluded.enabled, keep_last = excluded.keep_last, keep_daily = excluded.keep_daily, " +
+                "keep_weekly = excluded.keep_weekly, keep_monthly = excluded.keep_monthly, " +
+                "next_run_at = excluded.next_run_at, updated_at = excluded.updated_at",
+            [
+                row.stackName,
+                row.target,
+                row.frequency,
+                row.atTime,
+                row.weekday,
+                row.timezone,
+                row.enabled ? 1 : 0,
+                row.keepLast,
+                row.keepDaily,
+                row.keepWeekly,
+                row.keepMonthly,
+                row.nextRunAt,
+                row.createdAt,
+                row.updatedAt,
+            ],
+        );
+        return this.get(row.stackName) as SnapshotScheduleRow;
+    }
+
+    delete(stackName: string): boolean {
+        return this.deleteByStack(stackName) > 0;
+    }
+
+    deleteByStack(stackName: string): number {
+        const result = this.db.run("DELETE FROM snapshot_schedule WHERE stack_name = ?", [stackName]);
+        return result.changes;
+    }
+
+    list(): SnapshotScheduleRow[] {
+        return this.db.all<SnapshotScheduleRow>("SELECT * FROM snapshot_schedule ORDER BY stack_name ASC");
+    }
+
+    listDue(nowIso: string): SnapshotScheduleRow[] {
+        return this.db.all<SnapshotScheduleRow>(
+            "SELECT * FROM snapshot_schedule WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? " +
+                "ORDER BY next_run_at ASC, stack_name ASC",
+            [nowIso],
+        );
+    }
+
+    /**
+     * Advance next_run_at only when it still holds the value the caller observed.
+     * Returns the updated row when this caller won the claim, otherwise undefined.
+     */
+    claim(id: number, oldNextRunAt: string | null, newNextRunAt: string | null, updatedAt: string): SnapshotScheduleRow | undefined {
+        const result = this.db.run(
+            "UPDATE snapshot_schedule SET next_run_at = ?, updated_at = ? WHERE id = ? AND enabled = 1 AND next_run_at IS ?",
+            [newNextRunAt, updatedAt, id, oldNextRunAt],
+        );
+        if (result.changes === 0) {
+            return undefined;
+        }
+        return this.getById(id);
+    }
+}
+
+export interface SnapshotRunRow {
+    id: number;
+    schedule_id: number | null;
+    stack_name: string;
+    trigger: string;
+    target: string;
+    snapshot_id: string | null;
+    status: string;
+    started_at: string;
+    finished_at: string | null;
+    duration_ms: number | null;
+    size_bytes: number | null;
+    warnings: number;
+    error: string | null;
+    retention_deleted: number;
+    retention_error: string | null;
+}
+
+export class SnapshotRunRepository {
+    constructor(private db: Database) {}
+
+    insert(row: {
+        scheduleId: number | null;
+        stackName: string;
+        trigger: string;
+        target: string;
+        snapshotId?: string | null;
+        status: string;
+        startedAt: string;
+        finishedAt?: string | null;
+        durationMs?: number | null;
+        sizeBytes?: number | null;
+        warnings?: number;
+        error?: string | null;
+        retentionDeleted?: number;
+        retentionError?: string | null;
+    }): SnapshotRunRow {
+        const result = this.db.run(
+            "INSERT INTO snapshot_run (schedule_id, stack_name, `trigger`, target, snapshot_id, status, started_at, " +
+                "finished_at, duration_ms, size_bytes, warnings, error, retention_deleted, retention_error) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.scheduleId,
+                row.stackName,
+                row.trigger,
+                row.target,
+                row.snapshotId ?? null,
+                row.status,
+                row.startedAt,
+                row.finishedAt ?? null,
+                row.durationMs ?? null,
+                row.sizeBytes ?? null,
+                row.warnings ?? 0,
+                row.error ?? null,
+                row.retentionDeleted ?? 0,
+                row.retentionError ?? null,
+            ],
+        );
+        return this.getById(result.lastInsertRowid) as SnapshotRunRow;
+    }
+
+    getById(id: number): SnapshotRunRow | undefined {
+        return this.db.get<SnapshotRunRow>("SELECT * FROM snapshot_run WHERE id = ?", [id]);
+    }
+
+    update(
+        id: number,
+        patch: {
+            scheduleId?: number | null;
+            snapshotId?: string | null;
+            status?: string;
+            finishedAt?: string | null;
+            durationMs?: number | null;
+            sizeBytes?: number | null;
+            warnings?: number;
+            error?: string | null;
+            retentionDeleted?: number;
+            retentionError?: string | null;
+        },
+    ): SnapshotRunRow | undefined {
+        const sets: string[] = [];
+        const params: DbParams = [];
+        const add = (column: string, value: string | number | null) => {
+            sets.push(column + " = ?");
+            params.push(value);
+        };
+        if (patch.scheduleId !== undefined) {
+            add("schedule_id", patch.scheduleId);
+        }
+        if (patch.snapshotId !== undefined) {
+            add("snapshot_id", patch.snapshotId);
+        }
+        if (patch.status !== undefined) {
+            add("status", patch.status);
+        }
+        if (patch.finishedAt !== undefined) {
+            add("finished_at", patch.finishedAt);
+        }
+        if (patch.durationMs !== undefined) {
+            add("duration_ms", patch.durationMs);
+        }
+        if (patch.sizeBytes !== undefined) {
+            add("size_bytes", patch.sizeBytes);
+        }
+        if (patch.warnings !== undefined) {
+            add("warnings", patch.warnings);
+        }
+        if (patch.error !== undefined) {
+            add("error", patch.error);
+        }
+        if (patch.retentionDeleted !== undefined) {
+            add("retention_deleted", patch.retentionDeleted);
+        }
+        if (patch.retentionError !== undefined) {
+            add("retention_error", patch.retentionError);
+        }
+        if (sets.length === 0) {
+            return this.getById(id);
+        }
+        params.push(id);
+        this.db.run("UPDATE snapshot_run SET " + sets.join(", ") + " WHERE id = ?", params);
+        return this.getById(id);
+    }
+
+    deleteByStack(stackName: string): number {
+        const result = this.db.run("DELETE FROM snapshot_run WHERE stack_name = ?", [stackName]);
+        return result.changes;
+    }
+
+    /** Mark every still-running row failed (used after a crash or restart). */
+    failRunning(error: string, finishedAt: string): number {
+        const rows = this.db.all<SnapshotRunRow>("SELECT * FROM snapshot_run WHERE status = 'running'");
+        const finishedMs = Date.parse(finishedAt);
+        let count = 0;
+        for (const row of rows) {
+            const startedMs = Date.parse(row.started_at);
+            const durationMs = Number.isFinite(finishedMs) && Number.isFinite(startedMs) ? Math.max(0, finishedMs - startedMs) : null;
+            this.update(row.id, { status: "failed", error, finishedAt, durationMs });
+            count += 1;
+        }
+        return count;
+    }
+
+    /** Keep run history after a schedule is deleted, without the dangling schedule id. */
+    detachSchedule(stackName: string): number {
+        const result = this.db.run("UPDATE snapshot_run SET schedule_id = NULL WHERE stack_name = ? AND schedule_id IS NOT NULL", [
+            stackName,
+        ]);
+        return result.changes;
+    }
+
+    listByStack(stackName: string, limit = 20): SnapshotRunRow[] {
+        return this.db.all<SnapshotRunRow>("SELECT * FROM snapshot_run WHERE stack_name = ? ORDER BY started_at DESC, id DESC LIMIT ?", [
+            stackName,
+            limit,
+        ]);
+    }
+
+    latestByStack(stackName: string): SnapshotRunRow | undefined {
+        return this.db.get<SnapshotRunRow>("SELECT * FROM snapshot_run WHERE stack_name = ? ORDER BY started_at DESC, id DESC LIMIT 1", [
+            stackName,
+        ]);
+    }
+
+    latestSuccessByStack(stackName: string): SnapshotRunRow | undefined {
+        return this.db.get<SnapshotRunRow>(
+            "SELECT * FROM snapshot_run WHERE stack_name = ? AND status = 'success' ORDER BY started_at DESC, id DESC LIMIT 1",
+            [stackName],
+        );
+    }
+
+    listStackNames(): string[] {
+        return this.db
+            .all<{ stack_name: string }>("SELECT DISTINCT stack_name FROM snapshot_run ORDER BY stack_name ASC")
+            .map((row) => row.stack_name);
+    }
+}

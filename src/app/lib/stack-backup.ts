@@ -8,7 +8,15 @@ const SNAPSHOT_EVENTS = {
     list: "listStackSnapshots",
     restore: "restoreStackSnapshot",
     delete: "deleteStackSnapshot",
+    getSchedule: "getSnapshotSchedule",
+    setSchedule: "setSnapshotSchedule",
+    deleteSchedule: "deleteSnapshotSchedule",
+    runs: "listSnapshotRuns",
+    status: "listSnapshotStatus",
 } as const;
+
+/** Server push emitted while a snapshot job progresses or finishes. */
+export const SNAPSHOT_JOB_EVENT = "snapshotJob";
 
 /** Listing targets/snapshots and deleting one are quick reads/writes; keep a two-minute ceiling. */
 export const BACKUP_LIST_TIMEOUT_MS = 2 * 60 * 1000;
@@ -59,6 +67,105 @@ export interface RestoreStackSnapshotRes extends BaseRes {
 }
 
 export interface DeleteStackSnapshotRes extends BaseRes {}
+
+export type SnapshotScheduleFrequency = "daily" | "weekly";
+export type SnapshotRunTrigger = "manual" | "schedule";
+export type SnapshotRunStatus = "running" | "success" | "failed";
+
+/** Automatic backup schedule for one stack (mirrors server/services/snapshot-types.ts). */
+export interface SnapshotSchedule {
+    stackName: string;
+    /** "local" or a paired node id. */
+    target: string;
+    frequency: SnapshotScheduleFrequency;
+    /** Local time in HH:MM. */
+    atTime: string;
+    /** 0 = Sunday .. 6 = Saturday; null for daily schedules. */
+    weekday: number | null;
+    timezone: string;
+    enabled: boolean;
+    keepLast: number;
+    keepDaily: number;
+    keepWeekly: number;
+    keepMonthly: number;
+    nextRunAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface SnapshotScheduleInput {
+    target?: string;
+    frequency: SnapshotScheduleFrequency;
+    atTime: string;
+    weekday?: number | null;
+    timezone: string;
+    enabled?: boolean;
+    keepLast?: number;
+    keepDaily?: number;
+    keepWeekly?: number;
+    keepMonthly?: number;
+}
+
+/** One recorded snapshot job (manual or scheduled). */
+export interface SnapshotRun {
+    id: number;
+    scheduleId: number | null;
+    stackName: string;
+    trigger: SnapshotRunTrigger;
+    target: string;
+    snapshotId: string | null;
+    status: SnapshotRunStatus;
+    startedAt: string;
+    finishedAt: string | null;
+    durationMs: number | null;
+    sizeBytes: number | null;
+    warnings: number;
+    error: string | null;
+    retentionDeleted: number;
+    retentionError: string | null;
+}
+
+export interface SnapshotStackStatus {
+    lastRun: SnapshotRun | null;
+    lastSuccess: SnapshotRun | null;
+}
+
+export interface SnapshotJobEvent {
+    stackName: string;
+    runId: number | null;
+    trigger: SnapshotRunTrigger;
+    status: SnapshotRunStatus;
+    phase: string;
+    message?: string;
+    snapshotId?: string;
+    processedBytes?: number;
+    totalBytes?: number;
+}
+
+export interface GetSnapshotScheduleRes extends BaseRes {
+    schedule?: SnapshotSchedule | null;
+}
+
+export interface SetSnapshotScheduleRes extends BaseRes {
+    schedule?: SnapshotSchedule;
+}
+
+export interface DeleteSnapshotScheduleRes extends BaseRes {}
+
+export interface ListSnapshotRunsRes extends BaseRes {
+    runs?: SnapshotRun[];
+}
+
+export interface ListSnapshotStatusRes extends BaseRes {
+    statuses?: Record<string, SnapshotStackStatus>;
+}
+
+export interface SnapshotJobPayload {
+    ok?: boolean;
+    job?: SnapshotJobEvent;
+    /** Stamped by the server session so multi-node browsers know which node emitted the push. */
+    endpoint?: string;
+}
 
 /** Same character set as SNAPSHOT_RESTORE_NAME_RE in the backend contract. */
 export const RESTORE_STACK_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -205,6 +312,63 @@ export function deleteStackSnapshot(
     ).then((res) => (res.ok ? { ...res, ok: true } : res));
 }
 
+/** Read the automatic backup schedule of a stack (null when none is configured). */
+export function getSnapshotSchedule(endpoint: string, stackName: string): Promise<GetSnapshotScheduleRes> {
+    return withBackupTimeout(
+        agentAck<GetSnapshotScheduleRes>(endpoint, SNAPSHOT_EVENTS.getSchedule, stackName),
+        BACKUP_LIST_TIMEOUT_MS,
+    ).then((res) => {
+        if (!res.ok) {
+            return res;
+        }
+        return { ...res, ok: true, schedule: res.schedule ?? null };
+    });
+}
+
+/** Create or replace the automatic backup schedule of a stack. */
+export function setSnapshotSchedule(endpoint: string, stackName: string, input: SnapshotScheduleInput): Promise<SetSnapshotScheduleRes> {
+    return withBackupTimeout(
+        agentAck<SetSnapshotScheduleRes>(endpoint, SNAPSHOT_EVENTS.setSchedule, stackName, input),
+        BACKUP_LIST_TIMEOUT_MS,
+    ).then((res) => (res.ok ? { ...res, ok: true } : res));
+}
+
+/** Delete the automatic backup schedule of a stack; existing snapshots are kept. */
+export function deleteSnapshotSchedule(endpoint: string, stackName: string): Promise<DeleteSnapshotScheduleRes> {
+    return withBackupTimeout(
+        agentAck<DeleteSnapshotScheduleRes>(endpoint, SNAPSHOT_EVENTS.deleteSchedule, stackName),
+        BACKUP_DELETE_TIMEOUT_MS,
+    ).then((res) => (res.ok ? { ...res, ok: true } : res));
+}
+
+/** Recent snapshot runs of a stack, newest first (server defaults to 20 and caps at 100). */
+export function listSnapshotRuns(endpoint: string, stackName: string, limit?: number): Promise<ListSnapshotRunsRes> {
+    const args: unknown[] = [stackName];
+    if (typeof limit === "number" && Number.isFinite(limit)) {
+        args.push(Math.max(1, Math.min(100, Math.floor(limit))));
+    }
+    return withBackupTimeout(agentAck<ListSnapshotRunsRes>(endpoint, SNAPSHOT_EVENTS.runs, ...args), BACKUP_LIST_TIMEOUT_MS).then((res) => {
+        if (!res.ok) {
+            return res;
+        }
+        return { ...res, ok: true, runs: Array.isArray(res.runs) ? res.runs : [] };
+    });
+}
+
+/** Last run and last successful run per stack on a node. */
+export function listSnapshotStatus(endpoint: string): Promise<ListSnapshotStatusRes> {
+    return withBackupTimeout(agentAck<ListSnapshotStatusRes>(endpoint, SNAPSHOT_EVENTS.status), BACKUP_LIST_TIMEOUT_MS).then((res) => {
+        if (!res.ok) {
+            return res;
+        }
+        return {
+            ...res,
+            ok: true,
+            statuses: res.statuses && typeof res.statuses === "object" ? res.statuses : {},
+        };
+    });
+}
+
 /** Target choices: online stores are selectable, offline peers stay visible but disabled. */
 export function backupTargetOptions(targets: SnapshotTargetInfo[], localLabel: string, offlineLabel: string): SelectOption[] {
     return targets.map((target) => {
@@ -248,4 +412,211 @@ export function defaultRestoreStackName(stackName: string): string {
 /** Validate a restore destination name against SNAPSHOT_RESTORE_NAME_RE. */
 export function isValidRestoreStackName(name: string): boolean {
     return RESTORE_STACK_NAME_RE.test(name);
+}
+
+/** Default retention policy for a new schedule. */
+export const DEFAULT_SCHEDULE_RETENTION = {
+    keepLast: 7,
+    keepDaily: 0,
+    keepWeekly: 0,
+    keepMonthly: 0,
+} as const;
+
+/** Local time of day in 24-hour HH:MM form (same rule as the backend schedule input). */
+export const SCHEDULE_AT_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+
+export interface BackupTimezoneEntry {
+    tzCode: string;
+    label?: string;
+}
+
+/** Browser time zone when available, otherwise UTC. */
+export function defaultBackupTimezone(): string {
+    try {
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (typeof zone === "string" && zone.trim().length > 0) {
+            return zone;
+        }
+    } catch {
+        // Fall through to UTC when Intl is unavailable.
+    }
+    return "UTC";
+}
+
+/** True when Intl accepts the IANA time zone name. */
+export function isValidBackupTimezone(timezone: string): boolean {
+    if (!timezone || typeof timezone !== "string") {
+        return false;
+    }
+    try {
+        new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/** Initial form values when the stack has no schedule yet. */
+export function defaultSnapshotScheduleInput(target: string, timezone = defaultBackupTimezone()): SnapshotScheduleInput {
+    return {
+        target: target || "local",
+        frequency: "daily",
+        atTime: "02:00",
+        weekday: null,
+        timezone,
+        enabled: true,
+        keepLast: DEFAULT_SCHEDULE_RETENTION.keepLast,
+        keepDaily: DEFAULT_SCHEDULE_RETENTION.keepDaily,
+        keepWeekly: DEFAULT_SCHEDULE_RETENTION.keepWeekly,
+        keepMonthly: DEFAULT_SCHEDULE_RETENTION.keepMonthly,
+    };
+}
+
+/** Editable form values derived from a stored schedule. */
+export function scheduleToInput(schedule: SnapshotSchedule): SnapshotScheduleInput {
+    return {
+        target: schedule.target || "local",
+        frequency: schedule.frequency === "weekly" ? "weekly" : "daily",
+        atTime: schedule.atTime,
+        weekday: schedule.frequency === "weekly" ? (schedule.weekday ?? 0) : null,
+        timezone: schedule.timezone || defaultBackupTimezone(),
+        enabled: schedule.enabled,
+        keepLast: schedule.keepLast,
+        keepDaily: schedule.keepDaily,
+        keepWeekly: schedule.keepWeekly,
+        keepMonthly: schedule.keepMonthly,
+    };
+}
+
+/** Target choices for schedules: known peers stay selectable even when offline. */
+export function backupScheduleTargetOptions(
+    targets: SnapshotTargetInfo[],
+    localLabel: string,
+    offlineLabel: string,
+    current?: string,
+): SelectOption[] {
+    const options: SelectOption[] = targets.map((target) => {
+        const value = target.id || "local";
+        const baseLabel = target.kind === "local" ? localLabel : target.label || value;
+        return {
+            value,
+            label: target.online ? baseLabel : `${baseLabel} (${offlineLabel})`,
+        };
+    });
+    if (!options.some((option) => option.value === "local")) {
+        options.unshift({ value: "local", label: localLabel });
+    }
+    if (current && !options.some((option) => option.value === current)) {
+        options.push({ value: current, label: current });
+    }
+    return options;
+}
+
+/** Time zone select options, always including UTC and the current value. */
+export function backupTimezoneOptions(entries: readonly BackupTimezoneEntry[], current?: string): SelectOption[] {
+    const options: SelectOption[] = [];
+    const seen = new Set<string>();
+    const add = (value: string, label: string): void => {
+        if (!value || seen.has(value)) {
+            return;
+        }
+        seen.add(value);
+        options.push({ value, label });
+    };
+    add("UTC", "UTC");
+    if (current) {
+        add(current, current);
+    }
+    for (const entry of entries) {
+        const code = typeof entry.tzCode === "string" ? entry.tzCode.trim() : "";
+        if (!code) {
+            continue;
+        }
+        add(code, entry.label?.trim() || code);
+    }
+    return options;
+}
+
+export interface ScheduleDraft {
+    target: string;
+    frequency: SnapshotScheduleFrequency;
+    atTime: string;
+    weekday: number | null;
+    timezone: string;
+    keepLast: number;
+    keepDaily: number;
+    keepWeekly: number;
+    keepMonthly: number;
+}
+
+/** Client-side schedule validation; returns an i18n key or null when valid. */
+export function validateScheduleDraft(draft: ScheduleDraft): string | null {
+    if (!draft.target || !draft.target.trim()) {
+        return "stacks.backup.schedule.errors.target";
+    }
+    if (draft.frequency !== "daily" && draft.frequency !== "weekly") {
+        return "stacks.backup.schedule.errors.frequency";
+    }
+    if (!SCHEDULE_AT_TIME_RE.test(draft.atTime)) {
+        return "stacks.backup.schedule.errors.time";
+    }
+    if (
+        draft.frequency === "weekly" &&
+        !(typeof draft.weekday === "number" && Number.isInteger(draft.weekday) && draft.weekday >= 0 && draft.weekday <= 6)
+    ) {
+        return "stacks.backup.schedule.errors.weekday";
+    }
+    if (!draft.timezone || !isValidBackupTimezone(draft.timezone)) {
+        return "stacks.backup.schedule.errors.timezone";
+    }
+    const bounds: Array<[number, number]> = [
+        [draft.keepLast, 100],
+        [draft.keepDaily, 366],
+        [draft.keepWeekly, 104],
+        [draft.keepMonthly, 120],
+    ];
+    for (const [value, max] of bounds) {
+        if (!Number.isInteger(value) || value < 0 || value > max) {
+            return "stacks.backup.schedule.errors.retention";
+        }
+    }
+    return null;
+}
+
+export type BackupStatusState = "none" | "running" | "success" | "failed";
+
+export interface BackupStatusView {
+    state: BackupStatusState;
+    tone: "ok" | "warn" | "err" | "neutral" | "accent";
+    lastRun: SnapshotRun | null;
+    lastSuccess: SnapshotRun | null;
+    /** True when the latest run failed even though an older successful run exists. */
+    stale: boolean;
+}
+
+/** Derive the badge tone/state for a stack from its last run and last success. */
+export function deriveBackupStatus(status: SnapshotStackStatus | null | undefined): BackupStatusView {
+    const lastRun = status?.lastRun ?? null;
+    const lastSuccess = status?.lastSuccess ?? null;
+    if (!lastRun) {
+        return { state: "none", tone: "neutral", lastRun: null, lastSuccess, stale: false };
+    }
+    if (lastRun.status === "running") {
+        return { state: "running", tone: "accent", lastRun, lastSuccess, stale: false };
+    }
+    if (lastRun.status === "failed") {
+        return { state: "failed", tone: "err", lastRun, lastSuccess, stale: true };
+    }
+    return { state: "success", tone: "ok", lastRun, lastSuccess: lastSuccess ?? lastRun, stale: false };
+}
+
+/** True when a snapshotJob push belongs to the given stack on the endpoint that emitted it. */
+export function isSnapshotJobForStack(payload: SnapshotJobPayload | null | undefined, stackName: string, endpoint = ""): boolean {
+    if (!payload || payload.ok === false || !payload.job) {
+        return false;
+    }
+    if (payload.job.stackName !== stackName) {
+        return false;
+    }
+    return (payload.endpoint ?? "") === endpoint;
 }

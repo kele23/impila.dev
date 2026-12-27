@@ -56,6 +56,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 
 - Snapshot a stack's compose files and named Docker volumes with a manifest and per-part checksums; the stack is stopped briefly while data is captured.
 - Back up to the local node or to a paired node over the encrypted peer tunnel (no third-party cloud required); list, delete and restore snapshots from the stack menu.
+ - Schedule daily or weekly backups per stack in your timezone with retention (last N plus daily/weekly/monthly buckets), run history and live progress; backup status is shown on the stack list and stack page.
 - Restore always creates a new stack (never overwrites the original) and verifies every part while extracting.
 
 ## Screenshots

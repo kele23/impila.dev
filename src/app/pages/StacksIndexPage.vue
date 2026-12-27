@@ -39,6 +39,12 @@
                     <span class="msr-body">
                         <span class="msr-name">{{ stack.name }}</span>
                         <span class="msr-path mono">{{ stackDir(stack.name) }}</span>
+                        <BackupStatusBadge
+                            v-if="backupStatusLoaded"
+                            class="msr-backup"
+                            :status="backupStatuses[stack.name] ?? null"
+                            data-cy="stack-backup-status"
+                        />
                     </span>
                     <span class="msr-count">{{ countLabel(stack) }}</span>
                     <Icon name="chevron-right" :size="16" class="msr-chev" />
@@ -110,10 +116,11 @@ import BaseCard from "../components/ui/BaseCard.vue";
 import BaseEmptyState from "../components/ui/BaseEmptyState.vue";
 import BaseSpinner from "../components/ui/BaseSpinner.vue";
 import Icon from "../components/ui/Icon.vue";
+import BackupStatusBadge from "../components/stacks/BackupStatusBadge.vue";
 import { useI18n } from "../lib/i18n";
 import { appInfo, hasNewVersion } from "../stores/app-info";
 import { currentNode, nodes } from "../stores/nodes";
-import { stackListLoading, stackNamesByEndpoint, stacksForEndpoint } from "../stores/stacks";
+import { backupStatusByEndpoint, refreshBackupStatuses, stackListLoading, stackNamesByEndpoint, stacksForEndpoint } from "../stores/stacks";
 import type { StackInfo } from "../lib/types";
 import { useMobile } from "../components/stacks/useMobile";
 import {
@@ -155,6 +162,9 @@ const filteredStacks = computed<StackInfo[]>(() => {
 const loading = computed(() => !!stackListLoading[endpoint.value]);
 const hostLoaded = computed(() => hasHostStats(endpoint.value));
 const host = computed(() => hostStatsFor(endpoint.value));
+
+const backupStatuses = computed(() => backupStatusByEndpoint[endpoint.value] ?? {});
+const backupStatusLoaded = computed(() => backupStatusByEndpoint[endpoint.value] !== undefined);
 
 const hostStatusTone = computed<"ok" | "warn" | "neutral">(() => {
     const status = currentNode.value.status;
@@ -218,6 +228,14 @@ function openNew(): void {
         },
     });
 }
+
+watch(
+    endpoint,
+    (value) => {
+        void refreshBackupStatuses(value);
+    },
+    { immediate: true },
+);
 
 watch(
     [isMobile, filteredStacks],
@@ -454,6 +472,11 @@ watch(
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.msr-backup {
+    margin-top: 4px;
+    max-width: 100%;
 }
 
 .msr-count {

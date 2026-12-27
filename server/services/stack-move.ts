@@ -4,6 +4,7 @@ import type { Runtime } from "../runtime";
 import { hasScope } from "./api-tokens";
 import { MAX_DATA_CHUNK_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_FILES, MAX_READ_BYTES, STACK_NAME_RE } from "./files";
 import { parseStoredPeerScopes } from "./peers";
+import { clearStackBackupState } from "./snapshot-jobs";
 import { importAndStartStack, importStackFiles, removeImportedStack, startImportedStack } from "./stack-import";
 import { acquireStackLocks } from "./stack-locks";
 import type { TerminalSink } from "./terminals";
@@ -606,6 +607,11 @@ async function deleteSourceStack(ctx: MoveContext, runtime: Runtime, sink: Termi
             throw new StackMoveError(messageOf(error));
         }
         await stack.delete(sink);
+        try {
+            clearStackBackupState(runtime, ctx.stackName);
+        } catch (error) {
+            log.warn("server", "Failed to clear backup state for moved stack: " + messageOf(error));
+        }
         notifyStackList(runtime);
         return;
     }

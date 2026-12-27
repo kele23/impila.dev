@@ -32,6 +32,10 @@
                                     <span class="m-meta-sep" aria-hidden="true">·</span>
                                     <span>{{ endpointLabel }}</span>
                                 </template>
+                                <template v-if="backupStatusLoaded">
+                                    <span class="m-meta-sep" aria-hidden="true">·</span>
+                                    <BackupStatusBadge :status="backupStatus" data-cy="stack-backup-status" />
+                                </template>
                                 <BaseButton
                                     v-if="isAdmin"
                                     size="sm"
@@ -178,6 +182,10 @@
                                 <template v-if="serviceCount > 0 || loaded">
                                     <span class="sh-sep" aria-hidden="true">·</span>
                                     <span>{{ serviceCountLabel }}</span>
+                                </template>
+                                <template v-if="backupStatusLoaded">
+                                    <span class="sh-sep" aria-hidden="true">·</span>
+                                    <BackupStatusBadge :status="backupStatus" data-cy="stack-backup-status" />
                                 </template>
                                 <template v-if="stack.operation">
                                     <span class="sh-sep" aria-hidden="true">·</span>
@@ -344,6 +352,9 @@ import {
     serviceStatusList,
     stackListUpdatedAt,
     stacks,
+    backupStatusByEndpoint,
+    backupStatusFor,
+    refreshBackupStatuses,
     startStack,
     startService,
     stopStack,
@@ -367,6 +378,7 @@ import StackTerminalTab from "../components/stacks/StackTerminalTab.vue";
 import StackTagsModal from "../components/stacks/StackTagsModal.vue";
 import MoveStackModal from "../components/stacks/MoveStackModal.vue";
 import BackupModal from "../components/stacks/BackupModal.vue";
+import BackupStatusBadge from "../components/stacks/BackupStatusBadge.vue";
 import TerminalDock from "../components/terminal/TerminalDock.vue";
 import { useMobile } from "../components/stacks/useMobile";
 import {
@@ -408,6 +420,8 @@ const endpoint = computed(() => {
 });
 
 const stack = computed<StackInfo | null>(() => getStackEntry(stackName.value, endpoint.value) ?? null);
+const backupStatus = computed(() => backupStatusFor(stackName.value, endpoint.value));
+const backupStatusLoaded = computed(() => backupStatusByEndpoint[endpoint.value] !== undefined);
 
 const loading = ref(true);
 const loaded = ref(false);
@@ -971,6 +985,14 @@ onMounted(() => {
     void pollDockerStats();
     scheduleDockerStats();
 });
+
+watch(
+    [endpoint, stackName],
+    ([value]) => {
+        void refreshBackupStatuses(value);
+    },
+    { immediate: true },
+);
 
 async function loadAccess(): Promise<void> {
     const res = await getMyAccess();

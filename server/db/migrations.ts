@@ -316,4 +316,49 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 7,
+        name: "snapshot-schedules-and-runs",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS snapshot_schedule (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    stack_name TEXT NOT NULL UNIQUE,
+                    target TEXT NOT NULL DEFAULT 'local',
+                    frequency TEXT NOT NULL CHECK(frequency IN ('daily', 'weekly')),
+                    at_time TEXT NOT NULL,
+                    weekday INTEGER,
+                    timezone TEXT NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    keep_last INTEGER NOT NULL DEFAULT 7,
+                    keep_daily INTEGER NOT NULL DEFAULT 0,
+                    keep_weekly INTEGER NOT NULL DEFAULT 0,
+                    keep_monthly INTEGER NOT NULL DEFAULT 0,
+                    next_run_at TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS snapshot_run (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    schedule_id INTEGER,
+                    stack_name TEXT NOT NULL,
+                    \`trigger\` TEXT NOT NULL,
+                    target TEXT NOT NULL,
+                    snapshot_id TEXT,
+                    status TEXT NOT NULL,
+                    started_at TEXT NOT NULL,
+                    finished_at TEXT,
+                    duration_ms INTEGER,
+                    size_bytes INTEGER,
+                    warnings INTEGER NOT NULL DEFAULT 0,
+                    error TEXT,
+                    retention_deleted INTEGER NOT NULL DEFAULT 0,
+                    retention_error TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS index_snapshot_run_stack_started ON snapshot_run(stack_name, started_at);
+            `);
+        },
+    },
 ];

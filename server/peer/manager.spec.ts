@@ -543,12 +543,17 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("createStackSnapshot")).toBe("write");
         expect(requiredPeerScope("restoreStackSnapshot")).toBe("admin");
         expect(requiredPeerScope("deleteStackSnapshot")).toBe("admin");
+        expect(requiredPeerScope("getSnapshotSchedule")).toBe("read");
+        expect(requiredPeerScope("listSnapshotRuns")).toBe("read");
+        expect(requiredPeerScope("listSnapshotStatus")).toBe("read");
+        expect(requiredPeerScope("setSnapshotSchedule")).toBe("write");
+        expect(requiredPeerScope("deleteSnapshotSchedule")).toBe("write");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(52);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(57);
     });
 
     it("covers every stack, file, snapshot and terminal handler with a scope", () => {

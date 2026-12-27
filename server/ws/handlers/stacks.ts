@@ -2,6 +2,7 @@ import { callbackError, checkLogin, ValidationError } from "../../util";
 import type { RpcHandler } from "../context";
 import { Stack } from "../../services/stacks";
 import { getDockerNetworkList, getDockerStats } from "../../services/docker";
+import { clearStackBackupState } from "../../services/snapshot-jobs";
 import { log } from "../../log";
 import type { Runtime } from "../../runtime";
 
@@ -93,6 +94,14 @@ const deleteStack: RpcHandler = async (ctx, args, reply) => {
         } catch (e) {
             notifyStackList(ctx.runtime);
             throw e;
+        }
+        try {
+            clearStackBackupState(ctx.runtime, name);
+        } catch (error) {
+            log.warn(
+                "server",
+                "Failed to clear backup state for deleted stack: " + (error instanceof Error ? error.message : String(error)),
+            );
         }
 
         notifyStackList(ctx.runtime);

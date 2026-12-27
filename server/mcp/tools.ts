@@ -14,7 +14,15 @@ import { hasScope } from "../services/api-tokens";
 import { McpToolError, toToolError } from "./errors";
 import { runStackExec, runStackLogs, runStackOperation, type OperationResult } from "./operations";
 import { OutputBuffer } from "./output";
-import { createStackSnapshot, deleteStackSnapshot, listStackSnapshots, restoreStackSnapshot } from "../services/snapshots";
+import { deleteStackSnapshot, listStackSnapshots, restoreStackSnapshot } from "../services/snapshots";
+import {
+    clearStackBackupState,
+    deleteSnapshotSchedule,
+    getSnapshotSchedule,
+    listSnapshotRuns,
+    runStackSnapshot,
+    upsertSnapshotSchedule,
+} from "../services/snapshot-jobs";
 
 export interface McpToolDefinition {
     name: string;
@@ -251,6 +259,27 @@ async function fileCreate(runtime: Runtime, principal: ApiTokenPrincipal, args: 
 
 const stackSchema = z.string().min(1).max(128);
 const snapshotTargetSchema = z.string().max(128).optional().describe('Backup store target: "local" or a paired nodeId (default: local).');
+const scheduleFrequencySchema = z.enum(["daily", "weekly"]).describe("Schedule frequency: daily or weekly.");
+const scheduleInputSchema = {
+    stack: stackSchema,
+    target: snapshotTargetSchema,
+    frequency: scheduleFrequencySchema,
+    atTime: z.string().min(1).max(16).describe('Local time of day in 24-hour "HH:MM" format.'),
+    weekday: z
+        .number()
+        .int()
+        .min(0)
+        .max(6)
+        .nullable()
+        .optional()
+        .describe("Day of week for weekly schedules (0=Sunday .. 6=Saturday); omit or null for daily."),
+    timezone: z.string().min(1).max(128).describe("IANA time zone name, for example Europe/Rome."),
+    enabled: z.boolean().optional().describe("Whether the schedule is active (default: true)."),
+    keepLast: z.number().int().min(0).max(100).optional().describe("Retention: keep the newest N snapshots (0-100, default 7)."),
+    keepDaily: z.number().int().min(0).max(366).optional().describe("Retention: keep one snapshot per day for N days (0-366)."),
+    keepWeekly: z.number().int().min(0).max(104).optional().describe("Retention: keep one snapshot per week for N weeks (0-104)."),
+    keepMonthly: z.number().int().min(0).max(120).optional().describe("Retention: keep one snapshot per month for N months (0-120)."),
+};
 const pathSchema = z.string().min(1);
 
 export const MCP_TOOLS: McpToolDefinition[] = [
@@ -410,6 +439,30 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         run: async (runtime, _principal, args) => {
             const snapshots = await listStackSnapshots(runtime, { stackName: args.stack, target: args.target });
             return { ok: true, snapshots };
+        },
+    },
+    {
+        name: "stack_snapshot_schedule_get",
+        nodeAware: true,
+        scope: "read",
+        description: "Get the snapshot schedule of a stack, or null when the stack has no schedule.",
+        inputSchema: { stack: stackSchema },
+        annotations: READ,
+        run: async (runtime, _principal, args) => {
+            const schedule = await getSnapshotSchedule(runtime, { stackName: args.stack });
+            return { ok: true, schedule };
+        },
+    },
+    {
+        name: "stack_snapshot_runs",
+        nodeAware: true,
+        scope: "read",
+        description: "List recent snapshot runs (manual and scheduled) of a stack, newest first, with status and retention outcome.",
+        inputSchema: { stack: stackSchema, limit: z.number().int().min(1).max(100).optional() },
+        annotations: READ,
+        run: async (runtime, _principal, args) => {
+            const runs = await listSnapshotRuns(runtime, { stackName: args.stack, limit: args.limit });
+            return { ok: true, runs };
         },
     },
     {
@@ -617,13 +670,55 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         run: async (runtime, principal, args) => {
             await runtime.stackService.getStack(args.stack);
             const sink = new OutputBuffer("mcp-snapshot-" + args.stack + "-" + Date.now());
-            const snapshot = await createStackSnapshot(
+            const { snapshot } = await runStackSnapshot(
                 runtime,
                 sink,
                 { userId: principal.userId, endpoint: "" },
-                { stackName: args.stack, target: args.target },
+                { stackName: args.stack, target: args.target, trigger: "manual" },
             );
             return { ok: true, snapshot };
+        },
+    },
+    {
+        name: "stack_snapshot_schedule_set",
+        nodeAware: true,
+        scope: "write",
+        description:
+            "Create or update the snapshot schedule of a stack: frequency (daily or weekly), local HH:MM time, IANA timezone, backup target and retention counts.",
+        inputSchema: scheduleInputSchema,
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            const schedule: Record<string, unknown> = {};
+            for (const key of [
+                "target",
+                "frequency",
+                "atTime",
+                "weekday",
+                "timezone",
+                "enabled",
+                "keepLast",
+                "keepDaily",
+                "keepWeekly",
+                "keepMonthly",
+            ]) {
+                if (args[key] !== undefined) {
+                    schedule[key] = args[key];
+                }
+            }
+            const saved = await upsertSnapshotSchedule(runtime, { stackName: args.stack, schedule });
+            return { ok: true, schedule: saved };
+        },
+    },
+    {
+        name: "stack_snapshot_schedule_delete",
+        nodeAware: true,
+        scope: "write",
+        description: "Delete the snapshot schedule of a stack. Existing snapshots are kept.",
+        inputSchema: { stack: stackSchema },
+        annotations: OVERWRITE,
+        run: async (runtime, _principal, args) => {
+            await deleteSnapshotSchedule(runtime, { stackName: args.stack });
+            return { ok: true };
         },
     },
     {
@@ -647,7 +742,16 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         annotations: OVERWRITE,
         run: async (runtime, _principal, args) => {
             const stack = await runtime.stackService.getStack(args.stack);
-            return { ...(await runAndReport(runtime, stack, (sink) => stack.delete(sink))) };
+            const result = await runAndReport(runtime, stack, (sink) => stack.delete(sink));
+            try {
+                clearStackBackupState(runtime, args.stack);
+            } catch (error) {
+                log.warn(
+                    "mcp",
+                    "Failed to clear backup state for deleted stack: " + (error instanceof Error ? error.message : String(error)),
+                );
+            }
+            return { ...result };
         },
     },
     {
@@ -748,11 +852,21 @@ const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
     stack_snapshot_create: "manage",
     stack_snapshot_restore: "manage",
     stack_snapshot_delete: "manage",
+    stack_snapshot_schedule_get: "view",
+    stack_snapshot_schedule_set: "manage",
+    stack_snapshot_schedule_delete: "manage",
+    stack_snapshot_runs: "view",
 };
 
 export const MCP_TOOL_BY_NAME = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
 
-const SNAPSHOT_TOOL_NAMES = new Set(["stack_snapshot_list", "stack_snapshot_create", "stack_snapshot_restore", "stack_snapshot_delete"]);
+const SNAPSHOT_TOOL_NAMES = new Set([
+    "stack_snapshot_list",
+    "stack_snapshot_create",
+    "stack_snapshot_restore",
+    "stack_snapshot_delete",
+    "stack_snapshot_schedule_set",
+]);
 
 /** Scope a paired peer needs to relay a node-aware MCP tool; undefined when it may not be relayed. */
 export function mcpToolScopeForPeer(toolName: string): ApiScope | undefined {

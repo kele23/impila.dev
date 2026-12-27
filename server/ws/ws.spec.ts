@@ -4,6 +4,23 @@ import { checkOrigin } from "./origin";
 import { handleClientMessage, MAX_FRAME_BYTES } from "./dispatch";
 import type { ClientSession } from "./session";
 
+const snapshotWsMocks = vi.hoisted(() => ({
+    deleteStackSnapshot: vi.fn(),
+    listStackSnapshots: vi.fn(),
+    listSnapshotTargets: vi.fn(),
+    restoreStackSnapshot: vi.fn(),
+    getSnapshotSchedule: vi.fn(),
+    upsertSnapshotSchedule: vi.fn(),
+    deleteSnapshotSchedule: vi.fn(),
+    listSnapshotRuns: vi.fn(),
+    listSnapshotStatuses: vi.fn(),
+    runStackSnapshot: vi.fn(),
+    clearStackBackupState: vi.fn(),
+}));
+
+vi.mock("../services/snapshots", () => snapshotWsMocks);
+vi.mock("../services/snapshot-jobs", () => snapshotWsMocks);
+
 class FakeSession {
     id = "session-1";
     endpoint = "";
@@ -32,6 +49,10 @@ class FakeSession {
             },
             canViewStack() {
                 return true;
+            },
+            requireInstanceAccess() {},
+            findActiveUser(userId?: number) {
+                return userId ? { id: userId, username: "user", role: userId === 1 ? "admin" : "user" } : undefined;
             },
             getStackTags() {
                 return [];
@@ -357,6 +378,205 @@ describe("WS envelope handling", () => {
                 args: [{ ok: false, msg: "You do not have access to this stack.", msgi18n: true }],
             },
         ]);
+    });
+});
+
+describe("snapshot schedule agent routes", () => {
+    it("routes schedule and status events for active non-admin users", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const schedule = { stackName: "demo", target: "local" };
+        snapshotWsMocks.getSnapshotSchedule.mockResolvedValue(schedule);
+        snapshotWsMocks.listSnapshotStatuses.mockResolvedValue({ demo: { lastRun: null, lastSuccess: null } });
+        send(session, { t: "callAgent", id: 30, endpoint: "", event: "getSnapshotSchedule", args: ["demo"] });
+        send(session, { t: "callAgent", id: 31, endpoint: "", event: "listSnapshotStatus", args: [] });
+        await flush();
+        expect(session.acks).toEqual([
+            { id: 30, args: [{ ok: true, schedule }] },
+            { id: 31, args: [{ ok: true, statuses: { demo: { lastRun: null, lastSuccess: null } } }] },
+        ]);
+    });
+
+    it("requires instance access for a schedule backup target", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const runtime = session.runtime as {
+            authz: {
+                requireInstanceAccess: (userId: number, target: string) => void;
+                requireStackAccess: (userId: number, endpoint: string, stack: string, mode: string) => void;
+            };
+        };
+        const requireInstanceAccess = vi.fn((_userId: number, target: string) => {
+            if (target === "peer-store") {
+                throw new Error("You do not have access to this instance.");
+            }
+        });
+        const requireStackAccess = vi.fn();
+        runtime.authz.requireInstanceAccess = requireInstanceAccess;
+        runtime.authz.requireStackAccess = requireStackAccess;
+        send(session, {
+            t: "callAgent",
+            id: 32,
+            endpoint: "",
+            event: "setSnapshotSchedule",
+            args: ["demo", { frequency: "daily", atTime: "03:00", timezone: "UTC", target: "peer-store" }],
+        });
+        await flush();
+        expect(requireStackAccess).toHaveBeenCalledWith(2, "", "demo", "manage");
+        expect(requireInstanceAccess).toHaveBeenCalledWith(2, "peer-store");
+        expect(session.acks).toEqual([{ id: 32, args: [{ ok: false, msg: "You do not have access to this instance.", msgi18n: true }] }]);
+        expect(snapshotWsMocks.upsertSnapshotSchedule).not.toHaveBeenCalled();
+    });
+
+    it("clears backup state after deleting a stack", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const del = vi.fn(async () => 0);
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            stackService: { getStack: vi.fn(async () => ({ name: "demo", delete: del })) },
+            sendStackList: vi.fn(async () => undefined),
+        };
+        send(session, { t: "callAgent", id: 33, endpoint: "", event: "deleteStack", args: ["demo"] });
+        await flush();
+        expect(del).toHaveBeenCalledTimes(1);
+        expect(snapshotWsMocks.clearStackBackupState).toHaveBeenCalledWith(session.runtime, "demo");
+        expect(session.acks).toEqual([{ id: 33, args: [{ ok: true, msg: "Deleted", msgi18n: true }] }]);
+    });
+
+    it("checks instance access for object snapshot targets", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const runtime = session.runtime as {
+            authz: {
+                requireInstanceAccess: (userId: number, target: string) => void;
+            };
+        };
+        const requireInstanceAccess = vi.fn((_userId: number, target: string) => {
+            if (target === "peer-store") {
+                throw new Error("You do not have access to this instance.");
+            }
+        });
+        runtime.authz.requireInstanceAccess = requireInstanceAccess;
+        snapshotWsMocks.runStackSnapshot.mockClear();
+        snapshotWsMocks.upsertSnapshotSchedule.mockClear();
+        const snapshot = { snapshotId: "20260101-000000-abcd", stackName: "demo" };
+        snapshotWsMocks.runStackSnapshot.mockResolvedValue({ snapshot, run: { id: 1 } });
+        const schedule = { stackName: "demo", target: "peer-ok" };
+        snapshotWsMocks.upsertSnapshotSchedule.mockResolvedValue(schedule);
+
+        send(session, {
+            t: "callAgent",
+            id: 34,
+            endpoint: "",
+            event: "createStackSnapshot",
+            args: ["demo", { kind: "peer", nodeId: "peer-store" }],
+        });
+        send(session, {
+            t: "callAgent",
+            id: 35,
+            endpoint: "",
+            event: "createStackSnapshot",
+            args: ["demo", { kind: "peer", nodeId: "peer-ok" }],
+        });
+        send(session, {
+            t: "callAgent",
+            id: 36,
+            endpoint: "",
+            event: "setSnapshotSchedule",
+            args: [
+                "demo",
+                {
+                    frequency: "daily",
+                    atTime: "03:00",
+                    timezone: "UTC",
+                    target: { kind: "peer", nodeId: "peer-store" },
+                },
+            ],
+        });
+        await flush();
+        expect(requireInstanceAccess).toHaveBeenCalledWith(2, "peer-store");
+        expect(requireInstanceAccess).toHaveBeenCalledWith(2, "peer-ok");
+        expect(snapshotWsMocks.runStackSnapshot).toHaveBeenCalledTimes(1);
+        expect(snapshotWsMocks.upsertSnapshotSchedule).not.toHaveBeenCalled();
+        expect(session.acks).toHaveLength(3);
+        const acksById = new Map(session.acks.map((ack) => [ack.id, ack.args]));
+        expect(acksById.get(34)).toEqual([{ ok: false, msg: "You do not have access to this instance.", msgi18n: true }]);
+        expect(acksById.get(35)).toEqual([{ ok: true, snapshot }]);
+        expect(acksById.get(36)).toEqual([{ ok: false, msg: "You do not have access to this instance.", msgi18n: true }]);
+    });
+
+    it("filters snapshot statuses by stack view grants locally and for relays", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const runtime = session.runtime as {
+            authz: {
+                canViewStack: (user: unknown, endpoint: string, stack: string) => boolean;
+            };
+            peerManager?: {
+                hasPeer: (nodeId: string) => boolean;
+                call: ReturnType<typeof vi.fn>;
+                broadcast: ReturnType<typeof vi.fn>;
+            };
+        };
+        const canViewStack = vi.fn((_user: unknown, _endpoint: string, stack: string) => stack === "allowed");
+        runtime.authz.canViewStack = canViewStack;
+        const statuses = {
+            allowed: { lastRun: { id: 1 }, lastSuccess: { id: 1 } },
+            hidden: { lastRun: { id: 2 }, lastSuccess: null },
+        };
+        snapshotWsMocks.listSnapshotStatuses.mockResolvedValue(statuses);
+        send(session, { t: "callAgent", id: 40, endpoint: "", event: "listSnapshotStatus", args: [] });
+        await flush();
+        expect(session.acks).toEqual([{ id: 40, args: [{ ok: true, statuses: { allowed: statuses.allowed } }] }]);
+
+        const call = vi.fn((_endpoint: string, _event: string, _args: unknown[], onReply: (replyArgs: unknown[]) => void) => {
+            onReply([{ ok: true, statuses }]);
+        });
+        runtime.peerManager = {
+            hasPeer: (nodeId: string) => nodeId === "peer-a",
+            call,
+            broadcast: vi.fn(),
+        };
+        send(session, { t: "callAgent", id: 41, endpoint: "peer-a", event: "listSnapshotStatus", args: [] });
+        await flush();
+        expect(call).toHaveBeenCalledWith("peer-a", "listSnapshotStatus", [], expect.any(Function));
+        expect(session.acks[1]).toEqual({ id: 41, args: [{ ok: true, statuses: { allowed: statuses.allowed } }] });
+        expect(canViewStack).toHaveBeenCalledWith({ id: 2, username: "user", role: "user" }, "peer-a", "hidden");
+    });
+
+    it("filters relayed snapshot targets by instance grants on the origin node", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        const runtime = session.runtime as {
+            authz: {
+                canAccessInstance: (user: unknown, endpoint: string) => boolean;
+            };
+            peerManager?: {
+                hasPeer: (nodeId: string) => boolean;
+                call: ReturnType<typeof vi.fn>;
+                broadcast: ReturnType<typeof vi.fn>;
+            };
+        };
+        const canAccessInstance = vi.fn((_user: unknown, endpoint: string) => endpoint === "peer-a");
+        runtime.authz.canAccessInstance = canAccessInstance;
+        const targets = [
+            { id: "local", kind: "local", label: "This node", online: true },
+            { id: "peer-a", kind: "peer", label: "Peer A", online: true },
+            { id: "peer-b", kind: "peer", label: "Peer B", online: true },
+        ];
+        runtime.peerManager = {
+            hasPeer: (nodeId: string) => nodeId === "peer-a",
+            call: vi.fn((_endpoint: string, _event: string, _args: unknown[], onReply: (replyArgs: unknown[]) => void) => {
+                onReply([{ ok: true, targets }]);
+            }),
+            broadcast: vi.fn(),
+        };
+        send(session, { t: "callAgent", id: 42, endpoint: "peer-a", event: "snapshotTargets", args: ["demo"] });
+        await flush();
+        expect(runtime.peerManager.call).toHaveBeenCalledWith("peer-a", "snapshotTargets", ["demo"], expect.any(Function));
+        expect(canAccessInstance).toHaveBeenCalledWith({ id: 2, username: "user", role: "user" }, "peer-b");
+        expect(session.acks).toEqual([{ id: 42, args: [{ ok: true, targets: [targets[0], targets[1]] }] }]);
     });
 });
 

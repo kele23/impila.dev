@@ -1,11 +1,17 @@
 # Stack snapshots, backups, migration and ops
 
-Status: design for phase A (manual snapshots/backup/restore) is implemented behind this
-document; later phases are specified here and tracked in docs/PLAN.md.
+Status: phases A and B are implemented behind this document; phases C and D are specified
+here and tracked in docs/PLAN.md.
 
 Phase A status (2026-12-27): implemented on `feat/backup-snapshots` — snapshot core,
 local and peer backup stores, manual create/list/restore/delete through the stack UI, agent
-RPCs and MCP tools (`stack_snapshot_*`). Phases B-D below are design only.
+RPCs and MCP tools (`stack_snapshot_*`).
+
+Phase B status (2026-12-27): implemented on `feat/backup-schedules` — per-stack daily/weekly
+schedules in an IANA timezone, retention (last N plus daily/weekly/monthly buckets), SQLite
+run history, live `snapshotJob` progress events, stack backup status badges, schedule and run
+history UI in the backup modal, agent RPCs and MCP tools (`stack_snapshot_schedule_*`,
+`stack_snapshot_runs`). Phases C-D below are design only.
 
 ## Why
 
@@ -206,14 +212,14 @@ with existing scope and stack-access conventions (`stack_snapshot_list` read,
 `stack_snapshot_create` write, `stack_snapshot_restore` and `stack_snapshot_delete` admin or
 the same scopes as existing stack create/delete tools), node-aware so they can target a
 paired node with the `node` parameter. Long-running calls use the client timeout pattern of
-stack moves; progress reporting (job ids and events) is deferred to phase B together with
-scheduling.
+stack moves.
+
  (Implemented: `stack_snapshot_list` read, `stack_snapshot_create` write,
- `stack_snapshot_restore` admin, `stack_snapshot_delete` admin; all node-aware. Browser
- handlers and MCP tools use the same service; MCP results include `ok: true` for peer relay.
- Node-relayed snapshot create and restore use a 30-minute remote timeout; other MCP relay
- calls keep the existing 150 s timeout. Progress reporting (job ids and events) is deferred
- to phase B together with scheduling.)
+`stack_snapshot_restore` admin, `stack_snapshot_delete` admin; all node-aware. Browser
+handlers and MCP tools use the same service; MCP results include `ok: true` for peer relay.
+Node-relayed snapshot create and restore use a 30-minute remote timeout; other MCP relay
+ calls keep the existing 150 s timeout. See the phase B section for schedules, run history
+ and live `snapshotJob` job/progress events.)
 
 ```
 createStackSnapshot -> snapshotEngine -> SnapshotStore (local fs | peer RPC)
@@ -223,6 +229,49 @@ peer RPC (admin scope): storeInfo | storeBegin | storeWriteChunk | storeReadChun
 ```
 
 ### Scheduling and retention (phase B)
+
+Implemented on `feat/backup-schedules` as specified below. Implementation details:
+
+- **Data model** (SQLite migration v7): `snapshot_schedule` holds one schedule per stack
+  (`stack_name` unique, target store, frequency `daily`/`weekly`, `at_time` `HH:MM`, optional
+  `weekday` 0=Sunday..6=Saturday, IANA `timezone`, enabled flag, retention counts, `next_run_at`,
+  timestamps); `snapshot_run` holds one row per create attempt (trigger `manual`/`schedule`,
+  target, snapshot id, status `running`/`success`/`failed`, timings, size, warnings, error,
+  retention counters). Rows live on the node that owns the stack; the backup store remains
+  the source of truth for snapshot contents.
+- **Scheduler**: `SnapshotScheduler` runs a 30 s unref tick and one catch-up tick at startup.
+  Overdue enabled schedules are claimed by advancing `next_run_at` before the run (a restart
+  cannot double-run; several missed intervals still run once), then executed as a scheduled
+  snapshot with the shared per-stack locks. Next-run computation uses `Intl` timezone parts:
+  a local time that does not exist on a DST spring-forward day is skipped to the next valid
+  day, and an ambiguous fall-back time runs at the earlier instant. Failed runs are recorded
+  and logged without stopping the scheduler.
+- **Retention** runs after a successful scheduled snapshot: it keeps the newest snapshot
+  overall, the just-created snapshot, the last N snapshots, and the newest snapshot of each
+  of the last N local days, weeks (Monday start) and months in the schedule timezone; the
+  rest are deleted through the store API oldest-first, at most 50 per run. List/delete errors
+  keep snapshots and are recorded on the run (`retentionError`). Manual snapshots do not
+  trigger retention.
+- **Run history** records manual creates as well (stack UI, agent RPC, MCP). A schedule with
+  no run yet reports a neutral "no backups" status.
+- **Job/progress events**: the owning node emits `snapshotJob` agent events
+  (`{ ok: true, job: SnapshotJobEvent }`, phases `starting`, `stopping`, `capturing`,
+  `uploading`, `finalizing`, `restarting`, `retention`, `done`, `failed`) only to logged-in
+  sessions whose user can view the stack. The backup modal subscribes while open and refreshes
+  run history and status on terminal events; status badges also refresh from these events.
+  Events are only pushed by the node the browser session is connected to: manual or scheduled
+  runs owned by a paired node (including runs the browser triggered there) are not relayed to
+  other nodes and appear in the run history and status when those are refreshed/opened.
+- **WS agent events**: `getSnapshotSchedule(stackName)` (view), `setSnapshotSchedule(stackName,
+  input)` (manage), `deleteSnapshotSchedule(stackName)` (manage), `listSnapshotRuns(stackName,
+  limit?)` (view), `listSnapshotStatus()` (view, filtered to visible stacks).
+- **MCP tools**: `stack_snapshot_schedule_get` (read), `stack_snapshot_schedule_set` (write),
+  `stack_snapshot_schedule_delete` (write), `stack_snapshot_runs` (read); node-aware.
+- **Peer scopes**: the five new agent events are allowed over the tunnel with `read`
+  (get/list runs/list status) and `write` (set/delete) so browser requests addressed to the
+  stack's node keep working; target peers configured in a schedule also require the caller's
+  instance access at save time.
+- **Cleanup**: deleting a stack (or moving it off the node) removes its schedule and run rows.
 
 - Per-stack or global schedule (cron-like daily/weekly at a local time) executed by the node
   that owns the stack; each run creates a new snapshot on the configured target store and
@@ -285,20 +334,22 @@ peer RPC (admin scope): storeInfo | storeBegin | storeWriteChunk | storeReadChun
 
 1. **Phase A (implemented here)**: snapshot core, local and peer store, manual create/list/
    restore/delete through agent RPCs, MCP tools and a minimal stack UI; tests.
-2. Phase B: schedules, retention, run history, alerts for backups, progress/job events.
+2. **Phase B (implemented)**: schedules, retention, run history, progress/job events.
+   Backup failure/staleness alert delivery is wired in phase D.
 3. Phase C: migration v2 (volumes, streaming, verify, clone, node drain).
 4. Phase D: ops automation (alerts, update policy with backup, prune, placement).
 
-Each phase is a separate feature branch/PR; phase A does not change the existing stack-move
-protocol or database schema (the local store path is configuration; snapshot metadata lives in
-the store manifest).
+Each phase is a separate stacked feature branch/PR; phase A does not change the existing
+stack-move protocol or database schema (the local store path is configuration; snapshot
+metadata lives in the store manifest). Phase B adds SQLite migration v7 for schedules and
+runs.
 
 ## Phase A known limitations
 
 - Stack file permissions/ownership/mtime and empty directories are not preserved; volumes
   are preserved through tar.
 - Captures are stop-the-stack only (no live/hot mode) and uploads are not resumable.
-- No encryption at rest, no scheduling/retention, no progress events, no job history yet.
+- No encryption at rest.
 - Named volumes declared `external: true` are intentionally skipped and reported as warnings.
 - Browser UI and agent RPCs are limited to the node that owns the stack: a user must address
   that node (the UI does this through the selected endpoint).

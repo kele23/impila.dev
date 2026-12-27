@@ -86,6 +86,81 @@ export interface SnapshotTargetInfo {
     online: boolean;
 }
 
+export type SnapshotScheduleFrequency = "daily" | "weekly";
+export type SnapshotRunTrigger = "manual" | "schedule";
+export type SnapshotRunStatus = "running" | "success" | "failed";
+
+export interface SnapshotSchedule {
+    stackName: string;
+    /** "local" or a paired node id. */
+    target: string;
+    frequency: SnapshotScheduleFrequency;
+    /** Local wall-clock time in the schedule timezone, "HH:MM". */
+    atTime: string;
+    /** 0 = Sunday .. 6 = Saturday for weekly schedules; null for daily schedules. */
+    weekday: number | null;
+    /** IANA timezone identifier. */
+    timezone: string;
+    enabled: boolean;
+    keepLast: number;
+    keepDaily: number;
+    keepWeekly: number;
+    keepMonthly: number;
+    /** ISO UTC instant of the next scheduled run, or null when unknown. */
+    nextRunAt: string | null;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface SnapshotScheduleInput {
+    target?: string;
+    frequency: SnapshotScheduleFrequency;
+    atTime: string;
+    weekday?: number | null;
+    timezone: string;
+    enabled?: boolean;
+    keepLast?: number;
+    keepDaily?: number;
+    keepWeekly?: number;
+    keepMonthly?: number;
+}
+
+export interface SnapshotRun {
+    id: number;
+    scheduleId: number | null;
+    stackName: string;
+    trigger: SnapshotRunTrigger;
+    /** "local" or a paired node id. */
+    target: string;
+    snapshotId: string | null;
+    status: SnapshotRunStatus;
+    startedAt: string;
+    finishedAt: string | null;
+    durationMs: number | null;
+    sizeBytes: number | null;
+    warnings: number;
+    error: string | null;
+    retentionDeleted: number;
+    retentionError: string | null;
+}
+
+export interface SnapshotStackStatus {
+    lastRun: SnapshotRun | null;
+    lastSuccess: SnapshotRun | null;
+}
+
+export interface SnapshotJobEvent {
+    stackName: string;
+    runId: number | null;
+    trigger: SnapshotRunTrigger;
+    status: SnapshotRunStatus;
+    phase: string;
+    message?: string;
+    snapshotId?: string;
+    processedBytes?: number;
+    totalBytes?: number;
+}
+
 /** Peer-tunnel RPC events served by the node that hosts the backup store. */
 export const SNAPSHOT_STORE_EVENTS = {
     info: "snapshotStoreInfo",
@@ -106,7 +181,15 @@ export const SNAPSHOT_AGENT_EVENTS = {
     list: "listStackSnapshots",
     restore: "restoreStackSnapshot",
     delete: "deleteStackSnapshot",
+    getSnapshotSchedule: "getSnapshotSchedule",
+    setSnapshotSchedule: "setSnapshotSchedule",
+    deleteSnapshotSchedule: "deleteSnapshotSchedule",
+    listSnapshotRuns: "listSnapshotRuns",
+    listSnapshotStatus: "listSnapshotStatus",
 } as const;
+
+/** Server -> browser agentEvent carrying a SnapshotJobEvent in { ok: true, job }. */
+export const SNAPSHOT_JOB_EVENT = "snapshotJob";
 
 export function validateSnapshotId(value: unknown): string {
     if (typeof value !== "string" || !SNAPSHOT_ID_RE.test(value)) {

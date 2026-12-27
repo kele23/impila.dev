@@ -130,6 +130,8 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `files_list` | `stack`, `path?` | List files inside a stack directory |
 | `file_read` | `stack`, `path` | Read a text file inside a stack directory |
 | `stack_snapshot_list` | `stack`, `target?` | List snapshots of the stack on the local node or on a paired node (`target`: `local` or peer nodeId, default `local`) |
+| `stack_snapshot_runs` | `stack`, `limit?` (1–100, default 20) | Snapshot/backup run history for the stack, newest first (manual and scheduled runs with status, size and errors) |
+| `stack_snapshot_schedule_get` | `stack` | Get the backup schedule of the stack, or `null` when none is configured |
 
 ### Write scope
 
@@ -145,6 +147,8 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `file_rename` | `stack`, `from`, `to` | Move/rename within the stack |
 | `file_delete` | `stack`, `path` | Delete a file or empty folder inside the stack |
 | `stack_snapshot_create` | `stack`, `target?` | Create a snapshot of the stack directory and its named volumes on the selected backup store; the stack is stopped briefly while data is captured |
+| `stack_snapshot_schedule_set` | `stack`, `frequency`, `atTime`, `timezone`, `target?`, `weekday?`, `enabled?`, `keepLast?`, `keepDaily?`, `keepWeekly?`, `keepMonthly?` | Create or replace the stack's backup schedule (`daily` or `weekly` at local `HH:MM` in an IANA timezone; retention keeps the last N plus daily/weekly/monthly buckets; the next run is computed automatically) |
+| `stack_snapshot_schedule_delete` | `stack` | Delete the stack's backup schedule (existing snapshots are untouched) |
 
 ### Admin scope
 
@@ -165,6 +169,12 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
    creates a new stack and never overwrites existing stacks or volumes. Node-relayed snapshot
    create/restore calls use a 30-minute remote timeout; other node-relayed calls keep the
    existing 150 s timeout.
+- Schedules run on the node that owns the stack: daily/weekly at a local time in the chosen
+   IANA timezone, with retention (last N plus daily/weekly/monthly buckets, newest snapshot
+   always kept) applied after each successful scheduled run. Run history is stored in SQLite
+   on that node; the backup store remains the source of truth for snapshot contents. A
+   schedule targeting a paired backup store requires the caller to have access to that node
+   when it is saved.
 - One stack operation at a time: concurrent operations on the same stack return a `busy`
   error. Log/exec commands use bounded `runCommand` timeouts and never leave keep-alive
   terminals attached.

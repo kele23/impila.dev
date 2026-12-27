@@ -16,6 +16,7 @@ import { accessHandlers } from "./handlers/access";
 import { oauthHandlers } from "./handlers/oauth";
 import { stackMoveHandlers } from "./handlers/stack-move";
 import { snapshotHandlers } from "./handlers/snapshots";
+import { normalizeSnapshotTarget, snapshotTargetId } from "../services/snapshot-types";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -129,6 +130,12 @@ const AGENT_RULES: Record<string, AgentRule> = {
     createStackSnapshot: { kind: "stack", stackArg: 0, mode: "manage" },
     restoreStackSnapshot: { kind: "stack", stackArg: 0, mode: "manage" },
     deleteStackSnapshot: { kind: "stack", stackArg: 0, mode: "manage" },
+    getSnapshotSchedule: { kind: "stack", stackArg: 0, mode: "view" },
+    setSnapshotSchedule: { kind: "stack", stackArg: 0, mode: "manage" },
+    deleteSnapshotSchedule: { kind: "stack", stackArg: 0, mode: "manage" },
+    listSnapshotRuns: { kind: "stack", stackArg: 0, mode: "view" },
+    // Not stack-scoped: active users only, filtered per stack inside the handler.
+    listSnapshotStatus: { kind: "list" },
 };
 
 /** Positional argument holding the optional backup-store target for snapshot agent events. */
@@ -215,10 +222,16 @@ function prepareAgentCall(session: ClientSession, user: UserRow, endpoint: strin
         }
         const targetStoreArg = SNAPSHOT_TARGET_STORE_ARGS[event];
         if (targetStoreArg !== undefined) {
-            const rawTarget = args[targetStoreArg];
-            if (typeof rawTarget === "string") {
-                const target = rawTarget.trim();
-                if (target.length > 0 && target !== "local") {
+            const target = snapshotTargetId(normalizeSnapshotTarget(args[targetStoreArg]));
+            if (target !== "local") {
+                runtime.authz.requireInstanceAccess(user.id, target);
+            }
+        }
+        if (event === "setSnapshotSchedule") {
+            const schedule = args[1];
+            if (schedule && typeof schedule === "object" && !Array.isArray(schedule)) {
+                const target = snapshotTargetId(normalizeSnapshotTarget((schedule as { target?: unknown }).target));
+                if (target !== "local") {
                     runtime.authz.requireInstanceAccess(user.id, target);
                 }
             }
@@ -256,6 +269,35 @@ function applyAgentSuccess(
     response: Record<string, unknown>,
 ) {
     const runtime = session.runtime;
+    // Peer relays run the handler under a peer session that sees every stack
+    // and backup target; re-apply the calling user's grants on the origin node.
+    if (event === "listSnapshotStatus" && response.statuses && typeof response.statuses === "object" && !Array.isArray(response.statuses)) {
+        const user = runtime.authz.findActiveUser(session.userID);
+        const visible: Record<string, unknown> = {};
+        if (user) {
+            for (const [stackName, status] of Object.entries(response.statuses as Record<string, unknown>)) {
+                if (runtime.authz.canViewStack(user, endpoint, stackName)) {
+                    visible[stackName] = status;
+                }
+            }
+        }
+        response.statuses = visible;
+    }
+    if (event === "snapshotTargets" && Array.isArray(response.targets)) {
+        const user = runtime.authz.findActiveUser(session.userID);
+        response.targets = user
+            ? (response.targets as unknown[]).filter((target) => {
+                  if (!target || typeof target !== "object" || Array.isArray(target)) {
+                      return false;
+                  }
+                  const id = (target as { id?: unknown }).id;
+                  if (typeof id !== "string") {
+                      return false;
+                  }
+                  return id === "local" || runtime.authz.canAccessInstance(user, id);
+              })
+            : [];
+    }
     if (event === "restoreStackSnapshot") {
         const sourceStack = args[0];
         const targetStack = args[2];

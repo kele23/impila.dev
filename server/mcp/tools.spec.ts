@@ -20,7 +20,18 @@ const snapshotMocks = vi.hoisted(() => ({
     deleteStackSnapshot: vi.fn(),
 }));
 
+const snapshotJobMocks = vi.hoisted(() => ({
+    runStackSnapshot: vi.fn(),
+    listSnapshotRuns: vi.fn(),
+    getSnapshotSchedule: vi.fn(),
+    upsertSnapshotSchedule: vi.fn(),
+    deleteSnapshotSchedule: vi.fn(),
+    listSnapshotStatuses: vi.fn(),
+    clearStackBackupState: vi.fn(),
+}));
+
 vi.mock("../services/snapshots", () => snapshotMocks);
+vi.mock("../services/snapshot-jobs", () => snapshotJobMocks);
 
 const tempDirs: string[] = [];
 
@@ -205,6 +216,8 @@ describe("MCP tool registration", () => {
             "files_list",
             "file_read",
             "stack_snapshot_list",
+            "stack_snapshot_schedule_get",
+            "stack_snapshot_runs",
         ];
         const writeOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "write").map((tool) => tool.name);
         const adminOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "admin").map((tool) => tool.name);
@@ -224,6 +237,8 @@ describe("MCP tool registration", () => {
             "file_rename",
             "file_delete",
             "stack_snapshot_create",
+            "stack_snapshot_schedule_set",
+            "stack_snapshot_schedule_delete",
         ]);
         expect(adminOnlyNames).toEqual(["stack_down", "stack_delete", "stack_exec", "stack_snapshot_restore", "stack_snapshot_delete"]);
 
@@ -257,6 +272,10 @@ describe("MCP tool registration", () => {
         expect(annotations.stack_snapshot_create?.destructiveHint).toBe(false);
         expect(annotations.stack_snapshot_restore?.destructiveHint).toBe(true);
         expect(annotations.stack_snapshot_delete?.destructiveHint).toBe(true);
+        expect(annotations.stack_snapshot_schedule_get?.readOnlyHint).toBe(true);
+        expect(annotations.stack_snapshot_schedule_set?.destructiveHint).toBe(false);
+        expect(annotations.stack_snapshot_schedule_delete?.destructiveHint).toBe(true);
+        expect(annotations.stack_snapshot_runs?.readOnlyHint).toBe(true);
     });
 });
 
@@ -864,6 +883,10 @@ describe("MCP peer relay execution", () => {
         expect(mcpToolScopeForPeer("stack_get")).toBe("read");
         expect(mcpToolScopeForPeer("stack_save")).toBe("write");
         expect(mcpToolScopeForPeer("stack_delete")).toBe("admin");
+        expect(mcpToolScopeForPeer("stack_snapshot_schedule_get")).toBe("read");
+        expect(mcpToolScopeForPeer("stack_snapshot_runs")).toBe("read");
+        expect(mcpToolScopeForPeer("stack_snapshot_schedule_set")).toBe("write");
+        expect(mcpToolScopeForPeer("stack_snapshot_schedule_delete")).toBe("write");
         expect(mcpToolScopeForPeer("nodes_list")).toBeUndefined();
         expect(mcpToolScopeForPeer("missing")).toBeUndefined();
     });
@@ -915,6 +938,11 @@ describe("MCP peer relay execution", () => {
             ok: false,
             error: { code: "conflict", message: "stale file" },
         });
+        snapshotJobMocks.getSnapshotSchedule.mockResolvedValue({ stackName: "demo" });
+        expect(await executeMcpToolForPeer(runtime, "stack_snapshot_schedule_get", { stack: "demo" })).toEqual({
+            ok: true,
+            schedule: { stackName: "demo" },
+        });
     });
 });
 
@@ -922,7 +950,10 @@ describe("MCP snapshot tools", () => {
     it("lists, creates, restores, and deletes snapshots through the snapshot service", async () => {
         const { runtime } = makeRuntime();
         snapshotMocks.listStackSnapshots.mockResolvedValue([{ snapshotId: "20260101-000000-abcd", stackName: "demo" }]);
-        snapshotMocks.createStackSnapshot.mockResolvedValue({ snapshotId: "20260101-000000-abcd", stackName: "demo" });
+        snapshotJobMocks.runStackSnapshot.mockResolvedValue({
+            snapshot: { snapshotId: "20260101-000000-abcd", stackName: "demo" },
+            run: { id: 1 },
+        });
         snapshotMocks.restoreStackSnapshot.mockResolvedValue({ stackName: "restored" });
         snapshotMocks.deleteStackSnapshot.mockResolvedValue(undefined);
         await withClient(runtime, principal(["read", "write", "admin"]), async (client) => {
@@ -951,11 +982,11 @@ describe("MCP snapshot tools", () => {
         expect(runtime.stackService.getStack).toHaveBeenCalledWith("demo");
         expect(runtime.stackService.getStack).toHaveBeenCalledTimes(1);
         expect(snapshotMocks.listStackSnapshots).toHaveBeenCalledWith(runtime, { stackName: "demo", target: "local" });
-        expect(snapshotMocks.createStackSnapshot).toHaveBeenCalledWith(
+        expect(snapshotJobMocks.runStackSnapshot).toHaveBeenCalledWith(
             runtime,
             expect.any(Object),
             { userId: 7, endpoint: "" },
-            { stackName: "demo", target: "local" },
+            { stackName: "demo", target: "local", trigger: "manual" },
         );
         expect(snapshotMocks.restoreStackSnapshot).toHaveBeenCalledWith(
             runtime,
@@ -977,6 +1008,100 @@ describe("MCP snapshot tools", () => {
         expect(runtime.authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "view");
         expect(runtime.authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "manage");
         expect(runtime.authz.requireStackCreate).toHaveBeenCalledWith(7, "", []);
+    });
+
+    it("gets, sets, deletes snapshot schedules and lists runs", async () => {
+        const { runtime } = makeRuntime();
+        const schedule = {
+            stackName: "demo",
+            target: "local",
+            frequency: "daily",
+            atTime: "03:30",
+            weekday: null,
+            timezone: "Europe/Rome",
+            enabled: true,
+            keepLast: 3,
+            keepDaily: 7,
+            keepWeekly: 4,
+            keepMonthly: 6,
+            nextRunAt: "2026-12-28T02:30:00.000Z",
+            createdAt: "2026-12-27T00:00:00.000Z",
+            updatedAt: "2026-12-27T00:00:00.000Z",
+        };
+        const runs = [{ id: 2, scheduleId: 1, stackName: "demo", trigger: "schedule", status: "success" }];
+        snapshotJobMocks.getSnapshotSchedule.mockResolvedValue(schedule);
+        snapshotJobMocks.upsertSnapshotSchedule.mockResolvedValue(schedule);
+        snapshotJobMocks.deleteSnapshotSchedule.mockResolvedValue(undefined);
+        snapshotJobMocks.listSnapshotRuns.mockResolvedValue(runs);
+        await withClient(runtime, principal(["read", "write", "admin"]), async (client) => {
+            const got = await client.callTool({ name: "stack_snapshot_schedule_get", arguments: { stack: "demo" } });
+            expect(got.isError).not.toBe(true);
+            expect(parseText(got)).toEqual({ ok: true, schedule });
+
+            const set = await client.callTool({
+                name: "stack_snapshot_schedule_set",
+                arguments: {
+                    stack: "demo",
+                    target: "local",
+                    frequency: "daily",
+                    atTime: "03:30",
+                    timezone: "Europe/Rome",
+                    enabled: true,
+                    keepLast: 3,
+                    keepDaily: 7,
+                },
+            });
+            expect(set.isError).not.toBe(true);
+            expect(parseText(set)).toEqual({ ok: true, schedule });
+
+            const deleted = await client.callTool({ name: "stack_snapshot_schedule_delete", arguments: { stack: "demo" } });
+            expect(deleted.isError).not.toBe(true);
+            expect(parseText(deleted)).toEqual({ ok: true });
+
+            const listed = await client.callTool({ name: "stack_snapshot_runs", arguments: { stack: "demo", limit: 5 } });
+            expect(listed.isError).not.toBe(true);
+            expect(parseText(listed)).toEqual({ ok: true, runs });
+        });
+        expect(snapshotJobMocks.getSnapshotSchedule).toHaveBeenCalledWith(runtime, { stackName: "demo" });
+        expect(snapshotJobMocks.upsertSnapshotSchedule).toHaveBeenCalledWith(runtime, {
+            stackName: "demo",
+            schedule: {
+                target: "local",
+                frequency: "daily",
+                atTime: "03:30",
+                timezone: "Europe/Rome",
+                enabled: true,
+                keepLast: 3,
+                keepDaily: 7,
+            },
+        });
+        expect(snapshotJobMocks.deleteSnapshotSchedule).toHaveBeenCalledWith(runtime, { stackName: "demo" });
+        expect(snapshotJobMocks.listSnapshotRuns).toHaveBeenCalledWith(runtime, { stackName: "demo", limit: 5 });
+        expect(runtime.authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "view");
+        expect(runtime.authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "manage");
+    });
+
+    it("rejects an unknown schedule weekday and clears backup state after deleting a stack", async () => {
+        const { runtime } = makeRuntime();
+        const del = vi.fn(async () => 0);
+        runtime.stackService.getStack = vi.fn(async () => ({
+            name: "demo",
+            delete: del,
+        })) as unknown as Runtime["stackService"]["getStack"];
+        await withClient(runtime, principal(["read", "write", "admin"]), async (client) => {
+            const invalid = await client.callTool({
+                name: "stack_snapshot_schedule_set",
+                arguments: { stack: "demo", frequency: "weekly", atTime: "03:30", weekday: 9, timezone: "UTC" },
+            });
+            expect(invalid.isError).toBe(true);
+            expect(snapshotJobMocks.upsertSnapshotSchedule).not.toHaveBeenCalled();
+
+            const deleted = await client.callTool({ name: "stack_delete", arguments: { stack: "demo" } });
+            expect(deleted.isError).not.toBe(true);
+        });
+        expect(del).toHaveBeenCalledTimes(1);
+        expect(snapshotJobMocks.clearStackBackupState).toHaveBeenCalledWith(runtime, "demo");
+        expect(runtime.accessControl.clearStackTags).toHaveBeenCalledWith("", "demo");
     });
 
     it("checks target create access and copies source tags after a remote restore", async () => {
@@ -1048,6 +1173,69 @@ describe("MCP snapshot tools", () => {
             error: { code: "forbidden", message: "You do not have access to this instance." },
         });
         expect(peerManager.call).not.toHaveBeenCalled();
+    });
+
+    it("relays schedule and run tools to a paired node and guards schedule targets", async () => {
+        const { runtime, peerManager, authz } = remoteRuntime({
+            peers: [
+                { nodeId: "peer-a", name: "Peer A", status: "online" },
+                { nodeId: "peer-store", name: "Store peer", status: "online" },
+            ],
+            instanceAllowed: (endpoint) => endpoint !== "peer-store",
+        });
+        peerManager.call.mockImplementation((_nodeId: string, _event: string, args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+            const toolName = (args as unknown[])[0];
+            if (toolName === "stack_snapshot_schedule_set") {
+                reply([{ ok: true, schedule: { stackName: "demo" } }]);
+                return;
+            }
+            if (toolName === "stack_snapshot_runs") {
+                reply([{ ok: true, runs: [] }]);
+                return;
+            }
+            reply([{ ok: true }]);
+        });
+        await withClient(runtime, principal(["read", "write"]), async (client) => {
+            const set = await client.callTool({
+                name: "stack_snapshot_schedule_set",
+                arguments: { stack: "demo", frequency: "daily", atTime: "03:00", timezone: "UTC", node: "peer-a" },
+            });
+            expect(set.isError).not.toBe(true);
+            expect(parseText(set)).toEqual({ ok: true, schedule: { stackName: "demo" } });
+
+            const runs = await client.callTool({
+                name: "stack_snapshot_runs",
+                arguments: { stack: "demo", limit: 10, node: "peer-a" },
+            });
+            expect(runs.isError).not.toBe(true);
+            expect(parseText(runs)).toEqual({ ok: true, runs: [] });
+
+            const denied = await client.callTool({
+                name: "stack_snapshot_schedule_set",
+                arguments: { stack: "demo", target: "peer-store", frequency: "daily", atTime: "03:00", timezone: "UTC" },
+            });
+            expect(denied.isError).toBe(true);
+            expect(parseText(denied)).toMatchObject({
+                ok: false,
+                error: { code: "forbidden", message: "You do not have access to this instance." },
+            });
+        });
+        expect(peerManager.call).toHaveBeenCalledWith(
+            "peer-a",
+            "mcpCall",
+            ["stack_snapshot_schedule_set", { stack: "demo", frequency: "daily", atTime: "03:00", timezone: "UTC" }],
+            expect.any(Function),
+        );
+        expect(peerManager.call).toHaveBeenCalledWith(
+            "peer-a",
+            "mcpCall",
+            ["stack_snapshot_runs", { stack: "demo", limit: 10 }],
+            expect.any(Function),
+        );
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "peer-a", "demo", "manage");
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "peer-a", "demo", "view");
+        expect(authz.requireInstanceAccess).toHaveBeenCalledWith(7, "peer-store");
+        expect(snapshotJobMocks.upsertSnapshotSchedule).not.toHaveBeenCalled();
     });
 
     it("uses an extended remote timeout for long snapshot operations", () => {
