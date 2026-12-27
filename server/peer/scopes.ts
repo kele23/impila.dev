@@ -1,5 +1,5 @@
 import type { ApiScope } from "../services/api-tokens";
-import { SNAPSHOT_STORE_EVENTS } from "../services/snapshot-types";
+import { MIGRATION_RESTORE_EVENT, SNAPSHOT_STORE_EVENTS } from "../services/snapshot-types";
 
 /**
  * Events a paired peer is allowed to invoke over the encrypted tunnel, mapped
@@ -73,6 +73,9 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     [SNAPSHOT_STORE_EVENTS.abort]: "admin",
     [SNAPSHOT_STORE_EVENTS.list]: "admin",
     [SNAPSHOT_STORE_EVENTS.delete]: "admin",
+
+    // migration v2 restore from a staged snapshot (peer-only, admin scope)
+    [MIGRATION_RESTORE_EVENT]: "admin",
 };
 
 export const PEER_DEFAULT_SCOPES: ApiScope[] = ["read", "write", "admin"];

@@ -5,6 +5,11 @@ import type { AuthzService } from "./authz";
 
 export type PeerStatus = "online" | "connecting" | "offline";
 
+/** Capability advertised by peers that can receive snapshot-based moves. */
+export const PEER_CAPABILITY_MOVE_V2 = "move-v2";
+/** Local capabilities advertised in the tunnel info frame. */
+export const PEER_CAPABILITIES: string[] = ["snapshot-store", PEER_CAPABILITY_MOVE_V2];
+
 export interface PeerInfo {
     nodeId: string;
     name: string;
@@ -13,6 +18,7 @@ export interface PeerInfo {
     status: PeerStatus;
     version: string | null;
     scopes: ApiScope[];
+    capabilities: string[];
     fingerprint: string;
     pairingSas: string | null;
     lastSeenAt: string | null;
@@ -52,6 +58,7 @@ export function filterPeerListForUser(payload: PeerListPayload, authz: AuthzServ
 }
 
 const MAX_NAME_LENGTH = 64;
+const MAX_CAPABILITY_LENGTH = 64;
 
 /**
  * Validate and canonicalize peer scopes: deduplicate, expand implied scopes
@@ -100,6 +107,42 @@ export function parseStoredAddresses(raw: string): string[] {
     }
 }
 
+/**
+ * Validate an advertised capability list: an array of short, unique strings.
+ * Anything malformed is treated as no capabilities so old or broken peers
+ * degrade to the legacy move protocol.
+ */
+export function normalizePeerCapabilities(value: unknown): string[] {
+    if (!Array.isArray(value)) {
+        return [];
+    }
+    const seen = new Set<string>();
+    const capabilities: string[] = [];
+    for (const item of value) {
+        if (typeof item !== "string" || item.length === 0 || item.length > MAX_CAPABILITY_LENGTH) {
+            return [];
+        }
+        if (seen.has(item)) {
+            continue;
+        }
+        seen.add(item);
+        capabilities.push(item);
+    }
+    return capabilities;
+}
+
+/** Parse the JSON text stored in peer.capabilities, tolerating corrupt rows. */
+export function parseStoredPeerCapabilities(raw: string): string[] {
+    if (typeof raw !== "string") {
+        return [];
+    }
+    try {
+        return normalizePeerCapabilities(JSON.parse(raw) as unknown);
+    } catch {
+        return [];
+    }
+}
+
 export function validatePeerName(name: string): string {
     if (typeof name !== "string") {
         throw new Error("Name must be a string");
@@ -139,6 +182,7 @@ export class PeerService {
             status,
             version,
             scopes: parseStoredPeerScopes(row.scopes),
+            capabilities: parseStoredPeerCapabilities(row.capabilities),
             fingerprint: fingerprintOf(row.node_id, row.ed_public_key, row.x_public_key),
             pairingSas: row.pairing_sas,
             lastSeenAt: row.last_seen_at,
@@ -183,6 +227,7 @@ export class PeerService {
                 remoteName: name,
                 pairingSas: input.pairingSas,
                 lastSeenAt: null,
+                capabilities: "[]",
                 createdAt: now,
                 updatedAt: now,
             });
@@ -238,6 +283,23 @@ export class PeerService {
             update.name = nextRemoteName;
         }
         this.repo.update(nodeId, update);
+        return this.repo.findByNodeId(nodeId);
+    }
+
+    /**
+     * Store the capability list advertised by the remote node in its tunnel
+     * info frame. Invalid or missing lists clear the stored capabilities.
+     */
+    applyRemoteCapabilities(nodeId: string, capabilities: unknown): PeerRow | undefined {
+        const existing = this.repo.findByNodeId(nodeId);
+        if (!existing) {
+            return undefined;
+        }
+        const normalized = normalizePeerCapabilities(capabilities);
+        this.repo.update(nodeId, {
+            capabilities: JSON.stringify(normalized),
+            updatedAt: new Date().toISOString(),
+        });
         return this.repo.findByNodeId(nodeId);
     }
 

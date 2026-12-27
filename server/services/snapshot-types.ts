@@ -191,6 +191,18 @@ export const SNAPSHOT_AGENT_EVENTS = {
 /** Server -> browser agentEvent carrying a SnapshotJobEvent in { ok: true, job }. */
 export const SNAPSHOT_JOB_EVENT = "snapshotJob";
 
+/** Peer-only RPC (admin scope) restoring a staged snapshot owned by the caller. */
+export const MIGRATION_RESTORE_EVENT = "migrationRestore";
+
+/** Server -> browser agentEvent carrying move progress in { ok: true, progress }. */
+export const MOVE_PROGRESS_EVENT = "moveProgress";
+
+export interface MoveProgress {
+    stackName: string;
+    phase: string;
+    message?: string;
+}
+
 export function validateSnapshotId(value: unknown): string {
     if (typeof value !== "string" || !SNAPSHOT_ID_RE.test(value)) {
         throw new SnapshotError("Invalid snapshot id");

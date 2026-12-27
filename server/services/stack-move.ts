@@ -3,8 +3,11 @@ import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { hasScope } from "./api-tokens";
 import { MAX_DATA_CHUNK_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_FILES, MAX_READ_BYTES, STACK_NAME_RE } from "./files";
+import { MOVE_V2_REMOTE_TIMEOUT_MS, emitMoveProgress, peerSupportsMoveV2 } from "./move-v2";
 import { parseStoredPeerScopes } from "./peers";
 import { clearStackBackupState } from "./snapshot-jobs";
+import { MIGRATION_RESTORE_EVENT } from "./snapshot-types";
+import { createStackSnapshot, deleteStackSnapshot } from "./snapshots";
 import { importAndStartStack, importStackFiles, removeImportedStack, startImportedStack } from "./stack-import";
 import { acquireStackLocks } from "./stack-locks";
 import type { TerminalSink } from "./terminals";
@@ -28,6 +31,7 @@ export interface MoveStackInput {
     source: unknown;
     target: unknown;
     copyData?: unknown;
+    keepSource?: unknown;
 }
 
 interface MoveContext {
@@ -625,6 +629,112 @@ export interface MoveStackResult {
     stackName: string;
     source: string;
     target: string;
+    mode?: "v2";
+}
+
+function snapshotPhaseToMovePhase(phase: string): string | null {
+    switch (phase) {
+        case "starting":
+            return "preflight";
+        case "stopping":
+            return "stopping";
+        case "capturing":
+            return "capturing";
+        case "uploading":
+            return "uploading";
+        case "finalizing":
+            return "finalizing";
+        case "restarting":
+            return "finalizing";
+        default:
+            return null;
+    }
+}
+
+async function moveStackV2(
+    runtime: Runtime,
+    sink: TerminalSink,
+    ctx: MoveContext,
+    userId: number,
+    tags: string[],
+    keepSource: boolean,
+): Promise<MoveStackResult> {
+    let snapshotId: string | null = null;
+    let restoreStarted = false;
+    try {
+        const snapshot = await createStackSnapshot(
+            runtime,
+            sink,
+            { userId, endpoint: "" },
+            {
+                stackName: ctx.stackName,
+                target: ctx.target,
+                lock: false,
+                onProgress: (phase: string) => {
+                    const mapped = snapshotPhaseToMovePhase(phase);
+                    if (mapped) {
+                        emitMoveProgress(runtime, ctx.stackName, mapped);
+                    }
+                },
+                onFinalized: (finalized) => {
+                    snapshotId = finalized.snapshotId;
+                },
+            },
+        );
+        snapshotId = snapshot.snapshotId;
+        emitMoveProgress(runtime, ctx.stackName, "restoring");
+        // From this point the target owns staged-snapshot cleanup: the migrationRestore
+        // handler removes it in its own finally, even if this call times out here.
+        restoreStarted = true;
+        let reply: Record<string, unknown>;
+        try {
+            reply = await callRemote(
+                runtime,
+                ctx.target,
+                MIGRATION_RESTORE_EVENT,
+                [ctx.stackName, snapshot.snapshotId, true],
+                MOVE_V2_REMOTE_TIMEOUT_MS,
+            );
+        } catch (error) {
+            throw error instanceof StackMoveError ? error : new StackMoveError(messageOf(error));
+        }
+        if (reply.ok !== true) {
+            throw new StackMoveError(errorText(reply));
+        }
+        emitMoveProgress(runtime, ctx.stackName, "starting-target");
+        runtime.accessControl.setStackTagsInternal(userId, ctx.target, ctx.stackName, tags);
+        if (!keepSource) {
+            emitMoveProgress(runtime, ctx.stackName, "deleting-source");
+            try {
+                await deleteSourceStack(ctx, runtime, sink);
+            } catch (error) {
+                throw new StackMoveError("Stack is running on the target node, but removing the source failed: " + messageOf(error));
+            }
+            runtime.accessControl.clearStackTags(ctx.source, ctx.stackName);
+        }
+        notifyStackList(runtime);
+        emitMoveProgress(runtime, ctx.stackName, "done");
+        return { stackName: ctx.stackName, source: ctx.source, target: ctx.target, mode: "v2" };
+    } catch (error) {
+        const failure = error instanceof StackMoveError ? error : new StackMoveError(messageOf(error));
+        emitMoveProgress(runtime, ctx.stackName, "failed", failure.message);
+        throw failure;
+    } finally {
+        // A snapshot finalized by a capture that then failed before the target restore
+        // was invoked was never handed to the target, so it is still ours to remove.
+        if (snapshotId && !restoreStarted) {
+            try {
+                await deleteStackSnapshot(runtime, {
+                    stackName: ctx.stackName,
+                    snapshotId,
+                    target: ctx.target,
+                    lock: false,
+                });
+            } catch (error) {
+                log.warn("stack-move", "Failed to remove staged snapshot " + snapshotId + " from the target node: " + messageOf(error));
+            }
+        }
+    }
 }
 
 /**
@@ -647,6 +757,10 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     if (input.copyData !== undefined && typeof input.copyData !== "boolean") {
         throw new StackMoveError("copyData must be a boolean");
     }
+    if (input.keepSource !== undefined && typeof input.keepSource !== "boolean") {
+        throw new StackMoveError("keepSource must be a boolean");
+    }
+    const keepSource = input.keepSource === true;
     const copyData = input.copyData === true;
     const ctx: MoveContext = { stackName, source, target, userId };
     if (source) {
@@ -654,6 +768,10 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     }
     if (target) {
         requireRemoteEndpoint(runtime, target, "target");
+    }
+    const useV2 = source === "" && target !== "" && peerSupportsMoveV2(runtime, target);
+    if (keepSource && !useV2) {
+        throw new StackMoveError("keepSource requires a target node that supports move-v2");
     }
     let releaseStackLock: () => void;
     try {
@@ -671,6 +789,9 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
 
         await verifySource(ctx, runtime);
         await verifyTargetEmpty(ctx, runtime);
+        if (useV2) {
+            return await moveStackV2(runtime, sink, ctx, userId, tags, keepSource);
+        }
         let collected: CollectedSource;
         if (copyData) {
             collected = source

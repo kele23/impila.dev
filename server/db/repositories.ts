@@ -161,6 +161,7 @@ export interface PeerRow {
     remote_name: string | null;
     pairing_sas: string | null;
     last_seen_at: string | null;
+    capabilities: string;
     created_at: string;
     updated_at: string;
 }
@@ -594,12 +595,13 @@ export class PeerRepository {
         remoteName?: string | null;
         pairingSas?: string | null;
         lastSeenAt?: string | null;
+        capabilities?: string;
         createdAt: string;
         updatedAt: string;
     }): PeerRow {
         this.db.run(
-            "INSERT INTO peer (node_id, name, url, addresses, ed_public_key, x_public_key, scopes, remote_version, remote_name, pairing_sas, last_seen_at, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO peer (node_id, name, url, addresses, ed_public_key, x_public_key, scopes, remote_version, remote_name, pairing_sas, last_seen_at, capabilities, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 row.nodeId,
                 row.name,
@@ -612,6 +614,7 @@ export class PeerRepository {
                 row.remoteName ?? null,
                 row.pairingSas ?? null,
                 row.lastSeenAt ?? null,
+                row.capabilities ?? "[]",
                 row.createdAt,
                 row.updatedAt,
             ],
@@ -632,6 +635,7 @@ export class PeerRepository {
             remoteName?: string | null;
             pairingSas?: string | null;
             lastSeenAt?: string | null;
+            capabilities?: string;
             updatedAt: string;
         },
     ): void {
@@ -676,6 +680,10 @@ export class PeerRepository {
         if (patch.lastSeenAt !== undefined) {
             sets.push("last_seen_at = ?");
             params.push(patch.lastSeenAt);
+        }
+        if (patch.capabilities !== undefined) {
+            sets.push("capabilities = ?");
+            params.push(patch.capabilities);
         }
         params.push(nodeId);
         this.db.run("UPDATE peer SET " + sets.join(", ") + " WHERE node_id = ?", params);

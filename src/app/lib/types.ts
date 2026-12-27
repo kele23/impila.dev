@@ -13,13 +13,42 @@ export interface MoveStackInput {
     source: string;
     target: string;
     copyData?: boolean;
+    keepSource?: boolean;
 }
 
 export interface MoveStackRes extends BaseRes {
     stackName?: string;
     source?: string;
     target?: string;
+    mode?: "v2" | "legacy";
 }
+
+export type DrainStackStatus = "planned" | "moved" | "failed";
+
+export interface DrainStackResult {
+    stackName: string;
+    status: DrainStackStatus;
+    reason?: string;
+    mode?: "v2" | "legacy";
+}
+
+export interface DrainResult {
+    target: string;
+    dryRun: boolean;
+    stacks: DrainStackResult[];
+    moved: number;
+    failed: number;
+    stopped: boolean;
+}
+
+export interface DrainNodeInput {
+    target: string;
+    dryRun?: boolean;
+    keepSource?: boolean;
+    stacks?: string[];
+}
+
+export interface DrainNodeRes extends BaseRes, Partial<DrainResult> {}
 
 export type UserRole = "admin" | "user";
 
@@ -297,6 +326,7 @@ export interface PeerInfo {
     status: PeerStatus;
     version: string | null;
     scopes: ApiTokenScope[];
+    capabilities: string[];
     fingerprint: string;
     pairingSas: string | null;
     lastSeenAt: string | null;

@@ -21,6 +21,23 @@ const snapshotWsMocks = vi.hoisted(() => ({
 vi.mock("../services/snapshots", () => snapshotWsMocks);
 vi.mock("../services/snapshot-jobs", () => snapshotWsMocks);
 
+const stackMoveWsMocks = vi.hoisted(() => {
+    class StackMoveError extends Error {
+        constructor(message: string) {
+            super(message);
+            this.name = "StackMoveError";
+        }
+    }
+    return { moveStack: vi.fn(), StackMoveError };
+});
+
+const drainWsMocks = vi.hoisted(() => ({
+    drainNode: vi.fn(),
+}));
+
+vi.mock("../services/stack-move", () => stackMoveWsMocks);
+vi.mock("../services/drain", () => drainWsMocks);
+
 class FakeSession {
     id = "session-1";
     endpoint = "";
@@ -169,6 +186,60 @@ describe("WS envelope handling", () => {
         send(session, { t: "call", id: 14, event: "getSettings", args: [] });
         await flush();
         expect(session.acks).toEqual([{ id: 14, args: [{ ok: false, msg: "Administrator access required", msgi18n: true }] }]);
+    });
+
+    it("forwards keepSource on moveStack and exposes drainNode only to admins", async () => {
+        const session = new FakeSession();
+        session.userID = 2;
+        send(session, { t: "call", id: 20, event: "drainNode", args: [{ target: "peer-a" }] });
+        await flush();
+        expect(session.acks).toEqual([{ id: 20, args: [{ ok: false, msg: "Administrator access required", msgi18n: true }] }]);
+        expect(drainWsMocks.drainNode).not.toHaveBeenCalled();
+
+        stackMoveWsMocks.moveStack.mockResolvedValue({
+            stackName: "web",
+            source: "",
+            target: "peer-a",
+            mode: "v2",
+        });
+        send(session, {
+            t: "call",
+            id: 21,
+            event: "moveStack",
+            args: [{ stackName: "web", source: "", target: "peer-a", keepSource: true }],
+        });
+        await flush();
+        expect(stackMoveWsMocks.moveStack).toHaveBeenCalledWith(session.runtime, session, 2, {
+            stackName: "web",
+            source: "",
+            target: "peer-a",
+            copyData: undefined,
+            keepSource: true,
+        });
+        expect(session.acks.at(-1)).toEqual({
+            id: 21,
+            args: [{ ok: true, stackName: "web", source: "", target: "peer-a", mode: "v2" }],
+        });
+
+        const drain = {
+            target: "peer-a",
+            dryRun: true,
+            stacks: [{ stackName: "web", status: "planned", mode: "v2" }],
+            moved: 0,
+            failed: 0,
+            stopped: false,
+        };
+        drainWsMocks.drainNode.mockResolvedValue(drain);
+        session.userID = 1;
+        send(session, { t: "call", id: 22, event: "drainNode", args: [{ target: "peer-a", dryRun: true }] });
+        await flush();
+        expect(drainWsMocks.drainNode).toHaveBeenCalledWith(session.runtime, session, 1, {
+            target: "peer-a",
+            dryRun: true,
+            keepSource: undefined,
+            stackNames: undefined,
+        });
+        expect(session.acks.at(-1)).toEqual({ id: 22, args: [{ ok: true, ...drain }] });
     });
 
     it("drops unauthenticated callAgent requests without ack", async () => {

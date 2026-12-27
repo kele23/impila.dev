@@ -21,6 +21,7 @@ import {
     SnapshotError,
     normalizeSnapshotTarget,
     summarizeSnapshotManifest,
+    validateOwnerNodeId,
     validateRestoreStackName,
     validateSnapshotId,
     validateSnapshotManifest,
@@ -1252,7 +1253,13 @@ export async function createStackSnapshot(
     runtime: Runtime,
     sink: TerminalSink,
     actor: SnapshotActor,
-    input: { stackName: unknown; target?: unknown; onProgress?: (phase: string) => void },
+    input: {
+        stackName: unknown;
+        target?: unknown;
+        lock?: boolean;
+        onProgress?: (phase: string) => void;
+        onFinalized?: (snapshot: SnapshotSummary) => void;
+    },
 ): Promise<SnapshotSummary> {
     void actor;
     const stackName = validateSnapshotStackName(input.stackName);
@@ -1266,7 +1273,7 @@ export async function createStackSnapshot(
     };
     const nodeId = localNodeId(runtime);
     const store = resolveStoreClient(runtime, target, nodeId);
-    return withStackLocks([stackName], async () => {
+    const run = async (): Promise<SnapshotSummary> => {
         reportProgress("starting");
         let stack: SourceStack;
         try {
@@ -1358,6 +1365,11 @@ export async function createStackSnapshot(
             };
             reportProgress("finalizing");
             await store.finalize(stackName, snapshotId, manifest);
+            try {
+                input.onFinalized?.(summarizeSnapshotManifest(manifest as SnapshotManifest));
+            } catch {
+                // Finalized notification must never break a snapshot.
+            }
         } catch (error) {
             let message = "Failed to create snapshot: " + messageOf(error);
             if (beginAttempted) {
@@ -1390,7 +1402,11 @@ export async function createStackSnapshot(
             }
         }
         return summarizeSnapshotManifest(manifest as SnapshotManifest);
-    });
+    };
+    if (input.lock === false) {
+        return run();
+    }
+    return withStackLocks([stackName], run);
 }
 
 export async function listStackSnapshots(runtime: Runtime, input: { stackName: unknown; target?: unknown }): Promise<SnapshotSummary[]> {
@@ -1402,36 +1418,46 @@ export async function listStackSnapshots(runtime: Runtime, input: { stackName: u
 
 export async function deleteStackSnapshot(
     runtime: Runtime,
-    input: { stackName: unknown; snapshotId: unknown; target?: unknown },
+    input: { stackName: unknown; snapshotId: unknown; target?: unknown; lock?: boolean },
 ): Promise<void> {
     const stackName = validateSnapshotStackName(input.stackName);
     const snapshotId = validateSnapshotId(input.snapshotId);
     const target = normalizeSnapshotTarget(input.target);
     const store = resolveStoreClient(runtime, target);
+    if (input.lock === false) {
+        await store.delete(stackName, snapshotId);
+        return;
+    }
     await withStackLocks([stackName], async () => {
         await store.delete(stackName, snapshotId);
     });
 }
 
-export async function restoreStackSnapshot(
-    runtime: Runtime,
-    sink: TerminalSink,
-    actor: SnapshotActor,
-    input: { stackName: unknown; snapshotId: unknown; targetStackName: unknown; target?: unknown; start?: unknown },
-): Promise<{ stackName: string }> {
-    const sourceStackName = validateSnapshotStackName(input.stackName);
-    const snapshotId = validateSnapshotId(input.snapshotId);
-    const targetStackName = validateRestoreStackName(input.targetStackName);
-    const target = normalizeSnapshotTarget(input.target);
-    if (input.start !== undefined && typeof input.start !== "boolean") {
-        throw new SnapshotError("start must be a boolean");
-    }
-    const start = input.start === true;
+interface RestoreSnapshotIntoStackInput {
+    store: SnapshotStoreClient;
+    ownerNodeId: string;
+    sourceStackName: string;
+    snapshotId: string;
+    targetStackName: string;
+    start: boolean;
+    actor: SnapshotActor;
+    copyTags: boolean;
+    cleanupOnStartFailure: boolean;
+}
+
+function assertRestorableTargetName(targetStackName: string): void {
     if (RESERVED_STACK_ROOT_NAMES.has(targetStackName) || targetStackName === "global.env" || targetStackName === "dockge") {
         throw new SnapshotError("Target stack name is reserved: " + targetStackName);
     }
-    const nodeId = localNodeId(runtime);
-    const store = resolveStoreClient(runtime, target, nodeId);
+}
+
+/** Shared restore body: writes a validated manifest into a new local stack. */
+async function restoreSnapshotIntoStack(
+    runtime: Runtime,
+    sink: TerminalSink,
+    input: RestoreSnapshotIntoStackInput,
+): Promise<{ stackName: string }> {
+    const { store, ownerNodeId, sourceStackName, snapshotId, targetStackName, start, actor, copyTags, cleanupOnStartFailure } = input;
     return withStackLocks([sourceStackName, targetStackName], async () => {
         let targetExists = false;
         try {
@@ -1450,7 +1476,7 @@ export async function restoreStackSnapshot(
         if (manifest.stackName !== sourceStackName || manifest.snapshotId !== snapshotId) {
             throw new SnapshotError("Snapshot manifest does not match the requested stack or snapshot");
         }
-        if (manifest.nodeId !== nodeId) {
+        if (manifest.nodeId !== ownerNodeId) {
             throw new SnapshotError("Snapshot belongs to a different node");
         }
         const volumeParts = manifest.parts.filter((part) => part.kind === "volume");
@@ -1465,6 +1491,29 @@ export async function restoreStackSnapshot(
         }
         let dirCreated = false;
         const createdVolumes: string[] = [];
+        const cleanupRestoredTarget = async (): Promise<string[]> => {
+            const cleanupErrors: string[] = [];
+            for (const volumeName of createdVolumes) {
+                try {
+                    const rmRes = await runCommand("docker", ["volume", "rm", volumeName], {
+                        timeoutMs: COMMAND_TIMEOUT_MS,
+                    });
+                    if (rmRes.error || rmRes.code !== 0) {
+                        cleanupErrors.push("removing volume '" + volumeName + "' failed: " + commandErrorText(rmRes));
+                    }
+                } catch (rmError) {
+                    cleanupErrors.push("removing volume '" + volumeName + "' failed: " + messageOf(rmError));
+                }
+            }
+            if (dirCreated) {
+                try {
+                    await fsAsync.rm(targetDir, { recursive: true, force: true });
+                } catch (rmError) {
+                    cleanupErrors.push("removing the target stack directory failed: " + messageOf(rmError));
+                }
+            }
+            return cleanupErrors;
+        };
         try {
             try {
                 await fsAsync.mkdir(targetDir);
@@ -1572,37 +1621,20 @@ export async function restoreStackSnapshot(
                 await extractVolumePart(store, sourceStackName, snapshotId, part, targetVolumeName, helperImage as string);
             }
         } catch (error) {
-            const cleanupErrors: string[] = [];
-            for (const volumeName of createdVolumes) {
-                try {
-                    const rmRes = await runCommand("docker", ["volume", "rm", volumeName], {
-                        timeoutMs: COMMAND_TIMEOUT_MS,
-                    });
-                    if (rmRes.error || rmRes.code !== 0) {
-                        cleanupErrors.push("removing volume '" + volumeName + "' failed: " + commandErrorText(rmRes));
-                    }
-                } catch (rmError) {
-                    cleanupErrors.push("removing volume '" + volumeName + "' failed: " + messageOf(rmError));
-                }
-            }
-            if (dirCreated) {
-                try {
-                    await fsAsync.rm(targetDir, { recursive: true, force: true });
-                } catch (rmError) {
-                    cleanupErrors.push("removing the target stack directory failed: " + messageOf(rmError));
-                }
-            }
+            const cleanupErrors = await cleanupRestoredTarget();
             let message = error instanceof SnapshotError ? error.message : "Failed to restore snapshot: " + messageOf(error);
             if (cleanupErrors.length > 0) {
                 message += ". Cleanup also failed: " + cleanupErrors.join("; ");
             }
             throw new SnapshotError(message);
         }
-        try {
-            const tags = runtime.authz.getStackTags(actor.endpoint, sourceStackName);
-            runtime.accessControl.setStackTagsInternal(actor.userId, actor.endpoint, targetStackName, tags);
-        } catch (error) {
-            log.warn("snapshots", "Failed to copy stack tags to restored stack " + targetStackName + ": " + messageOf(error));
+        if (copyTags) {
+            try {
+                const tags = runtime.authz.getStackTags(actor.endpoint, sourceStackName);
+                runtime.accessControl.setStackTagsInternal(actor.userId, actor.endpoint, targetStackName, tags);
+            } catch (error) {
+                log.warn("snapshots", "Failed to copy stack tags to restored stack " + targetStackName + ": " + messageOf(error));
+            }
         }
         notifyStackList(runtime);
         if (start) {
@@ -1611,11 +1643,95 @@ export async function restoreStackSnapshot(
                 await stack.start(sink);
                 notifyStackList(runtime);
             } catch (error) {
+                let cleanupErrors: string[] = [];
+                if (cleanupOnStartFailure) {
+                    cleanupErrors = await cleanupRestoredTarget();
+                }
                 notifyStackList(runtime);
-                throw new SnapshotError("Stack was restored but failed to start: " + messageOf(error));
+                let message = "Stack was restored but failed to start: " + messageOf(error);
+                if (cleanupErrors.length > 0) {
+                    message += ". Cleanup also failed: " + cleanupErrors.join("; ");
+                }
+                throw new SnapshotError(message);
             }
         }
         return { stackName: targetStackName };
+    });
+}
+
+export async function restoreStackSnapshot(
+    runtime: Runtime,
+    sink: TerminalSink,
+    actor: SnapshotActor,
+    input: { stackName: unknown; snapshotId: unknown; targetStackName: unknown; target?: unknown; start?: unknown },
+): Promise<{ stackName: string }> {
+    const sourceStackName = validateSnapshotStackName(input.stackName);
+    const snapshotId = validateSnapshotId(input.snapshotId);
+    const targetStackName = validateRestoreStackName(input.targetStackName);
+    const target = normalizeSnapshotTarget(input.target);
+    if (input.start !== undefined && typeof input.start !== "boolean") {
+        throw new SnapshotError("start must be a boolean");
+    }
+    const start = input.start === true;
+    assertRestorableTargetName(targetStackName);
+    const nodeId = localNodeId(runtime);
+    const store = resolveStoreClient(runtime, target, nodeId);
+    return restoreSnapshotIntoStack(runtime, sink, {
+        store,
+        ownerNodeId: nodeId,
+        sourceStackName,
+        snapshotId,
+        targetStackName,
+        start,
+        actor,
+        copyTags: true,
+        cleanupOnStartFailure: false,
+    });
+}
+
+/**
+ * Restore a snapshot from the local backup store that belongs to a remote
+ * owner node, always as a new stack and without copying stack tags. Used by
+ * the peer-only migration restore handler when a node moves a stack here.
+ */
+export async function restoreStagedSnapshot(
+    runtime: Runtime,
+    sink: TerminalSink,
+    actor: SnapshotActor,
+    input: {
+        ownerNodeId: unknown;
+        stackName: unknown;
+        snapshotId: unknown;
+        targetStackName?: unknown;
+        start?: unknown;
+        cleanupOnStartFailure?: unknown;
+    },
+): Promise<{ stackName: string }> {
+    const ownerNodeId = validateOwnerNodeId(input.ownerNodeId);
+    const sourceStackName = validateSnapshotStackName(input.stackName);
+    const snapshotId = validateSnapshotId(input.snapshotId);
+    const rawTarget = input.targetStackName === undefined || input.targetStackName === null ? sourceStackName : input.targetStackName;
+    const targetStackName = rawTarget === sourceStackName ? validateSnapshotStackName(rawTarget) : validateRestoreStackName(rawTarget);
+    if (input.start !== undefined && typeof input.start !== "boolean") {
+        throw new SnapshotError("start must be a boolean");
+    }
+    const start = input.start === true;
+    if (input.cleanupOnStartFailure !== undefined && typeof input.cleanupOnStartFailure !== "boolean") {
+        throw new SnapshotError("cleanupOnStartFailure must be a boolean");
+    }
+    const cleanupOnStartFailure = input.cleanupOnStartFailure === true;
+    assertRestorableTargetName(targetStackName);
+    const store = createLocalStoreClient(runtime.config.backupDir, ownerNodeId);
+    return restoreSnapshotIntoStack(runtime, sink, {
+        store,
+        ownerNodeId,
+        sourceStackName,
+        snapshotId,
+        targetStackName,
+        start,
+        actor,
+        copyTags: false,
+        cleanupOnStartFailure,
     });
 }
 

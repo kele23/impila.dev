@@ -3,7 +3,16 @@ import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import type { ApiScope } from "../services/api-tokens";
 import type { NodeIdentityService } from "../services/node-identity";
-import { parseStoredPeerScopes, type LocalNodeInfo, type PeerInfo, type PeerService, type PeerStatus } from "../services/peers";
+import {
+    PEER_CAPABILITY_MOVE_V2,
+    PEER_CAPABILITIES,
+    parseStoredPeerCapabilities,
+    parseStoredPeerScopes,
+    type LocalNodeInfo,
+    type PeerInfo,
+    type PeerService,
+    type PeerStatus,
+} from "../services/peers";
 import type { ClientSession } from "../ws/session";
 import { stackHandlers } from "../ws/handlers/stacks";
 import { fileHandlers } from "../ws/handlers/files";
@@ -11,6 +20,7 @@ import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
 import { snapshotStoreHandlers } from "../ws/handlers/snapshot-store";
 import { snapshotHandlers } from "../ws/handlers/snapshots";
+import { migrationHandlers } from "../ws/handlers/migration";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { generateNodeKeys, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
@@ -90,6 +100,7 @@ class FakePeerService {
             status,
             version,
             scopes: parseStoredPeerScopes(row.scopes),
+            capabilities: parseStoredPeerCapabilities(row.capabilities),
             fingerprint: "FP-" + row.node_id,
             pairingSas: row.pairing_sas,
             lastSeenAt: row.last_seen_at,
@@ -132,6 +143,20 @@ class FakePeerService {
                 currentName.trim().length === 0 || (previousRemoteName !== null && currentName === previousRemoteName)
                     ? remoteName
                     : row.name,
+            updated_at: NOW,
+        };
+        this.rows.set(nodeId, next);
+        return next;
+    }
+
+    applyRemoteCapabilities(nodeId: string, capabilities: unknown): PeerRow | undefined {
+        const row = this.rows.get(nodeId);
+        if (!row) {
+            return undefined;
+        }
+        const next: PeerRow = {
+            ...row,
+            capabilities: JSON.stringify(Array.isArray(capabilities) ? capabilities : []),
             updated_at: NOW,
         };
         this.rows.set(nodeId, next);
@@ -289,7 +314,13 @@ function setupNode(nodeId: string): TestNode {
 
 function rowFor(
     peer: TestNode,
-    opts: { url?: string | null; scopes?: ApiScope[]; remoteVersion?: string | null; remoteName?: string | null } = {},
+    opts: {
+        url?: string | null;
+        scopes?: ApiScope[];
+        remoteVersion?: string | null;
+        remoteName?: string | null;
+        capabilities?: string[];
+    } = {},
 ): PeerRow {
     return {
         id: 1,
@@ -304,6 +335,7 @@ function rowFor(
         remote_name: opts.remoteName === undefined ? peer.identity.info.name : opts.remoteName,
         pairing_sas: null,
         last_seen_at: null,
+        capabilities: JSON.stringify(opts.capabilities ?? []),
         created_at: NOW,
         updated_at: NOW,
     };
@@ -548,12 +580,13 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("listSnapshotStatus")).toBe("read");
         expect(requiredPeerScope("setSnapshotSchedule")).toBe("write");
         expect(requiredPeerScope("deleteSnapshotSchedule")).toBe("write");
+        expect(requiredPeerScope("migrationRestore")).toBe("admin");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(57);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(58);
     });
 
     it("covers every stack, file, snapshot and terminal handler with a scope", () => {
@@ -564,6 +597,7 @@ describe("peer event scopes", () => {
             ...Object.keys(stackImportHandlers),
             ...Object.keys(snapshotStoreHandlers),
             ...Object.keys(snapshotHandlers),
+            ...Object.keys(migrationHandlers),
             ...Object.keys(terminalHandlers),
         ]) {
             expect(requiredPeerScope(event), event).toBeDefined();
@@ -662,7 +696,13 @@ describe("PeerManager", () => {
 
         // Local info frame is sent to the peer on ready.
         const info = raw.frames.find((frame) => frame.t === "info");
-        expect(info).toEqual({ t: "info", name: "Name node-b", version: "1.5.0-test", url: null });
+        expect(info).toEqual({
+            t: "info",
+            name: "Name node-b",
+            version: "1.5.0-test",
+            url: null,
+            capabilities: PEER_CAPABILITIES,
+        });
 
         // Ready touches the peer, pushes peerList and refreshes the stack list.
         await waitFor(() => peerListPayload(browser)?.peers[0]?.status === "online");
@@ -1086,6 +1126,42 @@ describe("PeerManager", () => {
         expect(b.manager.listPayload().peers[0]?.name).toBe("Renamed A");
     });
 
+    it("stores remote capabilities from info frames and degrades to empty for invalid or missing values", async () => {
+        const b = setupNode("node-b");
+        const a = setupNode("node-a");
+        b.peerService.add(rowFor(a, { capabilities: [PEER_CAPABILITY_MOVE_V2] }));
+        b.manager.start();
+        const raw = connectRawInitiator(b, a);
+        await waitFor(() => b.manager.getStatus("node-a") === "online");
+        expect(b.manager.listPayload().peers[0]?.capabilities).toEqual([PEER_CAPABILITY_MOVE_V2]);
+
+        // Advertised capabilities are validated, deduplicated and persisted.
+        raw.tunnel.sendFrame({
+            t: "info",
+            name: "A",
+            version: "1.5.0",
+            capabilities: ["snapshot-store", "move-v2", "move-v2"],
+        });
+        await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 2);
+        expect(b.manager.listPayload().peers[0]?.capabilities).toEqual(PEER_CAPABILITIES);
+        expect(b.peerService.get("node-a")?.capabilities).toBe(JSON.stringify(PEER_CAPABILITIES));
+
+        // An over-long capability invalidates the whole list.
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: ["x".repeat(65)] });
+        await waitFor(() => b.peerService.get("node-a")?.capabilities === "[]");
+        expect(b.manager.listPayload().peers[0]?.capabilities).toEqual([]);
+
+        // A non-array value is ignored as well.
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: "move-v2" });
+        await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 0);
+
+        // Peers without the field (older versions) fall back to an empty list.
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: ["move-v2"] });
+        await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 1);
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0" });
+        await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 0);
+    });
+
     it("pushes a fresh info frame to ready peers after a local rename", async () => {
         const b = setupNode("node-b");
         const a = setupNode("node-a");
@@ -1103,6 +1179,7 @@ describe("PeerManager", () => {
             name: "Home Server",
             version: "1.5.0-test",
             url: null,
+            capabilities: PEER_CAPABILITIES,
         });
     });
 

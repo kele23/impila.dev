@@ -10,6 +10,8 @@ export interface NodeOption {
     url: string;
     status: PeerStatus;
     isLocal: boolean;
+    /** Peer capabilities from the info handshake; empty for the local node. */
+    capabilities: string[];
 }
 
 export const nodes = reactive<{
@@ -48,6 +50,7 @@ export const endpoints = computed<NodeOption[]>(() => {
             url: nodes.local?.url ?? "",
             status: localStatus,
             isLocal: true,
+            capabilities: [],
         },
     ];
     const remotes = Object.entries(nodes.list).sort(([aEndpoint, aInfo], [bEndpoint, bInfo]) =>
@@ -63,6 +66,7 @@ export const endpoints = computed<NodeOption[]>(() => {
             url: info.url ?? "",
             status: info.status ?? "offline",
             isLocal: false,
+            capabilities: Array.isArray(info.capabilities) ? info.capabilities : [],
         });
     }
     return result;
@@ -108,7 +112,12 @@ export function applyPeerList(res: PeerListRes): void {
         const list: Record<string, PeerInfo> = {};
         for (const peer of res.peers) {
             if (peer && typeof peer.nodeId === "string" && peer.nodeId !== "") {
-                list[peer.nodeId] = peer;
+                list[peer.nodeId] = {
+                    ...peer,
+                    capabilities: Array.isArray(peer.capabilities)
+                        ? peer.capabilities.filter((capability) => typeof capability === "string")
+                        : [],
+                };
             }
         }
         nodes.list = list;

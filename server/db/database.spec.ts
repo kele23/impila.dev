@@ -16,6 +16,7 @@ import {
 } from "./repositories";
 import { SettingsService } from "../services/settings";
 import { AuthService, WEAK_PASSWORD_MESSAGE } from "../services/auth";
+import { PeerService } from "../services/peers";
 
 const tempDirs: string[] = [];
 
@@ -71,7 +72,7 @@ describe("greenfield node:sqlite database", () => {
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -121,7 +122,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
         second.close();
     });
 
@@ -155,7 +156,7 @@ describe("greenfield node:sqlite database", () => {
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
         db.close();
     });
 
@@ -208,7 +209,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
         db.close();
     });
 
@@ -246,7 +247,7 @@ describe("greenfield node:sqlite database", () => {
                 "stack_tag",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(7);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(8);
         db.close();
     });
 });
@@ -316,6 +317,7 @@ describe("repositories", () => {
         expect(peer.remote_version).toBeNull();
         expect(peer.remote_name).toBeNull();
         expect(peer.pairing_sas).toBeNull();
+        expect(peer.capabilities).toBe("[]");
         expect(peers.findByNodeId("node-remote")?.name).toBe("Remote");
         peers.update("node-remote", {
             name: "Remote 2",
@@ -328,6 +330,7 @@ describe("repositories", () => {
             remoteName: "Remote Node",
             pairingSas: "ABCD-EFGH",
             lastSeenAt: "2026-01-01T00:02:00.000Z",
+            capabilities: JSON.stringify(["snapshot-store", "move-v2"]),
             updatedAt: "2026-01-01T00:02:00.000Z",
         });
         const updatedPeer = peers.findByNodeId("node-remote")!;
@@ -341,6 +344,7 @@ describe("repositories", () => {
         expect(updatedPeer.remote_name).toBe("Remote Node");
         expect(updatedPeer.pairing_sas).toBe("ABCD-EFGH");
         expect(updatedPeer.last_seen_at).toBe("2026-01-01T00:02:00.000Z");
+        expect(updatedPeer.capabilities).toBe(JSON.stringify(["snapshot-store", "move-v2"]));
         expect(updatedPeer.created_at).toBe("2026-01-01T00:00:00.000Z");
         expect(updatedPeer.updated_at).toBe("2026-01-01T00:02:00.000Z");
         peers.update("node-remote", { pairingSas: "WXYZ-1234", updatedAt: "2026-01-01T00:03:00.000Z" });
@@ -425,6 +429,35 @@ describe("repositories", () => {
         expect(rows[0].username).toBe("alice");
         expect(rows[0].command).toBe("ls");
         expect(rows[1].event).toBe("open-console");
+        db.close();
+    });
+
+    it("persists peer capabilities and exposes them on PeerInfo", () => {
+        const { db } = openTemp();
+        const service = new PeerService(new PeerRepository(db));
+        const created = service.upsertFromPairing({
+            nodeId: "node-caps",
+            name: "Node Caps",
+            url: null,
+            edPublicKey: "ed",
+            xPublicKey: "x",
+            scopes: ["read"],
+            pairingSas: null,
+        });
+        expect(created.capabilities).toBe("[]");
+        expect(service.toInfo(created, "offline").capabilities).toEqual([]);
+
+        const updated = service.applyRemoteCapabilities("node-caps", ["snapshot-store", "move-v2", "move-v2", "snapshot-store"]);
+        expect(updated?.capabilities).toBe(JSON.stringify(["snapshot-store", "move-v2"]));
+        expect(service.toInfo(updated as NonNullable<typeof updated>, "online").capabilities).toEqual(["snapshot-store", "move-v2"]);
+        expect(service.listInfos(() => ({ status: "online" }))[0]?.capabilities).toEqual(["snapshot-store", "move-v2"]);
+        expect(service.applyRemoteCapabilities("missing", ["move-v2"])).toBeUndefined();
+
+        // Invalid capability lists clear stored capabilities instead of throwing.
+        service.applyRemoteCapabilities("node-caps", ["move-v2", 5]);
+        expect(service.toInfo(service.get("node-caps") as NonNullable<ReturnType<PeerService["get"]>>, "online").capabilities).toEqual([]);
+        service.applyRemoteCapabilities("node-caps", "move-v2");
+        expect(service.toInfo(service.get("node-caps") as NonNullable<ReturnType<PeerService["get"]>>, "online").capabilities).toEqual([]);
         db.close();
     });
 });

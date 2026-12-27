@@ -159,6 +159,8 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_exec` | `stack`, `service`, `command`, `timeoutMs?` (1–60000, default 30000) | Non-interactive `docker compose exec -T <service> sh -lc <command>` with bounded output/timeout |
 | `stack_snapshot_restore` | `stack`, `snapshotId`, `targetStack`, `target?`, `start?` | Restore a snapshot into a NEW stack (`targetStack`) without overwriting the original; requires create access for the source stack's tags and checksums every part |
 | `stack_snapshot_delete` | `stack`, `snapshotId`, `target?` | Delete one snapshot from the local or paired-node backup store |
+| `stack_move` | `stack`, `target`, `source?`, `keepSource?`, `copyData?` | Move (or clone with `keepSource`) a stack between this node and a paired node; volume-preserving v2 when the target supports it, legacy file-only move otherwise. `source` defaults to `""` (this node). Admin scope because it can delete the source stack |
+| `node_drain` | `target`, `dryRun?`, `keepSource?`, `stacks?` | Move local managed stacks sequentially to a paired node (admin-only); `dryRun` preflights and reports planned/failed stacks without moving, a real run stops at the first failure |
 
 ### Limits and safety
 
@@ -178,6 +180,9 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 - One stack operation at a time: concurrent operations on the same stack return a `busy`
   error. Log/exec commands use bounded `runCommand` timeouts and never leave keep-alive
   terminals attached.
+ - Move v2 requires both nodes to advertise it; peers without the capability keep the legacy
+   file-only move. `stack_move` and `node_drain` act on the node serving the request (no
+   `node` relay); node drain is admin-only and stops at the first failed stack.
 - Files are confined to their stack directory with the same validation as the web UI
   (path traversal, symlink and size rules: read up to 256 KiB, write up to 768 KiB).
 - `stack_save` validates `.env` before writing and requires `expectedMtimeMs` when

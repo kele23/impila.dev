@@ -14,7 +14,9 @@ import { hasScope } from "../services/api-tokens";
 import { McpToolError, toToolError } from "./errors";
 import { runStackExec, runStackLogs, runStackOperation, type OperationResult } from "./operations";
 import { OutputBuffer } from "./output";
+import { drainNode } from "../services/drain";
 import { deleteStackSnapshot, listStackSnapshots, restoreStackSnapshot } from "../services/snapshots";
+import { moveStack } from "../services/stack-move";
 import {
     clearStackBackupState,
     deleteSnapshotSchedule,
@@ -722,6 +724,37 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
     },
     {
+        name: "stack_move",
+        scope: "admin",
+        description:
+            "Move a stack between this node and a paired node (admin scope): stop the source, deploy it on the target, and remove the source unless keepSource is set. With a move-v2 target the stack directory and named volumes move as a verified snapshot.",
+        inputSchema: {
+            stack: stackSchema,
+            source: z.string().max(128).optional().describe('Source node id from nodes_list; omit or use "" for this node.'),
+            target: z.string().max(128).describe('Target node id from nodes_list, or "" for this node.'),
+            keepSource: z
+                .boolean()
+                .optional()
+                .describe("Keep the source stack after a successful move (clone); requires a move-v2 target."),
+            copyData: z.boolean().optional().describe("Also copy the stack data directory (legacy move mode)."),
+        },
+        annotations: OVERWRITE,
+        run: async (runtime, principal, args) => {
+            if (!STACK_NAME_RE.test(args.stack)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            const sink = new OutputBuffer("mcp-move-" + args.stack + "-" + Date.now());
+            const result = await moveStack(runtime, sink, principal.userId, {
+                stackName: args.stack,
+                source: args.source ?? "",
+                target: args.target,
+                keepSource: args.keepSource,
+                copyData: args.copyData,
+            });
+            return { ok: true, ...result };
+        },
+    },
+    {
         name: "stack_down",
         nodeAware: true,
         scope: "admin",
@@ -774,6 +807,33 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 timeoutMs: args.timeoutMs,
             });
             return { ...result };
+        },
+    },
+    {
+        name: "node_drain",
+        scope: "admin",
+        description:
+            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan without moving; keepSource keeps source stacks on move-v2 targets.",
+        inputSchema: {
+            target: z.string().min(1).max(128).describe("Target node id from nodes_list."),
+            dryRun: z.boolean().optional().describe("Preflight each stack and report the plan without moving anything."),
+            keepSource: z.boolean().optional().describe("Keep source stacks on move-v2 targets (clone instead of move)."),
+            stacks: z
+                .array(stackSchema)
+                .max(1000)
+                .optional()
+                .describe("Optional stack names to drain (default: every local managed stack you can manage)."),
+        },
+        annotations: OVERWRITE,
+        run: async (runtime, principal, args) => {
+            const sink = new OutputBuffer("mcp-drain-" + Date.now());
+            const result = await drainNode(runtime, sink, principal.userId, {
+                target: args.target,
+                dryRun: args.dryRun,
+                keepSource: args.keepSource,
+                stackNames: args.stacks,
+            });
+            return { ok: true, ...result };
         },
     },
     {

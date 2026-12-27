@@ -544,15 +544,34 @@
             "warningData": "Named Docker volumes, images, networks and absolute bind mounts are not moved. Make sure the target node already has the images and any data it needs.",
             "warningLocalData": "Only text files are copied. Binary or larger files block the move, empty folders are not preserved, and relative data such as ./data is not migrated; enable Copy local stack data to copy them.",
             "warningCopyData": "All files and folders inside the stack directory are streamed to the target (up to 1 GiB and 5000 entries). Symbolic links are rejected and permissions, ownership and timestamps are not preserved; named volumes, images and absolute bind mounts still stay on the source.",
+            "warningV2Data": "Stack files and named Docker volumes are captured while the stack is stopped and streamed to the target node. External volumes, images, networks and absolute bind mounts stay on the source.",
+            "warningV2Clone": "The source stack is kept as a clone: it is stopped while its data is captured, then left as the capture left it.",
             "copyDataLabel": "Copy local stack data",
             "copyDataHint": "Streams binary and large files under the stack directory, for example relative bind mounts such as ./data. Off by default.",
+            "keepSourceLabel": "Keep the source stack (clone)",
+            "keepSourceHint": "Copy the stack and its named volumes to the target but leave the source stack on this node instead of removing it.",
+            "legacyTargetHint": "The destination node does not support move v2. Only stack files are moved; named Docker volumes stay on the source node.",
             "confirm": "Move stack",
             "moving": "Moving stack…",
             "busyHint": "This can take several minutes. Keep this window open until the move finishes.",
             "success": "Stack \"{name}\" moved.",
+            "progress": {
+                "phases": {
+                    "preflight": "Checking the destination…",
+                    "stopping": "Stopping the source stack…",
+                    "capturing": "Capturing stack data…",
+                    "uploading": "Transferring data…",
+                    "finalizing": "Finalizing the snapshot…",
+                    "restoring": "Restoring on the target node…",
+                    "starting-target": "Starting the stack on the target node…",
+                    "deleting-source": "Removing the source stack…",
+                    "done": "Done",
+                    "failed": "Failed"
+                }
+            },
             "errors": {
                 "failed": "Could not move the stack.",
-                "timeout": "The move did not finish in time. Refresh the nodes to check its state.",
+                "timeout": "The move did not finish in time. It may still be running on the node; refresh to check its state.",
                 "generic": "Could not move the stack because the connection failed."
             }
         },
@@ -918,6 +937,48 @@
             "urlMissing": "No URL saved yet. Create an invite to set it from this browser's address.",
             "urlHint": "Pairing links use this URL.",
             "saved": "Node name updated."
+        },
+        "drain": {
+            "action": "Drain stacks…",
+            "title": "Drain stacks",
+            "description": "Move the stacks managed on this node to another node. Stacks are moved one at a time and the drain stops at the first failure.",
+            "targetLabel": "Destination node",
+            "targetHint": "Choose an online paired node. Targets that support move v2 also transfer named Docker volumes.",
+            "noTargets": "No other reachable node is available to drain stacks to.",
+            "keepSourceLabel": "Keep source stacks (clone)",
+            "keepSourceHint": "Copy each stack to the target but leave it on this node instead of removing it.",
+            "warningMove": "Each stack is stopped while its data is captured and removed from this node after the move succeeds.",
+            "warningV2": "The destination supports move v2: stack files and named Docker volumes are moved.",
+            "warningLegacy": "The destination does not support move v2: only stack files are moved and named Docker volumes stay on this node.",
+            "dryRunAction": "Check destination",
+            "runAction": "Drain stacks…",
+            "dryRunBusy": "Checking stacks…",
+            "runBusy": "Draining stacks…",
+            "busyHint": "This can take a long time. Keep this window open until the drain finishes.",
+            "resultDryRunTitle": "Preflight result",
+            "resultRunTitle": "Drain result",
+            "dryRunSummary": "{total} stacks checked: {planned} can move, {failed} blocked.",
+            "runSummary": "{moved} stacks moved, {failed} failed.",
+            "empty": "No managed stacks were found on this node.",
+            "stopped": "Drain stopped at the first failure.",
+            "status": {
+                "planned": "Can move",
+                "moved": "Moved",
+                "failed": "Failed"
+            },
+            "mode": {
+                "v2": "move v2 (volumes)",
+                "legacy": "legacy (files only)"
+            },
+            "confirmTitle": "Drain stacks",
+            "confirmMessage": "Move all managed stacks from this node to {target}? Each stack is stopped, moved and removed from this node. The drain stops at the first failure.",
+            "confirmMessageClone": "Clone all managed stacks from this node to {target}? Each stack is copied while the source is kept. The drain stops at the first failure.",
+            "confirmAction": "Drain stacks",
+            "errors": {
+                "failed": "Could not drain the stacks.",
+                "timeout": "The drain did not finish in time. It may still be running on the node; refresh the nodes to check its state.",
+                "generic": "Could not drain the stacks because the connection failed."
+            }
         },
         "invite": {
             "title": "Create an invite",

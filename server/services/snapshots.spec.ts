@@ -11,7 +11,14 @@ import type { Runtime } from "../runtime";
 import { runCommand, type CommandResult } from "./commands";
 import * as snapshotStore from "./snapshot-store";
 import { SNAPSHOT_STORE_EVENTS, SnapshotError, validateSnapshotId, type SnapshotManifest, type SnapshotPart } from "./snapshot-types";
-import { createStackSnapshot, deleteStackSnapshot, listSnapshotTargets, listStackSnapshots, restoreStackSnapshot } from "./snapshots";
+import {
+    createStackSnapshot,
+    deleteStackSnapshot,
+    listSnapshotTargets,
+    listStackSnapshots,
+    restoreStackSnapshot,
+    restoreStagedSnapshot,
+} from "./snapshots";
 import { acquireStackLocks } from "./stack-locks";
 import type { TerminalSink } from "./terminals";
 
@@ -89,6 +96,7 @@ function peerRow(nodeId: string, name: string, scopes = ["read", "write", "admin
         remote_name: name,
         pairing_sas: null,
         last_seen_at: null,
+        capabilities: "[]",
         created_at: now,
         updated_at: now,
     };
@@ -549,6 +557,38 @@ describe("createStackSnapshot", () => {
         const leftovers = await fsAsync.readdir(path.join(backupDir, "node-a", "web")).catch(() => [] as string[]);
         expect(leftovers).toEqual([]);
         expect(await listStackSnapshots(harness.typed, { stackName: "web" })).toEqual([]);
+    });
+
+    it("notifies onFinalized before a failed post-finalize restart and keeps the created snapshot", async () => {
+        const harness = makeHarness();
+        const stackDir = path.join(stacksDir, "web");
+        await fsAsync.mkdir(stackDir, { recursive: true });
+        await fsAsync.writeFile(path.join(stackDir, "compose.yaml"), "services: {}\n");
+        const stack = makeFakeStack("web", stackDir, {
+            start: vi.fn(async () => {
+                throw new Error("restart boom");
+            }),
+        });
+        harness.stacks.set("web", stack);
+        installDocker({
+            configs: [{ cwd: stackDir, config: { name: "web", volumes: {}, services: {} } }],
+            psOutput: JSON.stringify({ Name: "web-app-1", Service: "app", State: "running", Health: "" }) + "\n",
+        });
+        const finalized = vi.fn();
+        let caught: unknown;
+        try {
+            await createStackSnapshot(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "web", onFinalized: finalized });
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught).toBeInstanceOf(SnapshotError);
+        expect(messageOf(caught)).toContain("restarting the stack failed: restart boom");
+        expect(finalized).toHaveBeenCalledTimes(1);
+        const summary = finalized.mock.calls[0][0] as { snapshotId: string };
+        validateSnapshotId(summary.snapshotId);
+        expect((await listStackSnapshots(harness.typed, { stackName: "web" })).map((entry) => entry.snapshotId)).toEqual([
+            summary.snapshotId,
+        ]);
     });
 
     it("captures a declared volume through the helper container with a verified hash", async () => {
@@ -1134,6 +1174,237 @@ describe("restoreStackSnapshot", () => {
         ).rejects.toThrow(/different node/i);
         expect(spawnMock).not.toHaveBeenCalled();
         await expect(fsAsync.stat(path.join(stacksDir, "othernode"))).rejects.toThrow();
+    });
+});
+
+describe("restoreStagedSnapshot", () => {
+    it("rejects a staged snapshot whose manifest belongs to a different owner", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120001-abcd";
+        const manifest: SnapshotManifest = {
+            format: 1,
+            snapshotId,
+            stackName: "web",
+            createdAt: new Date().toISOString(),
+            nodeId: "node-other",
+            impilaVersion: "1.2.3",
+            consistency: "stopped",
+            compose: { projectName: "web", volumes: [] },
+            parts: [{ path: "stack/compose.yaml", kind: "stack-file", size: 1, sha256: "0".repeat(64) }],
+            warnings: [],
+        };
+        storeMock.readSnapshotManifest.mockResolvedValue(manifest);
+        installDocker();
+
+        await expect(
+            restoreStagedSnapshot(
+                harness.typed,
+                sink,
+                { userId: 0, endpoint: "" },
+                { ownerNodeId: "node-remote", stackName: "web", snapshotId },
+            ),
+        ).rejects.toThrow(/different node/i);
+        expect(spawnMock).not.toHaveBeenCalled();
+        await expect(fsAsync.stat(path.join(stacksDir, "web"))).rejects.toThrow();
+    });
+
+    it("restores an owner snapshot into a new stack, optionally starts it and never copies tags", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120002-abcd";
+        const composeContent = "services:\n  app:\n    image: nginx\n";
+        await writeSnapshotFixture(backupDir, "web", snapshotId, {
+            files: { "compose.yaml": composeContent },
+            ownerNodeId: "node-remote",
+        });
+        const targetDir = path.join(stacksDir, "web");
+        installDocker({
+            configs: [{ cwd: targetDir, config: { name: "web", volumes: {}, services: {} } }],
+        });
+        const targetStack = makeFakeStack("web", targetDir);
+        let getStackCalls = 0;
+        harness.runtime.stackService.getStack.mockImplementation(async (name: string) => {
+            getStackCalls += 1;
+            if (getStackCalls === 1) {
+                throw new Error("Stack not found");
+            }
+            if (name === "web") {
+                return targetStack;
+            }
+            throw new Error("Stack not found");
+        });
+
+        const result = await restoreStagedSnapshot(
+            harness.typed,
+            sink,
+            { userId: 0, endpoint: "" },
+            { ownerNodeId: "node-remote", stackName: "web", snapshotId, start: true },
+        );
+        expect(result).toEqual({ stackName: "web" });
+        expect(await fsAsync.readFile(path.join(targetDir, "compose.yaml"), "utf8")).toBe(composeContent);
+        expect(targetStack.start).toHaveBeenCalledTimes(1);
+        expect(harness.runtime.authz.getStackTags).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.setStackTagsInternal).not.toHaveBeenCalled();
+        expect(harness.runtime.sendStackList).toHaveBeenCalled();
+        expect(await listStackSnapshots(harness.typed, { stackName: "web", target: "local" })).toEqual([]);
+    });
+
+    it("honors an explicit target stack name and validates staged input", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120003-abcd";
+        const composeContent = "services: {}\n";
+        await writeSnapshotFixture(backupDir, "web", snapshotId, {
+            files: { "compose.yaml": composeContent },
+            ownerNodeId: "node-remote",
+        });
+        const targetDir = path.join(stacksDir, "copy");
+        installDocker({
+            configs: [{ cwd: targetDir, config: { name: "copy", volumes: {}, services: {} } }],
+        });
+        const result = await restoreStagedSnapshot(
+            harness.typed,
+            sink,
+            { userId: 0, endpoint: "" },
+            { ownerNodeId: "node-remote", stackName: "web", snapshotId, targetStackName: "copy" },
+        );
+        expect(result).toEqual({ stackName: "copy" });
+        expect(await fsAsync.readFile(path.join(targetDir, "compose.yaml"), "utf8")).toBe(composeContent);
+        await expect(
+            restoreStagedSnapshot(
+                harness.typed,
+                sink,
+                { userId: 0, endpoint: "" },
+                { ownerNodeId: "bad owner", stackName: "web", snapshotId },
+            ),
+        ).rejects.toThrow(/Invalid node id/);
+        await expect(
+            restoreStagedSnapshot(
+                harness.typed,
+                sink,
+                { userId: 0, endpoint: "" },
+                { ownerNodeId: "node-remote", stackName: "web", snapshotId, start: "yes" },
+            ),
+        ).rejects.toThrow(/start must be a boolean/);
+    });
+
+    it("restores a staged snapshot whose name keeps uppercase or dots when the target is the source name", async () => {
+        const harness = makeHarness();
+        const composeContent = "services: {}\n";
+        const snapshotId = "20260101-120005-abcd";
+        await writeSnapshotFixture(backupDir, "My.Stack", snapshotId, {
+            files: { "compose.yaml": composeContent },
+            ownerNodeId: "node-remote",
+        });
+        const targetDir = path.join(stacksDir, "My.Stack");
+        installDocker({
+            configs: [{ cwd: targetDir, config: { name: "My.Stack", volumes: {}, services: {} } }],
+        });
+        const result = await restoreStagedSnapshot(
+            harness.typed,
+            sink,
+            { userId: 0, endpoint: "" },
+            { ownerNodeId: "node-remote", stackName: "My.Stack", snapshotId, targetStackName: "My.Stack" },
+        );
+        expect(result).toEqual({ stackName: "My.Stack" });
+        expect(await fsAsync.readFile(path.join(targetDir, "compose.yaml"), "utf8")).toBe(composeContent);
+
+        // Omitted targetStackName also defaults to the validated source snapshot name.
+        const defaultId = "20260101-120006-abcd";
+        await writeSnapshotFixture(backupDir, "My.Other", defaultId, {
+            files: { "compose.yaml": composeContent },
+            ownerNodeId: "node-remote",
+        });
+        const otherDir = path.join(stacksDir, "My.Other");
+        installDocker({
+            configs: [{ cwd: otherDir, config: { name: "My.Other", volumes: {}, services: {} } }],
+        });
+        const inferred = await restoreStagedSnapshot(
+            harness.typed,
+            sink,
+            { userId: 0, endpoint: "" },
+            { ownerNodeId: "node-remote", stackName: "My.Other", snapshotId: defaultId },
+        );
+        expect(inferred).toEqual({ stackName: "My.Other" });
+
+        // Explicit renames still use the strict restore-name rules.
+        await expect(
+            restoreStagedSnapshot(
+                harness.typed,
+                sink,
+                { userId: 0, endpoint: "" },
+                { ownerNodeId: "node-remote", stackName: "My.Other", snapshotId: defaultId, targetStackName: "Bad Name" },
+            ),
+        ).rejects.toThrow(/Invalid target stack name/);
+    });
+
+    it("removes the target directory and created volumes on a failed start when cleanupOnStartFailure is set", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120007-abcd";
+        const volumeBytes = Buffer.from("stored-volume-tar-gz");
+        await writeSnapshotFixture(backupDir, "web", snapshotId, {
+            files: { "compose.yaml": "services: {}\n" },
+            volumes: { data: volumeBytes },
+            ownerNodeId: "node-remote",
+        });
+        const targetDir = path.join(stacksDir, "web");
+        const docker = installDocker({
+            configs: [{ cwd: targetDir, config: { name: "web", volumes: { data: {} }, services: {} } }],
+        });
+        const restoreChild = makeRestoreChild();
+        spawnMock.mockImplementation((() => restoreChild.child) as never);
+        const failingStack = makeFakeStack("web", targetDir, {
+            start: vi.fn(async () => {
+                throw new Error("start boom");
+            }),
+        });
+        harness.runtime.stackService.getStack.mockImplementation(async (name: string) => {
+            if (name === "web" && fs.existsSync(targetDir)) {
+                return failingStack;
+            }
+            throw new Error("Stack not found");
+        });
+
+        await expect(
+            restoreStagedSnapshot(
+                harness.typed,
+                sink,
+                { userId: 0, endpoint: "" },
+                { ownerNodeId: "node-remote", stackName: "web", snapshotId, start: true, cleanupOnStartFailure: true },
+            ),
+        ).rejects.toThrow(/Stack was restored but failed to start: start boom/);
+        await expect(fsAsync.stat(targetDir)).rejects.toThrow();
+        expect(docker.volumes.has("web_data")).toBe(false);
+        expect(docker.removedVolumes).toContain("web_data");
+        expect(failingStack.start).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("internal lock opt-out", () => {
+    it("runs snapshot create and delete without the shared stack lock when lock is false", async () => {
+        const harness = makeHarness();
+        const sourceDir = path.join(stacksDir, "web");
+        await fsAsync.mkdir(sourceDir, { recursive: true });
+        await fsAsync.writeFile(path.join(sourceDir, "compose.yaml"), "services: {}\n");
+        harness.stacks.set("web", makeFakeStack("web", sourceDir));
+        installDocker({ configs: [{ cwd: sourceDir, config: { name: "web", volumes: {}, services: {} } }] });
+
+        const release = acquireStackLocks(["web"]);
+        try {
+            await expect(createStackSnapshot(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "web" })).rejects.toThrow(
+                /Another stack operation is already in progress for stack web/,
+            );
+            const summary = await createStackSnapshot(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "web", lock: false });
+            expect(summary.snapshotId).toMatch(/^\d{8}-\d{6}-[a-z2-7]{4}$/);
+            await expect(deleteStackSnapshot(harness.typed, { stackName: "web", snapshotId: summary.snapshotId })).rejects.toThrow(
+                /Another stack operation is already in progress for stack web/,
+            );
+            await deleteStackSnapshot(harness.typed, { stackName: "web", snapshotId: summary.snapshotId, lock: false });
+            expect(await listStackSnapshots(harness.typed, { stackName: "web" })).toEqual([]);
+        } finally {
+            release();
+        }
+        const summary = await createStackSnapshot(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "web" });
+        await deleteStackSnapshot(harness.typed, { stackName: "web", snapshotId: summary.snapshotId });
+        expect(await listStackSnapshots(harness.typed, { stackName: "web" })).toEqual([]);
     });
 });
 

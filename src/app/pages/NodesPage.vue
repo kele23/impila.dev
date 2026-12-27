@@ -44,7 +44,20 @@
                     <Icon name="nodes" :size="14" />
                     <span>{{ $t("nodes.local.title") }}</span>
                 </h2>
-                <BaseBadge :tone="statusTone(localStatus)" dot>{{ statusLabel(localStatus) }}</BaseBadge>
+                <div class="local-card-actions">
+                    <BaseBadge :tone="statusTone(localStatus)" dot>{{ statusLabel(localStatus) }}</BaseBadge>
+                    <BaseButton
+                        v-if="isAdmin"
+                        size="sm"
+                        variant="secondary"
+                        icon="arrow-right"
+                        :disabled="!online"
+                        data-cy="drain-open"
+                        @click="drainOpen = true"
+                    >
+                        {{ $t("nodes.drain.action") }}
+                    </BaseButton>
+                </div>
             </div>
 
             <div v-if="!local" class="nodes-loading" role="status">
@@ -396,12 +409,14 @@
                 </BaseButton>
             </template>
         </BaseModal>
+        <NodeDrainModal :open="drainOpen" @close="drainOpen = false" />
     </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { renderSVG } from "uqr";
+import NodeDrainModal from "../components/nodes/NodeDrainModal.vue";
 import ScopeChecklist from "../components/nodes/ScopeChecklist.vue";
 import { copyText } from "../components/terminal/clipboard";
 import BaseBadge from "../components/ui/BaseBadge.vue";
@@ -470,6 +485,7 @@ const editingLocalName = ref(false);
 const localNameDraft = ref("");
 const localNameError = ref("");
 const savingLocalName = ref(false);
+const drainOpen = ref(false);
 
 const inviteScopes = ref<ApiTokenScope[]>(["read", "write", "admin"]);
 const invite = ref<PeerInvite | null>(null);
@@ -1102,6 +1118,14 @@ onBeforeUnmount(() => {
     gap: 10px;
     min-height: 24px;
     margin-bottom: 10px;
+}
+
+.local-card-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 8px;
 }
 
 .card-title {

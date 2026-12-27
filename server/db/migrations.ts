@@ -361,4 +361,13 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 8,
+        name: "peer-capabilities",
+        up(db: DatabaseSync) {
+            db.exec(`
+                ALTER TABLE peer ADD COLUMN capabilities TEXT NOT NULL DEFAULT '[]';
+            `);
+        },
+    },
 ];

@@ -117,6 +117,7 @@ function peerRowFor(node: FakeNode): PeerRow {
         remote_name: null,
         pairing_sas: null,
         last_seen_at: null,
+        capabilities: "[]",
         created_at: now,
         updated_at: now,
     };

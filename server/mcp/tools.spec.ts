@@ -11,6 +11,7 @@ import type { SettingsService } from "../services/settings";
 import type { TerminalService } from "../services/terminals";
 import type { ApiScope, ApiTokenPrincipal } from "../services/api-tokens";
 import { buildMcpServer, executeMcpToolForPeer, MCP_SNAPSHOT_REMOTE_TIMEOUT_MS, MCP_TOOLS, mcpToolScopeForPeer } from "./tools";
+import { OutputBuffer } from "./output";
 
 const snapshotMocks = vi.hoisted(() => ({
     listSnapshotTargets: vi.fn(),
@@ -32,6 +33,17 @@ const snapshotJobMocks = vi.hoisted(() => ({
 
 vi.mock("../services/snapshots", () => snapshotMocks);
 vi.mock("../services/snapshot-jobs", () => snapshotJobMocks);
+
+const moveMocks = vi.hoisted(() => ({
+    moveStack: vi.fn(),
+}));
+
+const drainMocks = vi.hoisted(() => ({
+    drainNode: vi.fn(),
+}));
+
+vi.mock("../services/stack-move", () => moveMocks);
+vi.mock("../services/drain", () => drainMocks);
 
 const tempDirs: string[] = [];
 
@@ -240,7 +252,15 @@ describe("MCP tool registration", () => {
             "stack_snapshot_schedule_set",
             "stack_snapshot_schedule_delete",
         ]);
-        expect(adminOnlyNames).toEqual(["stack_down", "stack_delete", "stack_exec", "stack_snapshot_restore", "stack_snapshot_delete"]);
+        expect(adminOnlyNames).toEqual([
+            "stack_move",
+            "stack_down",
+            "stack_delete",
+            "stack_exec",
+            "node_drain",
+            "stack_snapshot_restore",
+            "stack_snapshot_delete",
+        ]);
 
         const readTools = await withClient(runtime, principal(["read"]), async (client) => (await client.listTools()).tools);
         expect(readTools.map((tool) => tool.name)).toEqual(readNames);
@@ -276,6 +296,8 @@ describe("MCP tool registration", () => {
         expect(annotations.stack_snapshot_schedule_set?.destructiveHint).toBe(false);
         expect(annotations.stack_snapshot_schedule_delete?.destructiveHint).toBe(true);
         expect(annotations.stack_snapshot_runs?.readOnlyHint).toBe(true);
+        expect(annotations.stack_move?.destructiveHint).toBe(true);
+        expect(annotations.node_drain?.destructiveHint).toBe(true);
     });
 });
 
@@ -887,6 +909,8 @@ describe("MCP peer relay execution", () => {
         expect(mcpToolScopeForPeer("stack_snapshot_runs")).toBe("read");
         expect(mcpToolScopeForPeer("stack_snapshot_schedule_set")).toBe("write");
         expect(mcpToolScopeForPeer("stack_snapshot_schedule_delete")).toBe("write");
+        expect(mcpToolScopeForPeer("stack_move")).toBeUndefined();
+        expect(mcpToolScopeForPeer("node_drain")).toBeUndefined();
         expect(mcpToolScopeForPeer("nodes_list")).toBeUndefined();
         expect(mcpToolScopeForPeer("missing")).toBeUndefined();
     });
@@ -1240,5 +1264,148 @@ describe("MCP snapshot tools", () => {
 
     it("uses an extended remote timeout for long snapshot operations", () => {
         expect(MCP_SNAPSHOT_REMOTE_TIMEOUT_MS).toBe(30 * 60 * 1000);
+    });
+});
+
+describe("MCP move and drain tools", () => {
+    it("moves stacks with a headless sink and forwards keepSource and copyData", async () => {
+        const { runtime, sendStackList } = makeRuntime();
+        moveMocks.moveStack.mockClear();
+        moveMocks.moveStack.mockResolvedValue({ stackName: "web", source: "", target: "peer-a", mode: "v2" });
+        await withClient(runtime, principal(["read", "write", "admin"]), async (client) => {
+            const moved = await client.callTool({
+                name: "stack_move",
+                arguments: { stack: "web", target: "peer-a", keepSource: true },
+            });
+            expect(moved.isError).not.toBe(true);
+            expect(parseText(moved)).toEqual({ ok: true, stackName: "web", source: "", target: "peer-a", mode: "v2" });
+
+            const legacy = await client.callTool({
+                name: "stack_move",
+                arguments: { stack: "api", source: "peer-b", target: "", copyData: true },
+            });
+            expect(legacy.isError).not.toBe(true);
+            expect(parseText(legacy)).toEqual({ ok: true, stackName: "web", source: "", target: "peer-a", mode: "v2" });
+        });
+        expect(moveMocks.moveStack).toHaveBeenNthCalledWith(1, runtime, expect.any(OutputBuffer), 7, {
+            stackName: "web",
+            source: "",
+            target: "peer-a",
+            keepSource: true,
+            copyData: undefined,
+        });
+        expect(moveMocks.moveStack).toHaveBeenNthCalledWith(2, runtime, expect.any(OutputBuffer), 7, {
+            stackName: "api",
+            source: "peer-b",
+            target: "",
+            keepSource: undefined,
+            copyData: true,
+        });
+        expect(sendStackList).not.toHaveBeenCalled();
+    });
+
+    it("drains a node for admins and maps stacks to stackNames", async () => {
+        const { runtime } = makeRuntime();
+        drainMocks.drainNode.mockClear();
+        const result = {
+            target: "peer-a",
+            dryRun: true,
+            stacks: [{ stackName: "web", status: "planned", mode: "v2" }],
+            moved: 0,
+            failed: 0,
+            stopped: false,
+        };
+        drainMocks.drainNode.mockResolvedValue(result);
+        await withClient(runtime, principal(["read", "write", "admin"]), async (client) => {
+            const res = await client.callTool({
+                name: "node_drain",
+                arguments: { target: "peer-a", dryRun: true, keepSource: true, stacks: ["web"] },
+            });
+            expect(res.isError).not.toBe(true);
+            expect(parseText(res)).toEqual({ ok: true, ...result });
+
+            const defaulted = await client.callTool({
+                name: "node_drain",
+                arguments: { target: "peer-b" },
+            });
+            expect(defaulted.isError).not.toBe(true);
+        });
+        expect(drainMocks.drainNode).toHaveBeenNthCalledWith(1, runtime, expect.any(OutputBuffer), 7, {
+            target: "peer-a",
+            dryRun: true,
+            keepSource: true,
+            stackNames: ["web"],
+        });
+        expect(drainMocks.drainNode).toHaveBeenNthCalledWith(2, runtime, expect.any(OutputBuffer), 7, {
+            target: "peer-b",
+            dryRun: undefined,
+            keepSource: undefined,
+            stackNames: undefined,
+        });
+    });
+
+    it("enforces tool scopes, validates arguments, and reports service errors", async () => {
+        const { runtime, mcpAudit } = makeRuntime();
+        moveMocks.moveStack.mockClear();
+        moveMocks.moveStack.mockReset();
+        drainMocks.drainNode.mockReset();
+
+        const writeTools = await withClient(runtime, principal(["read", "write"]), async (client) =>
+            (await client.listTools()).tools.map((tool) => tool.name),
+        );
+        expect(writeTools).not.toContain("stack_move");
+        expect(writeTools).not.toContain("node_drain");
+        const adminTools = await withClient(runtime, principal(["read", "write", "admin"]), async (client) =>
+            (await client.listTools()).tools.map((tool) => tool.name),
+        );
+        expect(adminTools).toContain("stack_move");
+        expect(adminTools).toContain("node_drain");
+
+        const writeOnlyMove = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "stack_move", arguments: { stack: "web", target: "peer-a" } }),
+        );
+        expect(writeOnlyMove.isError).toBe(true);
+        expect((writeOnlyMove.content as Array<{ type: string; text?: string }>)[0]?.text).toContain("Tool stack_move not found");
+        expect(moveMocks.moveStack).not.toHaveBeenCalled();
+
+        const invalid = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "stack_move", arguments: { stack: "../evil", target: "peer-a" } }),
+        );
+        expect(invalid.isError).toBe(true);
+        expect(parseText(invalid)).toMatchObject({
+            ok: false,
+            error: { code: "validation", message: "Invalid stack name" },
+        });
+        expect(moveMocks.moveStack).not.toHaveBeenCalled();
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({ tool: "stack_move", requiredScope: "admin", ok: false, errorCode: "validation" }),
+        );
+
+        const badType = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "stack_move", arguments: { stack: "web", target: "peer-a", keepSource: "yes" } }),
+        );
+        expect(badType.isError).toBe(true);
+        expect(moveMocks.moveStack).not.toHaveBeenCalled();
+
+        moveMocks.moveStack.mockRejectedValue(new Error("Stack not found"));
+        const notFound = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "stack_move", arguments: { stack: "missing", target: "peer-a" } }),
+        );
+        expect(notFound.isError).toBe(true);
+        expect(parseText(notFound)).toMatchObject({
+            ok: false,
+            error: { code: "not_found", message: "Stack not found" },
+        });
+
+        drainMocks.drainNode.mockRejectedValue(new Error("Target node is offline"));
+        const drainError = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "node_drain", arguments: { target: "peer-a" } }),
+        );
+        expect(drainError.isError).toBe(true);
+        expect(parseText(drainError)).toMatchObject({
+            ok: false,
+            error: { message: "Target node is offline" },
+        });
+        expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({ tool: "node_drain", requiredScope: "admin", ok: false }));
     });
 });

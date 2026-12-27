@@ -5,7 +5,14 @@ import path from "node:path";
 import { Database } from "../db/database";
 import { PeerRepository } from "../db/repositories";
 import { fingerprintOf, generateNodeKeys } from "../peer/crypto";
-import { PeerService, normalizePeerScopes, parseStoredAddresses, parseStoredPeerScopes } from "./peers";
+import {
+    PeerService,
+    normalizePeerCapabilities,
+    normalizePeerScopes,
+    parseStoredAddresses,
+    parseStoredPeerCapabilities,
+    parseStoredPeerScopes,
+} from "./peers";
 
 const tempDirs: string[] = [];
 const databases: Database[] = [];
@@ -111,6 +118,7 @@ describe("PeerService", () => {
             status: "online",
             version: "2.0.0",
             scopes: ["read"],
+            capabilities: [],
             fingerprint: fingerprintOf("node-a", keysA.edPublicKey, keysA.xPublicKey),
             pairingSas: "ABCD-EFGH",
             lastSeenAt: "2026-01-01T00:05:00.000Z",
@@ -120,12 +128,28 @@ describe("PeerService", () => {
         expect(infos[1].version).toBe("1.1.1");
         expect(infos[1].addresses).toEqual([]);
         expect(infos[1].scopes).toEqual(["read"]);
+        expect(infos[1].capabilities).toEqual([]);
 
         const row = service.get("node-b")!;
         const info = service.toInfo(row, "connecting", null);
         expect(info.status).toBe("connecting");
         expect(info.version).toBeNull();
         expect(info.nodeId).toBe("node-b");
+        expect(info.capabilities).toEqual([]);
+    });
+
+    it("stores advertised capabilities and clears invalid lists", () => {
+        const { service } = openTemp();
+        service.upsertFromPairing(pairInput("node-a", "Node A"));
+        expect(service.get("node-a")!.capabilities).toBe("[]");
+
+        const updated = service.applyRemoteCapabilities("node-a", ["snapshot-store", "move-v2", "move-v2"]);
+        expect(JSON.parse(updated!.capabilities)).toEqual(["snapshot-store", "move-v2"]);
+        expect(service.toInfo(updated!, "online").capabilities).toEqual(["snapshot-store", "move-v2"]);
+
+        service.applyRemoteCapabilities("node-a", ["x".repeat(65)]);
+        expect(service.toInfo(service.get("node-a")!, "online").capabilities).toEqual([]);
+        expect(service.applyRemoteCapabilities("missing", ["move-v2"])).toBeUndefined();
     });
 
     it("updates names and scopes with validation and removes peers", () => {
@@ -240,5 +264,12 @@ describe("peer helper functions", () => {
         expect(parseStoredAddresses(JSON.stringify(["ws://a:5001", 5, null, "ws://b:5001"]))).toEqual(["ws://a:5001", "ws://b:5001"]);
         expect(parseStoredAddresses("not json")).toEqual([]);
         expect(parseStoredAddresses(JSON.stringify({ a: 1 }))).toEqual([]);
+        expect(normalizePeerCapabilities(["snapshot-store", "move-v2", "move-v2"])).toEqual(["snapshot-store", "move-v2"]);
+        expect(normalizePeerCapabilities(["x".repeat(65)])).toEqual([]);
+        expect(normalizePeerCapabilities("move-v2")).toEqual([]);
+        expect(normalizePeerCapabilities([1])).toEqual([]);
+        expect(parseStoredPeerCapabilities(JSON.stringify(["move-v2"]))).toEqual(["move-v2"]);
+        expect(parseStoredPeerCapabilities("not json")).toEqual([]);
+        expect(parseStoredPeerCapabilities(JSON.stringify({ move: true }))).toEqual([]);
     });
 });

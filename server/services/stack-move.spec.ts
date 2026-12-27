@@ -1,8 +1,25 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
+import type { SnapshotSummary } from "./snapshot-types";
+import { MIGRATION_RESTORE_EVENT, MOVE_PROGRESS_EVENT, SnapshotError } from "./snapshot-types";
+import { createStackSnapshot, deleteStackSnapshot } from "./snapshots";
 import { MAX_STACK_DATA_BYTES, moveStack, StackMoveError, type MoveStackInput } from "./stack-move";
 import type { TerminalSink } from "./terminals";
+
+vi.mock("./snapshots", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./snapshots")>();
+    return { ...actual, createStackSnapshot: vi.fn(), deleteStackSnapshot: vi.fn() };
+});
+
+const createStackSnapshotMock = vi.mocked(createStackSnapshot);
+const deleteStackSnapshotMock = vi.mocked(deleteStackSnapshot);
+
+beforeEach(() => {
+    createStackSnapshotMock.mockReset();
+    deleteStackSnapshotMock.mockReset();
+    deleteStackSnapshotMock.mockResolvedValue(undefined);
+});
 
 interface FakeStack {
     isManagedByDockge: boolean;
@@ -23,7 +40,7 @@ function makeStack(overrides: Partial<FakeStack> = {}): FakeStack {
     };
 }
 
-function peerRow(nodeId: string, name: string, scopes = ["read", "write", "admin"]): PeerRow {
+function peerRow(nodeId: string, name: string, scopes = ["read", "write", "admin"], capabilities: string[] = []): PeerRow {
     const now = "2026-01-01T00:00:00.000Z";
     return {
         id: 1,
@@ -38,6 +55,7 @@ function peerRow(nodeId: string, name: string, scopes = ["read", "write", "admin
         remote_name: name,
         pairing_sas: null,
         last_seen_at: null,
+        capabilities: JSON.stringify(capabilities),
         created_at: now,
         updated_at: now,
     };
@@ -56,12 +74,16 @@ function setup(peerHandler: (endpoint: string, event: string, args: unknown[]) =
     const rows = new Map<string, PeerRow>();
     const statuses = new Map<string, string>();
     const events: Array<{ endpoint: string; event: string; args: unknown[] }> = [];
+    const sessions = new Map<string, { userID: number; endpoint: string; sendAgentEvent: ReturnType<typeof vi.fn> }>();
     const runtime = {
         authz: {
             requireStackAccess: vi.fn(),
             getStackTags: vi.fn(() => ["media"]),
             requireStackCreate: vi.fn(),
+            findActiveUser: vi.fn(() => ({ id: 7, role: "admin" })),
+            canViewStack: vi.fn(() => true),
         },
+        sessions,
         peers: {
             get: (nodeId: string) => rows.get(nodeId),
         },
@@ -98,10 +120,24 @@ function setup(peerHandler: (endpoint: string, event: string, args: unknown[]) =
             clearStackTags: vi.fn(),
         },
     };
-    return { runtime, runtimeTyped: runtime as unknown as Runtime, localStacks, rows, statuses, events };
+    return { runtime, runtimeTyped: runtime as unknown as Runtime, localStacks, rows, statuses, events, sessions };
 }
 
 const INPUT: MoveStackInput = { stackName: "web", source: "", target: "node-b" };
+
+function snapshotSummary(snapshotId = "20260101-120000-abcd"): SnapshotSummary {
+    return {
+        snapshotId,
+        stackName: "web",
+        createdAt: "2026-01-01T00:00:00.000Z",
+        sizeBytes: 100,
+        nodeId: "node-a",
+        impilaVersion: "1.5.0",
+        consistency: "stopped",
+        warnings: [],
+        volumes: [],
+    };
+}
 
 describe("moveStack", () => {
     it("moves a local stack to a paired node: stop, import/start, delete, migrate tags", async () => {
@@ -518,6 +554,244 @@ describe("moveStack", () => {
             truncated: false,
         });
         await expect(moveStack(harness.runtimeTyped, sink, 7, { ...INPUT, copyData: true })).rejects.toThrow(/unsupported file type/);
+        expect(localStack.stop).not.toHaveBeenCalled();
+    });
+
+    it("moves a local stack to a move-v2 target: capture to the target store, restore remotely, migrate tags and delete the source", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event, args) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                expect(args).toEqual(["web", "20260101-120000-abcd", true]);
+                return { ok: true, stackName: "web" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["snapshot-store", "move-v2"]));
+        harness.statuses.set("node-b", "online");
+        const sendAgentEvent = vi.fn();
+        harness.sessions.set("browser-1", { userID: 7, endpoint: "node-peer", sendAgentEvent });
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onProgress?.("starting");
+            input.onProgress?.("stopping");
+            input.onProgress?.("capturing");
+            input.onProgress?.("uploading");
+            input.onProgress?.("finalizing");
+            input.onProgress?.("restarting");
+            return snapshotSummary();
+        });
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, INPUT);
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b", mode: "v2" });
+        expect(createStackSnapshotMock).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            sink,
+            { userId: 7, endpoint: "" },
+            expect.objectContaining({ stackName: "web", target: "node-b", lock: false, onProgress: expect.any(Function) }),
+        );
+        expect(harness.events.map((entry) => entry.event)).toEqual(["getStack", MIGRATION_RESTORE_EVENT]);
+        expect(localStack.stop).not.toHaveBeenCalled();
+        expect(localStack.start).not.toHaveBeenCalled();
+        expect(localStack.delete).toHaveBeenCalledTimes(1);
+        expect(harness.runtime.accessControl.setStackTagsInternal).toHaveBeenCalledWith(7, "node-b", "web", ["media"]);
+        expect(harness.runtime.accessControl.clearStackTags).toHaveBeenCalledWith("", "web");
+        // The target migrationRestore handler owns staged-snapshot cleanup.
+        expect(deleteStackSnapshotMock).not.toHaveBeenCalled();
+        const progress = sendAgentEvent.mock.calls
+            .filter((call) => call[0] === MOVE_PROGRESS_EVENT)
+            .map((call) => call[1] as { ok: boolean; endpoint: string; progress: { stackName: string; phase: string } });
+        expect(progress.every((entry) => entry.ok === true && entry.endpoint === "" && entry.progress.stackName === "web")).toBe(true);
+        expect(progress.map((entry) => entry.progress.phase)).toEqual([
+            "preflight",
+            "stopping",
+            "capturing",
+            "uploading",
+            "finalizing",
+            "finalizing",
+            "restoring",
+            "starting-target",
+            "deleting-source",
+            "done",
+        ]);
+        expect(harness.runtime.authz.canViewStack).toHaveBeenCalledWith({ id: 7, role: "admin" }, "", "web");
+    });
+
+    it("clones locally with keepSource: keeps the source and its tags but still migrates target tags and cleans up", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: true, stackName: "web" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        const sendAgentEvent = vi.fn();
+        harness.sessions.set("browser-1", { userID: 7, endpoint: "", sendAgentEvent });
+        createStackSnapshotMock.mockResolvedValue(snapshotSummary());
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, { ...INPUT, keepSource: true });
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b", mode: "v2" });
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.clearStackTags).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.setStackTagsInternal).toHaveBeenCalledWith(7, "node-b", "web", ["media"]);
+        expect(deleteStackSnapshotMock).not.toHaveBeenCalled();
+        const phases = sendAgentEvent.mock.calls
+            .filter((call) => call[0] === MOVE_PROGRESS_EVENT)
+            .map((call) => (call[1] as { progress: { phase: string } }).progress.phase);
+        expect(phases).toContain("starting-target");
+        expect(phases).not.toContain("deleting-source");
+        expect(phases[phases.length - 1]).toBe("done");
+    });
+
+    it("leaves the source and staged cleanup to the target when the target restore fails", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: false, msg: "restore failed on target" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        const sendAgentEvent = vi.fn();
+        harness.sessions.set("browser-1", { userID: 7, endpoint: "", sendAgentEvent });
+        createStackSnapshotMock.mockResolvedValue(snapshotSummary());
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toBeInstanceOf(StackMoveError);
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(/restore failed on target/);
+        expect(localStack.stop).not.toHaveBeenCalled();
+        expect(localStack.start).not.toHaveBeenCalled();
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.setStackTagsInternal).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.clearStackTags).not.toHaveBeenCalled();
+        expect(deleteStackSnapshotMock).not.toHaveBeenCalled();
+        const failed = sendAgentEvent.mock.calls
+            .filter((call) => call[0] === MOVE_PROGRESS_EVENT)
+            .map((call) => (call[1] as { progress: { phase: string; message?: string } }).progress)
+            .find((entry) => entry.phase === "failed");
+        expect(failed?.message).toBe("restore failed on target");
+    });
+
+    it("leaves staged cleanup to the target after migrationRestore was invoked and reports the remote error", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: false, msg: "remote restore failed" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockResolvedValue(snapshotSummary());
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(/remote restore failed/);
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(deleteStackSnapshotMock).not.toHaveBeenCalled();
+    });
+
+    it("removes the staged snapshot on the source when capture finalizes and the post-finalize restart fails", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onFinalized?.(snapshotSummary());
+            throw new SnapshotError("Snapshot 20260101-120000-abcd was created, but restarting the stack failed: restart boom");
+        });
+
+        let caught: unknown;
+        try {
+            await moveStack(harness.runtimeTyped, sink, 7, INPUT);
+        } catch (error) {
+            caught = error;
+        }
+        expect(caught).toBeInstanceOf(StackMoveError);
+        expect((caught as Error).message).toContain("restart boom");
+        expect(harness.events.map((entry) => entry.event)).toEqual(["getStack"]);
+        expect(deleteStackSnapshotMock).toHaveBeenCalledWith(harness.runtimeTyped, {
+            stackName: "web",
+            snapshotId: "20260101-120000-abcd",
+            target: "node-b",
+            lock: false,
+        });
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.setStackTagsInternal).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.clearStackTags).not.toHaveBeenCalled();
+    });
+
+    it("falls back to the legacy move when the target lacks move-v2 and rejects keepSource", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "importStack") {
+                return { ok: true };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B"));
+        harness.statuses.set("node-b", "online");
+        harness.runtime.fileService.listDir.mockResolvedValue({
+            entries: [{ name: "compose.yaml", isDirectory: false, size: 32, mtimeMs: 1 }],
+            truncated: false,
+        });
+        harness.runtime.fileService.read.mockResolvedValue({
+            content: "services:\n  app:\n    image: nginx\n",
+            size: 32,
+            mtimeMs: 1,
+        });
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, INPUT);
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b" });
+        expect("mode" in result).toBe(false);
+        expect(createStackSnapshotMock).not.toHaveBeenCalled();
+        expect(harness.events.map((entry) => entry.event)).toEqual(["getStack", "importStack"]);
+        expect(localStack.stop).toHaveBeenCalledTimes(1);
+        expect(localStack.delete).toHaveBeenCalledTimes(1);
+
+        harness.events.length = 0;
+        localStack.stop.mockClear();
+        localStack.delete.mockClear();
+        await expect(moveStack(harness.runtimeTyped, sink, 7, { ...INPUT, keepSource: true })).rejects.toThrow(
+            /keepSource requires a target node that supports move-v2/,
+        );
+        expect(createStackSnapshotMock).not.toHaveBeenCalled();
+        expect(localStack.stop).not.toHaveBeenCalled();
+        expect(harness.events).toHaveLength(0);
+        await expect(moveStack(harness.runtimeTyped, sink, 7, { ...INPUT, keepSource: "yes" })).rejects.toThrow(
+            /keepSource must be a boolean/,
+        );
+
+        // keepSource is also rejected for a remote-to-local move (legacy path).
+        harness.rows.set("node-a", peerRow("node-a", "Node A", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-a", "online");
+        await expect(
+            moveStack(harness.runtimeTyped, sink, 7, { stackName: "web", source: "node-a", target: "", keepSource: true }),
+        ).rejects.toThrow(/keepSource requires a target node that supports move-v2/);
         expect(localStack.stop).not.toHaveBeenCalled();
     });
 });

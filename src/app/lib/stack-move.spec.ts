@@ -7,11 +7,17 @@ vi.mock("./socket", () => ({ emitTopAck }));
 import {
     MOVE_STACK_DATA_TIMEOUT_MS,
     MOVE_STACK_TIMEOUT_MS,
+    MOVE_V2_CAPABILITY,
     defaultMoveTarget,
+    isMoveProgressForStack,
+    moveProgressLabel,
     moveStack,
     moveTargetOptions,
+    peerSupportsMoveV2,
     withMoveTimeout,
 } from "./stack-move";
+
+const translatePhase = (key: string): string => (key === "stacks.move.progress.phases.preflight" ? "Checking target" : key);
 
 beforeEach(() => {
     emitTopAck.mockReset();
@@ -49,11 +55,30 @@ describe("stack move RPC wrapper", () => {
         });
     });
 
-    it("uses a ten-minute timeout and maps timeout and rejection to translated errors", async () => {
+    it("only includes keepSource when it is true", async () => {
+        emitTopAck.mockResolvedValue({ ok: true, stackName: "demo", source: "", target: "node-b" });
+        await moveStack({ stackName: "demo", source: "", target: "node-b", keepSource: false });
+        expect(emitTopAck).toHaveBeenLastCalledWith("moveStack", {
+            stackName: "demo",
+            source: "",
+            target: "node-b",
+            copyData: false,
+        });
+        await moveStack({ stackName: "demo", source: "", target: "node-b", keepSource: true });
+        expect(emitTopAck).toHaveBeenLastCalledWith("moveStack", {
+            stackName: "demo",
+            source: "",
+            target: "node-b",
+            copyData: false,
+            keepSource: true,
+        });
+    });
+
+    it("uses a ten-minute budget for a local-only request and maps timeout and rejection to translated errors", async () => {
         expect(MOVE_STACK_TIMEOUT_MS).toBe(600000);
         vi.useFakeTimers();
         emitTopAck.mockReturnValue(new Promise(() => {}));
-        const pending = moveStack({ stackName: "demo", source: "node-a", target: "" });
+        const pending = moveStack({ stackName: "demo", source: "", target: "" });
         await vi.advanceTimersByTimeAsync(MOVE_STACK_TIMEOUT_MS - 1);
         expect(emitTopAck).toHaveBeenCalledTimes(1);
         await vi.advanceTimersByTimeAsync(1);
@@ -72,15 +97,43 @@ describe("stack move RPC wrapper", () => {
         });
     });
 
-    it("waits longer when local stack data is being streamed", async () => {
-        expect(MOVE_STACK_DATA_TIMEOUT_MS).toBe(1800000);
+    it("uses a two-hour budget whenever either endpoint is remote", async () => {
+        expect(MOVE_STACK_DATA_TIMEOUT_MS).toBe(2 * 60 * 60 * 1000);
         vi.useFakeTimers();
         emitTopAck.mockReturnValue(new Promise(() => {}));
-        const pending = moveStack({ stackName: "demo", source: "", target: "node-b", copyData: true });
+        const pending = moveStack({ stackName: "demo", source: "node-a", target: "" });
         await vi.advanceTimersByTimeAsync(MOVE_STACK_TIMEOUT_MS);
         expect(vi.getTimerCount()).toBe(1);
         await vi.advanceTimersByTimeAsync(MOVE_STACK_DATA_TIMEOUT_MS - MOVE_STACK_TIMEOUT_MS);
         await expect(pending).resolves.toEqual({
+            ok: false,
+            msg: "stacks.move.errors.timeout",
+            msgi18n: true,
+        });
+    });
+
+    it("waits two hours when local stack data is streamed", async () => {
+        vi.useFakeTimers();
+        emitTopAck.mockReturnValue(new Promise(() => {}));
+        const copied = moveStack({ stackName: "demo", source: "", target: "node-b", copyData: true });
+        await vi.advanceTimersByTimeAsync(MOVE_STACK_TIMEOUT_MS);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(MOVE_STACK_DATA_TIMEOUT_MS - MOVE_STACK_TIMEOUT_MS);
+        await expect(copied).resolves.toEqual({
+            ok: false,
+            msg: "stacks.move.errors.timeout",
+            msgi18n: true,
+        });
+    });
+
+    it("uses the long budget for a clone even when no endpoint is remote", async () => {
+        vi.useFakeTimers();
+        emitTopAck.mockReturnValue(new Promise(() => {}));
+        const cloned = moveStack({ stackName: "demo", source: "", target: "", keepSource: true });
+        await vi.advanceTimersByTimeAsync(MOVE_STACK_DATA_TIMEOUT_MS - 1);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(cloned).resolves.toEqual({
             ok: false,
             msg: "stacks.move.errors.timeout",
             msgi18n: true,
@@ -99,6 +152,43 @@ describe("stack move RPC wrapper", () => {
         resolveRequest?.({ ok: true });
         await expect(withMoveTimeout(Promise.resolve({ ok: true }), 1000)).resolves.toEqual({ ok: true });
         expect(vi.getTimerCount()).toBe(0);
+    });
+});
+
+describe("move-v2 capability and progress events", () => {
+    it("detects the move-v2 capability on peer nodes", () => {
+        expect(MOVE_V2_CAPABILITY).toBe("move-v2");
+        expect(peerSupportsMoveV2({ capabilities: ["snapshot-store", "move-v2"] })).toBe(true);
+        expect(peerSupportsMoveV2({ capabilities: ["snapshot-store"] })).toBe(false);
+        expect(peerSupportsMoveV2({ capabilities: [] })).toBe(false);
+        expect(peerSupportsMoveV2(null)).toBe(false);
+        expect(peerSupportsMoveV2(undefined)).toBe(false);
+    });
+
+    it("matches moveProgress pushes by stack and stamped endpoint", () => {
+        const payload = {
+            ok: true,
+            progress: { stackName: "demo", phase: "capturing" },
+            endpoint: "node-a",
+        };
+        expect(isMoveProgressForStack(payload, "demo", "node-a")).toBe(true);
+        expect(isMoveProgressForStack(payload, "demo", "")).toBe(false);
+        expect(isMoveProgressForStack(payload, "other", "node-a")).toBe(false);
+        expect(isMoveProgressForStack({ ...payload, ok: false }, "demo", "node-a")).toBe(false);
+        expect(isMoveProgressForStack({ ok: true, endpoint: "node-a" }, "demo", "node-a")).toBe(false);
+        const local = { ok: true, progress: { stackName: "demo", phase: "capturing" }, endpoint: "" };
+        expect(isMoveProgressForStack(local, "demo", "")).toBe(true);
+        expect(isMoveProgressForStack(local, "demo", "node-a")).toBe(false);
+        expect(isMoveProgressForStack({ ok: true, progress: { stackName: "demo", phase: "capturing" } }, "demo", "")).toBe(false);
+    });
+
+    it("translates known move phases and falls back to the raw phase", () => {
+        expect(moveProgressLabel({ stackName: "demo", phase: "preflight" }, translatePhase)).toBe("Checking target");
+        expect(moveProgressLabel({ stackName: "demo", phase: "starting-target" }, translatePhase)).toBe("starting-target");
+        expect(moveProgressLabel({ stackName: "demo", phase: "restoring", message: "Copying volumes" }, translatePhase)).toBe(
+            "Copying volumes",
+        );
+        expect(moveProgressLabel(null, translatePhase)).toBe("");
     });
 });
 

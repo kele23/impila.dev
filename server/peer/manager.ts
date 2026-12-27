@@ -3,8 +3,10 @@ import type { Runtime } from "../runtime";
 import { hasScope, type ApiScope } from "../services/api-tokens";
 import type { NodeIdentityService } from "../services/node-identity";
 import {
+    PEER_CAPABILITIES,
     parseStoredAddresses,
     parseStoredPeerScopes,
+    normalizePeerCapabilities,
     validatePeerName,
     filterPeerListForUser,
     type LocalNodeInfo,
@@ -21,6 +23,7 @@ import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
 import { snapshotStoreHandlers } from "../ws/handlers/snapshot-store";
 import { snapshotHandlers } from "../ws/handlers/snapshots";
+import { migrationHandlers } from "../ws/handlers/migration";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
@@ -700,6 +703,7 @@ export class PeerManager {
             stackImportHandlers[event] ??
             snapshotStoreHandlers[event] ??
             snapshotHandlers[event] ??
+            migrationHandlers[event] ??
             terminalHandlers[event];
         if (!handler) {
             sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);
@@ -819,6 +823,20 @@ export class PeerManager {
     private handleInfo(peerNodeId: string, frame: PeerRpcFrame): void {
         const version = typeof frame.version === "string" ? frame.version : null;
         this.touchPeer(peerNodeId, version);
+        try {
+            const row = this.peerService.applyRemoteCapabilities(peerNodeId, normalizePeerCapabilities(frame.capabilities));
+            if (row) {
+                const state = this.states.get(peerNodeId);
+                if (state) {
+                    state.peer = row;
+                }
+            }
+        } catch (error) {
+            log.warn(
+                "peer",
+                "Ignoring invalid remote capabilities from " + peerNodeId + ": " + (error instanceof Error ? error.message : String(error)),
+            );
+        }
         if (typeof frame.name === "string") {
             try {
                 const remoteName = validatePeerName(frame.name);
@@ -1131,6 +1149,7 @@ export class PeerManager {
                 name: local.name,
                 version: this.runtime.packageVersion,
                 url: local.url,
+                capabilities: [...PEER_CAPABILITIES],
             });
         } catch (error) {
             log.error("peer", "Failed to send peer info: " + (error instanceof Error ? error.message : String(error)));

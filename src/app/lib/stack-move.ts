@@ -1,16 +1,70 @@
 import { emitTopAck } from "./socket";
 import type { MoveStackInput, MoveStackRes, PeerStatus, SelectOption } from "./types";
 
-/** Moving a stack stops it, copies files, starts it on the target and deletes the source. */
+/** Guard for local-only requests; real cross-node moves use the long budget below. */
 export const MOVE_STACK_TIMEOUT_MS = 10 * 60 * 1000;
-/** Data streaming can transfer up to 1 GiB in 1 MiB chunks, so allow more time. */
-export const MOVE_STACK_DATA_TIMEOUT_MS = 30 * 60 * 1000;
+/**
+ * Cross-node moves stream the stack directory and volumes while the server may spend 30 minutes
+ * on the remote restore alone; allow two hours. A timeout only reports the failure locally.
+ */
+export const MOVE_STACK_DATA_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+
+/** Peer capability advertising volume-preserving migration v2 (mirrors server/services/peers.ts). */
+export const MOVE_V2_CAPABILITY = "move-v2";
+
+/** Agent event emitted by the source node while a v2 move runs. */
+export const MOVE_PROGRESS_EVENT = "moveProgress";
 
 export interface MoveTargetNode {
     endpoint: string;
     name: string;
     isLocal?: boolean;
     status?: PeerStatus;
+    capabilities?: string[];
+}
+
+/** Live progress of a v2 move, pushed by the node that owns the source stack. */
+export interface MoveProgress {
+    stackName: string;
+    phase: string;
+    message?: string;
+}
+
+/** Agent event payload; the backend session stamps the emitting endpoint. */
+export interface MoveProgressPayload {
+    ok?: boolean;
+    progress?: MoveProgress;
+    endpoint?: string;
+}
+
+/** True when a peer node advertises the move-v2 capability. */
+export function peerSupportsMoveV2(node: { capabilities?: string[] } | null | undefined): boolean {
+    return Array.isArray(node?.capabilities) && node.capabilities.includes(MOVE_V2_CAPABILITY);
+}
+
+/** True when a moveProgress push belongs to the given stack on the endpoint that emitted it. */
+export function isMoveProgressForStack(payload: MoveProgressPayload | null | undefined, stackName: string, endpoint = ""): boolean {
+    if (!payload || payload.ok === false || !payload.progress) {
+        return false;
+    }
+    if (payload.progress.stackName !== stackName) {
+        return false;
+    }
+    // The session stamps the emitting endpoint explicitly ("" for local-source v2 moves).
+    return payload.endpoint === endpoint;
+}
+
+/** Display text for one progress event; the translated phase or raw fallback, unless a message is given. */
+export function moveProgressLabel(progress: MoveProgress | null | undefined, translateFn: (key: string) => string): string {
+    if (!progress) {
+        return "";
+    }
+    if (progress.message) {
+        return progress.message;
+    }
+    const key = `stacks.move.progress.phases.${progress.phase}`;
+    const translated = translateFn(key);
+    return translated === key ? progress.phase : translated;
 }
 
 function timeoutResult<T extends MoveStackRes>(key: string): T {
@@ -21,7 +75,7 @@ function timeoutResult<T extends MoveStackRes>(key: string): T {
     } as T;
 }
 
-/** The socket drops pending acks on disconnect; never leave a multi-minute move spinning forever. */
+/** The socket drops pending acks on disconnect; time out locally while the server move may still run. */
 export function withMoveTimeout<T extends MoveStackRes>(request: Promise<T>, timeoutMs = MOVE_STACK_TIMEOUT_MS): Promise<T> {
     return new Promise<T>((resolve) => {
         let settled = false;
@@ -55,14 +109,22 @@ export function withMoveTimeout<T extends MoveStackRes>(request: Promise<T>, tim
 }
 
 export function moveStack(input: MoveStackInput): Promise<MoveStackRes> {
+    const payload: Record<string, unknown> = {
+        stackName: input.stackName,
+        source: input.source,
+        target: input.target,
+        copyData: input.copyData === true,
+    };
+    if (input.keepSource === true) {
+        payload.keepSource = true;
+    }
+    // Any move touching another node may stream the stack directory and volumes (legacy
+    // copyData or migration v2), so give it the long budget.
+    const crossNode = input.source !== "" || input.target !== "";
+    const longRunning = crossNode || input.copyData === true || input.keepSource === true;
     return withMoveTimeout(
-        emitTopAck<MoveStackRes>("moveStack", {
-            stackName: input.stackName,
-            source: input.source,
-            target: input.target,
-            copyData: input.copyData === true,
-        }),
-        input.copyData === true ? MOVE_STACK_DATA_TIMEOUT_MS : MOVE_STACK_TIMEOUT_MS,
+        emitTopAck<MoveStackRes>("moveStack", payload),
+        longRunning ? MOVE_STACK_DATA_TIMEOUT_MS : MOVE_STACK_TIMEOUT_MS,
     );
 }
 

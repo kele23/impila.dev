@@ -299,7 +299,10 @@ exchanged. No application frame crosses before the encrypted `ready` exchange.
   stored as `remote_version` and shown in the UI; `name` is stored as `remote_name` and updates
   the local label only while it still matches the previous remote name; `last_seen_at` is
   updated. `updateLocalNode` pushes a fresh `info` frame so renames propagate live. Protocol
-  compatibility is enforced only by the hello `v: 1` check; the package version is informational.
+ compatibility is enforced only by the hello `v: 1` check; the package version is informational.
+  The frame also carries `capabilities` (for example `snapshot-store`, `move-v2`), stored per
+  peer (migration v8) and shown in the node UI; a peer without a capability is treated as not
+  supporting it (legacy move falls back to compose files only).
 - Ping: encrypted `{ "t": "ping", "id": <number> }` → `{ "t": "pong", "id": <same> }`;
   `pingPeer` measures round-trip latency with a 5 s timeout. Offline peers return
   `Node is offline`.
@@ -329,7 +332,7 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 |---|---|
 | `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk`, `snapshotTargets`, `listStackSnapshots`, `getSnapshotSchedule`, `listSnapshotRuns`, `listSnapshotStatus` |
 | `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack`, `createStackSnapshot`, `setSnapshotSchedule`, `deleteSnapshotSchedule` |
-| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
+| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
 scope is the scope of the requested tool (`read`, `write` or `admin`, see

@@ -1,7 +1,7 @@
 # Stack snapshots, backups, migration and ops
 
-Status: phases A and B are implemented behind this document; phases C and D are specified
-here and tracked in docs/PLAN.md.
+Status: phases A, B and C are implemented behind this document; phase D is specified here
+and tracked in docs/PLAN.md.
 
 Phase A status (2026-12-27): implemented on `feat/backup-snapshots` — snapshot core,
 local and peer backup stores, manual create/list/restore/delete through the stack UI, agent
@@ -11,7 +11,15 @@ Phase B status (2026-12-27): implemented on `feat/backup-schedules` — per-stac
 schedules in an IANA timezone, retention (last N plus daily/weekly/monthly buckets), SQLite
 run history, live `snapshotJob` progress events, stack backup status badges, schedule and run
 history UI in the backup modal, agent RPCs and MCP tools (`stack_snapshot_schedule_*`,
-`stack_snapshot_runs`). Phases C-D below are design only.
+`stack_snapshot_runs`).
+
+Phase C status (2026-12-27): implemented on `feat/backup-migration` — peer capability
+negotiation (`capabilities` in the info frame, SQLite migration v8), volume-preserving
+`moveStack` v2 for local source to a capable paired target (staged snapshot in the target's
+store, target-side restore with checksum verification, `keepSource` clone, progress events,
+staged-snapshot cleanup), peer-only `migrationRestore` event, admin-only local node drain with
+dry-run preflight, MoveStackModal clone/progress support and a node-drain dialog. Phase D
+below is design only.
 
 ## Why
 
@@ -286,6 +294,49 @@ Implemented on `feat/backup-schedules` as specified below. Implementation detail
 
 ### Migration v2 (phase C)
 
+Implemented on `feat/backup-migration`. Details and scope decisions:
+
+- **Capabilities**: the encrypted `info` frame now advertises `capabilities: ["snapshot-store",
+  "move-v2"]`; peers store the received list (migration v8, `peer.capabilities`) and expose it
+  to the UI. A target without `move-v2` falls back to the legacy move (compose files only).
+- **Move v2**: used when the source is the local node and the target is a paired node that
+  advertises `move-v2`; a move whose source is a paired node keeps the legacy path for
+  compatibility (volumes are not moved). The source captures the stack (directory + declared
+  named volumes) into the target's local backup store under the source node's namespace using
+  the existing snapshot pipeline and shared stack locks; the target then restores that staged
+  snapshot as the same stack name with volumes resolved for the target project, checksum
+  verification and optional start, through the peer-only `migrationRestore` event (admin peer
+  scope, owner derived from the calling peer session). Stack files and volume data are now
+  moved; the legacy 1 GiB / 5000-entry limits and `copyData` text mode do not apply to v2.
+- **keepSource / clone** (`keepSource: true`): the target stack is created and started while
+  the source stack and its tags are left in place; the staged snapshot is still removed
+  afterwards. `keepSource` is rejected for legacy-only targets instead of silently dropping
+  volumes.
+- **Failure and cleanup**: a failed capture leaves the source as it was (the snapshot engine
+  restarts it if it was running); a failed target restore leaves the source intact and removes
+  the target stack/volumes (for v2 restores, including a failed start); a failed source
+  deletion after a successful target restore reports that the stack is running on the target
+  while the source remains. The target removes the staged snapshot after the restore attempt
+  (success or failure) so a timed-out request cannot race cleanup; the source removes it only
+  when the capture succeeded but the restore request was never sent.
+- **Progress**: a v2 move emits `moveProgress` agent events
+  (`{ ok: true, endpoint: "", progress: { stackName, phase, message? } }`, phases `preflight`, `stopping`,
+  `capturing`, `uploading`, `finalizing`, `restoring`, `starting-target`, `deleting-source`,
+  `done`, `failed`) only to sessions whose user can view the stack. The move modal shows the
+  phase while a v2 move runs.
+- **Node drain**: top-level `drainNode` WS event (admin only) and `node_drain` MCP tool (admin)
+  run on the local node: candidates are the local managed stacks the user can manage (or an
+  explicit `stackNames` list, with per-stack access failures reported). Dry-run performs
+  preflight (target online/admin/capability, target stack collisions, create access) and
+  reports planned/failed stacks without changing anything; a real drain moves stacks
+  sequentially and stops at the first failure. The Nodes page offers an admin-only drain
+  dialog for the local node; draining a paired node starts from that node's UI.
+- **MCP / UI**: new tools `stack_move` (admin, because it can remove the source stack) and
+  `node_drain` (admin); MoveStackModal shows
+  the clone option only for v2-capable targets and warns when volumes will stay behind.
+- **Compatibility**: peers without capabilities keep the old move protocol; the snapshot
+  format and existing peer-store events are unchanged.
+
 - Reuse the snapshot pipeline for `moveStack`: capture the stack data set (directory + named
   volumes), stream it to the target node through the peer tunnel, restore as the stack there
   with volume names resolved for the target project, verify checksums, then remove the source.
@@ -336,13 +387,13 @@ Implemented on `feat/backup-schedules` as specified below. Implementation detail
    restore/delete through agent RPCs, MCP tools and a minimal stack UI; tests.
 2. **Phase B (implemented)**: schedules, retention, run history, progress/job events.
    Backup failure/staleness alert delivery is wired in phase D.
-3. Phase C: migration v2 (volumes, streaming, verify, clone, node drain).
+3. **Phase C (implemented)**: migration v2 (volumes, streaming, verify, clone, node drain).
 4. Phase D: ops automation (alerts, update policy with backup, prune, placement).
 
 Each phase is a separate stacked feature branch/PR; phase A does not change the existing
 stack-move protocol or database schema (the local store path is configuration; snapshot
 metadata lives in the store manifest). Phase B adds SQLite migration v7 for schedules and
-runs.
+runs; phase C adds migration v8 for peer capabilities.
 
 ## Phase A known limitations
 
@@ -353,3 +404,7 @@ runs.
 - Named volumes declared `external: true` are intentionally skipped and reported as warnings.
 - Browser UI and agent RPCs are limited to the node that owns the stack: a user must address
   that node (the UI does this through the selected endpoint).
+- Migration v2 only applies to moves whose source is the local node and whose target advertises
+  `move-v2`; moving from a paired source to the local node still uses the legacy file-only
+  protocol. Node drain starts on the local node; draining a paired node must be requested from
+  that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
