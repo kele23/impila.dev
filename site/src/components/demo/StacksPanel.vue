@@ -49,7 +49,7 @@ function statusChip(status: DemoStack["status"]): string {
               <h2>{{ item.name }}</h2>
               <p>{{ item.description }}</p>
             </div>
-            <span class="d-chip" :class="statusChip(item.status)">{{ item.status }}</span>
+            <span class="d-chip d-chip--dot" :class="statusChip(item.status)"><span class="d-chip__dot" aria-hidden="true"></span>{{ item.status }}</span>
           </header>
           <div class="stack-card__meta">
             <span><DemoIcon name="file-text" /> <span class="mono">/opt/stacks/{{ item.name }}</span></span>
@@ -104,7 +104,7 @@ function statusChip(status: DemoStack["status"]): string {
         <div>
           <div class="stack-title">
             <h2 id="stacks-title">{{ stack.name }}</h2>
-            <span class="d-chip" :class="statusChip(stack.status)">{{ stack.status }}</span>
+            <span class="d-chip d-chip--dot" :class="statusChip(stack.status)"><span class="d-chip__dot" aria-hidden="true"></span>{{ stack.status }}</span>
           </div>
           <p class="stack-path mono">/opt/stacks/{{ stack.name }}/compose.yaml</p>
           <p class="stack-desc">{{ stack.description }}</p>
@@ -174,8 +174,8 @@ function statusChip(status: DemoStack["status"]): string {
                 </td>
                 <td class="mono service-image" :title="service.image">{{ service.image }}</td>
                 <td>
-                  <span class="d-chip d-chip--sm" :class="service.status === 'running' ? 'd-chip--ok' : 'd-chip--warn'">
-                    {{ service.status }}
+                  <span class="d-chip d-chip--sm d-chip--dot" :class="service.status === 'running' ? 'd-chip--ok' : 'd-chip--warn'">
+                    <span class="d-chip__dot" aria-hidden="true"></span>{{ service.status }}
                   </span>
                 </td>
                 <td class="mono">{{ service.port ? `:${service.port}` : "internal" }}</td>

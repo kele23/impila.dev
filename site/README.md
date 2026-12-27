@@ -5,7 +5,7 @@ Public marketing site and interactive demo for impila, built with Astro, Vue and
 ## What is in this directory
 
 - **Landing page** (`src/pages/index.astro`, `src/styles/landing.css`) - product story, feature sections, peer mesh diagram, security, MCP and install instructions.
-- **Live demo** (`src/pages/demo.astro`, `src/components/demo/`, `src/styles/demo.css`) - a console with Dashboard, Stacks, Nodes and MCP tabs.
+- **Live demo** (`src/pages/demo.astro`, `src/components/demo/`, `src/styles/demo.css`) - a console with Dashboard, Stacks, Nodes and MCP tabs. Its topbar, tab strip, stat strip, stack rows, quick-action grid and node key/value panel follow the real app components and tokens; the `Recent activity` panel is a clearly marked demo preview of a possible future impila feature.
 - **Fake backend** (`worker/`, `shared/demo.ts`) - Cloudflare Worker + Durable Object with a seeded home lab. No Docker, no real hosts and no credentials are involved.
 - **Brand assets** (`public/`) - Offset Panes mark, favicons, JetBrains Mono and product screenshots copied from `docs/brand/impila` and `docs/screenshots`.
 - **Social image** (`public/og.png`) - 1200 x 630 Open Graph card.

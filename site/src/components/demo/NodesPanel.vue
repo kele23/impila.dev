@@ -36,7 +36,7 @@ function isReadOnly(permissions: Scope[]): boolean {
       <header class="panel__head">
         <h2><DemoIcon name="server" /> This node</h2>
         <span class="panel__spacer"></span>
-        <span class="d-chip d-chip--ok">online</span>
+        <span class="d-chip d-chip--dot d-chip--ok"><span class="d-chip__dot" aria-hidden="true"></span>online</span>
       </header>
       <div class="node-self__body">
         <div class="node-self__identity">
@@ -68,8 +68,8 @@ function isReadOnly(permissions: Scope[]): boolean {
             <div class="peer-card__name">
               <span class="d-dot" :class="peer.status === 'online' ? 'd-dot--ok' : 'd-dot--warn'"></span>
               <h3>{{ peer.name }}</h3>
-              <span class="d-chip d-chip--sm" :class="peer.status === 'online' ? 'd-chip--ok' : 'd-chip--warn'">
-                {{ peer.status }}
+              <span class="d-chip d-chip--sm d-chip--dot" :class="peer.status === 'online' ? 'd-chip--ok' : 'd-chip--warn'">
+                <span class="d-chip__dot" aria-hidden="true"></span>{{ peer.status }}
               </span>
             </div>
             <DemoButton

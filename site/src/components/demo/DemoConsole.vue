@@ -33,6 +33,10 @@ let clockTimer: number | undefined;
 const activeLabel = computed(
   () => tabs.find((item) => item.id === tab.value)?.label ?? "Dashboard",
 );
+const crumbLabel = computed(() => {
+  if (tab.value === "stacks" && selectedStack.value) return `Stacks / ${selectedStack.value}`;
+  return activeLabel.value;
+});
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error && error.message) return error.message;
@@ -157,64 +161,51 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="demo-console" :aria-busy="loading || undefined">
-    <aside class="console-side">
-      <div class="console-side__brand">
-        <a class="brand" href="/" aria-label="impila home">
-          <img src="/brand/mark.svg" width="30" height="30" alt="" />
+    <header class="console-top">
+      <div class="console-top__left">
+        <a class="brand console-brand" href="/" aria-label="impila home">
+          <img src="/brand/mark.svg" width="22" height="22" alt="" />
           <span class="brand__word">impil<span class="brand__a">a</span></span>
         </a>
-        <span class="demo-badge">demo</span>
+        <span class="console-crumbs" aria-current="page">{{ crumbLabel }}</span>
       </div>
-      <nav class="console-nav" aria-label="Demo sections">
-        <button
-          v-for="item in tabs"
-          :key="item.id"
-          class="console-nav__item"
-          :class="{ 'is-active': tab === item.id }"
-          type="button"
-          :aria-current="tab === item.id ? 'page' : undefined"
-          @click="changeTab(item.id)"
-        >
-          <DemoIcon :name="item.icon" />
-          <span>{{ item.label }}</span>
-          <span v-if="item.id === 'stacks' && state" class="console-nav__count">{{ state.stacks.length }}</span>
-          <span v-else-if="item.id === 'nodes' && state" class="console-nav__count">{{ state.peers.length + 1 }}</span>
-        </button>
-      </nav>
-      <div class="console-side__foot">
-        <div v-if="state" class="side-node">
+      <div class="console-top__actions">
+        <span class="console-node-pill">
           <span class="d-dot d-dot--ok"></span>
-          <div>
-            <strong>{{ state.node.name }}</strong>
-            <span>this node · {{ state.node.dockerMode }}</span>
-          </div>
-        </div>
-        <p class="side-note">Sandboxed demo. No real containers were harmed.</p>
+          <span>{{ state ? state.node.name + " · online" : "This node" }}</span>
+        </span>
+        <span class="demo-badge">demo</span>
+        <button
+          class="d-btn d-btn--ghost console-reset"
+          type="button"
+          :disabled="busyKey !== null || loading"
+          @click="resetDemo"
+        >
+          <span v-if="busyKey === 'demo.reset'" class="d-spinner" aria-hidden="true"></span>
+          <DemoIcon v-else name="rotate" />
+          <span>Reset demo</span>
+        </button>
       </div>
-    </aside>
+    </header>
+
+    <nav class="console-tabs" aria-label="Demo sections">
+      <button
+        v-for="item in tabs"
+        :key="item.id"
+        class="console-tab"
+        :class="{ 'is-active': tab === item.id }"
+        type="button"
+        :aria-current="tab === item.id ? 'page' : undefined"
+        @click="changeTab(item.id)"
+      >
+        <DemoIcon :name="item.icon" />
+        <span>{{ item.label }}</span>
+        <span v-if="item.id === 'stacks' && state" class="console-tab__count">{{ state.stacks.length }}</span>
+        <span v-else-if="item.id === 'nodes' && state" class="console-tab__count">{{ state.peers.length + 1 }}</span>
+      </button>
+    </nav>
 
     <div class="console-main">
-      <header class="console-top">
-        <div class="console-top__crumb">
-          <span>Home lab</span>
-          <DemoIcon name="chevron-right" />
-          <strong>{{ activeLabel }}</strong>
-        </div>
-        <div class="console-top__actions">
-          <span class="console-top__status"><span class="d-dot d-dot--ok"></span> Fake backend</span>
-          <button
-            class="d-btn d-btn--ghost"
-            type="button"
-            :disabled="busyKey !== null || loading"
-            @click="resetDemo"
-          >
-            <span v-if="busyKey === 'demo.reset'" class="d-spinner" aria-hidden="true"></span>
-            <DemoIcon v-else name="rotate" />
-            <span>Reset demo</span>
-          </button>
-        </div>
-      </header>
-
       <div v-if="loadError" class="demo-error" role="alert">
         <span class="demo-error__icon"><DemoIcon name="x" /></span>
         <div>
@@ -245,6 +236,7 @@ onBeforeUnmount(() => {
           @refresh="refresh"
           @action="runAction"
           @open-stack="openStack"
+          @open-workspace="changeTab('stacks')"
         />
         <StacksPanel
           v-else-if="tab === 'stacks'"
