@@ -2,8 +2,8 @@
 
 impila exposes a [Model Context Protocol](https://modelcontextprotocol.io/) server over
 **Streamable HTTP** at `/mcp`. MCP clients can list stacks, read and write files, control
-services and run bounded commands using a scoped personal access token (PAT), on this
-instance or on paired mesh peers.
+services and run bounded commands using a scoped personal access token (PAT) or an OAuth 2.1
+access token, on this instance or on paired mesh peers.
 
  > Scope: local instance and paired mesh peers selected with the optional `node` argument.
  > Settings endpoints are not exposed through MCP. The server is stateless and returns JSON
@@ -39,10 +39,15 @@ instance or on paired mesh peers.
 Clients that speak MCP over HTTP should use JSON responses (no SSE stream is kept open).
 The server replies to `initialize` with `serverInfo.name: "impila"`.
 
+OAuth-capable MCP clients can skip the static token: start the client's OAuth flow against
+`https://<your-impila>:5001/mcp`; it discovers the metadata endpoints, registers dynamically
+and opens the browser consent page where a signed-in impila user approves the requested scopes.
+
 ## Authentication and scopes
 
-- Every `/mcp` request needs `Authorization: Bearer imp_...`; missing, invalid, revoked or
-  expired tokens get `401` with `WWW-Authenticate: Bearer`.
+- Every `/mcp` request needs `Authorization: Bearer <pat-or-oauth-access-token>`; missing,
+  invalid, revoked, expired or wrong-resource tokens get `401` with
+  `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource"`.
 - Enabling `IMPILA_DISABLE_AUTH` / auth-disabled mode does **not** bypass MCP
   authentication: a PAT is always required.
 - Scopes are hierarchical and stored with their implied lower scopes:
@@ -57,6 +62,49 @@ The server replies to `initialize` with `serverInfo.name: "impila"`.
   updated on successful authentication. The list API never returns a token value or hash.
 - Tools the token's scopes do not allow are not listed in `tools/list` and are rejected if
   called directly.
+
+## OAuth 2.1
+
+OAuth 2.1 is implemented as a first-party authorization server for the MCP resource; it uses
+the existing impila user accounts, passkeys/passwords, instance grants and tag permissions.
+
+- **Discovery** - `GET /.well-known/oauth-protected-resource` (and
+  `/.well-known/oauth-protected-resource/mcp`) returns the protected resource metadata for
+  `<origin>/mcp`; `GET /.well-known/oauth-authorization-server` returns the authorization
+  server metadata (authorization, token, registration and revocation endpoints, `code`
+  response type, `authorization_code`/`refresh_token` grants, PKCE `S256` and the
+  `read`/`write`/`admin` scopes).
+- **Dynamic client registration** - `POST /oauth/register` implements RFC 7591. Redirect
+  URIs must be `https://` or loopback `http://localhost`/`127.0.0.1`/`[::1]`; fragments
+  and credentials are rejected. Clients register as public (`none`, PKCE required) or
+  confidential (`client_secret_basic`/`client_secret_post`); secrets are stored hashed.
+- **Authorization and consent** - `GET /oauth/authorize` validates the client, exact
+  redirect URI, `response_type=code`, PKCE `S256`, scopes and the `resource` indicator,
+  then redirects the browser to the SPA route `/oauth/consent`. If the user is not signed
+  in, the normal impila login/setup screen is shown first. The consent page shows the client
+  name, resource, redirect URI and requested scopes (with explicit warnings for `write` and
+  `admin`) and calls the authenticated WS RPCs `getOAuthConsentRequest` and
+  `decideOAuthConsent`; the server returns the final client redirect with `code` (or
+  `error=access_denied`), `state` and `iss`. Authorization codes are hashed, single-use
+  and expire after 5 minutes.
+- **Tokens** - `POST /oauth/token` accepts `application/x-www-form-urlencoded` or JSON.
+  `authorization_code` requires the PKCE `code_verifier` and matching `redirect_uri`;
+  access tokens expire after 1 hour and refresh tokens after 30 days. Refresh tokens rotate on
+  every use; presenting a rotated or revoked refresh token revokes the whole token family
+  (theft/replay protection). Refresh requests may narrow scopes but never widen them. Access
+  tokens are stored as hashed `api_token` rows with `kind='oauth'`, bound to
+  `<origin>/mcp` as their resource and still enforce the token owner's live user, instance
+  and tag grants. They do not appear in the personal API token list.
+- **Revocation** - `POST /oauth/revoke` (RFC 7009) revokes an access token or a refresh
+  token's whole family for the authenticated client and returns `200` even for unknown
+  tokens.
+- **Security** - PKCE `S256` is mandatory, authorization codes and refresh tokens are
+  single-use/rotating, redirect URIs are exact-match, resource indicators are restricted to
+  the canonical `/mcp` URL, and registration/token/revocation endpoints are rate-limited per
+  IP. OAuth tokens never bypass `IMPILA_DISABLE_AUTH`: consent always requires a real
+  logged-in user. Set `IMPILA_PUBLIC_URL` (or `--publicUrl`) to the external origin behind
+  a reverse proxy so metadata, redirects and token audiences are stable; otherwise the
+  request origin is used.
 
 ## Tools
 
@@ -148,7 +196,8 @@ denied peer scope returns `forbidden`. Settings are never exposed over the tunne
   MCP clients) are allowed. No CORS headers are sent for browser clients.
 - Rate limits are process-local: 120 requests/minute per token and 20 authentication
   failures/minute per client IP; exceeded limits return `429` with `Retry-After`. Reverse
-  proxies can add their own limits.
+  proxies can add their own limits. OAuth registration, token and revocation endpoints have
+  their own per-IP limits; exceeding registration/token limits returns `429`.
 - Every executed tool call is written to the `mcp_audit` table (`token_id`, `user_id`, `tool`,
   `required_scope`, `ok`, `error_code`, `duration_ms`, `created_at`). Arguments, commands and
   secrets are not stored. Audit failures never break a tool response.
@@ -156,19 +205,24 @@ denied peer scope returns `forbidden`. Settings are never exposed over the tunne
 ## Operational notes
 
 - No extra environment variables are required; the endpoint uses the existing
-  `IMPILA_*` configuration (port/host/data/stacks/TLS).
+  `IMPILA_*` configuration (port/host/data/stacks/TLS). Set `IMPILA_PUBLIC_URL` when
+  using a reverse proxy or a non-default external origin for OAuth metadata and tokens.
 - The endpoint lives at `/mcp` (not under `/api`). When using a reverse proxy, forward
-  `/mcp` with the `Authorization` header preserved and allow `POST`.
+  `/mcp` with the `Authorization` header preserved and allow `POST`; also forward
+  `/.well-known/oauth-*`, `/oauth/*` and `/oauth/consent` for OAuth clients.
 - Tokens can be created/revoked from the account menu while logged in. There is no separate
   settings page or audit viewer yet; token metadata can be managed through the modal.
- - OAuth 2.1 and settings tools are follow-ups; see [PLAN.md](./PLAN.md). Peer-node routing
-  is described above and in [PEERING.md](./PEERING.md).
+- Settings tools remain a follow-up; see [PLAN.md](./PLAN.md). Peer-node routing is described
+  above and in [PEERING.md](./PEERING.md).
 
 ## Development
 
-Relevant code: `server/mcp/` (handler, tools, operations, output, rate limit, errors),
-`server/routes/mcp.ts`, `server/services/api-tokens.ts`, `server/services/mcp-audit.ts`,
-`server/ws/handlers/tokens.ts`, `server/peer/manager.ts`, `server/db/migrations.ts` (v2), and the account
-`ApiTokensModal.vue` component. Run `pnpm test` for token, route, tool, rate-limit and
-migration specs; `pnpm run check-ts`, `pnpm run lint`, `pnpm run fmt:check` and
-`pnpm run build` complete the checks.
+Relevant code: `server/mcp/` (handler, tools, operations, output, rate limit, errors,
+`oauth-routes.ts`), `server/routes/mcp.ts`, `server/routes/oauth/`,
+`server/routes/.well-known/`, `server/services/api-tokens.ts`,
+`server/services/oauth.ts`, `server/services/mcp-audit.ts`, `server/ws/handlers/tokens.ts`,
+`server/ws/handlers/oauth.ts`, `server/peer/manager.ts`, `server/db/migrations.ts` (v2, v6),
+the account `ApiTokensModal.vue` component and `src/app/pages/OAuthConsentPage.vue`. Run
+`pnpm test` for token, OAuth route/service, consent RPC, tool, rate-limit and migration
+specs; `pnpm run check-ts`, `pnpm run lint`, `pnpm run fmt:check` and `pnpm run build`
+complete the checks.

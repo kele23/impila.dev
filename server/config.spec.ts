@@ -7,6 +7,7 @@ const ENV_KEYS = [
     "IMPILA_DATA_DIR",
     "IMPILA_STACKS_DIR",
     "IMPILA_ENABLE_CONSOLE",
+    "IMPILA_PUBLIC_URL",
     "IMPILA_SSL_KEY",
     "IMPILA_SSL_CERT",
     "IMPILA_SSL_KEY_PASSPHRASE",
@@ -66,6 +67,7 @@ describe("loadConfig", () => {
             peerDiscoveryPort: 5355,
             peerInvite: undefined,
             peerUrl: undefined,
+            publicUrl: undefined,
         });
     });
 
@@ -82,6 +84,7 @@ describe("loadConfig", () => {
         process.env.IMPILA_PEER_DISCOVERY_PORT = "15355";
         process.env.IMPILA_PEER_INVITE = "http://node-a:5001/pair#secret";
         process.env.IMPILA_PEER_URL = "https://node-b.example";
+        process.env.IMPILA_PUBLIC_URL = "https://impila.example.com";
 
         expect(loadConfig([])).toEqual({
             sslKey: "key.pem",
@@ -96,6 +99,7 @@ describe("loadConfig", () => {
             peerDiscoveryPort: 15355,
             peerInvite: "http://node-a:5001/pair#secret",
             peerUrl: "https://node-b.example",
+            publicUrl: "https://impila.example.com",
         });
     });
 
@@ -160,5 +164,11 @@ describe("loadConfig", () => {
         expect(loadConfig([]).peerDiscoveryPort).toBe(5355);
         process.env.IMPILA_PEER_DISCOVERY_PORT = "70000";
         expect(loadConfig([]).peerDiscoveryPort).toBe(5355);
+    });
+
+    it("reads the public URL from env or CLI", () => {
+        process.env.IMPILA_PUBLIC_URL = "https://env.example.com";
+        expect(loadConfig([]).publicUrl).toBe("https://env.example.com");
+        expect(loadConfig(["--publicUrl", "https://cli.example.com/"]).publicUrl).toBe("https://cli.example.com/");
     });
 });

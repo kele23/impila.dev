@@ -9,6 +9,9 @@ import {
     ConsoleAuditRepository,
     McpAuditRepository,
     NodeIdentityRepository,
+    OAuthAuthorizationCodeRepository,
+    OAuthClientRepository,
+    OAuthRefreshTokenRepository,
     PeerInviteRepository,
     PeerRepository,
     RecoveryCodeRepository,
@@ -28,6 +31,7 @@ import { AccessControlService } from "./services/access-control";
 import { UserService } from "./services/users";
 import { PasskeyService } from "./services/passkeys";
 import { ApiTokenService } from "./services/api-tokens";
+import { OAuthService } from "./services/oauth";
 import { ConsoleAuditService } from "./services/console-audit";
 import { FileService } from "./services/files";
 import { StackService } from "./services/stacks";
@@ -110,6 +114,9 @@ export class Runtime {
     readonly settingRepo: SettingRepository;
     readonly auditRepo: ConsoleAuditRepository;
     readonly apiTokenRepo: ApiTokenRepository;
+    readonly oauthClientRepo: OAuthClientRepository;
+    readonly oauthCodeRepo: OAuthAuthorizationCodeRepository;
+    readonly oauthRefreshRepo: OAuthRefreshTokenRepository;
     readonly mcpAuditRepo: McpAuditRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
@@ -118,6 +125,7 @@ export class Runtime {
     readonly users: UserService;
     readonly passkeys: PasskeyService;
     readonly apiTokens: ApiTokenService;
+    readonly oauth: OAuthService;
     readonly consoleAudit: ConsoleAuditService;
     readonly mcpAudit: McpAuditService;
     readonly terminalService: TerminalService;
@@ -164,6 +172,9 @@ export class Runtime {
         this.peerInviteRepo = new PeerInviteRepository(this.database);
         this.auditRepo = new ConsoleAuditRepository(this.database);
         this.apiTokenRepo = new ApiTokenRepository(this.database);
+        this.oauthClientRepo = new OAuthClientRepository(this.database);
+        this.oauthCodeRepo = new OAuthAuthorizationCodeRepository(this.database);
+        this.oauthRefreshRepo = new OAuthRefreshTokenRepository(this.database);
         this.mcpAuditRepo = new McpAuditRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
@@ -179,6 +190,7 @@ export class Runtime {
         this.users = new UserService(this.userRepo, this.inviteRepo, () => new Date(), this.credentialRepo, this.recoveryCodeRepo);
         this.passkeys = new PasskeyService(this.userRepo, this.credentialRepo, this.recoveryCodeRepo);
         this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
+        this.oauth = new OAuthService(this.oauthClientRepo, this.oauthCodeRepo, this.oauthRefreshRepo, this.apiTokenRepo, this.userRepo);
         this.consoleAudit = new ConsoleAuditService(this.auditRepo, this.settings);
         this.mcpAudit = new McpAuditService(this.mcpAuditRepo);
         this.terminalService = new TerminalService(config.stacksDir, config.enableConsole);
