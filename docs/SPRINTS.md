@@ -303,6 +303,22 @@ Branch `feat/peer-mesh` (worktree `.agents/worktrees/feat/peer-mesh`); implement
       allow/deny, single bidirectional tunnel, reconnect/restart, live rename, revocation,
       Nodes UI flows, token/MCP regression and log-secret scan. Not exercised E2E (unit-tested
       only): active frame tampering/replay, unknown-peer close, 1009 frame cap, rekey, interactive
-      terminal/service actions, MCP `node` parameter (phase 3).
-- [ ] Follow-ups (phase 2/3): LAN discovery, QR, env/CLI auto-pair; remote file/compose editor;
-      MCP `node` parameter (MCP remains local-only in this release).
+      terminal/service actions. MCP node routing was added later and is unit-tested (see below).
+- [ ] Follow-ups (phase 2/3): LAN discovery, QR, env/CLI auto-pair; remote file/compose editor
+      for the browser UI.
+
+## MCP node routing (2026-12-27)
+
+Branch `feat/mcp-node-routing` (worktree `.agents/worktrees/feat/mcp-node-routing`).
+- [x] Discovery/routing: `nodes_list` returns the local node plus peers the token's user may
+      access (instance grants filtered); all 25 existing tools accept an optional `node`;
+      omitted or local nodeId stays local, unknown/ungranted nodes return structured errors.
+- [x] Peer relay: `mcpCall` peer event checks the requested tool's MCP scope against the peer
+      row (read/write/admin; `nodes_list` is not relayable), validates arguments with the tool
+      schema and runs the tool in peer mode without local user checks; the calling node enforces
+      token scope, instance and stack-tag grants, filters remote stack lists and keeps tags
+      local. Remote errors map to `conflict`/`forbidden`/`unavailable`; relays time out at 150 s.
+- [x] Tests: node listing/filtering, local-node resolution, remote routing, tag persistence on
+      remote `stack_save`, error mapping, peer-side execution/validation and peer scope denial.
+- [x] Verified: `pnpm run lint`, `pnpm run fmt:check`, `pnpm run check-ts`, `pnpm test`
+      (39 files / 315 tests), `pnpm run build`.

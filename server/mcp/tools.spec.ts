@@ -10,7 +10,7 @@ import { StackService } from "../services/stacks";
 import type { SettingsService } from "../services/settings";
 import type { TerminalService } from "../services/terminals";
 import type { ApiScope, ApiTokenPrincipal } from "../services/api-tokens";
-import { buildMcpServer, MCP_TOOLS } from "./tools";
+import { buildMcpServer, executeMcpToolForPeer, MCP_TOOLS, mcpToolScopeForPeer } from "./tools";
 
 const tempDirs: string[] = [];
 
@@ -115,10 +115,77 @@ function parseText(result: unknown) {
     return JSON.parse(text) as Record<string, unknown>;
 }
 
+function remoteRuntime(
+    options: {
+        peers?: Array<{
+            nodeId: string;
+            name: string;
+            status?: "online" | "connecting" | "offline";
+            url?: string | null;
+            version?: string | null;
+        }>;
+        instanceAllowed?: (nodeId: string) => boolean;
+        stackView?: (endpoint: string, stack: string) => boolean;
+    } = {},
+) {
+    const instanceAllowed = options.instanceAllowed ?? (() => true);
+    const stackView = options.stackView ?? (() => true);
+    const peers = (
+        options.peers ?? [{ nodeId: "peer-a", name: "Peer A", status: "online", url: "http://peer-a:5001", version: "1.5.0" }]
+    ).map((peer) => ({
+        nodeId: peer.nodeId,
+        name: peer.name,
+        url: peer.url ?? null,
+        addresses: [],
+        status: peer.status ?? "online",
+        version: peer.version ?? null,
+        scopes: ["read", "write", "admin"],
+        fingerprint: "FP-" + peer.nodeId,
+        pairingSas: null,
+        lastSeenAt: null,
+        createdAt: "2026-01-01T00:00:00.000Z",
+    }));
+    const call = vi.fn((_nodeId: string, _event: string, _args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+        reply([{ ok: true }]);
+    });
+    const peerManager = {
+        localNodeId: "local-node",
+        call,
+        listPayload: vi.fn(() => ({
+            local: { nodeId: "local-node", name: "Local", url: "http://local:5001", fingerprint: "FP-LOCAL" },
+            peers,
+        })),
+    };
+    const runtimePeers = {
+        get: vi.fn((nodeId: string) => (peers.some((peer) => peer.nodeId === nodeId) ? { node_id: nodeId } : undefined)),
+    };
+    const authz = {
+        requireUser: vi.fn((userId: number) => ({ id: userId, username: "alice", role: "user" })),
+        requireAdmin: vi.fn(),
+        requireInstanceAccess: vi.fn((_userId: number, endpoint: string) => {
+            if (!instanceAllowed(endpoint)) {
+                throw new Error("You do not have access to this instance.");
+            }
+        }),
+        requireStackAccess: vi.fn(),
+        requireStackCreate: vi.fn(),
+        canViewStack: vi.fn((_user: unknown, endpoint: string, stack: string) => stackView(endpoint, stack)),
+        canAccessInstance: vi.fn((_user: unknown, endpoint: string) => instanceAllowed(endpoint)),
+        getStackTags: vi.fn((endpoint: string, stack: string) => [endpoint + ":" + stack]),
+    };
+    const accessControl = {
+        setStackTagsInternal: vi.fn(),
+        clearStackTags: vi.fn(),
+    };
+    const { runtime } = makeRuntime({ peers: runtimePeers, peerManager, authz, accessControl });
+    return { runtime, peerManager, peers: runtimePeers, authz, accessControl };
+}
+
 describe("MCP tool registration", () => {
     it("exposes only tools allowed by the token scopes", async () => {
         const { runtime } = makeRuntime();
         const readNames = [
+            "nodes_list",
             "stacks_list",
             "stack_get",
             "stack_services_status",
@@ -613,5 +680,224 @@ describe("MCP scoped access", () => {
         expect(authz.requireStackAccess).toHaveBeenCalledTimes(1);
         expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "", "denied", "view");
         expect(authz.requireStackCreate).toHaveBeenCalledWith(7, "", undefined);
+    });
+});
+describe("MCP node routing", () => {
+    it("lists the local node and only the peers the user may access", async () => {
+        const { runtime, authz } = remoteRuntime({
+            peers: [
+                { nodeId: "peer-a", name: "Peer A", status: "online", url: "http://a:5001", version: "1.5.0" },
+                { nodeId: "peer-b", name: "Peer B", status: "offline", url: null, version: null },
+            ],
+            instanceAllowed: (endpoint) => endpoint === "peer-a",
+        });
+        const result = await withClient(runtime, principal(["read"]), (client) => client.callTool({ name: "nodes_list", arguments: {} }));
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result).nodes).toEqual([
+            { nodeId: "local-node", name: "Local", url: "http://local:5001", status: "online", version: "1.5.0", isLocal: true },
+            { nodeId: "peer-a", name: "Peer A", url: "http://a:5001", status: "online", version: "1.5.0", isLocal: false },
+        ]);
+        expect(authz.canAccessInstance).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }), "peer-b");
+    });
+
+    it("routes a node-aware tool to the peer and rewrites endpoint and tags", async () => {
+        const { runtime, peerManager, authz } = remoteRuntime();
+        peerManager.call.mockImplementation((_nodeId: string, _event: string, args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+            const toolName = (args as unknown[])[0];
+            if (toolName === "stack_get") {
+                reply([{ ok: true, stack: { name: "demo", endpoint: "", tags: ["remote"], composeYAML: "services: {}" } }]);
+                return;
+            }
+            reply([{ ok: true }]);
+        });
+        const result = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "stack_get", arguments: { stack: "demo", node: "peer-a" } }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result)).toMatchObject({
+            ok: true,
+            stack: { name: "demo", endpoint: "peer-a", tags: ["peer-a:demo"], composeYAML: "services: {}" },
+        });
+        expect(peerManager.call).toHaveBeenCalledWith("peer-a", "mcpCall", ["stack_get", { stack: "demo" }], expect.any(Function));
+        expect(authz.requireInstanceAccess).toHaveBeenCalledWith(7, "peer-a");
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "peer-a", "demo", "view");
+    });
+
+    it("filters remote stack lists with local instance and tag grants", async () => {
+        const { runtime, peerManager, authz } = remoteRuntime({
+            stackView: (endpoint, stack) => endpoint === "peer-a" && stack === "allowed",
+        });
+        peerManager.call.mockImplementation((_nodeId: string, _event: string, _args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+            reply([
+                {
+                    ok: true,
+                    stacks: [
+                        { name: "allowed", endpoint: "", tags: [] },
+                        { name: "denied", endpoint: "", tags: [] },
+                    ],
+                },
+            ]);
+        });
+        const result = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "stacks_list", arguments: { node: "peer-a" } }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result).stacks).toEqual([{ name: "allowed", endpoint: "peer-a", tags: ["peer-a:allowed"] }]);
+        expect(authz.canViewStack).toHaveBeenCalledWith(expect.objectContaining({ id: 7 }), "peer-a", "denied");
+    });
+
+    it("checks remote stack existence and stores tags locally for a new peer stack", async () => {
+        const { runtime, peerManager, authz, accessControl } = remoteRuntime();
+        peerManager.call.mockImplementation((_nodeId: string, _event: string, args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+            const toolName = (args as unknown[])[0];
+            if (toolName === "stacks_list") {
+                reply([{ ok: true, stacks: [] }]);
+                return;
+            }
+            if (toolName === "stack_save") {
+                reply([{ ok: true, stack: "new", canonical: true }]);
+                return;
+            }
+            reply([{ ok: false, msg: "Unexpected tool" }]);
+        });
+        const result = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({
+                name: "stack_save",
+                arguments: { stack: "new", compose: "services: {}", tags: ["media"], node: "peer-a" },
+            }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(peerManager.call.mock.calls[0]?.[2]).toEqual(["stacks_list", {}]);
+        expect(peerManager.call.mock.calls[1]?.[2]).toEqual(["stack_save", { stack: "new", compose: "services: {}" }]);
+        expect(authz.requireStackCreate).toHaveBeenCalledWith(7, "peer-a", ["media"]);
+        expect(accessControl.setStackTagsInternal).toHaveBeenCalledWith(7, "peer-a", "new", ["media"]);
+    });
+
+    it("maps remote tool errors, scope denials and offline peers", async () => {
+        const { runtime, peerManager } = remoteRuntime();
+        const write = (args: { node: string }) =>
+            withClient(runtime, principal(["read", "write"]), (client) =>
+                client.callTool({
+                    name: "file_write",
+                    arguments: { stack: "demo", path: "compose.yaml", content: "x", expectedMtimeMs: 1, ...args },
+                }),
+            );
+        peerManager.call.mockImplementationOnce(
+            (_nodeId: string, _event: string, _args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+                reply([{ ok: false, error: { code: "conflict", message: "stale mtime" }, output: "partial" }]);
+            },
+        );
+        expect(parseText(await write({ node: "peer-a" }))).toMatchObject({
+            ok: false,
+            error: { code: "conflict", message: "stale mtime" },
+            output: "partial",
+        });
+        peerManager.call.mockImplementationOnce(
+            (_nodeId: string, _event: string, _args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+                reply([{ ok: false, msg: "Peer lacks required scope: write" }]);
+            },
+        );
+        expect(parseText(await write({ node: "peer-a" }))).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "Peer lacks required scope: write" },
+        });
+        peerManager.call.mockImplementationOnce(
+            (_nodeId: string, _event: string, _args: unknown[], reply: (replyArgs: unknown[]) => void) => {
+                reply([{ ok: false, msg: "Node is offline" }]);
+            },
+        );
+        expect(parseText(await write({ node: "peer-a" }))).toMatchObject({
+            ok: false,
+            error: { code: "unavailable", message: "Node is offline" },
+        });
+    });
+
+    it("resolves the local node id locally and rejects unknown or ungranted nodes", async () => {
+        const { runtime, peerManager } = remoteRuntime({
+            peers: [{ nodeId: "peer-denied", name: "Denied" }],
+            instanceAllowed: () => false,
+        });
+        const listDir = vi.fn(async () => ({ entries: [], truncated: false }));
+        runtime.fileService.listDir = listDir as unknown as typeof runtime.fileService.listDir;
+        const local = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "files_list", arguments: { stack: "demo", node: "local-node" } }),
+        );
+        expect(local.isError).not.toBe(true);
+        expect(listDir).toHaveBeenCalledWith("demo", undefined);
+        expect(peerManager.call).not.toHaveBeenCalled();
+        const unknown = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "files_list", arguments: { stack: "demo", node: "missing" } }),
+        );
+        expect(parseText(unknown)).toMatchObject({
+            ok: false,
+            error: { code: "not_found", message: "Unknown node: missing" },
+        });
+        const denied = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "files_list", arguments: { stack: "demo", node: "peer-denied" } }),
+        );
+        expect(parseText(denied)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "You do not have access to this instance." },
+        });
+        expect(peerManager.call).not.toHaveBeenCalled();
+    });
+});
+
+describe("MCP peer relay execution", () => {
+    it("exposes node-aware tools with their MCP scope and excludes nodes_list", () => {
+        expect(mcpToolScopeForPeer("stack_get")).toBe("read");
+        expect(mcpToolScopeForPeer("stack_save")).toBe("write");
+        expect(mcpToolScopeForPeer("stack_delete")).toBe("admin");
+        expect(mcpToolScopeForPeer("nodes_list")).toBeUndefined();
+        expect(mcpToolScopeForPeer("missing")).toBeUndefined();
+    });
+
+    it("runs tool calls for peers without local user grants and validates arguments", async () => {
+        const authz = {
+            requireUser: vi.fn(() => {
+                throw new Error("local user checks must not run for peer calls");
+            }),
+            requireAdmin: vi.fn(),
+            requireStackAccess: vi.fn(),
+            requireStackCreate: vi.fn(),
+            canViewStack: vi.fn(),
+            getStackTags: vi.fn(),
+        };
+        const stackService = {
+            getStack: vi.fn(),
+            getStackList: vi.fn(
+                async () =>
+                    new Map([
+                        ["a", { name: "a", toSimpleJSON: (endpoint: string) => ({ name: "a", endpoint, tags: [] }) }],
+                        ["b", { name: "b", toSimpleJSON: (endpoint: string) => ({ name: "b", endpoint, tags: [] }) }],
+                    ]),
+            ),
+            validateCanonicalWrite: vi.fn(() => true),
+        };
+        const { runtime } = makeRuntime({ authz, stackService });
+        const listed = await executeMcpToolForPeer(runtime, "stacks_list", {});
+        expect(listed).toMatchObject({
+            ok: true,
+            stacks: [
+                { name: "a", endpoint: "", tags: [] },
+                { name: "b", endpoint: "", tags: [] },
+            ],
+        });
+        expect(authz.requireUser).not.toHaveBeenCalled();
+        expect(await executeMcpToolForPeer(runtime, "stack_get", { stack: 123 })).toMatchObject({
+            ok: false,
+            error: { code: "validation" },
+        });
+        expect(await executeMcpToolForPeer(runtime, "nodes_list", {})).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "Tool not allowed over peer tunnel: nodes_list" },
+        });
+        runtime.fileService.read = vi.fn(async () => {
+            throw Object.assign(new Error("stale file"), { code: "conflict" });
+        }) as unknown as Runtime["fileService"]["read"];
+        expect(await executeMcpToolForPeer(runtime, "file_read", { stack: "demo", path: "x" })).toMatchObject({
+            ok: false,
+            error: { code: "conflict", message: "stale file" },
+        });
     });
 });

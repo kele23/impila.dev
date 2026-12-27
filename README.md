@@ -20,16 +20,16 @@ impila can pair independent instances ("nodes") with each other and manage the s
 - **Encrypted tunnel** - every frame exchanged between paired nodes is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), even over plain `ws://`/`http://`. Use TLS/WSS as an additional layer of defense.
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
-See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. Mesh v1 covers node pairing, stacks and terminals; MCP and settings remain local for now.
+See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. Mesh v1 covers node pairing, stacks and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
 
 ### MCP server
 
 impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`, so MCP clients can inspect and operate stacks with a scoped personal access token.
 
 - **Scoped tokens** - tokens start with `imp_`, are shown only once, stored as SHA-256 hashes and expire after 30, 90 or 365 days (or never). Scopes are hierarchical: `read`, `write`, `admin`.
-- **25 stack, file and container tools** - list and inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion and `stack_exec`.
+- **26 stack, file, container and node tools** - list this node and paired peers, inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion and `stack_exec`.
 - **Safe by default** - MCP always requires a token, even when normal authentication is disabled, and tokens inherit the owner's instance and tag grants. Per-token rate limits apply and calls are recorded in the `mcp_audit` table.
-- **Local scope** - MCP v1 manages only the local impila instance; mesh peers are not reachable through MCP yet.
+- **Local and paired nodes** - tools run on the local instance by default. `nodes_list` lists paired peers available to the token's user, and any node-aware tool accepts `node` to run on that peer through the encrypted tunnel; token scopes, instance/tag grants and per-peer scopes are enforced.
 
 ### Security for small teams
 
@@ -292,7 +292,7 @@ Backend notes:
 
 - The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
 - Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`, envelope and dispatch in `server/ws/`). Paired nodes connect through `/ws/peer` and pair through `POST /api/peer/pair`; every peer frame is application-layer encrypted and nodes must run the compatible peer protocol (v1). Legacy password-based agents and Socket.IO are removed; upgrade all nodes together. See [docs/PEERING.md](./docs/PEERING.md).
-- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens (`read`/`write`/`admin` scopes, managed from the account menu), 25 stack/file/container tools, per-token rate limits and an `mcp_audit` table. See [docs/MCP.md](./docs/MCP.md).
+- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens (`read`/`write`/`admin` scopes, managed from the account menu), 26 stack/file/container/node tools, per-token rate limits and an `mcp_audit` table. Any node-aware tool accepts an optional `node` nodeId to run on a paired peer through the encrypted tunnel; `nodes_list` lists this node and the peers available to the token's user. See [docs/MCP.md](./docs/MCP.md).
 - `pnpm reset-password` works directly against the SQLite database (no running impila server is needed): it resets the first user's password and the JWT secret and, when the server is reachable, disconnects existing browser sessions over `/ws`.
 
 ## Community and contributing

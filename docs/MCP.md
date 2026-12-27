@@ -2,11 +2,12 @@
 
 impila exposes a [Model Context Protocol](https://modelcontextprotocol.io/) server over
 **Streamable HTTP** at `/mcp`. MCP clients can list stacks, read and write files, control
-services and run bounded commands using a scoped personal access token (PAT).
+services and run bounded commands using a scoped personal access token (PAT), on this
+instance or on paired mesh peers.
 
-> Scope of v1: the **local impila instance only**. Mesh peers and settings endpoints
-> are not exposed through MCP yet. The server is stateless and returns JSON responses; only
-> `POST` (and `OPTIONS`) are supported (`GET`/`DELETE` return `405`).
+ > Scope: local instance and paired mesh peers selected with the optional `node` argument.
+ > Settings endpoints are not exposed through MCP. The server is stateless and returns JSON
+ > responses; only `POST` (and `OPTIONS`) are supported (`GET`/`DELETE` return `405`).
 
 ## Quick start
 
@@ -63,10 +64,15 @@ All tools return JSON text content. Failures use `isError: true` with
 `{ "ok": false, "error": { "code", "message" }, ...details }`; successful results start with
 `{ "ok": true, ... }`. Annotations mark read-only and destructive tools.
 
+Every tool except `nodes_list` also accepts an optional `node` string: omit it (or pass the
+local nodeId from `nodes_list`) to run on this instance, or pass a paired peer nodeId to run
+the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
+
 ### Read scope
 
 | Tool | Arguments | Description |
 |---|---|---|
+| `nodes_list` | — | List this node and paired peers visible to the token's user |
 | `stacks_list` | — | List stacks and their status |
 | `stack_get` | `stack` | Get one stack (metadata, compose/env paths) |
 | `stack_services_status` | `stack` | Service/container status list for a stack |
@@ -116,6 +122,23 @@ All tools return JSON text content. Failures use `isError: true` with
 - Use read-only tokens by default; grant `write`/`admin` only when needed. `admin` can run
   arbitrary commands inside containers and delete stacks — treat it like root.
 
+## Nodes and the peer mesh
+
+`nodes_list` returns the local node and each paired peer the token's user may access
+(per-user instance grants; administrators see every peer). Entries contain `nodeId`, `name`,
+`url`, `status` (`online`/`connecting`/`offline`), `version` and `isLocal`.
+
+Pass `node: <nodeId>` to any other tool to execute it on that paired node through the
+encrypted peer tunnel. Omitting `node` or passing the local nodeId keeps local behavior.
+Before relaying, the calling node enforces the token scope, the user's instance grant for
+that peer and the local stack-tag grants; the remote node enforces the scope granted to the
+calling peer for the requested tool (`read`, `write` or `admin`, mapped from the tool's MCP
+scope). `nodes_list` itself is not relayable. Stack lists and stack metadata returned from a
+peer are filtered with the caller's grants and tagged from the caller's database; tags passed
+to `stack_save` stay local. Remote work uses the same validation, mtime guards and operation
+limits as local work, plus a 150 s outer relay timeout. Offline nodes return `unavailable`; a
+denied peer scope returns `forbidden`. Settings are never exposed over the tunnel.
+
 ## Transport, auth and rate limits
 
 - `POST /mcp` is the only MCP method. `OPTIONS` returns `204` with `Allow: POST, OPTIONS`;
@@ -138,14 +161,14 @@ All tools return JSON text content. Failures use `isError: true` with
   `/mcp` with the `Authorization` header preserved and allow `POST`.
 - Tokens can be created/revoked from the account menu while logged in. There is no separate
   settings page or audit viewer yet; token metadata can be managed through the modal.
-- OAuth 2.1, peer-mesh (`node`) tools and settings tools are follow-ups; see
-  [PLAN.md](./PLAN.md) and [PEERING.md](./PEERING.md) for master-master node support.
+ - OAuth 2.1 and settings tools are follow-ups; see [PLAN.md](./PLAN.md). Peer-node routing
+  is described above and in [PEERING.md](./PEERING.md).
 
 ## Development
 
 Relevant code: `server/mcp/` (handler, tools, operations, output, rate limit, errors),
 `server/routes/mcp.ts`, `server/services/api-tokens.ts`, `server/services/mcp-audit.ts`,
-`server/ws/handlers/tokens.ts`, `server/db/migrations.ts` (v2), and the account
+`server/ws/handlers/tokens.ts`, `server/peer/manager.ts`, `server/db/migrations.ts` (v2), and the account
 `ApiTokensModal.vue` component. Run `pnpm test` for token, route, tool, rate-limit and
 migration specs; `pnpm run check-ts`, `pnpm run lint`, `pnpm run fmt:check` and
 `pnpm run build` complete the checks.

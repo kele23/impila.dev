@@ -17,6 +17,7 @@ import type { ClientSession } from "../ws/session";
 import type { RpcContext, RpcHandler } from "../ws/context";
 import { stackHandlers } from "../ws/handlers/stacks";
 import { terminalHandlers } from "../ws/handlers/terminals";
+import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
 import { requiredPeerScope } from "./scopes";
 import { normalizeWebSocketClose } from "./transport";
@@ -632,16 +633,38 @@ export class PeerManager {
             return;
         }
         const args = Array.isArray(frame.args) ? frame.args : [];
-        const required = requiredPeerScope(event);
+        let required: ApiScope | undefined;
+        let mcpToolName: string | null = null;
+        if (event === "mcpCall") {
+            const candidate = args[0];
+            if (typeof candidate !== "string" || candidate.length === 0) {
+                sendAck([{ ok: false, msg: "MCP tool name is required" }]);
+                return;
+            }
+            required = mcpToolScopeForPeer(candidate);
+            mcpToolName = candidate;
+        } else {
+            required = requiredPeerScope(event);
+        }
         if (!required) {
             log.warn("peer", "Denied peer event " + event + " from " + peerNodeId + ": not allowed");
-            sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);
+            sendAck([
+                {
+                    ok: false,
+                    msg: mcpToolName ? "Tool not allowed over peer tunnel: " + mcpToolName : "Event not allowed over peer tunnel: " + event,
+                },
+            ]);
             return;
         }
         const row = this.states.get(peerNodeId)?.peer ?? this.peerService.get(peerNodeId);
         if (!row || !hasScope(this.scopesOf(row), required)) {
             log.warn("peer", "Denied peer event " + event + " from " + peerNodeId + ": missing scope " + required);
             sendAck([{ ok: false, msg: "Peer lacks required scope: " + required }]);
+            return;
+        }
+        if (mcpToolName) {
+            const result = await executeMcpToolForPeer(this.runtime, mcpToolName, args[1]);
+            sendAck([result]);
             return;
         }
         const handler: RpcHandler | undefined = stackHandlers[event] ?? terminalHandlers[event];

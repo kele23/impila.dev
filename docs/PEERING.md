@@ -302,8 +302,15 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 | `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation` |
 | `admin` | `deleteStack`, `downStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
 
-- Only events in this table are accepted over the peer tunnel, and only stack and terminal
-  handlers are dispatched. Any other event is rejected with
+In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
+scope is the scope of the requested tool (`read`, `write` or `admin`, see
+`server/mcp/tools.ts`); `nodes_list` is not relayable. The remote node runs the tool for the
+calling peer without local user/tag checks; the calling node enforces its MCP token scope,
+the user's instance and stack-tag grants, and keeps stack tags in its own database.
+
+- Events in this table are accepted over the peer tunnel and dispatched to the stack and
+  terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as
+  described above. Any other event is rejected with
   `Event not allowed over peer tunnel: <event>`.
 - A missing scope is rejected with `Peer lacks required scope: <scope>`.
 - Denied events are logged with the event name and peer node ID, never the arguments.
@@ -479,9 +486,11 @@ with an explicit `baseUrl`; the Nodes page itself always uses the browser origin
   Regular users can use paired nodes only through their per-user instance and tag grants
   (Users page); inbound peer calls are still limited by the node-level scope this node grants
   that peer. Peer scopes do not replace user grants on the side where the user is logged in.
-- **Tokens and MCP**: API tokens (`imp_…`, `api_token`) and the MCP endpoint are unaffected by
-  pairing; MCP remains local-only. Peer scopes reuse the `read`/`write`/`admin` vocabulary but
-  are not API tokens and cannot be used against `/mcp`.
+- **Tokens and MCP**: API tokens (`imp_…`, `api_token`) authenticate `/mcp`; pairing does not
+  share or migrate them. Peer scopes reuse the `read`/`write`/`admin` vocabulary but are not
+  API tokens and cannot be used against `/mcp`. MCP clients can target a peer with the `node`
+  argument; the call travels over the encrypted tunnel as `mcpCall` and requires both the
+  caller-side token/user grants and the peer scope granted on the remote node (see MCP.md).
 - **Legacy agents**: the `agent` table (old URL/username/password rows) is dropped by migration
   v3; passwords are not migrated. Legacy remote agents and Socket.IO are no longer supported.
 
@@ -491,8 +500,8 @@ Phase 1 (this release):
 
 - Manual pairing via link or URL + code; no QR, LAN discovery, env/CLI auto-pair or automatic
   re-pair.
-- Peer-callable events are limited to the stack and terminal events in the scopes table; file
-  handlers, compose editing, settings, user management and MCP are not exposed over the tunnel.
+- Browser file handlers, compose editing, settings and user management are not exposed over
+  the tunnel; MCP tools reach peers through `mcpCall` with per-tool scope checks.
 - The `peer.addresses` column and multi-address dialing exist but are not fed by discovery.
 - No key-rotation UI; local identity keys are generated once per data directory.
 - The Nodes page sends `window.location.origin` as `myUrl` / `baseUrl`; reverse-proxied
@@ -507,8 +516,7 @@ Roadmap:
 
 - **Phase 2**: LAN discovery (mDNS/UDP beacon), QR pairing, env/CLI auto-pair, explicit
   discovery/Docker bridge handling.
-- **Phase 3**: remote file and compose editor handlers over the peer tunnel, and an MCP `node`
-  parameter so one MCP endpoint can reach mesh peers.
+- **Phase 3**: remote file and compose editor handlers over the peer tunnel for the browser UI.
 
 ## Troubleshooting
 

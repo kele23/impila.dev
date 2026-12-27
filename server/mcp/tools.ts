@@ -20,8 +20,32 @@ export interface McpToolDefinition {
     description: string;
     inputSchema: Record<string, z.ZodType>;
     annotations: ToolAnnotations;
-    run: (runtime: Runtime, principal: ApiTokenPrincipal, args: any) => Promise<Record<string, unknown>>;
+    /** Whether the tool accepts the optional `node` argument and may be relayed to paired peers. */
+    nodeAware?: boolean;
+    run: (runtime: Runtime, principal: ApiTokenPrincipal, args: any, options?: McpToolRunOptions) => Promise<Record<string, unknown>>;
 }
+
+export interface McpToolRunOptions {
+    /** True when the tool executes on this node after a paired peer relayed the call. */
+    peer?: boolean;
+}
+
+export const MCP_PEER_CALL_EVENT = "mcpCall";
+export const MCP_REMOTE_TIMEOUT_MS = 150_000;
+
+const NODE_SCHEMA = z
+    .string()
+    .max(128)
+    .optional()
+    .describe("Target node id from nodes_list; omit or use this node's id for local operations.");
+
+const PEER_PRINCIPAL: ApiTokenPrincipal = {
+    tokenId: 0,
+    userId: 0,
+    username: "peer",
+    role: "admin",
+    scopes: ["read", "write", "admin"],
+};
 
 const READ: ToolAnnotations = {
     readOnlyHint: true,
@@ -227,13 +251,52 @@ const pathSchema = z.string().min(1);
 
 export const MCP_TOOLS: McpToolDefinition[] = [
     {
+        name: "nodes_list",
+        scope: "read",
+        description: "List this instance and the paired peer nodes available to your account.",
+        inputSchema: {},
+        annotations: READ,
+        run: async (runtime, principal) => {
+            const user = runtime.authz.requireUser(principal.userId);
+            const payload = runtime.peerManager.listPayload();
+            const peers = payload.peers
+                .filter((peer) => runtime.authz.canAccessInstance(user, peer.nodeId))
+                .map((peer) => ({
+                    nodeId: peer.nodeId,
+                    name: peer.name,
+                    url: peer.url,
+                    status: peer.status,
+                    version: peer.version,
+                    isLocal: false,
+                }));
+            return {
+                ok: true,
+                nodes: [
+                    {
+                        nodeId: payload.local.nodeId,
+                        name: payload.local.name,
+                        url: payload.local.url,
+                        status: "online",
+                        version: runtime.packageVersion,
+                        isLocal: true,
+                    },
+                    ...peers,
+                ],
+            };
+        },
+    },
+    {
         name: "stacks_list",
+        nodeAware: true,
         scope: "read",
         description: "List Docker Compose stacks and their current status.",
         inputSchema: {},
         annotations: READ,
-        run: async (runtime, principal) => {
+        run: async (runtime, principal, _args, options) => {
             const stacks = await runtime.stackService.getStackList();
+            if (options?.peer) {
+                return { ok: true, stacks: Array.from(stacks.values()).map((stack) => stack.toSimpleJSON("")) };
+            }
             const user = runtime.authz.requireUser(principal.userId);
             const visible = Array.from(stacks.values())
                 .filter((stack) => runtime.authz.canViewStack(user, "", stack.name))
@@ -243,19 +306,22 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_get",
+        nodeAware: true,
         scope: "read",
         description: "Get one stack with its Compose YAML, .env content and status.",
         inputSchema: { stack: stackSchema },
         annotations: READ,
-        run: async (runtime, _principal, args) => {
+        run: async (runtime, _principal, args, options) => {
             const stack = await runtime.stackService.getStack(args.stack);
             await stack.updateStatus();
             const payload = { ...(await stack.toJSON("")) };
-            return { ok: true, stack: { ...payload, tags: runtime.authz.getStackTags("", args.stack) } };
+            const tags = options?.peer ? [] : runtime.authz.getStackTags("", args.stack);
+            return { ok: true, stack: { ...payload, tags } };
         },
     },
     {
         name: "stack_services_status",
+        nodeAware: true,
         scope: "read",
         description: "Get the container status of each service in a stack.",
         inputSchema: { stack: stackSchema },
@@ -268,6 +334,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_logs",
+        nodeAware: true,
         scope: "read",
         description: "Read recent log lines from a stack (optionally one service).",
         inputSchema: {
@@ -284,6 +351,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_operation_status",
+        nodeAware: true,
         scope: "read",
         description: "Report whether a Compose operation is currently running on a stack.",
         inputSchema: { stack: stackSchema },
@@ -295,6 +363,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "docker_stats",
+        nodeAware: true,
         scope: "read",
         description: "Get a one-shot Docker stats snapshot per container.",
         inputSchema: {},
@@ -303,6 +372,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "files_list",
+        nodeAware: true,
         scope: "read",
         description: "List files and folders inside a stack directory.",
         inputSchema: { stack: stackSchema, path: z.string().optional() },
@@ -315,6 +385,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "file_read",
+        nodeAware: true,
         scope: "read",
         description: "Read a text file inside a stack directory with its mtime.",
         inputSchema: { stack: stackSchema, path: pathSchema },
@@ -327,6 +398,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_save",
+        nodeAware: true,
         scope: "write",
         description:
             "Create or overwrite a stack's compose file and optional .env. Existing files require expectedMtimeMs (compose) and envExpectedMtimeMs (.env when compose also exists); env-only overwrites use expectedMtimeMs.",
@@ -343,6 +415,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_deploy",
+        nodeAware: true,
         scope: "write",
         description: "Deploy a stack with docker compose up -d.",
         inputSchema: { stack: stackSchema, build: z.boolean().optional() },
@@ -354,6 +427,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_start",
+        nodeAware: true,
         scope: "write",
         description: "Start a stack with docker compose up -d.",
         inputSchema: { stack: stackSchema },
@@ -365,6 +439,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_stop",
+        nodeAware: true,
         scope: "write",
         description: "Stop the services of a stack.",
         inputSchema: { stack: stackSchema },
@@ -376,6 +451,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_restart",
+        nodeAware: true,
         scope: "write",
         description: "Restart the services of a stack.",
         inputSchema: { stack: stackSchema },
@@ -387,6 +463,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_update",
+        nodeAware: true,
         scope: "write",
         description: "Pull updated images for a stack and restart it when running.",
         inputSchema: { stack: stackSchema },
@@ -398,6 +475,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_operation_stop",
+        nodeAware: true,
         scope: "write",
         description: "Stop the Compose operation currently running on a stack.",
         inputSchema: { stack: stackSchema },
@@ -413,6 +491,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "service_start",
+        nodeAware: true,
         scope: "write",
         description: "Start a single service in a stack.",
         inputSchema: { stack: stackSchema, service: z.string().min(1) },
@@ -424,6 +503,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "service_stop",
+        nodeAware: true,
         scope: "write",
         description: "Stop a single service in a stack.",
         inputSchema: { stack: stackSchema, service: z.string().min(1) },
@@ -435,6 +515,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "service_restart",
+        nodeAware: true,
         scope: "write",
         description: "Restart a single service in a stack.",
         inputSchema: { stack: stackSchema, service: z.string().min(1) },
@@ -446,6 +527,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "file_write",
+        nodeAware: true,
         scope: "write",
         description:
             "Overwrite an existing text file inside a stack directory; expectedMtimeMs is the mtime from file_read. Use file_create for new files.",
@@ -469,6 +551,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "file_create",
+        nodeAware: true,
         scope: "write",
         description: "Create a file inside a stack directory, optionally with initial content.",
         inputSchema: { stack: stackSchema, path: pathSchema, content: z.string().optional() },
@@ -477,6 +560,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "file_rename",
+        nodeAware: true,
         scope: "write",
         description: "Rename or move a file or folder inside a stack directory.",
         inputSchema: { stack: stackSchema, from: pathSchema, to: pathSchema },
@@ -492,6 +576,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "file_delete",
+        nodeAware: true,
         scope: "write",
         description: "Delete a file or empty folder inside a stack directory.",
         inputSchema: { stack: stackSchema, path: pathSchema },
@@ -507,6 +592,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_down",
+        nodeAware: true,
         scope: "admin",
         description: "Stop and remove the containers and networks of a stack (docker compose down).",
         inputSchema: { stack: stackSchema },
@@ -518,6 +604,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_delete",
+        nodeAware: true,
         scope: "admin",
         description: "Run compose down and delete a stack directory. Destructive.",
         inputSchema: { stack: stackSchema },
@@ -529,6 +616,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
     },
     {
         name: "stack_exec",
+        nodeAware: true,
         scope: "admin",
         description: "Run a non-interactive shell command in a service container (docker compose exec -T, bounded timeout/output).",
         inputSchema: {
@@ -575,21 +663,29 @@ const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
     stack_exec: "manage",
 };
 
+export const MCP_TOOL_BY_NAME = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
+
+/** Scope a paired peer needs to relay a node-aware MCP tool; undefined when it may not be relayed. */
+export function mcpToolScopeForPeer(toolName: string): ApiScope | undefined {
+    const tool = MCP_TOOL_BY_NAME.get(toolName);
+    return tool && tool.nodeAware ? tool.scope : undefined;
+}
+
 function forbidden(error: unknown): McpToolError {
     return new McpToolError("forbidden", error instanceof Error ? error.message : String(error));
 }
 
-function requireMcpStack(runtime: Runtime, userId: number, stack: string, mode: "view" | "manage") {
+function requireMcpStack(runtime: Runtime, userId: number, endpoint: string, stack: string, mode: "view" | "manage") {
     try {
-        runtime.authz.requireStackAccess(userId, "", stack, mode);
+        runtime.authz.requireStackAccess(userId, endpoint, stack, mode);
     } catch (error) {
         throw forbidden(error);
     }
 }
 
-function requireMcpCreate(runtime: Runtime, userId: number, tags: unknown) {
+function requireMcpCreate(runtime: Runtime, userId: number, endpoint: string, tags: unknown) {
     try {
-        runtime.authz.requireStackCreate(userId, "", tags);
+        runtime.authz.requireStackCreate(userId, endpoint, tags);
     } catch (error) {
         throw forbidden(error);
     }
@@ -600,6 +696,173 @@ function requireMcpAdmin(runtime: Runtime, userId: number) {
         runtime.authz.requireAdmin(userId);
     } catch (error) {
         throw forbidden(error);
+    }
+}
+
+function optionalDetails(body: Record<string, unknown>): Record<string, unknown> | undefined {
+    const rest: Record<string, unknown> = { ...body };
+    delete rest.ok;
+    delete rest.error;
+    delete rest.msg;
+    delete rest.msgi18n;
+    return Object.keys(rest).length > 0 ? rest : undefined;
+}
+
+function remoteReplyError(body: Record<string, unknown>): McpToolError {
+    const error = body.error;
+    if (error && typeof error === "object" && !Array.isArray(error)) {
+        const typed = error as Record<string, unknown>;
+        const code = typeof typed.code === "string" ? typed.code : "internal";
+        const message = typeof typed.message === "string" ? typed.message : code;
+        return new McpToolError(code, message, optionalDetails(body));
+    }
+    const message = typeof body.msg === "string" ? body.msg : "Remote node request failed";
+    if (/offline|disconnected/i.test(message)) {
+        return new McpToolError("unavailable", message);
+    }
+    if (/scope|not allowed/i.test(message)) {
+        return new McpToolError("forbidden", message);
+    }
+    return new McpToolError("internal", message);
+}
+
+function callRemoteTool(
+    runtime: Runtime,
+    nodeId: string,
+    toolName: string,
+    toolArgs: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+    return new Promise((resolve, reject) => {
+        let settled = false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const settle = (next: () => void) => {
+            if (settled) {
+                return;
+            }
+            settled = true;
+            if (timer) {
+                clearTimeout(timer);
+            }
+            next();
+        };
+        timer = setTimeout(() => {
+            settle(() => reject(new McpToolError("timeout", "Remote node request timed out after " + MCP_REMOTE_TIMEOUT_MS + " ms")));
+        }, MCP_REMOTE_TIMEOUT_MS);
+        timer.unref?.();
+        try {
+            runtime.peerManager.call(nodeId, MCP_PEER_CALL_EVENT, [toolName, toolArgs], (replyArgs) => {
+                settle(() => {
+                    const reply = Array.isArray(replyArgs) ? replyArgs[0] : undefined;
+                    if (!reply || typeof reply !== "object" || Array.isArray(reply)) {
+                        reject(new McpToolError("internal", "Invalid reply from remote node"));
+                        return;
+                    }
+                    const body = reply as Record<string, unknown>;
+                    if (body.ok !== true) {
+                        reject(remoteReplyError(body));
+                        return;
+                    }
+                    resolve(body);
+                });
+            });
+        } catch (error) {
+            settle(() => reject(error));
+        }
+    });
+}
+
+function resolveTargetNode(runtime: Runtime, principal: ApiTokenPrincipal, rawNode: unknown): string {
+    if (rawNode === undefined || rawNode === null || rawNode === "") {
+        return "";
+    }
+    if (typeof rawNode !== "string") {
+        throw new McpToolError("validation", "Node must be a string");
+    }
+    const nodeId = rawNode.trim();
+    if (nodeId.length === 0) {
+        return "";
+    }
+    if (runtime.peerManager.localNodeId === nodeId) {
+        return "";
+    }
+    if (!runtime.peers.get(nodeId)) {
+        throw new McpToolError("not_found", "Unknown node: " + nodeId);
+    }
+    try {
+        runtime.authz.requireInstanceAccess(principal.userId, nodeId);
+    } catch (error) {
+        throw forbidden(error);
+    }
+    return nodeId;
+}
+
+async function remoteStackExists(runtime: Runtime, nodeId: string, stackName: string): Promise<boolean> {
+    const result = await callRemoteTool(runtime, nodeId, "stacks_list", {});
+    const stacks = Array.isArray(result.stacks) ? result.stacks : [];
+    return stacks.some(
+        (stack) => stack !== null && typeof stack === "object" && !Array.isArray(stack) && (stack as { name?: unknown }).name === stackName,
+    );
+}
+
+function applyRemoteResult(
+    runtime: Runtime,
+    principal: ApiTokenPrincipal,
+    toolName: string,
+    nodeId: string,
+    args: Record<string, unknown>,
+    payload: Record<string, unknown>,
+): Record<string, unknown> {
+    if (toolName === "stacks_list") {
+        const user = runtime.authz.requireUser(principal.userId);
+        const stacks = Array.isArray(payload.stacks) ? payload.stacks : [];
+        const visible = stacks
+            .filter((stack) => {
+                const name =
+                    stack !== null && typeof stack === "object" && !Array.isArray(stack) ? (stack as { name?: unknown }).name : undefined;
+                return typeof name === "string" && runtime.authz.canViewStack(user, nodeId, name);
+            })
+            .map((stack) => {
+                const name = (stack as { name: string }).name;
+                return {
+                    ...(stack as Record<string, unknown>),
+                    endpoint: nodeId,
+                    tags: runtime.authz.getStackTags(nodeId, name),
+                };
+            });
+        return { ...payload, stacks: visible };
+    }
+    if (toolName === "stack_get" && payload.stack && typeof payload.stack === "object" && !Array.isArray(payload.stack)) {
+        const stack = payload.stack as Record<string, unknown>;
+        const name = typeof stack.name === "string" ? stack.name : String(args.stack);
+        return {
+            ...payload,
+            stack: { ...stack, endpoint: nodeId, tags: runtime.authz.getStackTags(nodeId, name) },
+        };
+    }
+    return payload;
+}
+
+/** Execute a node-aware MCP tool on this node for an authenticated paired peer. */
+export async function executeMcpToolForPeer(runtime: Runtime, toolName: string, rawArgs: unknown): Promise<Record<string, unknown>> {
+    try {
+        const tool = MCP_TOOL_BY_NAME.get(toolName);
+        if (!tool || !tool.nodeAware) {
+            return { ok: false, error: { code: "forbidden", message: "Tool not allowed over peer tunnel: " + toolName } };
+        }
+        if (rawArgs !== undefined && (rawArgs === null || typeof rawArgs !== "object" || Array.isArray(rawArgs))) {
+            return { ok: false, error: { code: "validation", message: "Tool arguments must be an object" } };
+        }
+        const parsed = z.object(tool.inputSchema).safeParse(rawArgs ?? {});
+        if (!parsed.success) {
+            const message = parsed.error.issues
+                .map((issue) => (issue.path.length > 0 ? issue.path.join(".") + ": " : "") + issue.message)
+                .join("; ");
+            return { ok: false, error: { code: "validation", message: message || "Invalid tool arguments" } };
+        }
+        return await tool.run(runtime, PEER_PRINCIPAL, parsed.data, { peer: true });
+    } catch (error) {
+        const toolError = toToolError(error);
+        return { ok: false, error: { code: toolError.code, message: toolError.message }, ...toolError.details };
     }
 }
 
@@ -616,36 +879,58 @@ async function executeTool(
         if (!hasScope(principal.scopes, tool.scope)) {
             throw new McpToolError("forbidden", "Token lacks required scope: " + tool.scope);
         }
+        const { node: rawNode, ...toolArgs } = args;
+        const endpoint = tool.nodeAware ? resolveTargetNode(runtime, principal, rawNode) : "";
         let createdStack: string | null = null;
         let createdTags: unknown;
         if (tool.name === "stack_save") {
-            const stackName = typeof args.stack === "string" ? args.stack : "";
+            const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
             if (!STACK_NAME_RE.test(stackName)) {
                 throw new McpToolError("validation", "Invalid stack name");
             }
-            const exists = typeof runtime.stacksDir === "string" && fs.existsSync(path.join(runtime.stacksDir, stackName));
+            const exists = endpoint
+                ? await remoteStackExists(runtime, endpoint, stackName)
+                : typeof runtime.stacksDir === "string" && fs.existsSync(path.join(runtime.stacksDir, stackName));
             if (exists) {
-                requireMcpStack(runtime, principal.userId, stackName, "manage");
+                requireMcpStack(runtime, principal.userId, endpoint, stackName, "manage");
             } else {
-                requireMcpCreate(runtime, principal.userId, args.tags);
+                requireMcpCreate(runtime, principal.userId, endpoint, toolArgs.tags);
                 createdStack = stackName;
-                createdTags = args.tags;
+                createdTags = toolArgs.tags;
             }
         } else if (tool.name === "docker_stats") {
             requireMcpAdmin(runtime, principal.userId);
         } else if (tool.name in MCP_STACK_ACCESS) {
-            const stackName = typeof args.stack === "string" ? args.stack : "";
+            const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
             if (!STACK_NAME_RE.test(stackName)) {
                 throw new McpToolError("validation", "Invalid stack name");
             }
-            requireMcpStack(runtime, principal.userId, stackName, MCP_STACK_ACCESS[tool.name]);
+            requireMcpStack(runtime, principal.userId, endpoint, stackName, MCP_STACK_ACCESS[tool.name]);
         }
-        const payload = await tool.run(runtime, principal, args);
+        let payload: Record<string, unknown>;
+        if (endpoint) {
+            const forwardArgs = { ...toolArgs };
+            // Tags live in the primary database on this node; the remote node
+            // does not know them, so keep them out of the relayed save.
+            if (tool.name === "stack_save") {
+                delete forwardArgs.tags;
+            }
+            payload = applyRemoteResult(
+                runtime,
+                principal,
+                tool.name,
+                endpoint,
+                toolArgs,
+                await callRemoteTool(runtime, endpoint, tool.name, forwardArgs),
+            );
+        } else {
+            payload = await tool.run(runtime, principal, toolArgs);
+        }
         if (createdStack && createdTags !== undefined) {
-            runtime.accessControl.setStackTagsInternal(principal.userId, "", createdStack, createdTags);
+            runtime.accessControl.setStackTagsInternal(principal.userId, endpoint, createdStack, createdTags);
         }
-        if (tool.name === "stack_delete" && typeof args.stack === "string") {
-            runtime.accessControl.clearStackTags("", args.stack);
+        if (tool.name === "stack_delete" && typeof toolArgs.stack === "string") {
+            runtime.accessControl.clearStackTags(endpoint, toolArgs.stack);
         }
         return { content: [{ type: "text", text: JSON.stringify(payload) }] };
     } catch (error) {
@@ -681,11 +966,15 @@ export function buildMcpServer(runtime: Runtime, principal: ApiTokenPrincipal): 
         if (!hasScope(principal.scopes, tool.scope)) {
             continue;
         }
+        const description = tool.nodeAware
+            ? tool.description + " Optional `node` targets a paired peer by nodeId from nodes_list (default: this node)."
+            : tool.description;
+        const inputSchema = tool.nodeAware ? { ...tool.inputSchema, node: NODE_SCHEMA } : tool.inputSchema;
         server.registerTool(
             tool.name,
             {
-                description: tool.description,
-                inputSchema: tool.inputSchema,
+                description,
+                inputSchema,
                 annotations: tool.annotations,
             },
             async (args) => executeTool(tool, runtime, principal, args as Record<string, unknown>),

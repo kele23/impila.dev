@@ -217,6 +217,7 @@ function setupNode(nodeId: string): TestNode {
     };
     const stack = {
         isManagedByDockge: false,
+        updateStatus: vi.fn(async () => {}),
         toJSON: vi.fn(async (endpoint: string) => ({ name: "demo", endpoint })),
         getOperation: vi.fn((endpoint: string) => ({ endpoint })),
         joinCombinedTerminal: vi.fn(async () => {}),
@@ -666,6 +667,45 @@ describe("PeerManager", () => {
         expect(b.runtime.terminalService.leaveAllSink).toHaveBeenCalledWith("peer:node-a");
         expect(raw.pair.b.closedInfo?.reason).toBe("revoked");
         expect(raw.serverTunnel.isReady()).toBe(false);
+    });
+
+    it("relays node-aware MCP tools with per-tool peer scopes", async () => {
+        const b = setupNode("node-b");
+        const a = setupNode("node-a");
+        b.peerService.add(rowFor(a, { scopes: ["read"] }));
+        b.manager.start();
+        const raw = connectRawInitiator(b, a);
+        await waitFor(() => b.manager.getStatus("node-a") === "online");
+
+        raw.tunnel.sendFrame({ t: "call", id: 1, event: "mcpCall", args: ["stack_get", { stack: "demo" }] });
+        await waitFor(() => lastAck(raw.frames, 1) !== undefined);
+        expect(lastAck(raw.frames, 1)?.[0]).toMatchObject({
+            ok: true,
+            stack: { name: "demo", endpoint: "", tags: [] },
+        });
+
+        raw.tunnel.sendFrame({ t: "call", id: 2, event: "mcpCall", args: ["stack_delete", { stack: "demo" }] });
+        await waitFor(() => lastAck(raw.frames, 2) !== undefined);
+        expect(lastAck(raw.frames, 2)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: admin" });
+
+        raw.tunnel.sendFrame({ t: "call", id: 3, event: "mcpCall", args: ["nodes_list", {}] });
+        await waitFor(() => lastAck(raw.frames, 3) !== undefined);
+        expect(lastAck(raw.frames, 3)?.[0]).toMatchObject({
+            ok: false,
+            msg: "Tool not allowed over peer tunnel: nodes_list",
+        });
+
+        raw.tunnel.sendFrame({ t: "call", id: 4, event: "mcpCall", args: ["stack_get", { stack: 123 }] });
+        await waitFor(() => lastAck(raw.frames, 4) !== undefined);
+        expect(lastAck(raw.frames, 4)?.[0]).toMatchObject({ ok: false, error: { code: "validation" } });
+
+        raw.tunnel.sendFrame({ t: "call", id: 5, event: "mcpCall", args: ["stack_get"] });
+        await waitFor(() => lastAck(raw.frames, 5) !== undefined);
+        expect(lastAck(raw.frames, 5)?.[0]).toMatchObject({ ok: false, error: { code: "validation" } });
+
+        raw.tunnel.sendFrame({ t: "call", id: 6, event: "mcpCall", args: [] });
+        await waitFor(() => lastAck(raw.frames, 6) !== undefined);
+        expect(lastAck(raw.frames, 6)?.[0]).toMatchObject({ ok: false, msg: "MCP tool name is required" });
     });
 
     it("rejects pending calls and fails offline calls on disconnect", async () => {
