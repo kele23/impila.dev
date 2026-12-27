@@ -16,6 +16,8 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     checkMainTerminal: "read",
     listStackDir: "read",
     readStackFile: "read",
+    listStackDataDir: "read",
+    readStackDataChunk: "read",
 
     // write
     deployStack: "write",
@@ -33,10 +35,14 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     renameStackFile: "write",
     deleteStackFile: "write",
     importStack: "write",
+    writeStackDataChunk: "write",
+    importStackFiles: "write",
+    startImportedStack: "write",
 
     // admin
     deleteStack: "admin",
     downStack: "admin",
+    removeImportedStack: "admin",
     terminalInput: "admin",
     mainTerminal: "admin",
     interactiveTerminal: "admin",

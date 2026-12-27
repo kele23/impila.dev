@@ -1,7 +1,12 @@
 import type { RpcHandler } from "../context";
 import { ValidationError } from "../../util";
 import { FileService } from "../../services/files";
-import { importAndStartStack } from "../../services/stack-import";
+import {
+    importAndStartStack,
+    importStackFiles as importStackFilesOnNode,
+    removeImportedStack as removeImportedStackOnNode,
+    startImportedStack as startImportedStackOnNode,
+} from "../../services/stack-import";
 import { log } from "../../log";
 
 function fail(reply: (...args: unknown[]) => void, error: unknown): void {
@@ -17,13 +22,51 @@ function fail(reply: (...args: unknown[]) => void, error: unknown): void {
     }
 }
 
+function requireStackName(stackName: unknown): string {
+    if (typeof stackName !== "string" || stackName.length === 0) {
+        throw new ValidationError("Stack name must be a string");
+    }
+    return stackName;
+}
+
 const importStack: RpcHandler = async (ctx, args, reply) => {
     const [stackName, files] = args;
     try {
-        if (typeof stackName !== "string" || stackName.length === 0) {
-            throw new ValidationError("Stack name must be a string");
-        }
-        await importAndStartStack(ctx.runtime, ctx.session, stackName, files, { userId: ctx.session.userID });
+        const name = requireStackName(stackName);
+        await importAndStartStack(ctx.runtime, ctx.session, name, files, { userId: ctx.session.userID });
+        reply({ ok: true });
+    } catch (error) {
+        fail(reply, error);
+    }
+};
+
+const importStackFiles: RpcHandler = async (ctx, args, reply) => {
+    const [stackName, files, dirs] = args;
+    try {
+        const name = requireStackName(stackName);
+        await importStackFilesOnNode(ctx.runtime, name, files, dirs, { userId: ctx.session.userID });
+        reply({ ok: true });
+    } catch (error) {
+        fail(reply, error);
+    }
+};
+
+const startImportedStack: RpcHandler = async (ctx, args, reply) => {
+    const [stackName] = args;
+    try {
+        const name = requireStackName(stackName);
+        await startImportedStackOnNode(ctx.runtime, ctx.session, name);
+        reply({ ok: true });
+    } catch (error) {
+        fail(reply, error);
+    }
+};
+
+const removeImportedStack: RpcHandler = async (ctx, args, reply) => {
+    const [stackName] = args;
+    try {
+        const name = requireStackName(stackName);
+        await removeImportedStackOnNode(ctx.runtime, name);
         reply({ ok: true });
     } catch (error) {
         fail(reply, error);
@@ -32,4 +75,7 @@ const importStack: RpcHandler = async (ctx, args, reply) => {
 
 export const stackImportHandlers: Record<string, RpcHandler> = {
     importStack,
+    importStackFiles,
+    startImportedStack,
+    removeImportedStack,
 };

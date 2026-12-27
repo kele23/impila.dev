@@ -22,11 +22,19 @@
                 />
             </BaseField>
             <p v-if="!hasSelectableTarget" class="move-stack-empty" role="alert">{{ t("stacks.move.noTargets") }}</p>
+            <label class="move-stack-copy">
+                <input v-model="copyData" type="checkbox" :disabled="moving" data-cy="move-stack-copy-data" />
+                <span class="move-stack-copy-text">
+                    <span class="move-stack-copy-label">{{ t("stacks.move.copyDataLabel") }}</span>
+                    <span class="move-stack-copy-hint">{{ t("stacks.move.copyDataHint") }}</span>
+                </span>
+            </label>
             <div class="move-stack-warning" role="note">
                 <Icon name="alert" :size="15" />
                 <div class="move-stack-warning-text">
                     <p>{{ t("stacks.move.warningMove") }}</p>
                     <p>{{ t("stacks.move.warningData") }}</p>
+                    <p>{{ t(copyData ? "stacks.move.warningCopyData" : "stacks.move.warningLocalData") }}</p>
                 </div>
             </div>
             <p v-if="moving" class="move-stack-busy" role="status" data-cy="move-stack-busy">
@@ -73,6 +81,7 @@ const router = useRouter();
 const moving = ref(false);
 const error = ref("");
 const selectedTarget = ref("");
+const copyData = ref(false);
 
 const localLabel = computed(() => t("appShell.nodes.local"));
 const sourceLabel = computed(() => (props.source ? nodeLabel(props.source) || props.source : localLabel.value));
@@ -98,7 +107,7 @@ async function submit(): Promise<void> {
     const target = selectedTarget.value;
     moving.value = true;
     error.value = "";
-    const res = await moveStack({ stackName, source, target });
+    const res = await moveStack({ stackName, source, target, copyData: copyData.value });
     await refreshLists(source, target);
     moving.value = false;
     if (!res.ok) {
@@ -128,6 +137,7 @@ watch(
         error.value = "";
         if (open) {
             selectedTarget.value = defaultMoveTarget(targetOptions.value) ?? "";
+            copyData.value = false;
         } else if (!moving.value) {
             selectedTarget.value = "";
         }
@@ -215,6 +225,42 @@ watch(targetOptions, (options) => {
 
 .move-stack-warning-text p {
     margin: 0;
+}
+
+.move-stack-copy {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    cursor: pointer;
+    user-select: none;
+}
+
+.move-stack-copy input {
+    flex: none;
+    margin-top: 2px;
+    cursor: pointer;
+}
+
+.move-stack-copy input:disabled {
+    cursor: default;
+}
+
+.move-stack-copy-text {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.move-stack-copy-label {
+    color: var(--ink);
+    font-size: 12.5px;
+}
+
+.move-stack-copy-hint {
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
 }
 
 .move-stack-empty,

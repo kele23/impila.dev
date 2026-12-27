@@ -327,9 +327,9 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 
 | Scope | Events |
 |---|---|
-| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile` |
-| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack` |
-| `admin` | `deleteStack`, `downStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
+| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk` |
+| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack` |
+| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
 scope is the scope of the requested tool (`read`, `write` or `admin`, see
@@ -550,26 +550,41 @@ performs the whole move:
    running compose operation and that no stack with that name exists on the target. Remote
    endpoints must be online and grant this node the `admin` peer scope (needed for source
    cleanup).
-2. Read the source stack's text files (recursive `listStackDir`/`readStackFile`, at most
-   100 files and 4 MiB total; binary, larger and deeply nested stacks are rejected before
-   anything is stopped or changed).
+2. Preflight the source stack before anything is stopped or changed. In the default
+   text-only mode (`copyData` omitted or false) the source stack's text files are read with
+   recursive `listStackDir`/`readStackFile` (at most 100 files and 4 MiB total; binary,
+   larger and deeply nested stacks are rejected, and empty directories and symlinks are not
+   preserved). In the opt-in data mode (`copyData: true`) the source tree is listed with
+   `listStackDataDir` (`lstat` per entry), rejecting symlinks and special files and
+   enforcing at most 5000 entries and 1 GiB total.
 3. Stop the source stack.
-4. Send the file map to the target with the internal `importStack` peer event (or import
-   locally). The target creates the stack directory exclusively, validates canonical
-   compose/.env content, imports the files and starts the stack with `docker compose up -d`.
-   If import or start fails, the target stops any partial services and removes the imported
-   directory; the source is restarted best-effort.
-5. Remove the source stack (`docker compose down --remove-orphans` plus directory removal),
-   move the stack's tag assignments from the source endpoint to the target endpoint in the
-   primary database and refresh the stack lists.
+4. Copy the stack to the target. In the default mode the file map is sent with the internal
+   `importStack` peer event (or imported locally). In `copyData` mode the canonical
+   compose and `.env` files are imported as text together with the empty directories and
+   folder layout via `importStackFiles`, and every other file is streamed in 1 MiB base64
+   chunks over the encrypted tunnel with `readStackDataChunk`/`writeStackDataChunk` (or
+   written locally). The target creates the stack directory exclusively, validates canonical
+   compose/.env content, imports the files and starts the stack with `docker compose up -d`
+   (in `copyData` mode via `startImportedStack`). If import or start fails, the target
+   stops any partial services and removes the imported directory; if streaming fails, the
+   orchestrator calls `removeImportedStack` (admin scope) on the target. The source is
+   restarted best-effort in every failure case.
+5. Remove the source stack (`docker compose down --remove-orphans` plus recursive directory
+   removal), move the stack's tag assignments from the source endpoint to the target endpoint
+   in the primary database and refresh the stack lists.
 
-Docker volumes, images, networks, container state and absolute bind-mount host paths are
-**not** moved: a stack that depends on host-local data must have matching paths and data on
-the target. Moving is only supported for text files under the stack directory; permissions,
-mtime, ownership, symlinks and empty directories are not preserved. If the source removal
-fails after the target is running, the RPC returns an error naming the partially moved
-state (target running, source still present) instead of hiding it. A process-local lock
-rejects concurrent moves of the same stack name.
+Named Docker volumes, images, networks, container state and absolute bind-mount host paths
+are **not** moved: a stack that depends on host-local data must have matching paths and data
+on the target. The default text-only mode does not preserve empty directories, symlinks,
+permissions, mtime or ownership. The opt-in `copyData` mode copies every file and folder
+inside the stack directory, including binary and large files and empty directories, but
+rejects symlinks and special files and does not preserve permissions, ownership or mtime.
+Both nodes must support the new data events (`listStackDataDir`, `readStackDataChunk`,
+`writeStackDataChunk`, `importStackFiles`, `startImportedStack`,
+`removeImportedStack`); upgrade both nodes together before enabling the local data copy.
+If the source removal fails after the target is running, the RPC returns an error naming the
+partially moved state (target running, source still present) instead of hiding it. A
+process-local lock rejects concurrent moves of the same stack name.
 
 ## Limitations and roadmap
 

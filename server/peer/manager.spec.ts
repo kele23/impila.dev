@@ -7,6 +7,7 @@ import { parseStoredPeerScopes, type LocalNodeInfo, type PeerInfo, type PeerServ
 import type { ClientSession } from "../ws/session";
 import { stackHandlers } from "../ws/handlers/stacks";
 import { fileHandlers } from "../ws/handlers/files";
+import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { generateNodeKeys, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
@@ -187,6 +188,10 @@ interface FakeRuntime {
         delete: ReturnType<typeof vi.fn>;
         importStack: ReturnType<typeof vi.fn>;
         removeStackDir: ReturnType<typeof vi.fn>;
+        listStackDataDir: ReturnType<typeof vi.fn>;
+        readStackDataChunk: ReturnType<typeof vi.fn>;
+        writeStackDataChunk: ReturnType<typeof vi.fn>;
+        ensureStackDataDir: ReturnType<typeof vi.fn>;
     };
     sendStackList: ReturnType<typeof vi.fn>;
     accessControl: { cleanupEndpoint: ReturnType<typeof vi.fn> };
@@ -256,6 +261,13 @@ function setupNode(nodeId: string): TestNode {
             delete: vi.fn(async () => ({})),
             importStack: vi.fn(async () => {}),
             removeStackDir: vi.fn(async () => {}),
+            listStackDataDir: vi.fn(async () => ({
+                entries: [{ name: "data.txt", type: "file", size: 5 }],
+                truncated: false,
+            })),
+            readStackDataChunk: vi.fn(async () => ({ data: Buffer.from("hello"), size: 5 })),
+            writeStackDataChunk: vi.fn(async () => ({ size: 5 })),
+            ensureStackDataDir: vi.fn(async () => {}),
         },
         sendStackList: vi.fn(async () => {}),
         accessControl: { cleanupEndpoint: vi.fn() },
@@ -515,18 +527,25 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("renameStackFile")).toBe("write");
         expect(requiredPeerScope("deleteStackFile")).toBe("write");
         expect(requiredPeerScope("importStack")).toBe("write");
+        expect(requiredPeerScope("listStackDataDir")).toBe("read");
+        expect(requiredPeerScope("readStackDataChunk")).toBe("read");
+        expect(requiredPeerScope("writeStackDataChunk")).toBe("write");
+        expect(requiredPeerScope("importStackFiles")).toBe("write");
+        expect(requiredPeerScope("startImportedStack")).toBe("write");
+        expect(requiredPeerScope("removeImportedStack")).toBe("admin");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(32);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(38);
     });
 
     it("covers every stack, file and terminal handler with a scope", () => {
         for (const event of [
             ...Object.keys(stackHandlers),
             ...Object.keys(fileHandlers),
+            ...Object.keys(stackDataHandlers),
             ...Object.keys(stackImportHandlers),
             ...Object.keys(terminalHandlers),
         ]) {
@@ -781,6 +800,90 @@ describe("PeerManager", () => {
             { userId: 0 },
         );
         expect(b.runtime.stackService.getStack).toHaveBeenCalledWith("demo");
+
+        raw.tunnel.close(1000, "test-close");
+    });
+
+    it("relays stack data peer events with scope enforcement", async () => {
+        const b = setupNode("node-b");
+        const a = setupNode("node-a");
+        b.peerService.add(rowFor(a, { scopes: ["read"] }));
+        b.manager.start();
+        const raw = connectRawInitiator(b, a);
+        await waitFor(() => b.manager.getStatus("node-a") === "online");
+
+        // Read scope allows stack data directory listing and chunk reads.
+        raw.tunnel.sendFrame({ t: "call", id: 1, event: "listStackDataDir", args: ["demo", "data"] });
+        await waitFor(() => lastAck(raw.frames, 1) !== undefined);
+        expect(lastAck(raw.frames, 1)?.[0]).toEqual({
+            ok: true,
+            entries: [{ name: "data.txt", type: "file", size: 5 }],
+            truncated: false,
+        });
+        expect(b.runtime.fileService.listStackDataDir).toHaveBeenCalledWith("demo", "data");
+
+        raw.tunnel.sendFrame({ t: "call", id: 2, event: "readStackDataChunk", args: ["demo", "data.bin", 0, 5] });
+        await waitFor(() => lastAck(raw.frames, 2) !== undefined);
+        expect(lastAck(raw.frames, 2)?.[0]).toEqual({ ok: true, data: "aGVsbG8=", size: 5 });
+        expect(b.runtime.fileService.readStackDataChunk).toHaveBeenCalledWith("demo", "data.bin", 0, 5);
+
+        // Read-only peers cannot invoke write-scoped stack data events.
+        const writes = [
+            { id: 3, event: "writeStackDataChunk", args: ["demo", "data.bin", 0, "aGVsbG8="] },
+            { id: 4, event: "importStackFiles", args: ["demo", { "compose.yaml": "services: {}\n" }, ["data"]] },
+            { id: 5, event: "startImportedStack", args: ["demo"] },
+        ];
+        for (const write of writes) {
+            raw.tunnel.sendFrame({ t: "call", id: write.id, event: write.event, args: write.args });
+        }
+        await waitFor(() => writes.every((write) => lastAck(raw.frames, write.id) !== undefined));
+        for (const write of writes) {
+            expect(lastAck(raw.frames, write.id)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: write" });
+        }
+        raw.tunnel.sendFrame({ t: "call", id: 6, event: "removeImportedStack", args: ["demo"] });
+        await waitFor(() => lastAck(raw.frames, 6) !== undefined);
+        expect(lastAck(raw.frames, 6)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: admin" });
+        expect(b.runtime.fileService.writeStackDataChunk).not.toHaveBeenCalled();
+        expect(b.runtime.fileService.importStack).not.toHaveBeenCalled();
+        expect(b.runtime.stackService.getStack).not.toHaveBeenCalled();
+        expect(b.runtime.fileService.removeStackDir).not.toHaveBeenCalled();
+
+        // Write scope allows the stack data mutations.
+        b.manager.updatePeer("node-a", { scopes: ["write"] });
+        raw.tunnel.sendFrame({
+            t: "call",
+            id: 7,
+            event: "importStackFiles",
+            args: ["demo", { "compose.yaml": "services: {}\n" }, ["data/sub"]],
+        });
+        await waitFor(() => lastAck(raw.frames, 7) !== undefined);
+        expect(lastAck(raw.frames, 7)?.[0]).toEqual({ ok: true });
+        expect(b.runtime.fileService.importStack).toHaveBeenCalledWith("demo", { "compose.yaml": "services: {}\n" }, { userId: 0 });
+        expect(b.runtime.fileService.ensureStackDataDir).toHaveBeenCalledWith("demo", "data/sub");
+        expect(b.runtime.stackService.getStack).not.toHaveBeenCalled();
+
+        raw.tunnel.sendFrame({ t: "call", id: 8, event: "writeStackDataChunk", args: ["demo", "data.bin", 0, "aGVsbG8="] });
+        await waitFor(() => lastAck(raw.frames, 8) !== undefined);
+        expect(lastAck(raw.frames, 8)?.[0]).toEqual({ ok: true, size: 5 });
+        expect(b.runtime.fileService.writeStackDataChunk).toHaveBeenCalledWith("demo", "data.bin", 0, Buffer.from("hello"));
+        expect(b.runtime.authz.requireStackAccess).not.toHaveBeenCalled();
+
+        raw.tunnel.sendFrame({ t: "call", id: 9, event: "startImportedStack", args: ["demo"] });
+        await waitFor(() => lastAck(raw.frames, 9) !== undefined);
+        expect(lastAck(raw.frames, 9)?.[0]).toEqual({ ok: true });
+        expect(b.runtime.stackService.getStack).toHaveBeenCalledWith("demo");
+        expect(b.runtime.sendStackList).toHaveBeenCalled();
+
+        raw.tunnel.sendFrame({ t: "call", id: 10, event: "removeImportedStack", args: ["demo"] });
+        await waitFor(() => lastAck(raw.frames, 10) !== undefined);
+        expect(lastAck(raw.frames, 10)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: admin" });
+        expect(b.runtime.fileService.removeStackDir).not.toHaveBeenCalled();
+
+        b.manager.updatePeer("node-a", { scopes: ["admin"] });
+        raw.tunnel.sendFrame({ t: "call", id: 11, event: "removeImportedStack", args: ["demo"] });
+        await waitFor(() => lastAck(raw.frames, 11) !== undefined);
+        expect(lastAck(raw.frames, 11)?.[0]).toEqual({ ok: true });
+        expect(b.runtime.fileService.removeStackDir).toHaveBeenCalledWith("demo");
 
         raw.tunnel.close(1000, "test-close");
     });

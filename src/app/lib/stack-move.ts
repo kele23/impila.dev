@@ -3,6 +3,8 @@ import type { MoveStackInput, MoveStackRes, PeerStatus, SelectOption } from "./t
 
 /** Moving a stack stops it, copies files, starts it on the target and deletes the source. */
 export const MOVE_STACK_TIMEOUT_MS = 10 * 60 * 1000;
+/** Data streaming can transfer up to 1 GiB in 1 MiB chunks, so allow more time. */
+export const MOVE_STACK_DATA_TIMEOUT_MS = 30 * 60 * 1000;
 
 export interface MoveTargetNode {
     endpoint: string;
@@ -58,7 +60,9 @@ export function moveStack(input: MoveStackInput): Promise<MoveStackRes> {
             stackName: input.stackName,
             source: input.source,
             target: input.target,
+            copyData: input.copyData === true,
         }),
+        input.copyData === true ? MOVE_STACK_DATA_TIMEOUT_MS : MOVE_STACK_TIMEOUT_MS,
     );
 }
 

@@ -1,15 +1,18 @@
-import { isCanonicalComposeFile } from "../../common/stack-file-policy";
+import { isCanonicalComposeFile, isCanonicalRootFile } from "../../common/stack-file-policy";
 import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { hasScope } from "./api-tokens";
-import { MAX_IMPORT_BYTES, MAX_IMPORT_FILES, STACK_NAME_RE } from "./files";
+import { MAX_DATA_CHUNK_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_FILES, MAX_READ_BYTES, STACK_NAME_RE } from "./files";
 import { parseStoredPeerScopes } from "./peers";
-import { importAndStartStack } from "./stack-import";
+import { importAndStartStack, importStackFiles, removeImportedStack, startImportedStack } from "./stack-import";
 import type { TerminalSink } from "./terminals";
 
 const FILE_CALL_TIMEOUT_MS = 30_000;
 const STACK_CALL_TIMEOUT_MS = 5 * 60 * 1000;
+const DATA_CALL_TIMEOUT_MS = 60_000;
 const MAX_DEPTH = 16;
+export const MAX_STACK_DATA_BYTES = 1024 * 1024 * 1024;
+export const MAX_STACK_DATA_ENTRIES = 5000;
 const activeStackMoves = new Set<string>();
 
 export class StackMoveError extends Error {
@@ -23,6 +26,7 @@ export interface MoveStackInput {
     stackName: unknown;
     source: unknown;
     target: unknown;
+    copyData?: unknown;
 }
 
 interface MoveContext {
@@ -36,6 +40,18 @@ interface SourceEntry {
     name: string;
     isDirectory: boolean;
     size: number;
+}
+
+interface StackDataEntry {
+    name: string;
+    type: "file" | "directory" | "symlink" | "other";
+    size: number;
+}
+
+interface CollectedSource {
+    files: Record<string, string>;
+    dirs: string[];
+    dataFiles: Array<{ rel: string; size: number }>;
 }
 
 function messageOf(error: unknown): string {
@@ -84,7 +100,12 @@ function callRemote(
                     "Timed out waiting for the " +
                         event +
                         " response from the " +
-                        (event === "listStackDir" ? "source" : "target") +
+                        (event === "listStackDir" ||
+                        event === "readStackFile" ||
+                        event === "listStackDataDir" ||
+                        event === "readStackDataChunk"
+                            ? "source"
+                            : "target") +
                         " node",
                 ),
             );
@@ -225,6 +246,173 @@ async function collectFromRemote(runtime: Runtime, endpoint: string, stackName: 
     );
 }
 
+async function listSourceDataDir(
+    runtime: Runtime,
+    endpoint: string,
+    stackName: string,
+    subPath: string,
+): Promise<{ entries: StackDataEntry[]; truncated: boolean }> {
+    if (!endpoint) {
+        return runtime.fileService.listStackDataDir(stackName, subPath);
+    }
+    const res = await callRemote(runtime, endpoint, "listStackDataDir", [stackName, subPath], DATA_CALL_TIMEOUT_MS);
+    if (!res.ok) {
+        throw new StackMoveError(errorText(res));
+    }
+    const entries = Array.isArray(res.entries) ? (res.entries as StackDataEntry[]) : [];
+    return { entries, truncated: res.truncated === true };
+}
+
+function canonicalFileError(rel: string, error: unknown): StackMoveError {
+    const code = typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "";
+    if (code === "binary" || code === "tooLarge" || code === "notFile") {
+        return new StackMoveError(
+            "Stack compose and .env files must be plain text files under the " +
+                Math.floor(MAX_READ_BYTES / 1024) +
+                " KiB source limit: " +
+                rel,
+        );
+    }
+    return new StackMoveError("Failed to read " + rel + ": " + messageOf(error));
+}
+
+async function readSourceCanonicalText(runtime: Runtime, endpoint: string, stackName: string, rel: string): Promise<string> {
+    if (!endpoint) {
+        try {
+            return (await runtime.fileService.read(stackName, rel)).content;
+        } catch (error) {
+            throw canonicalFileError(rel, error);
+        }
+    }
+    const res = await callRemote(runtime, endpoint, "readStackFile", [stackName, rel], FILE_CALL_TIMEOUT_MS);
+    if (!res.ok) {
+        throw canonicalFileError(rel, { code: res.code });
+    }
+    if (typeof res.content !== "string") {
+        throw new StackMoveError("Source node returned invalid file content");
+    }
+    return res.content;
+}
+
+async function readSourceDataChunk(
+    runtime: Runtime,
+    endpoint: string,
+    stackName: string,
+    rel: string,
+    offset: number,
+    length: number,
+): Promise<{ data: Buffer; size: number }> {
+    if (!endpoint) {
+        return runtime.fileService.readStackDataChunk(stackName, rel, offset, length);
+    }
+    const res = await callRemote(runtime, endpoint, "readStackDataChunk", [stackName, rel, offset, length], DATA_CALL_TIMEOUT_MS);
+    if (!res.ok) {
+        throw new StackMoveError("Failed to read " + rel + ": " + errorText(res));
+    }
+    if (typeof res.data !== "string" || typeof res.size !== "number") {
+        throw new StackMoveError("Source node returned invalid data for " + rel);
+    }
+    const data = Buffer.from(res.data, "base64");
+    if (data.length > length) {
+        throw new StackMoveError("Source node returned too much data for " + rel);
+    }
+    return { data, size: res.size };
+}
+
+async function collectSourceWithData(
+    list: (subPath: string) => Promise<{ entries: StackDataEntry[]; truncated: boolean }>,
+    readText: (rel: string) => Promise<string>,
+): Promise<CollectedSource> {
+    const dirs: string[] = [];
+    const allFiles: Array<{ rel: string; size: number }> = [];
+    let entries = 0;
+    let totalBytes = 0;
+    async function walk(subPath: string, depth: number): Promise<void> {
+        if (depth > MAX_DEPTH) {
+            throw new StackMoveError("Stack directory tree is too deep to move");
+        }
+        let res: { entries: StackDataEntry[]; truncated: boolean };
+        try {
+            res = await list(subPath);
+        } catch (error) {
+            if (error instanceof StackMoveError) {
+                throw error;
+            }
+            throw new StackMoveError("Failed to list source stack files: " + messageOf(error));
+        }
+        if (res.truncated) {
+            throw new StackMoveError("Stack has too many entries to copy (limit " + MAX_STACK_DATA_ENTRIES + ")");
+        }
+        for (const entry of res.entries) {
+            const rel = subPath ? subPath + "/" + entry.name : entry.name;
+            entries += 1;
+            if (entries > MAX_STACK_DATA_ENTRIES) {
+                throw new StackMoveError("Stack has too many entries to copy (limit " + MAX_STACK_DATA_ENTRIES + ")");
+            }
+            if (entry.type === "symlink") {
+                throw new StackMoveError("Stack contains a symbolic link, which cannot be copied: " + rel);
+            }
+            if (entry.type !== "directory" && entry.type !== "file") {
+                throw new StackMoveError("Stack contains an unsupported file type: " + rel);
+            }
+            if (entry.type === "directory") {
+                dirs.push(rel);
+                await walk(rel, depth + 1);
+                continue;
+            }
+            if (!Number.isFinite(entry.size) || entry.size < 0) {
+                throw new StackMoveError("Source node returned an invalid size for " + rel);
+            }
+            totalBytes += entry.size;
+            if (totalBytes > MAX_STACK_DATA_BYTES) {
+                throw new StackMoveError("Stack is too large to copy (limit 1 GiB of stack data)");
+            }
+            allFiles.push({ rel, size: entry.size });
+        }
+    }
+    await walk("", 0);
+    if (allFiles.length === 0) {
+        throw new StackMoveError("Source stack has no files to move");
+    }
+    if (!allFiles.some((file) => isCanonicalComposeFile(file.rel))) {
+        throw new StackMoveError("Source stack has no compose file at its root");
+    }
+    const files: Record<string, string> = {};
+    let textBytes = 0;
+    for (const file of allFiles.filter((entry) => isCanonicalRootFile(entry.rel))) {
+        const content = await readText(file.rel);
+        const bytes = Buffer.byteLength(content, "utf8");
+        textBytes += bytes;
+        if (textBytes > MAX_IMPORT_BYTES) {
+            throw new StackMoveError("Stack compose and .env files exceed the 4 MiB import limit");
+        }
+        files[file.rel] = content;
+    }
+    if (!Object.keys(files).some((rel) => isCanonicalComposeFile(rel))) {
+        throw new StackMoveError("Source stack has no compose file at its root");
+    }
+    const textPaths = new Set(Object.keys(files));
+    return {
+        files,
+        dirs,
+        dataFiles: allFiles.filter((file) => !textPaths.has(file.rel)),
+    };
+}
+
+async function collectFromLocalWithData(runtime: Runtime, stackName: string): Promise<CollectedSource> {
+    return collectSourceWithData(
+        (subPath) => runtime.fileService.listStackDataDir(stackName, subPath),
+        (rel) => readSourceCanonicalText(runtime, "", stackName, rel),
+    );
+}
+
+async function collectFromRemoteWithData(runtime: Runtime, endpoint: string, stackName: string): Promise<CollectedSource> {
+    return collectSourceWithData(
+        (subPath) => listSourceDataDir(runtime, endpoint, stackName, subPath),
+        (rel) => readSourceCanonicalText(runtime, endpoint, stackName, rel),
+    );
+}
+
 async function verifySource(ctx: MoveContext, runtime: Runtime): Promise<void> {
     if (!ctx.source) {
         let stack: Awaited<ReturnType<Runtime["stackService"]["getStack"]>>;
@@ -326,6 +514,89 @@ async function startTargetStack(ctx: MoveContext, runtime: Runtime, sink: Termin
     }
 }
 
+async function writeTargetDataChunk(ctx: MoveContext, runtime: Runtime, rel: string, offset: number, data: Buffer): Promise<void> {
+    if (!ctx.target) {
+        await runtime.fileService.writeStackDataChunk(ctx.stackName, rel, offset, data);
+        return;
+    }
+    const res = await callRemote(
+        runtime,
+        ctx.target,
+        "writeStackDataChunk",
+        [ctx.stackName, rel, offset, data.toString("base64")],
+        DATA_CALL_TIMEOUT_MS,
+    );
+    if (!res.ok) {
+        throw new StackMoveError("Failed to write " + rel + " on the target node: " + errorText(res));
+    }
+}
+
+async function prepareTargetImport(ctx: MoveContext, runtime: Runtime, files: Record<string, string>, dirs: string[]): Promise<void> {
+    if (!ctx.target) {
+        await importStackFiles(runtime, ctx.stackName, files, dirs, { userId: ctx.userId });
+        return;
+    }
+    const res = await callRemote(runtime, ctx.target, "importStackFiles", [ctx.stackName, files, dirs], STACK_CALL_TIMEOUT_MS);
+    if (!res.ok) {
+        throw new StackMoveError(errorText(res));
+    }
+}
+
+async function removeTargetImport(ctx: MoveContext, runtime: Runtime): Promise<void> {
+    if (!ctx.target) {
+        await removeImportedStack(runtime, ctx.stackName);
+        return;
+    }
+    const res = await callRemote(runtime, ctx.target, "removeImportedStack", [ctx.stackName], STACK_CALL_TIMEOUT_MS);
+    if (!res.ok) {
+        throw new StackMoveError(errorText(res));
+    }
+}
+
+async function startPreparedTarget(ctx: MoveContext, runtime: Runtime, sink: TerminalSink): Promise<void> {
+    if (!ctx.target) {
+        await startImportedStack(runtime, sink, ctx.stackName);
+        return;
+    }
+    const res = await callRemote(runtime, ctx.target, "startImportedStack", [ctx.stackName], STACK_CALL_TIMEOUT_MS);
+    if (!res.ok) {
+        throw new StackMoveError(errorText(res));
+    }
+}
+
+async function copyStackToTarget(ctx: MoveContext, runtime: Runtime, sink: TerminalSink, collected: CollectedSource): Promise<void> {
+    await prepareTargetImport(ctx, runtime, collected.files, collected.dirs);
+    try {
+        for (const file of collected.dataFiles) {
+            if (file.size === 0) {
+                await writeTargetDataChunk(ctx, runtime, file.rel, 0, Buffer.alloc(0));
+                continue;
+            }
+            for (let offset = 0; offset < file.size; offset += MAX_DATA_CHUNK_BYTES) {
+                const length = Math.min(MAX_DATA_CHUNK_BYTES, file.size - offset);
+                const chunk = await readSourceDataChunk(runtime, ctx.source, ctx.stackName, file.rel, offset, length);
+                if (chunk.size !== file.size) {
+                    throw new StackMoveError("Source stack changed during the move: " + file.rel);
+                }
+                if (chunk.data.length !== length) {
+                    throw new StackMoveError("Source node returned an incomplete chunk for " + file.rel);
+                }
+                await writeTargetDataChunk(ctx, runtime, file.rel, offset, chunk.data);
+            }
+        }
+    } catch (error) {
+        try {
+            await removeTargetImport(ctx, runtime);
+        } catch (cleanupError) {
+            throw new StackMoveError(
+                messageOf(error) + ". Removing the partial copy on the target node also failed: " + messageOf(cleanupError),
+            );
+        }
+        throw error instanceof StackMoveError ? error : new StackMoveError(messageOf(error));
+    }
+    await startPreparedTarget(ctx, runtime, sink);
+}
+
 async function deleteSourceStack(ctx: MoveContext, runtime: Runtime, sink: TerminalSink): Promise<void> {
     if (!ctx.source) {
         let stack: Awaited<ReturnType<Runtime["stackService"]["getStack"]>>;
@@ -367,6 +638,10 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     if (source === target) {
         throw new StackMoveError("Source and target nodes must be different");
     }
+    if (input.copyData !== undefined && typeof input.copyData !== "boolean") {
+        throw new StackMoveError("copyData must be a boolean");
+    }
+    const copyData = input.copyData === true;
     const ctx: MoveContext = { stackName, source, target, userId };
     if (source) {
         requireRemoteEndpoint(runtime, source, "source");
@@ -385,12 +660,24 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
 
         await verifySource(ctx, runtime);
         await verifyTargetEmpty(ctx, runtime);
-        const files = source ? await collectFromRemote(runtime, source, stackName) : await collectFromLocal(runtime, stackName);
+        let collected: CollectedSource;
+        if (copyData) {
+            collected = source
+                ? await collectFromRemoteWithData(runtime, source, stackName)
+                : await collectFromLocalWithData(runtime, stackName);
+        } else {
+            const files = source ? await collectFromRemote(runtime, source, stackName) : await collectFromLocal(runtime, stackName);
+            collected = { files, dirs: [], dataFiles: [] };
+        }
 
         await stopSourceStack(ctx, runtime, sink);
 
         try {
-            await startTargetStack(ctx, runtime, sink, files);
+            if (copyData) {
+                await copyStackToTarget(ctx, runtime, sink, collected);
+            } else {
+                await startTargetStack(ctx, runtime, sink, collected.files);
+            }
         } catch (error) {
             let rollbackError = "";
             try {
@@ -401,7 +688,8 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
             const suffix = rollbackError
                 ? ". Restarting the source stack also failed: " + rollbackError
                 : ". The source stack was restarted.";
-            throw new StackMoveError("Failed to start the stack on the target node: " + messageOf(error) + suffix);
+            const prefix = copyData ? "Failed to copy the stack to the target node: " : "Failed to start the stack on the target node: ";
+            throw new StackMoveError(prefix + messageOf(error) + suffix);
         }
 
         runtime.accessControl.setStackTagsInternal(userId, target, stackName, tags);

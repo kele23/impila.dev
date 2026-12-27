@@ -437,3 +437,32 @@ Branch `feat/stack-migration` (worktree `.agents/worktrees/feat/stack-migration`
       339 tests), `pnpm build`; two-instance production run with a fake Docker CLI: stack
       moved peer->local and local->peer with nested files, source removed, target collision
       rejected with both copies preserved, unknown target rejected.
+
+## Stack move local data copy (2026-12-27)
+
+Branch `feat/stack-move-data` (worktree `.agents/worktrees/feat/stack-move-data`), stacked on
+`main`.
+- [x] FileService data primitives: lstat-based `listStackDataDir` (5000-entry listing),
+      `readStackDataChunk`/`writeStackDataChunk` (1 MiB chunks, sequential offset checks,
+      exclusive create, symlink-aware containment), `ensureStackDataDir`; unit tests for
+      classification, chunking, conflicts and traversal.
+- [x] Peer events and scopes: `listStackDataDir`/`readStackDataChunk` (read),
+      `writeStackDataChunk`/`importStackFiles`/`startImportedStack` (write) and
+      `removeImportedStack` (admin); peer-only handlers; deferred import helper
+      `importStackFiles` + start/cleanup helpers in `server/services/stack-import.ts`.
+- [x] `moveStack` opt-in `copyData` mode: preflight the full tree (5000 entries / 1 GiB,
+      reject symlinks/special files), import canonical compose/.env plus folder layout, stream
+      every other file in 1 MiB chunks, start only after all data arrives, clean the partial
+      target copy and restart the source on failure; default text-only flow unchanged.
+- [x] UI/UX: default-off **Copy local stack data** checkbox, explicit dynamic warnings about
+      source folder removal, relative bind mounts and limits, longer client timeout for data
+      streaming, English strings and client tests.
+- [x] Docs: README, docs/PEERING.md (steps, limits, event table), docs/PLAN.md; named Docker
+      volumes, images, networks and absolute bind mounts remain out of scope.
+- [x] Tests: stack move orchestration (local->peer and peer->local streaming, rollback after
+      stream failure, preflight rejections), FileService data primitives, peer scopes/relay and
+      stack-data handler validation, UI wrapper/timeout.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test` (53 files /
+      412 tests), `pnpm build`.
+- [ ] Follow-up: optional transfer of named Docker volumes between nodes (protocol and
+      storage design still to be defined).
