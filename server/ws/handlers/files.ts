@@ -3,7 +3,7 @@ import { FileService } from "../../services/files";
 import { log } from "../../log";
 import type { RpcContext } from "../context";
 
-function fail(reply: (...args: unknown[]) => void, error: unknown) {
+export function fail(reply: (...args: unknown[]) => void, error: unknown) {
     const e = error as { code?: string; message?: string };
     const payload = {
         ok: false,
@@ -16,7 +16,7 @@ function fail(reply: (...args: unknown[]) => void, error: unknown) {
     }
 }
 
-function requireStack(ctx: RpcContext, stackName: unknown, mode: "view" | "manage"): void {
+export function requireStack(ctx: RpcContext, stackName: unknown, mode: "view" | "manage"): void {
     if (typeof stackName !== "string" || stackName.length === 0) {
         throw new Error("Stack name must be a string");
     }

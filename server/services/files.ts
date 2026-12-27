@@ -19,6 +19,8 @@ export const MAX_WRITE_BYTES = 768 * 1024;
 export const MAX_LIST_ENTRIES = 500;
 export const MAX_IMPORT_FILES = 100;
 export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
+export const MAX_DATA_CHUNK_BYTES = 1024 * 1024;
+export const MAX_DATA_LIST_ENTRIES = 5000;
 
 // No leading dot: keeps ".", ".." and hidden junk out of the API surface.
 export const STACK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -28,6 +30,12 @@ export interface FileEntry {
     isDirectory: boolean;
     size: number;
     mtimeMs: number;
+}
+
+export interface StackDataEntry {
+    name: string;
+    type: "file" | "directory" | "symlink" | "other";
+    size: number;
 }
 
 export class FileApiError extends Error {
@@ -122,6 +130,165 @@ export class FileService {
             entries,
             truncated: dirents.length > MAX_LIST_ENTRIES,
         };
+    }
+
+    async listStackDataDir(stackName: string, subPath: unknown): Promise<{ entries: StackDataEntry[]; truncated: boolean }> {
+        const root = this.stackRoot(stackName);
+        const dir = await resolveSafe(root, typeof subPath === "string" ? subPath : "");
+        const stat = await fsAsync.lstat(dir).catch(() => null);
+        if (!stat) {
+            throw new FileApiError("notFound", "Does not exist");
+        }
+        if (!stat.isDirectory()) {
+            throw new FileApiError("notDirectory", "Not a directory");
+        }
+        const dirents = await fsAsync.readdir(dir, { withFileTypes: true });
+        const entries: StackDataEntry[] = [];
+        for (const dirent of dirents.slice(0, MAX_DATA_LIST_ENTRIES)) {
+            const entryPath = path.join(dir, dirent.name);
+            const st = await fsAsync.lstat(entryPath).catch(() => null);
+            if (!st) {
+                entries.push({ name: dirent.name, type: "other", size: 0 });
+            } else if (st.isSymbolicLink()) {
+                entries.push({ name: dirent.name, type: "symlink", size: 0 });
+            } else if (st.isDirectory()) {
+                entries.push({ name: dirent.name, type: "directory", size: 0 });
+            } else if (st.isFile()) {
+                entries.push({ name: dirent.name, type: "file", size: st.size });
+            } else {
+                entries.push({ name: dirent.name, type: "other", size: 0 });
+            }
+        }
+        entries.sort((a, b) => {
+            const aDir = a.type === "directory" ? 0 : 1;
+            const bDir = b.type === "directory" ? 0 : 1;
+            return aDir === bDir ? a.name.localeCompare(b.name) : aDir - bDir;
+        });
+        return {
+            entries,
+            truncated: dirents.length > MAX_DATA_LIST_ENTRIES,
+        };
+    }
+
+    async readStackDataChunk(
+        stackName: string,
+        relPath: unknown,
+        offset: unknown,
+        length: unknown,
+    ): Promise<{ data: Buffer; size: number }> {
+        const root = this.stackRoot(stackName);
+        const file = await resolveSafe(root, String(relPath ?? ""));
+        const stat = await fsAsync.lstat(file).catch(() => null);
+        if (!stat) {
+            throw new FileApiError("notFound", "Does not exist");
+        }
+        if (!stat.isFile()) {
+            throw new FileApiError("notFile", "Not a regular file");
+        }
+        if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0 || offset > stat.size) {
+            throw new FileApiError("invalidOffset", "Invalid data chunk offset");
+        }
+        if (typeof length !== "number" || !Number.isInteger(length) || length <= 0 || length > MAX_DATA_CHUNK_BYTES) {
+            throw new FileApiError("invalidLength", "Invalid data chunk length");
+        }
+        const handle = await fsAsync.open(file, "r");
+        try {
+            const buf = Buffer.alloc(Math.min(length, stat.size - offset));
+            const { bytesRead } = await handle.read(buf, 0, buf.length, offset);
+            return { data: buf.subarray(0, bytesRead), size: stat.size };
+        } finally {
+            await handle.close();
+        }
+    }
+
+    async writeStackDataChunk(stackName: string, relPath: unknown, offset: unknown, data: unknown): Promise<{ size: number }> {
+        const root = this.stackRoot(stackName);
+        if (typeof relPath !== "string" || relPath === "" || relPath.endsWith("/") || relPath.includes("\0")) {
+            throw new FileApiError("invalidName", "Invalid file path");
+        }
+        const target = await resolveSafe(root, relPath);
+        if (target === root) {
+            throw new FileApiError("invalidName", "Invalid file path");
+        }
+        if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+            throw new FileApiError("invalidOffset", "Invalid data chunk offset");
+        }
+        if (!(data instanceof Uint8Array)) {
+            throw new FileApiError("invalidContent", "Chunk data must be bytes");
+        }
+        if (data.length > MAX_DATA_CHUNK_BYTES) {
+            throw new FileApiError("tooLarge", "Chunk exceeds the " + Math.floor(MAX_DATA_CHUNK_BYTES / 1024) + " KiB limit");
+        }
+        await fsAsync.mkdir(path.dirname(target), { recursive: true });
+        const file = await resolveSafe(root, relPath);
+        if (file === root) {
+            throw new FileApiError("invalidName", "Invalid file path");
+        }
+        if (offset === 0) {
+            let handle;
+            try {
+                handle = await fsAsync.open(file, "wx");
+            } catch (err) {
+                const e = err as NodeJS.ErrnoException;
+                if (e?.code === "EEXIST") {
+                    throw new FileApiError("exists", "Stack data file already exists");
+                }
+                throw err;
+            }
+            try {
+                await handle.write(data, 0, data.length, 0);
+            } finally {
+                await handle.close();
+            }
+            return { size: data.length };
+        }
+        let handle;
+        try {
+            handle = await fsAsync.open(file, "r+");
+        } catch (err) {
+            const e = err as NodeJS.ErrnoException;
+            if (e?.code === "ENOENT") {
+                throw new FileApiError("notFound", "Does not exist");
+            }
+            throw err;
+        }
+        try {
+            const st = await handle.stat();
+            if (!st.isFile()) {
+                throw new FileApiError("notFile", "Not a regular file");
+            }
+            if (st.size !== offset) {
+                throw new FileApiError("invalidOffset", "Unexpected data chunk offset");
+            }
+            await handle.write(data, 0, data.length, offset);
+        } finally {
+            await handle.close();
+        }
+        return { size: offset + data.length };
+    }
+
+    async ensureStackDataDir(stackName: string, relPath: unknown): Promise<void> {
+        const root = this.stackRoot(stackName);
+        if (typeof relPath !== "string" || relPath === "" || relPath.includes("\0")) {
+            throw new FileApiError("invalidName", "Invalid folder path");
+        }
+        const target = await resolveSafe(root, relPath);
+        if (target === root) {
+            return;
+        }
+        try {
+            await fsAsync.mkdir(target, { recursive: true });
+        } catch (err) {
+            const e = err as NodeJS.ErrnoException;
+            if (e?.code !== "EEXIST" && e?.code !== "ENOTDIR") {
+                throw err;
+            }
+        }
+        const dir = await resolveSafe(root, relPath);
+        const stat = await fsAsync.lstat(dir).catch(() => null);
+        if (!stat || !stat.isDirectory()) {
+            throw new FileApiError("notDirectory", "Not a directory");
+        }
     }
 
     async read(stackName: string, relPath: unknown): Promise<{ content: string; size: number; mtimeMs: number }> {
