@@ -173,6 +173,13 @@
                             </BaseButton>
                         </div>
                     </BaseField>
+                    <div class="invite-qr-block">
+                        <div class="invite-qr" role="img" :aria-label="$t('nodes.invite.qr')" v-html="inviteQrSvg"></div>
+                        <div class="invite-qr-copy">
+                            <p class="invite-qr-label">{{ $t("nodes.invite.qr") }}</p>
+                            <p class="invite-qr-hint">{{ $t("nodes.invite.qrHint") }}</p>
+                        </div>
+                    </div>
                     <p class="invite-expiry" :class="{ 'is-expired': inviteExpired }">
                         <Icon name="clock" :size="13" />
                         <span>{{
@@ -231,6 +238,61 @@
                 </div>
             </BaseCard>
         </div>
+
+        <section v-if="isAdmin" class="nearby-section" :aria-label="$t('nodes.nearby.title')">
+            <div class="peers-head">
+                <h2 class="peers-title">
+                    <Icon name="search" :size="14" />
+                    <span>{{ $t("nodes.nearby.title") }}</span>
+                </h2>
+                <BaseBadge tone="neutral">{{ discovered.length }}</BaseBadge>
+            </div>
+            <p class="nearby-desc">{{ $t("nodes.nearby.description") }}</p>
+            <BaseCard v-if="discovered.length === 0" padding="lg">
+                <BaseEmptyState icon="search" :title="$t('nodes.nearby.emptyTitle')" :description="$t('nodes.nearby.emptyDescription')" />
+            </BaseCard>
+            <div v-else class="peer-list">
+                <BaseCard v-for="node in discovered" :key="node.nodeId" class="peer-card nearby-card">
+                    <div class="peer-head">
+                        <div class="peer-title">
+                            <Icon name="server" :size="15" class="nearby-icon" />
+                            <h3 class="peer-name">{{ node.name || node.nodeId }}</h3>
+                        </div>
+                        <div class="peer-actions">
+                            <span class="nearby-use-hint">{{ $t("nodes.nearby.useHint") }}</span>
+                            <BaseButton
+                                size="sm"
+                                variant="secondary"
+                                icon="plus"
+                                :disabled="!online || pairing"
+                                :aria-label="$t('nodes.nearby.useFor', { name: node.name || node.nodeId })"
+                                @click="useDiscoveredNode(node)"
+                            >
+                                {{ $t("nodes.nearby.use") }}
+                            </BaseButton>
+                        </div>
+                    </div>
+                    <dl class="facts peer-facts">
+                        <div class="fact">
+                            <dt>{{ $t("nodes.nearby.version") }}</dt>
+                            <dd class="mono">{{ peerVersionLabel(node) }}</dd>
+                        </div>
+                        <div class="fact">
+                            <dt>{{ $t("nodes.nearby.url") }}</dt>
+                            <dd class="mono wrap">{{ node.url || "—" }}</dd>
+                        </div>
+                        <div class="fact">
+                            <dt>{{ $t("nodes.nearby.lastSeen") }}</dt>
+                            <dd>{{ lastSeenLabel(node) }}</dd>
+                        </div>
+                        <div class="fact fact-wide">
+                            <dt>{{ $t("nodes.nearby.fingerprint") }}</dt>
+                            <dd class="mono wrap">{{ node.fingerprint }}</dd>
+                        </div>
+                    </dl>
+                </BaseCard>
+            </div>
+        </section>
 
         <section class="peers-section" :aria-label="$t('nodes.peers.title')">
             <div class="peers-head">
@@ -338,7 +400,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
+import { renderSVG } from "uqr";
 import ScopeChecklist from "../components/nodes/ScopeChecklist.vue";
 import { copyText } from "../components/terminal/clipboard";
 import BaseBadge from "../components/ui/BaseBadge.vue";
@@ -357,6 +420,8 @@ import {
     createPeerInvite,
     credentialKind,
     formatCountdown,
+    isPairingDeepLink,
+    listDiscoveredNodes,
     listPeers,
     normalizeNodeUrl,
     normalizePeerName,
@@ -368,10 +433,10 @@ import {
     validatePeerName,
 } from "../lib/peers";
 import { connection } from "../lib/socket";
-import type { ApiTokenScope, BaseRes, PairCredentialKind, PeerInfo, PeerInvite, PeerStatus } from "../lib/types";
+import type { ApiTokenScope, BaseRes, DiscoveredNodeInfo, PairCredentialKind, PeerInfo, PeerInvite, PeerStatus } from "../lib/types";
 import { appInfo } from "../stores/app-info";
 import { confirm } from "../stores/confirm";
-import { applyPeerList, nodes } from "../stores/nodes";
+import { applyDiscoveredNodes, applyPeerList, nodes } from "../stores/nodes";
 import { session } from "../stores/session";
 import { toastError, toastSuccess } from "../stores/toasts";
 
@@ -390,6 +455,9 @@ const isAdmin = computed(() => session.role === "admin");
 const localStatus = computed<PeerStatus>(() => (connection.connected ? "online" : "offline"));
 const local = computed(() => nodes.local);
 const peers = computed<PeerInfo[]>(() => Object.values(nodes.list).sort((a, b) => (a.name || a.nodeId).localeCompare(b.name || b.nodeId)));
+const discovered = computed<DiscoveredNodeInfo[]>(() =>
+    Object.values(nodes.discovered).sort((a, b) => (a.name || a.nodeId).localeCompare(b.name || b.nodeId)),
+);
 const localVersionLabel = computed(() => (appInfo.version ? "v" + appInfo.version : "—"));
 
 const refreshing = ref(false);
@@ -457,15 +525,15 @@ function timestampOf(value: string | null | undefined): number {
     return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function peerVersionLabel(peer: PeerInfo): string {
-    return peer.version ? "v" + peer.version : "—";
+function peerVersionLabel(node: { version: string | null }): string {
+    return node.version ? "v" + node.version : "—";
 }
 
-function lastSeenLabel(peer: PeerInfo): string {
-    if (!peer.lastSeenAt) {
+function lastSeenLabel(node: { lastSeenAt: string | null }): string {
+    if (!node.lastSeenAt) {
         return t("nodes.peers.neverSeen");
     }
-    return formatDateTime(peer.lastSeenAt, locale.value) || t("nodes.peers.neverSeen");
+    return formatDateTime(node.lastSeenAt, locale.value) || t("nodes.peers.neverSeen");
 }
 
 function ackErrorMessage(res: BaseRes | undefined, fallbackKey: string): string {
@@ -494,11 +562,18 @@ async function refreshPeers(options: { silent?: boolean } = {}): Promise<void> {
         refreshing.value = true;
     }
     try {
-        const res = await listPeers();
+        const [res, discoveredRes] = await Promise.all([listPeers(), isAdmin.value ? listDiscoveredNodes() : null]);
         if (res.ok) {
             applyPeerList(res);
         } else if (!options.silent) {
             toastError(ackErrorMessage(res, "nodes.errors.generic"));
+        }
+        if (discoveredRes) {
+            if (discoveredRes.ok) {
+                applyDiscoveredNodes(discoveredRes);
+            } else if (!options.silent) {
+                toastError(ackErrorMessage(discoveredRes, "nodes.errors.discovered"));
+            }
         }
     } finally {
         if (!options.silent) {
@@ -559,6 +634,19 @@ const inviteRemainingMs = computed(() => {
 });
 const inviteExpired = computed(() => invite.value !== null && inviteRemainingMs.value <= 0);
 const inviteCountdown = computed(() => formatCountdown(inviteRemainingMs.value));
+const inviteQrSvg = computed(() => {
+    const value = invite.value;
+    if (!value) {
+        return "";
+    }
+    return renderSVG(value.url, {
+        ecc: "M",
+        border: 2,
+        pixelSize: 5,
+        whiteColor: "#ffffff",
+        blackColor: "#000000",
+    });
+});
 
 function startInviteClock(): void {
     if (inviteClock !== null) {
@@ -697,6 +785,27 @@ async function pairNode(): Promise<void> {
     } finally {
         pairing.value = false;
     }
+}
+
+function useDiscoveredNode(node: DiscoveredNodeInfo): void {
+    pairLink.value = "";
+    pairCode.value = "";
+    pairUrl.value = node.url;
+    void nextTick(() => {
+        const input = document.getElementById("pair-code");
+        if (input instanceof HTMLInputElement) {
+            input.focus();
+            input.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+    });
+}
+
+function prefillPairingDeepLink(): void {
+    const href = window.location.href;
+    if (!isPairingDeepLink(href) || !parsePairingLink(href)) {
+        return;
+    }
+    pairLink.value = href;
 }
 
 function isRecentPeer(peer: PeerInfo): boolean {
@@ -863,11 +972,12 @@ async function revoke(peer: PeerInfo): Promise<void> {
 }
 
 onMounted(() => {
+    prefillPairingDeepLink();
     if (nodes.local !== null || Object.keys(nodes.list).length > 0) {
         firstSasScan = false;
         scanPeerSas(true);
     }
-    if (!nodes.local && connection.connected) {
+    if (connection.connected && (!nodes.local || isAdmin.value)) {
         void refreshPeers({ silent: true });
     }
 });
@@ -1160,6 +1270,49 @@ onBeforeUnmount(() => {
     line-height: 1.45;
 }
 
+.invite-qr-block {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-panel);
+    background: var(--surface);
+}
+
+.invite-qr {
+    flex: none;
+    width: 168px;
+    max-width: 45%;
+    padding: 6px;
+    border-radius: var(--radius-control);
+    background: #ffffff;
+}
+
+.invite-qr :deep(svg) {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.invite-qr-copy {
+    min-width: 0;
+}
+
+.invite-qr-label {
+    margin: 0;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.invite-qr-hint {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.45;
+}
+
 .pair-or {
     display: flex;
     align-items: center;
@@ -1191,6 +1344,31 @@ onBeforeUnmount(() => {
     flex-direction: column;
     gap: 10px;
     min-width: 0;
+}
+
+.nearby-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.nearby-desc {
+    margin: -4px 0 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.nearby-icon {
+    flex: none;
+    color: var(--muted);
+}
+
+.nearby-use-hint {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
 }
 
 .peers-head {
@@ -1325,8 +1503,23 @@ onBeforeUnmount(() => {
         grid-template-columns: minmax(0, 1fr);
     }
 
+    .invite-qr-block {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+
+    .invite-qr {
+        width: 160px;
+        max-width: 100%;
+    }
+
     .peer-actions {
         width: 100%;
+    }
+
+    .nearby-use-hint {
+        flex: 1;
+        min-width: 140px;
     }
 }
 </style>

@@ -2,7 +2,7 @@ import { promises as fsAsync } from "node:fs";
 import * as path from "node:path";
 import { log } from "../log";
 import { ValidationError } from "../util";
-import { isReservedStackRootName } from "../../common/stack-file-policy";
+import { isCanonicalComposeFile, isCanonicalRootFile, isReservedStackRootName } from "../../common/stack-file-policy";
 import type { StackService } from "./stacks";
 
 /**
@@ -17,6 +17,8 @@ export const MAX_READ_BYTES = 256 * 1024;
 // allows 16 MiB but the editor contract keeps the same write budget.
 export const MAX_WRITE_BYTES = 768 * 1024;
 export const MAX_LIST_ENTRIES = 500;
+export const MAX_IMPORT_FILES = 100;
+export const MAX_IMPORT_BYTES = 4 * 1024 * 1024;
 
 // No leading dot: keeps ".", ".." and hidden junk out of the API surface.
 export const STACK_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -255,6 +257,85 @@ export class FileService {
             await fsAsync.unlink(target);
         }
         log.info("file", `Stack entry deleted by user ${actor.userId}: ${stackName}/${rel}`);
+    }
+
+    /**
+     * Create a new stack directory from a text file map in one operation.
+     * Used by cross-node stack moves: the directory is created exclusively and
+     * removed again if any validation or write fails, so a failed import never
+     * leaves a half-written stack behind.
+     */
+    async importStack(stackName: string, files: unknown, actor: FileActor): Promise<void> {
+        const root = this.stackRoot(stackName);
+        if (typeof files !== "object" || files === null || Array.isArray(files)) {
+            throw new FileApiError("invalidPayload", "Files must be an object");
+        }
+        const entries = Object.entries(files as Record<string, unknown>);
+        if (entries.length === 0) {
+            throw new FileApiError("invalidPayload", "No files to import");
+        }
+        if (entries.length > MAX_IMPORT_FILES) {
+            throw new FileApiError("tooLarge", "Too many files to import (limit " + MAX_IMPORT_FILES + ")");
+        }
+        const prepared: Array<{ rel: string; content: string }> = [];
+        let totalBytes = 0;
+        let hasCompose = false;
+        for (const [rel, raw] of entries) {
+            if (typeof raw !== "string") {
+                throw new FileApiError("invalidContent", "File content must be text");
+            }
+            if (!rel || rel.endsWith("/") || rel.includes("\0")) {
+                throw new FileApiError("invalidName", "Invalid file path");
+            }
+            const target = resolveInsideStack(root, rel);
+            if (target === root) {
+                throw new FileApiError("invalidName", "Invalid file path");
+            }
+            const bytes = Buffer.byteLength(raw, "utf8");
+            if (bytes > MAX_WRITE_BYTES) {
+                throw new FileApiError("tooLarge", "File exceeds the import limit");
+            }
+            totalBytes += bytes;
+            if (totalBytes > MAX_IMPORT_BYTES) {
+                throw new FileApiError("tooLarge", "Stack exceeds the import size limit");
+            }
+            if (isCanonicalComposeFile(rel)) {
+                hasCompose = true;
+            }
+            if (isCanonicalRootFile(rel)) {
+                this.stackService.validateCanonicalWrite(stackName, rel, raw);
+            }
+            prepared.push({ rel, content: raw });
+        }
+        if (!hasCompose) {
+            throw new FileApiError("invalidPayload", "A compose file is required");
+        }
+        try {
+            await fsAsync.mkdir(root);
+        } catch (err) {
+            const e = err as NodeJS.ErrnoException;
+            if (e?.code === "EEXIST") {
+                throw new FileApiError("exists", "Stack already exists");
+            }
+            throw err;
+        }
+        try {
+            for (const { rel, content } of prepared) {
+                const file = await resolveSafe(root, rel);
+                await fsAsync.mkdir(path.dirname(file), { recursive: true });
+                await fsAsync.writeFile(file, content, "utf-8");
+            }
+            log.info("file", `Stack imported by user ${actor.userId}: ${stackName}`);
+        } catch (error) {
+            await fsAsync.rm(root, { recursive: true, force: true }).catch(() => undefined);
+            throw error;
+        }
+    }
+
+    /** Remove a stack directory without running Docker (used to roll back an import). */
+    async removeStackDir(stackName: string): Promise<void> {
+        const root = this.stackRoot(stackName);
+        await fsAsync.rm(root, { recursive: true, force: true });
     }
 
     /** Map an error to the file API ack shape's first code choice. */

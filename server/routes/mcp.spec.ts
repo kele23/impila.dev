@@ -104,17 +104,18 @@ describe("MCP HTTP endpoint", () => {
     it("requires a valid bearer token before starting the MCP transport", async () => {
         const { runtime, authenticate } = fakeRuntime();
         const rateLimits = new McpRateLimits();
+        const challenge = 'Bearer resource_metadata="http://localhost:5001/.well-known/oauth-protected-resource"';
         const missing = await handleMcpRequest(request(), { runtime, rateLimits });
         expect(missing.status).toBe(401);
-        expect(missing.headers.get("www-authenticate")).toBe("Bearer");
+        expect(missing.headers.get("www-authenticate")).toBe(challenge);
         expect(missing.headers.get("content-type")).toContain("application/json");
         expect(await missing.json()).toEqual({ error: "Unauthorized" });
         expect(authenticate).not.toHaveBeenCalled();
 
         const invalid = await handleMcpRequest(request({ token: "imp_invalid" }), { runtime, rateLimits });
         expect(invalid.status).toBe(401);
-        expect(invalid.headers.get("www-authenticate")).toBe("Bearer");
-        expect(authenticate).toHaveBeenCalledWith("imp_invalid");
+        expect(invalid.headers.get("www-authenticate")).toBe(challenge);
+        expect(authenticate).toHaveBeenCalledWith("imp_invalid", "http://localhost:5001/mcp");
 
         const wrongScheme = await handleMcpRequest(
             new Request("http://localhost:5001/mcp", {

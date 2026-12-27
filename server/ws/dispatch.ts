@@ -13,6 +13,8 @@ import { tokenHandlers } from "./handlers/tokens";
 import { userHandlers } from "./handlers/users";
 import { passkeyHandlers } from "./handlers/passkeys";
 import { accessHandlers } from "./handlers/access";
+import { oauthHandlers } from "./handlers/oauth";
+import { stackMoveHandlers } from "./handlers/stack-move";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
@@ -25,12 +27,15 @@ const topHandlers: Record<string, RpcHandler> = {
     ...userHandlers,
     ...passkeyHandlers,
     ...accessHandlers,
+    ...oauthHandlers,
+    ...stackMoveHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
 const agentHandlers: Record<string, RpcHandler> = {
     ...stackHandlers,
     ...terminalHandlers,
+    ...fileHandlers,
 };
 
 const PUBLIC_TOP_EVENTS = new Set([
@@ -59,6 +64,9 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "finishPasskeyStepUp",
     "removePasskey",
     "getMyAccess",
+    "getOAuthConsentRequest",
+    "decideOAuthConsent",
+    "moveStack",
     // File handlers enforce per-stack view/manage grants inside the handler.
     "listStackDir",
     "readStackFile",
@@ -108,6 +116,12 @@ const AGENT_RULES: Record<string, AgentRule> = {
     terminalJoin: { kind: "terminal", mode: "view" },
     terminalResize: { kind: "terminal", mode: "manage" },
     leaveCombinedTerminal: { kind: "stack", stackArg: 0, mode: "view" },
+    listStackDir: { kind: "stack", stackArg: 0, mode: "view" },
+    readStackFile: { kind: "stack", stackArg: 0, mode: "view" },
+    writeStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    createStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    renameStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
+    deleteStackFile: { kind: "stack", stackArg: 0, mode: "manage" },
 };
 
 interface AgentCallInfo {

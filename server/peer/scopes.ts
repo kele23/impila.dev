@@ -14,6 +14,8 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     dockerStats: "read",
     getDockerNetworkList: "read",
     checkMainTerminal: "read",
+    listStackDir: "read",
+    readStackFile: "read",
 
     // write
     deployStack: "write",
@@ -26,6 +28,11 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     stopService: "write",
     restartService: "write",
     stopStackOperation: "write",
+    writeStackFile: "write",
+    createStackFile: "write",
+    renameStackFile: "write",
+    deleteStackFile: "write",
+    importStack: "write",
 
     // admin
     deleteStack: "admin",

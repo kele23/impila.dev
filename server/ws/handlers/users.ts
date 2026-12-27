@@ -1,8 +1,9 @@
 import type { LooseObject } from "../../../common/util-common";
 import { log } from "../../log";
-import { loginRateLimiter } from "../../rate-limiter";
+import { publicAuthIpLimiter } from "../../rate-limiter";
 import { callbackError, ValidationError } from "../../util";
 import type { RpcHandler } from "../context";
+import type { ClientSession } from "../session";
 
 const listUsers: RpcHandler = async (ctx, args, reply) => {
     try {
@@ -104,7 +105,10 @@ const getCurrentUser: RpcHandler = async (ctx, args, reply) => {
 const getInviteInfo: RpcHandler = async (ctx, args, reply) => {
     const [token] = args;
     try {
-        if (!(await loginRateLimiter.pass(reply as (err: object) => void))) {
+        const ip = await ctx.runtime.getClientIP(ctx.session as ClientSession);
+        const limit = publicAuthIpLimiter.hit(ip);
+        if (!limit.allowed) {
+            reply({ ok: false, msg: "Too frequently, try again later." });
             return;
         }
         const info = ctx.runtime.users.getInviteInfo(token);
@@ -121,10 +125,14 @@ const getInviteInfo: RpcHandler = async (ctx, args, reply) => {
 const redeemInvite: RpcHandler = async (ctx, args, reply) => {
     const [token, password] = args;
     try {
-        if (!(await loginRateLimiter.pass(reply as (err: object) => void))) {
+        const ip = await ctx.runtime.getClientIP(ctx.session as ClientSession);
+        const limit = publicAuthIpLimiter.hit(ip);
+        if (!limit.allowed) {
+            reply({ ok: false, msg: "Too frequently, try again later." });
             return;
         }
         const user = ctx.runtime.users.redeemInvite(token, password);
+        ctx.runtime.disconnectAllSocketClients(user.id);
         log.info("auth", `Invite redeemed by ${user.username}`);
         reply({
             ok: true,

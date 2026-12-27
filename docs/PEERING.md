@@ -1,12 +1,10 @@
 # Peer mesh (master-master)
 
-impila can pair independent impila instances ("nodes") and manage the stacks and terminals
-of any paired node from one UI. Phase 1 (this release) covers: node identity, passwordless
-invite pairing with a short confirmation code, an application-layer encrypted persistent
-tunnel, per-peer scopes, revocation, browser RPC routing and the Nodes UI.
-
-Phase 2 (LAN discovery, QR, env/CLI auto-pair) and phase 3 (remote file/compose editing and
-MCP `node` routing) are follow-ups. MCP remains local-only in this release.
+impila can pair independent impila instances ("nodes") and manage the stacks, files and
+terminals of any paired node from one UI. The mesh covers: node identity, passwordless invite
+pairing with a short confirmation code, LAN discovery, QR pairing, env/CLI auto-pair, an
+application-layer encrypted persistent tunnel, per-peer scopes, revocation, browser RPC
+routing, browser file and compose editing, MCP `node` routing and the Nodes UI.
 
 ## Model
 
@@ -18,8 +16,8 @@ MCP `node` routing) are follow-ups. MCP remains local-only in this release.
   tokens.
 - A single persistent encrypted WebSocket tunnel per peer carries calls in both directions,
   so master-master works even if only one of the two nodes can accept inbound connections.
-- Peer calls are restricted to the stack and terminal events listed in the scopes table;
-  files, settings, user management and MCP tool calls are not peer-callable in phase 1.
+- Peer calls are restricted to the stack, file, terminal and MCP events listed in the scopes
+  table; settings and user management are not peer-callable.
 
 ## Node identity
 
@@ -47,7 +45,7 @@ as eight groups of four hex characters joined by `-` (for example
   the `baseUrl` used when creating an invite or from `myUrl` when consuming one.
 - Protect the data directory: it contains the private keys and pinned peer keys. Deleting or
   replacing the database creates a new `nodeId`/fingerprint; existing peers reject the new
-  identity until it is re-paired. There is no key-rotation UI in phase 1.
+  identity until it is re-paired. There is no key-rotation UI yet.
 - Migration v3 also drops the legacy `agent` table (the old password-based remote agents).
   Agent rows are not migrated, so remote hosts must be re-paired.
 
@@ -138,7 +136,7 @@ On each node, a `peer` row (migration v3) contains:
 | `name` | Display name (1–64 chars, editable) |
 | `remote_name` | Last name advertised by the peer's `info` frame; a remote rename updates `name` only while it still equals `remote_name` (or is empty), so custom local labels are preserved |
 | `url` | Peer base URL, used for dialing |
-| `addresses` | JSON array reserved for phase 2 discovery; empty in phase 1 (dialing uses `url`, then any stored addresses) |
+| `addresses` | JSON array of discovery candidates (advertised URL and source fallbacks); dialing uses `url` first, then these addresses |
 | `ed_public_key`, `x_public_key` | Pinned public keys used by the handshake |
 | `scopes` | JSON array of `read`/`write`/`admin` that **this local node grants that peer** |
 | `remote_version` | Peer impila package version from its `info` frame (display only) |
@@ -167,6 +165,37 @@ nodes; compare it over a trusted channel (in person, a call, or another known-go
 The SAS does not gate pairing — both peers are stored during the exchange — so if the codes
 differ, revoke the peer immediately and investigate. It is the main guard against an active
 man-in-the-middle during pairing over plain HTTP; TLS is still recommended.
+
+## LAN discovery, QR and auto-pair (phase 2)
+
+- **Signed UDP beacon** (`server/peer/discovery.ts`): every node broadcasts a JSON announcement
+  every 5 s (and answers probes) on UDP port `IMPILA_PEER_DISCOVERY_PORT` (default `5355`) to
+  the multicast group `239.255.77.77`, limited broadcast and each interface's directed
+  broadcast. The payload is public metadata: node ID, name, version, saved URL, HTTP port,
+  Ed25519/X25519 public keys, fingerprint and timestamp, signed with the node's Ed25519 key.
+  Receivers verify the signature, fingerprint, timestamp window and key shape before using it.
+- **Unpaired nodes** appear in **Nodes → Nearby nodes** for administrators (`discoveredNodes`
+  RPC and push event, see below), expire after 30 s without a beacon, and can be selected to
+  prefill the pairing URL; the one-time code still comes from the other node.
+- **Paired nodes**: a beacon is accepted only when the advertised keys match the pinned keys,
+  then the discovered `url` and source `http://<ip>:<port>` candidates replace the peer's
+  `addresses` JSON, the dial loop retries with them and `peerList` is pushed. The manual URL
+  stays the first dial candidate.
+- **QR**: the invite card renders the pairing link as an SVG QR code (client-side `uqr`).
+  Scanning it opens `<base>/pair#secret`; the `/pair` route renders the Nodes page and prefills
+  the pairing form once an administrator is signed in (no auto-submit).
+- **Env/CLI auto-pair**: `IMPILA_PEER_INVITE` or `--peerInvite` accepts a pairing link (`/pair#secret`,
+  `?pair=secret` or `?code=...`). After the node identity exists, startup consumes the invite once,
+  adds the peer, and stores the credential hash in setting `peerAutoPairInviteHash` so restarts
+  with the same env skip silently. Unreachable inviters retry with backoff (1 s doubling to 30 s,
+  up to 12 attempts); invalid/expired/rate-limited invites log a warning and stop. The invite
+  secret is never logged (runtime config logging redacts it). `IMPILA_PEER_URL` or `--peerUrl`
+  supplies `myUrl` and the advertised discovery URL when the saved node URL is absent or wrong.
+- **Discovery is opt-out**: `IMPILA_PEER_DISCOVERY=false` (or `--peerDiscovery false`) disables
+  the UDP socket; manual links and auto-pair still work. On Docker bridge networks multicast
+  and broadcast are usually isolated from the host: use host networking or an explicit link,
+  or publish/forward UDP 5355 with a broadcast-capable path. Discovery never replaces pairing
+  and never grants trust on its own.
 
 ## Application-layer encryption
 
@@ -298,8 +327,8 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 
 | Scope | Events |
 |---|---|
-| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal` |
-| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation` |
+| `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile` |
+| `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack` |
 | `admin` | `deleteStack`, `downStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
@@ -308,8 +337,8 @@ scope is the scope of the requested tool (`read`, `write` or `admin`, see
 calling peer without local user/tag checks; the calling node enforces its MCP token scope,
 the user's instance and stack-tag grants, and keeps stack tags in its own database.
 
-- Events in this table are accepted over the peer tunnel and dispatched to the stack and
-  terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as
+- Events in this table are accepted over the peer tunnel and dispatched to the stack, file
+  and terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as
   described above. Any other event is rejected with
   `Event not allowed over peer tunnel: <event>`.
 - A missing scope is rejected with `Peer lacks required scope: <scope>`.
@@ -349,6 +378,7 @@ Top-level handlers (`server/ws/handlers/peers.ts`):
 | Handler | Arguments (`args[0]`) | Success reply |
 |---|---|---|
 | `peerList` | — | `{ ok: true, local: LocalNodeInfo, peers: PeerInfo[] }` (peers limited to the caller's grants) |
+| `discoveredNodes` | — | `{ ok: true, discovered: DiscoveredNodeInfo[] }` (admin only; unpaired LAN nodes) |
 | `createPeerInvite` | `{ baseUrl?: string, scopes?: ApiScope[] }` | `{ ok: true, invite: { id, url, secret, code, expiresAt } }` |
 | `consumePeerInvite` | `{ url, kind: "secret" \| "code", credential, myUrl?, grantScopes? }` | `{ ok: true, peer: PeerInfo, sas, inviter: LocalNodeInfo }` |
 | `updatePeer` | `{ nodeId, name?, scopes? }` | `{ ok: true, peer: PeerInfo }` |
@@ -370,6 +400,12 @@ Top-level handlers (`server/ws/handlers/peers.ts`):
   login, tunnel status change, pairing, update, revoke and `info` frames. It is also the reply
   to the `peerList` handler. Each push is filtered per session to the user's granted instances.
   `updateLocalNode` re-sends the `info` frame to connected peers so a rename propagates without reconnecting (custom local peer labels are never overwritten).
+- Server push event: `discoveredNodes` with `{ ok: true, discovered: DiscoveredNodeInfo[] }`,
+  sent only to administrator sessions when the unpaired LAN list changes (debounced ~100 ms); it
+  is also the reply to the `discoveredNodes` handler. `DiscoveredNodeInfo` =
+  `{ nodeId, name, version, url, addresses, fingerprint, lastSeenAt }`; `url` is the advertised
+  URL or the datagram source fallback and `addresses` lists all candidates. Paired nodes are
+  never included.
 - Removed legacy RPCs/pushes: `agentList`, `agentStatus`, `addAgent`, `removeAgent`,
   `updateAgent`. The internal `callAgent`/`agentEvent` frame names and client helper names
   remain.
@@ -409,7 +445,7 @@ Top-level handlers (`server/ws/handlers/peers.ts`):
 
 ## Docker and networking
 
-Pairing and tunnels need **reachable URLs**, not discovery:
+Pairing and tunnels need **reachable URLs**; discovery only supplies candidates:
 
 - Publish the container port (for example `-p 5001:5001` or the compose `ports:` mapping) on a
   host/IP the other node can reach, and use that `http(s)://host:port` URL in the invite. The
@@ -419,9 +455,11 @@ Pairing and tunnels need **reachable URLs**, not discovery:
   host; container-internal hostnames are not resolved by other hosts. `host` networking is an
   option when you want the node to bind directly to the host interface; it still needs a
   reachable URL.
-- Phase 2 LAN discovery (mDNS/UDP beacon) is not implemented. Multicast/broadcast are often
-  blocked on Docker bridge networks, so discovery will likely need host networking or an
-  explicit address; manual URLs always work.
+- LAN discovery is a signed UDP beacon on port 5355. Multicast/broadcast are often blocked on
+  Docker bridge networks, so discovery usually needs host networking (`network_mode: host`), or
+  an explicit pairing link/URL; `IMPILA_PEER_DISCOVERY=false` turns it off. Publishing
+  `-p 5355:5355/udp` only helps when the Docker network forwards broadcast/multicast. A firewall
+  must allow UDP 5355 between the nodes (and TCP 5001 for the tunnel/pairing).
 - HTTPS/WSS: configure `IMPILA_SSL_KEY`/`IMPILA_SSL_CERT` or a TLS-terminating reverse proxy
   and pair with an `https://` URL. `https` base URLs dial `wss`; certificates must validate on
   the dialing node.
@@ -441,9 +479,12 @@ docker run -d --name impila-a -p 5001:5001 \
 Then:
 
 1. Open `http://192.168.1.10:5001`, sign in and go to **Nodes** (`/nodes`).
-2. Create an invite with the permissions you want to grant node B; copy the link or code.
+2. Create an invite with the permissions you want to grant node B; copy the link or code or scan
+   the QR code from node B. Node B can also select node A under **Nearby nodes** (same LAN, with
+   discovery allowed through the firewall) and then enter node A's pairing code.
 3. On node B, open **Nodes**, paste the link under **Pair a node** (or enter
-   `http://192.168.1.10:5001` and the code) and click **Pair**.
+   `http://192.168.1.10:5001` and the code) and click **Pair**. To skip the UI, start node B
+   with `IMPILA_PEER_INVITE=<pairing link>` and `IMPILA_PEER_URL=http://192.168.1.11:5001`.
 4. Compare the SAS banner on both nodes; if it matches, the nodes are paired. The tunnel comes
    up automatically and both peers show `online`.
 5. Use the top-bar node selector on either node to switch the stacks/terminals view to the
@@ -476,8 +517,12 @@ with an explicit `baseUrl`; the Nodes page itself always uses the browser origin
   plaintext; `info` (name/version/url) and all RPC/event payloads are inside the encrypted
   tunnel. Browser-facing `/ws` sessions are separate: use HTTPS/WSS if browser traffic crosses
   untrusted networks.
-- **No discovery yet**: there is no mDNS/UDP/QR/auto-pair in phase 1. The `peer.addresses`
-  column is reserved for discovery and is empty.
+- **LAN discovery metadata**: discovery beacons are plaintext, signed public metadata (node ID,
+  name, version, URL, HTTP port, public keys, fingerprint, timestamp) broadcast on the LAN and
+  visible to anyone on that network; unpaired nodes are listed only to administrators. Receivers
+  verify the signature/fingerprint, paired address refresh requires keys matching the pinned peer
+  keys, and beacons never create trust or complete pairing. A spoofed beacon can add dial
+  candidates or show a fake nearby entry, but the tunnel handshake still pins the paired keys.
 - **Identity compromise**: anyone with read access to `<IMPILA_DATA_DIR>/dockge.db` can
   impersonate the node. Protect the data volume; backups contain private keys. Losing the
   database creates a new identity; old peers reject it until re-paired.
@@ -494,15 +539,50 @@ with an explicit `baseUrl`; the Nodes page itself always uses the browser origin
 - **Legacy agents**: the `agent` table (old URL/username/password rows) is dropped by migration
   v3; passwords are not migrated. Legacy remote agents and Socket.IO are no longer supported.
 
+## Moving stacks between nodes
+
+The browser can move a stack from one node to another (local or paired) with the top-level
+WS RPC `moveStack` and the **Move stack…** action in the stack menu. The orchestrating node
+performs the whole move:
+
+1. Check that the user has `Manage` on the source stack and `Create` on the target for the
+   source stack's tag set, that source and target are different, that the source has no
+   running compose operation and that no stack with that name exists on the target. Remote
+   endpoints must be online and grant this node the `admin` peer scope (needed for source
+   cleanup).
+2. Read the source stack's text files (recursive `listStackDir`/`readStackFile`, at most
+   100 files and 4 MiB total; binary, larger and deeply nested stacks are rejected before
+   anything is stopped or changed).
+3. Stop the source stack.
+4. Send the file map to the target with the internal `importStack` peer event (or import
+   locally). The target creates the stack directory exclusively, validates canonical
+   compose/.env content, imports the files and starts the stack with `docker compose up -d`.
+   If import or start fails, the target stops any partial services and removes the imported
+   directory; the source is restarted best-effort.
+5. Remove the source stack (`docker compose down --remove-orphans` plus directory removal),
+   move the stack's tag assignments from the source endpoint to the target endpoint in the
+   primary database and refresh the stack lists.
+
+Docker volumes, images, networks, container state and absolute bind-mount host paths are
+**not** moved: a stack that depends on host-local data must have matching paths and data on
+the target. Moving is only supported for text files under the stack directory; permissions,
+mtime, ownership, symlinks and empty directories are not preserved. If the source removal
+fails after the target is running, the RPC returns an error naming the partially moved
+state (target running, source still present) instead of hiding it. A process-local lock
+rejects concurrent moves of the same stack name.
+
 ## Limitations and roadmap
 
-Phase 1 (this release):
+Current limitations:
 
-- Manual pairing via link or URL + code; no QR, LAN discovery, env/CLI auto-pair or automatic
-  re-pair.
-- Browser file handlers, compose editing, settings and user management are not exposed over
-  the tunnel; MCP tools reach peers through `mcpCall` with per-tool scope checks.
-- The `peer.addresses` column and multi-address dialing exist but are not fed by discovery.
+- Manual pairing via link or URL + code, QR code, nearby LAN nodes and startup auto-pair are
+  supported; there is no camera-based QR scanner and no automatic re-pair after a node loses its
+  identity.
+- Browser stacks, files, compose editing and terminals, plus MCP tools (`mcpCall`), reach
+  peers over the tunnel with per-event or per-tool scope checks; settings and user management
+  remain local-only.
+- LAN discovery is a UDP broadcast/multicast beacon, not mDNS: it does not cross subnets or
+  Docker bridges without a broadcast-capable network path.
 - No key-rotation UI; local identity keys are generated once per data directory.
 - The Nodes page sends `window.location.origin` as `myUrl` / `baseUrl`; reverse-proxied
   path-prefix deployments can paste a path-prefixed URL or link manually, but the automatic
@@ -514,9 +594,8 @@ Phase 1 (this release):
 
 Roadmap:
 
-- **Phase 2**: LAN discovery (mDNS/UDP beacon), QR pairing, env/CLI auto-pair, explicit
-  discovery/Docker bridge handling.
-- **Phase 3**: remote file and compose editor handlers over the peer tunnel for the browser UI.
+- No further peer phases are planned. Settings and user management remain local-only, and
+  node key rotation / automatic re-pair after identity loss are not implemented.
 
 ## Troubleshooting
 
@@ -527,7 +606,8 @@ Roadmap:
   10 s. Check the URL/port from the joiner host (for example `curl -i -X POST
   http://node-a:5001/api/peer/pair` should return `400 bad_request`, proving reachability),
   firewall rules, Docker published ports and HTTPS certificate validity. A wrong or
-  path-prefixed URL can also cause this.
+  path-prefixed URL can also cause this. Startup auto-pair retries unreachable inviters with
+  backoff; check that the inviter is up and that `IMPILA_PEER_URL`/`--peerUrl` is reachable.
 - **"Pairing failed"**: generic failure for a bad AEAD payload, an unexpected response, a
   rate-limited inviter or a server error. If you retried many times, wait a minute (10
   failures/min/IP); check inviter logs; regenerate the invite if it may have expired.
@@ -551,17 +631,31 @@ Roadmap:
 - **Invite URL points at the wrong host**: the Nodes page uses the browser origin; open the
   inviter UI through the address the joiner can reach, or call `createPeerInvite` with an
   explicit `baseUrl` (the API saves it as the local node URL).
-- **MCP cannot see a peer**: expected in this release; MCP is local-only (phase 3).
+- **Discovery does not find a node**: confirm both nodes run with discovery enabled
+  (`IMPILA_PEER_DISCOVERY` not `false`), UDP `IMPILA_PEER_DISCOVERY_PORT` (default 5355) is
+  allowed through host firewalls, and the nodes are on the same broadcast/multicast domain.
+  Docker bridge networks usually block this; use host networking or pair with a link. Beacons
+  are sent every 5 s and stale entries disappear after 30 s.
+- **Auto-pair fails at startup**: logs report `invite is invalid or expired`, `rate limited` or a
+  redacted failure; the invite is single-use and expires after 10 minutes, so create a fresh one.
+  A consumed invite is remembered in setting `peerAutoPairInviteHash`; restarting with the same
+  `IMPILA_PEER_INVITE` skips silently. Check logs for secrets: the invite link is redacted.
+- **Remote compose/file editor fails**: check that the peer row grants at least `read` for
+  listing/opening files and `write` for saving, creating, renaming or deleting, that the
+  signed-in user has the peer instance grant and a `Manage` tag grant for that stack, and
+  that the peer is online. The peer still enforces the same stack-scoped path, symlink and
+  size limits as local edits.
 
 ## Development
 
-Relevant code: `server/peer/` (`crypto.ts`, `tunnel.ts`, `manager.ts`, `scopes.ts`,
+Relevant code: `server/peer/` (`crypto.ts`, `discovery.ts`, `tunnel.ts`, `manager.ts`, `scopes.ts`,
 `session.ts`), `server/services/node-identity.ts`, `server/services/peers.ts`,
-`server/services/pairing.ts`, `server/routes/api/peer/pair.ts`,
+`server/services/pairing.ts`, `server/services/pairing-link.ts`, `server/ws/handlers/files.ts`, `server/routes/api/peer/pair.ts`,
 `server/routes/ws/peer.ws.ts`, `server/ws/handlers/peers.ts` and migration v3 in
 `server/db/migrations.ts`; browser side `src/app/pages/NodesPage.vue`,
-`src/app/stores/nodes.ts`, `src/app/lib/peers.ts`, the TopBar node selector and
-`NodePanel.vue`. Specs: `server/peer/*.spec.ts`, `server/services/*.spec.ts`,
+`src/app/stores/nodes.ts`, `src/app/lib/peers.ts`, `src/app/components/editor/` and
+`StackComposeTab.vue`, the TopBar node selector and `NodePanel.vue`. Specs:
+`server/peer/*.spec.ts`, `server/services/*.spec.ts`, `server/ws/ws.spec.ts`,
 `server/ws/handlers/peers.spec.ts`, `server/routes/api/peer/pair.spec.ts` and
 `src/app/lib/peers.spec.ts`.
 

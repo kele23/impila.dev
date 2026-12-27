@@ -425,11 +425,19 @@ export class PasskeyService {
         return { flowId, options };
     }
 
-    async finishRegistration(flowId: unknown, rawResponse: unknown, requestOrigin: string | undefined): Promise<RegistrationFinishResult> {
+    async finishRegistration(
+        flowId: unknown,
+        rawResponse: unknown,
+        requestOrigin: string | undefined,
+        expectedUserId?: number,
+    ): Promise<RegistrationFinishResult> {
         if (!isRecord(rawResponse)) {
             throw new Error("Invalid passkey response.");
         }
         const entry = this.takeChallenge(flowId, "registration");
+        if (expectedUserId !== undefined && entry.userId !== expectedUserId) {
+            throw new Error("The passkey request is invalid. Please try again.");
+        }
         const user = this.requireActiveUser(entry.userId as number);
         const config = resolvePasskeyConfig(requestOrigin);
         const verification = await verifyRegistrationResponse({
@@ -547,11 +555,19 @@ export class PasskeyService {
         return { flowId, options };
     }
 
-    async finishStepUp(flowId: unknown, rawResponse: unknown, requestOrigin: string | undefined): Promise<StepUpResult> {
+    async finishStepUp(
+        flowId: unknown,
+        rawResponse: unknown,
+        requestOrigin: string | undefined,
+        expectedUserId?: number,
+    ): Promise<StepUpResult> {
         if (!isRecord(rawResponse) || typeof rawResponse.id !== "string") {
             throw new Error("Invalid passkey response.");
         }
         const entry = this.takeChallenge(flowId, "step-up");
+        if (expectedUserId !== undefined && entry.userId !== expectedUserId) {
+            throw new Error("The passkey request is invalid. Please try again.");
+        }
         const user = this.requireActiveUser(entry.userId as number);
         const config = resolvePasskeyConfig(requestOrigin);
         const row = this.credentials.findByCredentialId(rawResponse.id);

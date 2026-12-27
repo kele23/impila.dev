@@ -2,6 +2,7 @@
 // See https://github.com/jhurliman/node-rate-limiter/issues/80
 import { RateLimiter, RateLimiterOpts } from "limiter-es6-compat";
 import { log } from "./log";
+import { FixedWindowLimiter } from "./mcp/rate-limit";
 
 export interface KumaRateLimiterOpts extends RateLimiterOpts {
     errorMessage: string;
@@ -78,3 +79,12 @@ export const twoFaRateLimiter = new KumaRateLimiter({
     fireImmediately: true,
     errorMessage: "Too frequently, try again later.",
 });
+
+/**
+ * Per-IP / per-account limiters for password login and public auth attempts.
+ * Unlike the legacy global token buckets above, one client cannot exhaust the
+ * budget for everybody else, and successful logins do not consume failures.
+ */
+export const passwordLoginFailureLimiter = new FixedWindowLimiter(10, 5 * 60 * 1000);
+export const passwordLoginIpLimiter = new FixedWindowLimiter(50, 5 * 60 * 1000);
+export const publicAuthIpLimiter = new FixedWindowLimiter(20, 60 * 1000);

@@ -322,3 +322,118 @@ Branch `feat/mcp-node-routing` (worktree `.agents/worktrees/feat/mcp-node-routin
       remote `stack_save`, error mapping, peer-side execution/validation and peer scope denial.
 - [x] Verified: `pnpm run lint`, `pnpm run fmt:check`, `pnpm run check-ts`, `pnpm test`
       (39 files / 315 tests), `pnpm run build`.
+
+## Peer mesh phase 2 (2026-12-27)
+
+Branch `feat/peer-phase2` (worktree `.agents/worktrees/feat/peer-phase2`).
+- [x] Discovery: signed UDP LAN beacons (`server/peer/discovery.ts`) with multicast/broadcast targets,
+      probe/reply, fingerprint/signature/timestamp validation, 30 s stale pruning, admin
+      `discoveredNodes` RPC/push and paired address refresh that triggers redial; config
+      `IMPILA_PEER_DISCOVERY`/`IMPILA_PEER_DISCOVERY_PORT` and CLI flags.
+- [x] QR pairing: invite card renders the pairing link as an SVG QR (`uqr`), new `/pair` route
+      prefills the pairing form after admin login, discovered nearby nodes can prefill the URL.
+- [x] Auto-pair: `IMPILA_PEER_INVITE`/`--peerInvite` + `IMPILA_PEER_URL`/`--peerUrl`; startup
+      consumes once, remembers the credential hash, retries unreachable inviters with backoff,
+      redacts the invite from logs; `server/services/pairing-link.ts` parser.
+- [x] Docs: README environment/CLI/pairing, docs/PEERING.md discovery/QR/auto-pair, RPC contract,
+      networking, limits, troubleshooting and code map.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test`
+      (43 files / 336 tests), `pnpm build`; two-instance production verification: /pair SPA 200,
+      automatic pairing via env, discovery address refresh on both nodes, invite secret 0 hits in
+      logs, restart skips the consumed invite and keeps one peer.
+
+## Peer mesh phase 3 — remote file and compose editing (2026-12-27)
+
+Branch `feat/peer-phase3` (worktree `.agents/worktrees/feat/peer-phase3`).
+- [x] Backend: file events added to the agent handler table and `AGENT_RULES`
+      (list/read view, mutations manage), `PEER_EVENT_SCOPES` (read/write) and the
+      `PeerManager` inbound handler lookup; peer sessions skip local per-stack authz while
+      `FileService` path, symlink, canonical-write and size checks stay unchanged.
+- [x] UI: `editor-api` uses `agentAck` with the selected endpoint and normalizes peer errors;
+      `ComposeEditor`/`EditorFileTree` thread the endpoint through reads, writes and file CRUD;
+      `StackComposeTab` renders the editor for paired nodes instead of the remote-unavailable state.
+- [x] Tests: manager scope/relay coverage for file events (read/write scopes, handler lookup,
+      peer authz bypass); ws dispatch coverage for local and remote file `callAgent`; docs
+      updated in PEERING, PLAN and README.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test` (40 files /
+      323 tests), `pnpm build`; two-instance production run (paired over the real tunnel): remote
+      list/read/write/create/rename/delete succeeded, disk content matched, traversal rejected,
+      and a read-only peer scope denied a remote write without touching disk.
+
+## MCP OAuth 2.1 (2026-12-27)
+
+Branch `feat/mcp-oauth` (worktree `.agents/worktrees/feat/mcp-oauth`).
+- [x] Storage: migration v6 adds `api_token.kind/oauth_client_id/oauth_family_id/resource`
+      plus `oauth_client`, `oauth_authorization_code` and `oauth_refresh_token` (legacy-safe
+      for version-2 databases); OAuth access tokens reuse hashed `api_token` rows with
+      `kind='oauth'` so existing scope, user-grant, rate-limit and audit paths apply.
+- [x] Endpoints: RFC 9728 protected-resource metadata (`/.well-known/oauth-protected-resource`
+      and `/mcp` variant), RFC 8414 authorization-server metadata, RFC 7591 dynamic client
+      registration, PKCE S256 authorization with `/oauth/authorize` -> `/oauth/consent`,
+      token endpoint (`authorization_code` + rotating `refresh_token` with family reuse
+      revocation and scope narrowing), RFC 7009 revocation and
+      `IMPILA_PUBLIC_URL`/`--publicUrl` canonical origin handling.
+- [x] Consent UI and RPCs: `OAuthConsentPage` on `/oauth/consent` with scope warnings and
+      approve/deny actions over authenticated `getOAuthConsentRequest`/`decideOAuthConsent`;
+      access tokens are resource-bound and never bypass `IMPILA_DISABLE_AUTH`.
+- [x] Tests: OAuth service (registration, validation, PKCE, single-use codes, refresh
+      rotation/reuse, scope downgrade/upgrade, client auth, revocation, rate limits), HTTP
+      routes (metadata, DCR, authorize redirect, token/revoke, origin/errors), consent RPCs,
+      migration version/table assertions and MCP 401 metadata header.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test`
+      (43 files / 343 tests), `pnpm build`; production two-process verification of metadata,
+      DCR, authorize redirect, consent RPC, token exchange, MCP `initialize` with the OAuth
+      access token, refresh rotation, revocation and post-revoke 401.
+
+## Security hardening pass (2026-12-27)
+
+Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hardening`).
+- [x] Sessions/JWT: `IMPILA_SESSION_TTL_HOURS`/`--sessionTtlHours` (default 168 h),
+      `expiresIn`, HS256 allow-list on verify, fresh token + user returned from
+      `changePassword`, `resetAllSessions` admin RPC (rotates the secret live, bumps every
+      auth_version, disconnects other sockets) and `pnpm reset-sessions` CLI; invite
+      redemption disconnects existing sockets.
+- [x] Auth/2FA review: legacy TOTP columns are ignored so stale flags no longer lock out
+      password login (passkeys are the supported second factor); password login limited per
+      IP+username and per IP without counting successes; passkey/recovery/invite attempts
+      per IP; passkey finish challenges bound to the session user; reset-password enforces
+      strength.
+- [x] Console/audit: kill-switch now rejects input on an already-open main console and
+      `consoleAllow=false` terminates the console PTY; console audit log handler is
+      explicitly admin-only; `global.env` is preserved unless explicitly supplied.
+- [x] Transport: MCP rate-limit IP obeys `trustProxy`; Nitro middleware adds nosniff,
+      frame-deny/frame-ancestors, referrer, permissions and COOP headers.
+- [x] Tests/docs: JWT expiry/rotation/revocation and console kill-switch specs; audit
+      findings, residual risks and hardened deployment checklist in docs/HARDENING.md, with
+      README/SECURITY/PLAN updates.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test`
+      (41 files / 323 tests), `pnpm build`; live header check on `/` and `/api/health`;
+      production server check of the 1 h JWT TTL, changePassword token rotation (old token
+      rejected/new accepted), resetAllSessions wrong-password denial + secret/av rotation and
+      token swap, login throttling, and the reset-sessions CLI rotating the stored secret
+      and bumping auth_version.
+- [ ] Follow-ups: universal step-up for sensitive admin RPCs, per-session JWT denylist/
+      logout endpoint, audit attribution on the shared host console.
+
+## Cross-node stack move (2026-12-27)
+
+Branch `feat/stack-migration` (worktree `.agents/worktrees/feat/stack-migration`, stacked on
+`feat/peer-phase3`).
+- [x] Backend: new self-service `moveStack` RPC and `server/services/stack-move.ts`
+      orchestration: source/target authz, target-collision and source-operation preflight,
+      remote `admin` peer scope check, recursive text-file collection (100 files / 4 MiB,
+      binary/truncated rejected before stopping anything), stop source, atomic
+      `importStack`/`FileService.importStack` on the target (validates compose/.env, exclusive
+      directory creation, cleans up and restarts source on failure), source delete, tag
+      migration and stack-list refresh; process-local per-stack move lock.
+- [x] Peer scope `importStack` (write) and inbound handler; handler not exposed to browser
+      RPCs. UI: **Move stack…** action and `MoveStackModal` (target picker, warnings, busy and
+      error states), long-timeout client wrapper, refresh both endpoints, select target node
+      and navigate to the moved stack.
+- [x] Tests: stack move orchestration (local->peer, peer->local, rollback, authz/preflight,
+      collision/offline/missing scope, tag migration), FileService import atomicity and limits,
+      peer `importStack` relay/scope, UI helper tests.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test` (43 files /
+      339 tests), `pnpm build`; two-instance production run with a fake Docker CLI: stack
+      moved peer->local and local->peer with nested files, source removed, target collision
+      rejected with both copies preserved, unknown target rejected.

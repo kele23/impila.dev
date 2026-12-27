@@ -16,6 +16,8 @@ import { log } from "../log";
 import type { ClientSession } from "../ws/session";
 import type { RpcContext, RpcHandler } from "../ws/context";
 import { stackHandlers } from "../ws/handlers/stacks";
+import { fileHandlers } from "../ws/handlers/files";
+import { stackImportHandlers } from "../ws/handlers/stack-import";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
@@ -285,6 +287,27 @@ export class PeerManager {
         }
         this.pushList();
         return this.peerService.toInfo(row, this.getStatus(nodeId), this.getVersion(nodeId));
+    }
+
+    /** Refresh a peer row after discovery updated its candidate addresses and dial it soon. */
+    notifyPeerAddressesChanged(nodeId: string): void {
+        const row = this.peerService.get(nodeId);
+        const state = this.states.get(nodeId);
+        if (!row || !state) {
+            return;
+        }
+        state.peer = row;
+        if (this.started && !this.disposed && !state.stopped && !state.ready) {
+            state.attempts = 0;
+            if (state.dialTimer) {
+                clearTimeout(state.dialTimer);
+                state.dialTimer = undefined;
+            }
+            if (!state.dialing) {
+                this.scheduleDial(state, 250);
+            }
+        }
+        this.pushList();
     }
 
     getStatus(nodeId: string): PeerStatus {
@@ -667,7 +690,8 @@ export class PeerManager {
             sendAck([result]);
             return;
         }
-        const handler: RpcHandler | undefined = stackHandlers[event] ?? terminalHandlers[event];
+        const handler: RpcHandler | undefined =
+            stackHandlers[event] ?? fileHandlers[event] ?? stackImportHandlers[event] ?? terminalHandlers[event];
         if (!handler) {
             sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);
             return;

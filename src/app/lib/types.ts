@@ -8,6 +8,18 @@ export interface BaseRes {
     msgi18n?: boolean;
 }
 
+export interface MoveStackInput {
+    stackName: string;
+    source: string;
+    target: string;
+}
+
+export interface MoveStackRes extends BaseRes {
+    stackName?: string;
+    source?: string;
+    target?: string;
+}
+
 export type UserRole = "admin" | "user";
 
 export interface SessionUser {
@@ -303,6 +315,20 @@ export interface PeerListPush extends BaseRes {
 }
 
 export type PeerListRes = PeerListPush;
+
+export interface DiscoveredNodeInfo {
+    nodeId: string;
+    name: string;
+    version: string | null;
+    url: string;
+    addresses: string[];
+    fingerprint: string;
+    lastSeenAt: string;
+}
+
+export interface DiscoveredNodesRes extends BaseRes {
+    discovered?: DiscoveredNodeInfo[];
+}
 
 export interface PeerInvite {
     id: number;

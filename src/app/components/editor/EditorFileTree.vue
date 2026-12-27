@@ -175,9 +175,11 @@ interface RenamedPayload {
 const props = withDefaults(
     defineProps<{
         stackName: string;
+        endpoint?: string;
         activePath?: string;
     }>(),
     {
+        endpoint: "",
         activePath: "",
     },
 );
@@ -313,12 +315,13 @@ function findNode(relPath: string): TreeNode | null {
 function loadChildren(node: TreeNode): void {
     const relPath = node.relPath;
     const stackName = props.stackName;
+    const endpoint = props.endpoint;
     node.loading = true;
     node.errorCode = "";
     pending.value += 1;
-    void listStackDir(stackName, relPath).then((res) => {
+    void listStackDir(stackName, relPath, endpoint).then((res) => {
         pending.value = Math.max(0, pending.value - 1);
-        if (!alive || stackName !== props.stackName) {
+        if (!alive || stackName !== props.stackName || endpoint !== props.endpoint) {
             return;
         }
         const target = findNode(relPath);
@@ -367,11 +370,15 @@ function errorText(code: string): string {
 
 function errorMessage(res: { code?: string; message?: string } | null | undefined): string {
     const code = res?.code ?? "error";
-    if (code === "validation" && res?.message) {
-        const detail = String(res.message).split("\n")[0].trim();
+    const message = typeof res?.message === "string" ? res.message.trim() : "";
+    if (code === "validation" && message) {
+        const detail = message.split("\n")[0].trim();
         if (detail) {
             return t("editor.errors.validationDetail", { message: detail });
         }
+    }
+    if (message && (code === "error" || code === "forbidden" || code === "unavailable")) {
+        return message;
     }
     return t(fileErrorKey(code));
 }
@@ -441,9 +448,10 @@ function submitCreate(): void {
     createError.value = "";
     crudBusy.value = true;
     const rel = check.path;
-    void createStackFile(props.stackName, rel).then((res) => {
+    const endpoint = props.endpoint;
+    void createStackFile(props.stackName, rel, endpoint).then((res) => {
         crudBusy.value = false;
-        if (!alive) {
+        if (!alive || endpoint !== props.endpoint) {
             return;
         }
         if (res && res.ok === true) {
@@ -494,9 +502,10 @@ function submitRename(): void {
     }
     renamingRel.value = null;
     crudBusy.value = true;
-    void renameStackFile(props.stackName, from, to).then((res) => {
+    const endpoint = props.endpoint;
+    void renameStackFile(props.stackName, from, to, endpoint).then((res) => {
         crudBusy.value = false;
-        if (!alive) {
+        if (!alive || endpoint !== props.endpoint) {
             return;
         }
         if (res && res.ok === true) {
@@ -521,9 +530,10 @@ async function askDelete(node: TreeNode): Promise<void> {
         return;
     }
     crudBusy.value = true;
-    const res = await deleteStackFile(props.stackName, node.relPath);
+    const endpoint = props.endpoint;
+    const res = await deleteStackFile(props.stackName, node.relPath, endpoint);
     crudBusy.value = false;
-    if (!alive) {
+    if (!alive || endpoint !== props.endpoint) {
         return;
     }
     if (res && res.ok === true) {
@@ -643,9 +653,12 @@ function onWindowKeydown(event: KeyboardEvent): void {
 }
 
 watch(
-    () => props.stackName,
-    (name) => {
-        root.name = name;
+    () => [props.stackName, props.endpoint] as const,
+    (current, previous) => {
+        if (current[0] === previous?.[0] && current[1] === previous?.[1]) {
+            return;
+        }
+        root.name = props.stackName;
         root.relPath = "";
         root.expanded = true;
         root.loaded = false;

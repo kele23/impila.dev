@@ -7,9 +7,15 @@ const ENV_KEYS = [
     "IMPILA_DATA_DIR",
     "IMPILA_STACKS_DIR",
     "IMPILA_ENABLE_CONSOLE",
+    "IMPILA_PUBLIC_URL",
+    "IMPILA_SESSION_TTL_HOURS",
     "IMPILA_SSL_KEY",
     "IMPILA_SSL_CERT",
     "IMPILA_SSL_KEY_PASSPHRASE",
+    "IMPILA_PEER_DISCOVERY",
+    "IMPILA_PEER_DISCOVERY_PORT",
+    "IMPILA_PEER_INVITE",
+    "IMPILA_PEER_URL",
     "DOCKGE_PORT",
     "DOCKGE_HOSTNAME",
     "DOCKGE_DATA_DIR",
@@ -58,6 +64,12 @@ describe("loadConfig", () => {
             dataDir: "./data/",
             stacksDir: defaultStacksDir,
             enableConsole: false,
+            peerDiscovery: true,
+            peerDiscoveryPort: 5355,
+            peerInvite: undefined,
+            peerUrl: undefined,
+            publicUrl: undefined,
+            sessionTtlHours: 168,
         });
     });
 
@@ -67,9 +79,15 @@ describe("loadConfig", () => {
         process.env.IMPILA_DATA_DIR = "/data";
         process.env.IMPILA_STACKS_DIR = "/stacks";
         process.env.IMPILA_ENABLE_CONSOLE = "true";
+        process.env.IMPILA_SESSION_TTL_HOURS = "24";
         process.env.IMPILA_SSL_KEY = "key.pem";
         process.env.IMPILA_SSL_CERT = "cert.pem";
         process.env.IMPILA_SSL_KEY_PASSPHRASE = "secret";
+        process.env.IMPILA_PEER_DISCOVERY = "false";
+        process.env.IMPILA_PEER_DISCOVERY_PORT = "15355";
+        process.env.IMPILA_PEER_INVITE = "http://node-a:5001/pair#secret";
+        process.env.IMPILA_PEER_URL = "https://node-b.example";
+        process.env.IMPILA_PUBLIC_URL = "https://impila.example.com";
 
         expect(loadConfig([])).toEqual({
             sslKey: "key.pem",
@@ -80,6 +98,12 @@ describe("loadConfig", () => {
             dataDir: "/data",
             stacksDir: "/stacks",
             enableConsole: true,
+            peerDiscovery: false,
+            peerDiscoveryPort: 15355,
+            peerInvite: "http://node-a:5001/pair#secret",
+            peerUrl: "https://node-b.example",
+            publicUrl: "https://impila.example.com",
+            sessionTtlHours: 24,
         });
     });
 
@@ -118,5 +142,48 @@ describe("loadConfig", () => {
         process.env.NITRO_HOST = "127.0.0.5";
 
         expect(loadConfig([])).toMatchObject({ port: 8101, hostname: "127.0.0.5" });
+    });
+
+    it("reads peer discovery and auto-pair CLI flags", () => {
+        const config = loadConfig([
+            "--peerDiscovery",
+            "false",
+            "--peerDiscoveryPort",
+            "15355",
+            "--peerInvite",
+            "http://node-a:5001/pair#secret",
+            "--peerUrl",
+            "https://node-b.example",
+        ]);
+        expect(config).toMatchObject({
+            peerDiscovery: false,
+            peerDiscoveryPort: 15355,
+            peerInvite: "http://node-a:5001/pair#secret",
+            peerUrl: "https://node-b.example",
+        });
+    });
+
+    it("falls back to the default discovery port on invalid values", () => {
+        process.env.IMPILA_PEER_DISCOVERY_PORT = "not-a-port";
+        expect(loadConfig([]).peerDiscoveryPort).toBe(5355);
+        process.env.IMPILA_PEER_DISCOVERY_PORT = "70000";
+        expect(loadConfig([]).peerDiscoveryPort).toBe(5355);
+    });
+
+    it("reads the public URL from env or CLI", () => {
+        process.env.IMPILA_PUBLIC_URL = "https://env.example.com";
+        expect(loadConfig([]).publicUrl).toBe("https://env.example.com");
+        expect(loadConfig(["--publicUrl", "https://cli.example.com/"]).publicUrl).toBe("https://cli.example.com/");
+    });
+
+    it("reads and validates the session TTL from env or CLI", () => {
+        expect(loadConfig([]).sessionTtlHours).toBe(168);
+        expect(loadConfig(["--sessionTtlHours", "12"]).sessionTtlHours).toBe(12);
+        process.env.IMPILA_SESSION_TTL_HOURS = "0";
+        expect(loadConfig([]).sessionTtlHours).toBe(168);
+        process.env.IMPILA_SESSION_TTL_HOURS = "99999";
+        expect(loadConfig([]).sessionTtlHours).toBe(168);
+        process.env.IMPILA_SESSION_TTL_HOURS = "48";
+        expect(loadConfig([]).sessionTtlHours).toBe(48);
     });
 });

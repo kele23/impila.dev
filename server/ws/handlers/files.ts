@@ -20,8 +20,12 @@ function requireStack(ctx: RpcContext, stackName: unknown, mode: "view" | "manag
     if (typeof stackName !== "string" || stackName.length === 0) {
         throw new Error("Stack name must be a string");
     }
-    // File RPCs always operate on the local stacks directory.
-    ctx.runtime.authz.requireStackAccess(ctx.session.userID, "", stackName, mode);
+    // Peer calls were authorized by the peer scope check in PeerManager before
+    // reaching this handler; browser calls are checked against local grants.
+    if ("peerAuthorized" in ctx.session && ctx.session.peerAuthorized) {
+        return;
+    }
+    ctx.runtime.authz.requireStackAccess(ctx.session.userID, ctx.session.endpoint ?? "", stackName, mode);
 }
 
 const listStackDir: RpcHandler = async (ctx, args, reply) => {

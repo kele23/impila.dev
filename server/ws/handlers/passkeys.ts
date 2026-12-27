@@ -1,5 +1,5 @@
 import { log } from "../../log";
-import { loginRateLimiter } from "../../rate-limiter";
+import { publicAuthIpLimiter } from "../../rate-limiter";
 import { callbackError, ValidationError } from "../../util";
 import type { RpcContext, RpcHandler } from "../context";
 import type { ClientSession } from "../session";
@@ -22,12 +22,14 @@ function recoverySessionActive(ctx: RpcContext): boolean {
 }
 
 async function allowPublicAttempt(ctx: RpcContext, reply: (res: object) => void): Promise<boolean> {
-    const allowed = await loginRateLimiter.pass(reply as (err: object) => void);
-    if (!allowed) {
-        const clientIP = await ctx.runtime.getClientIP(clientSession(ctx));
+    const clientIP = await ctx.runtime.getClientIP(clientSession(ctx));
+    const decision = publicAuthIpLimiter.hit(clientIP);
+    if (!decision.allowed) {
+        reply({ ok: false, msg: "Too frequently, try again later." });
         log.info("auth", `Too many passkey/recovery attempts. IP=${clientIP}`);
+        return false;
     }
-    return allowed;
+    return true;
 }
 
 const getPasskeyStatus: RpcHandler = async (ctx, args, reply) => {
@@ -72,7 +74,7 @@ const finishPasskeyRegistration: RpcHandler = async (ctx, args, reply) => {
     const [flowId, response] = args;
     try {
         ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.finishRegistration(flowId, response, clientSession(ctx).origin);
+        const result = await ctx.runtime.passkeys.finishRegistration(flowId, response, clientSession(ctx).origin, ctx.session.userID);
         const token = result.firstPasskey ? ctx.runtime.auth.createJWT(result.user, ctx.runtime.jwtSecret) : undefined;
         if (result.firstPasskey) {
             // The newly passwordless account may have other live sessions; drop them.
@@ -110,7 +112,7 @@ const finishPasskeyStepUp: RpcHandler = async (ctx, args, reply) => {
     const [flowId, response] = args;
     try {
         ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.finishStepUp(flowId, response, clientSession(ctx).origin);
+        const result = await ctx.runtime.passkeys.finishStepUp(flowId, response, clientSession(ctx).origin, ctx.session.userID);
         reply({
             ok: true,
             stepUpToken: result.stepUpToken,

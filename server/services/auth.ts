@@ -12,6 +12,8 @@ export interface JWTDecoded {
 export const WEAK_PASSWORD_MESSAGE =
     "Password is too weak. It should contain alphabetic and numeric characters. It must be at least 6 characters in length.";
 
+export const DEFAULT_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 export function assertStrongPassword(password: unknown): string {
     if (typeof password !== "string" || password.length === 0) {
         throw new Error("Invalid new password");
@@ -30,7 +32,10 @@ export interface TokenResult {
 }
 
 export class AuthService {
-    constructor(private users: UserRepository) {}
+    constructor(
+        private users: UserRepository,
+        private readonly sessionTtlSeconds: number = DEFAULT_SESSION_TTL_SECONDS,
+    ) {}
 
     findFirstUser(): UserRow | undefined {
         return this.users.findFirst();
@@ -70,12 +75,13 @@ export class AuthService {
                 username: user.username,
             },
             jwtSecret,
+            { expiresIn: this.sessionTtlSeconds },
         );
     }
 
     verifyToken(token: unknown, jwtSecret: string): TokenResult {
         try {
-            const decoded = jwt.verify(String(token), jwtSecret) as JWTDecoded;
+            const decoded = jwt.verify(String(token), jwtSecret, { algorithms: ["HS256"] }) as JWTDecoded;
             if (typeof decoded.uid !== "number" || typeof decoded.av !== "number") {
                 return {
                     reason: "invalid",
@@ -101,9 +107,10 @@ export class AuthService {
 
             return { user, username: user.username };
         } catch (error) {
+            const expired = error instanceof Error && error.name === "TokenExpiredError";
             return {
                 reason: "invalid",
-                message: error instanceof Error ? error.message : String(error),
+                message: expired ? "The token has expired" : error instanceof Error ? error.message : String(error),
             };
         }
     }

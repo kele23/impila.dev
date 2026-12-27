@@ -15,17 +15,20 @@ At home I run a few small computers and servers on local machines. For a long ti
 impila can pair independent instances ("nodes") with each other and manage the stacks and terminals of every granted node from a single UI.
 
 - **Master-master peer mesh** - pair nodes from the **Nodes** page with a one-time link or code. Invites expire after 10 minutes, are single-use and never transmit or store a password or a shared account.
+- **LAN discovery, QR and auto-pair** - nodes advertise themselves on the LAN with a signed UDP beacon (default port 5355) and can be paired from a QR code, from the nearby-nodes list or automatically at startup with `IMPILA_PEER_INVITE`.
 - **Verified pairing** - both nodes derive the same short SAS code, which you compare over a trusted channel before trusting the link (for example in person, over a call or over another known-good channel).
 - **Per-node permissions** - every peer is granted only the `read`, `write` or `admin` scopes you choose, and you can change or revoke them at any time. User access is also scoped per instance.
 - **Encrypted tunnel** - every frame exchanged between paired nodes is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), even over plain `ws://`/`http://`. Use TLS/WSS as an additional layer of defense.
+- **Move stacks between nodes** - from a stack's actions menu, stop the stack on one node, copy its text files, start it on another paired node and remove the source. Docker volumes, images and absolute bind mounts stay where they are; remote endpoints need the `admin` peer scope.
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
-See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. Mesh v1 covers node pairing, stacks and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
+See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks, files, compose editing and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
 
 ### MCP server
 
 impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`, so MCP clients can inspect and operate stacks with a scoped personal access token.
 
+- **OAuth 2.1** - OAuth-capable MCP clients can discover the authorization server, register dynamically, sign in with an impila account on the consent page and use short-lived access tokens with rotating refresh tokens; personal access tokens remain supported.
 - **Scoped tokens** - tokens start with `imp_`, are shown only once, stored as SHA-256 hashes and expire after 30, 90 or 365 days (or never). Scopes are hierarchical: `read`, `write`, `admin`.
 - **26 stack, file, container and node tools** - list this node and paired peers, inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion and `stack_exec`.
 - **Safe by default** - MCP always requires a token, even when normal authentication is disabled, and tokens inherit the owner's instance and tag grants. Per-token rate limits apply and calls are recorded in the `mcp_audit` table.
@@ -37,6 +40,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - **Passkeys (WebAuthn)** - sign in with a passkey, with recovery codes and a CLI password reset (`pnpm reset-password`) as fallbacks. Enrolling the first passkey disables password login until an admin resets the credentials.
 - **Fine-grained authorization** - a regular user sees only stacks on assigned instances whose tags have a **View** grant; operations, file edits and terminals require **Manage**; creating a stack requires **Create** on every chosen tag. API tokens and MCP tools inherit these grants, and token scopes can only narrow them.
 - **Hardened deployment** - the rootless Docker profile is recommended, the container runs with `no-new-privileges`, the host console is off by default and HTTPS/WSS is supported natively.
+- **Session and deployment hardening** - login JWTs expire after `IMPILA_SESSION_TTL_HOURS` (default 7 days), password changes rotate the current token, and `pnpm reset-sessions` (or the `resetAllSessions` admin RPC) rotates the signing secret and invalidates every session. Browser security headers are sent on every response; see [docs/HARDENING.md](./docs/HARDENING.md) for the threat model, audit findings and the loopback/Tailscale/reverse-proxy recipe.
 - **HTTPS and passkey origins** - serve TLS directly or put impila behind a reverse proxy and configure the allowed WebAuthn origins/RP ID explicitly.
 
 ### Day-to-day stack management
@@ -175,6 +179,7 @@ Rules to keep in mind:
 - **Data** - `./data:/app/data` stores the SQLite database, settings and the node identity keys. Back it up and keep it private: it contains the private keys used by the peer mesh.
 - **Compatibility** - the database file is still named `dockge.db` and stack files may keep the legacy `x-dockge` key, so existing stacks and tooling keep working. Environment variables use the `IMPILA_` prefix.
 - **Private registries** - mount `/root/.docker/:/root/.docker` to reuse Docker credentials.
+- **Exposure** - prefer publishing the port on loopback (`127.0.0.1:5001:5001`) and reaching impila via Tailscale or a TLS reverse proxy; do not expose the raw port to untrusted networks. See [docs/HARDENING.md](./docs/HARDENING.md).
 
 ### Environment variables
 
@@ -187,12 +192,18 @@ Rules to keep in mind:
 | `IMPILA_ENABLE_CONSOLE` | off | Enable the web host console (a root shell inside the container with the Docker socket; use with care) |
 | `IMPILA_SSL_KEY` + `IMPILA_SSL_CERT` | off | Serve HTTPS/WSS |
 | `IMPILA_SSL_KEY_PASSPHRASE` | - | Decrypt an encrypted TLS private key at startup |
+| `IMPILA_SESSION_TTL_HOURS` | `168` (7 days) | Login session lifetime in hours (1–8760); expired sessions must sign in again |
 | `IMPILA_WEBAUTHN_ORIGINS` | same origin | Comma-separated allowed origins for passkeys behind a reverse proxy |
 | `IMPILA_WEBAUTHN_RP_ID` | request hostname | WebAuthn relying-party ID (for example `example.com`) |
 | `IMPILA_WEBAUTHN_RP_NAME` | `impila` | WebAuthn relying-party display name |
+| `IMPILA_PUBLIC_URL` | request origin | Canonical public origin for MCP OAuth metadata, redirects and token audience (set this behind a reverse proxy, for example `https://impila.example.com`) |
+| `IMPILA_PEER_DISCOVERY` | on | Signed UDP LAN discovery for nearby nodes (`false` disables it) |
+| `IMPILA_PEER_DISCOVERY_PORT` | `5355` | UDP port used to announce and listen for discovery beacons |
+| `IMPILA_PEER_INVITE` | - | Pairing link consumed at startup (single-use, remembered after success) |
+| `IMPILA_PEER_URL` | saved node URL | Reachable base URL advertised to peers and sent when consuming the startup invite |
 | `PUID` / `PGID` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
 
-The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase` and `--enableConsole`.
+The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase`, `--enableConsole`, `--peerDiscovery`, `--peerDiscoveryPort`, `--peerInvite`, `--peerUrl`, `--publicUrl` and `--sessionTtlHours`.
 
 Compatibility flags still recognized: `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`, `TEST_CHECK_VERSION=1`.
 
@@ -250,11 +261,17 @@ Create a personal access token from the account menu (**API tokens**), then poin
 
 The token travels in the `Authorization` header and is never accepted as a query parameter; use HTTPS whenever impila is reachable from other machines. See [docs/MCP.md](./docs/MCP.md) for all tools, scopes and limits.
 
+OAuth-capable clients can omit the static token and use the standard discovery flow instead: `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server` advertise the endpoints, registration is at `/oauth/register`, the browser opens `/oauth/authorize` (which redirects to the `/oauth/consent` page after sign-in), and tokens/revocation live at `/oauth/token` and `/oauth/revoke`. Set `IMPILA_PUBLIC_URL` to the external origin when impila sits behind a reverse proxy.
+
 ### Pairing nodes
 
 1. On one node open the **Nodes** page and create an invite, choosing the permissions granted to the joining node and confirming its base URL.
-2. On the other node use **Pair a node** with the pairing link or the node URL and pairing code (valid for 10 minutes, single use).
+2. On the other node scan the invite QR code (it opens `/pair` and prefills the form), use a nearby discovered node, or use **Pair a node** with the pairing link or the node URL and pairing code (valid for 10 minutes, single use).
 3. Compare the SAS code shown on both nodes over a trusted channel, then adjust permissions or revoke the peer from the **Nodes** page whenever needed.
+
+To pair a node at startup, set `IMPILA_PEER_INVITE` (or `--peerInvite`) to the pairing link; the node consumes it once and remembers it. Set `IMPILA_PEER_URL` (or `--peerUrl`) when the node's reachable URL is not already saved.
+
+LAN discovery sends signed UDP beacons on port 5355 every 5 seconds; unpaired nodes appear under **Nearby nodes** for administrators and paired nodes refresh their dial addresses automatically. On a Docker bridge network multicast/broadcast is usually isolated: use host networking, publish UDP 5355 with a working L2 path, or disable discovery (`IMPILA_PEER_DISCOVERY=false`) and pair with a link. Discovery metadata is public (node ID, name, version, URL, keys and fingerprint); pairing still requires a one-time invite.
 
 See [docs/PEERING.md](./docs/PEERING.md) for details on identity, scopes and revocation.
 

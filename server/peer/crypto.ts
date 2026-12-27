@@ -187,3 +187,28 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
     const bDigest = createHash("sha256").update(b, "utf8").digest();
     return timingSafeEqual(aDigest, bDigest);
 }
+
+const peerMessageEncoder = new TextEncoder();
+
+/** Sign a discovery message with the node's Ed25519 private key (base64url signature). */
+export function signPeerMessage(edPrivateKey: string, message: string): string {
+    const privateKey = decodeBase64Url(edPrivateKey);
+    if (privateKey.length !== 32) {
+        throw new Error("Invalid Ed25519 private key");
+    }
+    return encodeBase64Url(ed25519.sign(peerMessageEncoder.encode(message), privateKey));
+}
+
+/** Verify a discovery message signature against a pinned/base64url Ed25519 public key. */
+export function verifyPeerMessage(edPublicKey: string, message: string, signature: string): boolean {
+    try {
+        const publicKey = decodeBase64Url(edPublicKey);
+        const signatureBytes = decodeBase64Url(signature);
+        if (publicKey.length !== 32 || signatureBytes.length !== 64) {
+            return false;
+        }
+        return ed25519.verify(signatureBytes, peerMessageEncoder.encode(message), publicKey);
+    } catch {
+        return false;
+    }
+}
