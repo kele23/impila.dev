@@ -36,6 +36,11 @@ export const router = createRouter({
             component: NodesPage,
         },
         {
+            path: "/pair",
+            name: "pair",
+            component: NodesPage,
+        },
+        {
             path: "/users",
             name: "users",
             component: UsersPage,

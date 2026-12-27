@@ -4,6 +4,7 @@ import type {
     BaseRes,
     ConsumePeerInviteRes,
     CreatePeerInviteRes,
+    DiscoveredNodesRes,
     PairCredentialKind,
     PeerListRes,
     PingPeerRes,
@@ -84,6 +85,11 @@ function withTimeout<T extends BaseRes>(request: Promise<T>, timeoutMs = PEER_RE
 /** Fetch the current local node and peer list. */
 export function listPeers(): Promise<PeerListRes> {
     return withTimeout(emitTopAck<PeerListRes>("peerList"));
+}
+
+/** Fetch LAN-discovered nodes that are not paired yet. Admin only. */
+export function listDiscoveredNodes(): Promise<DiscoveredNodesRes> {
+    return withTimeout(emitTopAck<DiscoveredNodesRes>("discoveredNodes"));
 }
 
 /** Create a single-use pairing invite; the secret is only returned in this reply. */
@@ -234,6 +240,19 @@ export function parsePairingLink(raw: string): ParsedPairingLink | null {
         kind: "code",
         credential: (code ?? "").trim(),
     };
+}
+
+/** True when a URL is a pairing deep link: a "/pair" path or a pair/code credential query parameter. */
+export function isPairingDeepLink(raw: string): boolean {
+    const parsed = parseHttpUrl(raw);
+    if (!parsed) {
+        return false;
+    }
+    const path = parsed.pathname.replace(/\/+$/, "");
+    if (path.endsWith("/pair")) {
+        return true;
+    }
+    return Boolean(parsed.searchParams.get("pair")?.trim() || parsed.searchParams.get("code")?.trim());
 }
 
 /** Distinguish a pairing code (short) from a raw pairing secret (long). */

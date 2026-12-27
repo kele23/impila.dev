@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { credentialKind, formatCountdown, normalizeNodeUrl, parsePairingLink, validatePeerName } from "./peers";
+import { credentialKind, formatCountdown, isPairingDeepLink, normalizeNodeUrl, parsePairingLink, validatePeerName } from "./peers";
 
 describe("peer input helpers", () => {
     it("normalizes http/https node URLs and keeps reverse-proxy path prefixes", () => {
@@ -46,6 +46,16 @@ describe("peer input helpers", () => {
         expect(credentialKind("ABCD-EFGH-IJKL-MNOP")).toBe("code");
         expect(credentialKind("ABCDEFGHIJKLMNOP")).toBe("code");
         expect(credentialKind("a".repeat(43))).toBe("secret");
+    });
+
+    it("recognizes pairing deep links without treating unrelated URLs as pairing links", () => {
+        expect(isPairingDeepLink("http://node.local:5001/pair#secret-123")).toBe(true);
+        expect(isPairingDeepLink("https://proxy.example/impila/pair")).toBe(true);
+        expect(isPairingDeepLink("https://proxy.example/impila/?code=ABCD-EFGH-IJKL-MNOP")).toBe(true);
+        expect(isPairingDeepLink("http://node.local:5001/?pair=secret-456")).toBe(true);
+        expect(isPairingDeepLink("http://node.local:5001/nodes#section")).toBe(false);
+        expect(isPairingDeepLink("http://node.local:5001/nodes")).toBe(false);
+        expect(isPairingDeepLink("nope")).toBe(false);
     });
 
     it("validates node names against the 1..64 character contract", () => {

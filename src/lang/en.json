@@ -753,7 +753,9 @@
             "copiedCode": "Pairing code copied.",
             "expiresIn": "Expires in {time}",
             "expired": "Invite expired",
-            "hint": "The invite can be used once by one node. Share the link or code over a trusted channel."
+            "hint": "The invite can be used once by one node. Share the link or code over a trusted channel.",
+            "qr": "Pairing QR code",
+            "qrHint": "Scan with a phone camera to open the pairing link on the other node; its administrator only needs to confirm Pair."
         },
         "pair": {
             "title": "Pair a node",
@@ -767,6 +769,19 @@
             "codePlaceholder": "XXXX-XXXX-XXXX-XXXX",
             "submit": "Pair",
             "success": "Node paired."
+        },
+        "nearby": {
+            "title": "Nearby nodes",
+            "description": "Unpaired impila nodes found on the local network.",
+            "emptyTitle": "No nearby nodes",
+            "emptyDescription": "Unpaired nodes on the local network will appear here automatically.",
+            "url": "URL",
+            "version": "Version",
+            "fingerprint": "Fingerprint",
+            "lastSeen": "Last seen",
+            "use": "Use",
+            "useFor": "Use {name}",
+            "useHint": "Fills the node URL below. Then enter the pairing code shown on that node and press Pair."
         },
         "sas": {
             "title": "Confirm pairing",
@@ -821,7 +836,8 @@
             "nameRequired": "Enter a node name.",
             "nameTooLong": "The node name must be 64 characters or fewer.",
             "scopesRequired": "Select at least one permission.",
-            "copy": "Could not copy to the clipboard."
+            "copy": "Could not copy to the clipboard.",
+            "discovered": "Could not load nearby nodes."
         }
     },
     "users": {

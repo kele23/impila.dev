@@ -3,6 +3,7 @@ import { peerHandlers } from "./peers";
 import type { RpcContext, RpcReply } from "../context";
 import { API_SCOPES, type ApiScope } from "../../services/api-tokens";
 import { PairingError } from "../../services/pairing";
+import type { DiscoveredNodeInfo } from "../../peer/discovery";
 import type { LocalNodeInfo, PeerInfo, PeerStatus } from "../../services/peers";
 import type { PeerRow } from "../../db/repositories";
 
@@ -146,10 +147,14 @@ function createHarness() {
         },
         canAccessInstance: vi.fn(() => true),
     };
-    const runtime = { peerManager: manager, peers, pairing, nodeIdentity, accessControl, authz };
+    const discovery = {
+        listDiscovered: vi.fn((): DiscoveredNodeInfo[] => []),
+    };
+    const pushDiscovered = vi.fn();
+    const runtime = { peerManager: manager, peers, pairing, nodeIdentity, accessControl, authz, discovery, pushDiscovered };
     const ctx = { runtime, session } as unknown as RpcContext;
 
-    return { rows, local, peers, manager, pairing, nodeIdentity, session, ctx, authz };
+    return { rows, local, peers, manager, pairing, nodeIdentity, session, ctx, authz, discovery, pushDiscovered };
 }
 
 async function call(handler: string, args: unknown[], ctx: RpcContext): Promise<unknown> {
@@ -182,13 +187,44 @@ describe("peer RPC handlers", () => {
         });
     });
 
+    it("returns LAN-discovered nodes to admins only", async () => {
+        const harness = createHarness();
+        const discovered = [
+            {
+                nodeId: "node-c",
+                name: "Node C",
+                version: "1.5.0",
+                url: "http://192.168.1.30:5001",
+                addresses: ["http://192.168.1.30:5001"],
+                fingerprint: "FP-node-c",
+                lastSeenAt: NOW,
+            },
+        ];
+        harness.discovery.listDiscovered.mockReturnValue(discovered);
+
+        const res = await call("discoveredNodes", [], harness.ctx);
+        expect(res).toEqual({ ok: true, discovered });
+
+        harness.session.userID = 2;
+        const denied = await call("discoveredNodes", [], harness.ctx);
+        expect(denied).toEqual({ ok: false, msg: "Administrator access required", msgi18n: true });
+    });
+
     it("keeps peerList readable for users but limits peer management to admins", async () => {
         const harness = createHarness();
         harness.session.userID = 2;
         const res = await call("peerList", [], harness.ctx);
         expect(res).toMatchObject({ ok: true, local: { nodeId: "node-a" } });
         expect((res as { peers: unknown[] }).peers).toHaveLength(1);
-        for (const handler of ["createPeerInvite", "consumePeerInvite", "updatePeer", "revokePeer", "pingPeer", "updateLocalNode"]) {
+        for (const handler of [
+            "discoveredNodes",
+            "createPeerInvite",
+            "consumePeerInvite",
+            "updatePeer",
+            "revokePeer",
+            "pingPeer",
+            "updateLocalNode",
+        ]) {
             const denied = await call(
                 handler,
                 [{ nodeId: "node-b", name: "x", scopes: ["read"], baseUrl: "http://node-a:5001", link: "http://node-a:5001/pair#secret" }],

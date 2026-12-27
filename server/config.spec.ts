@@ -10,6 +10,10 @@ const ENV_KEYS = [
     "IMPILA_SSL_KEY",
     "IMPILA_SSL_CERT",
     "IMPILA_SSL_KEY_PASSPHRASE",
+    "IMPILA_PEER_DISCOVERY",
+    "IMPILA_PEER_DISCOVERY_PORT",
+    "IMPILA_PEER_INVITE",
+    "IMPILA_PEER_URL",
     "DOCKGE_PORT",
     "DOCKGE_HOSTNAME",
     "DOCKGE_DATA_DIR",
@@ -58,6 +62,10 @@ describe("loadConfig", () => {
             dataDir: "./data/",
             stacksDir: defaultStacksDir,
             enableConsole: false,
+            peerDiscovery: true,
+            peerDiscoveryPort: 5355,
+            peerInvite: undefined,
+            peerUrl: undefined,
         });
     });
 
@@ -70,6 +78,10 @@ describe("loadConfig", () => {
         process.env.IMPILA_SSL_KEY = "key.pem";
         process.env.IMPILA_SSL_CERT = "cert.pem";
         process.env.IMPILA_SSL_KEY_PASSPHRASE = "secret";
+        process.env.IMPILA_PEER_DISCOVERY = "false";
+        process.env.IMPILA_PEER_DISCOVERY_PORT = "15355";
+        process.env.IMPILA_PEER_INVITE = "http://node-a:5001/pair#secret";
+        process.env.IMPILA_PEER_URL = "https://node-b.example";
 
         expect(loadConfig([])).toEqual({
             sslKey: "key.pem",
@@ -80,6 +92,10 @@ describe("loadConfig", () => {
             dataDir: "/data",
             stacksDir: "/stacks",
             enableConsole: true,
+            peerDiscovery: false,
+            peerDiscoveryPort: 15355,
+            peerInvite: "http://node-a:5001/pair#secret",
+            peerUrl: "https://node-b.example",
         });
     });
 
@@ -118,5 +134,31 @@ describe("loadConfig", () => {
         process.env.NITRO_HOST = "127.0.0.5";
 
         expect(loadConfig([])).toMatchObject({ port: 8101, hostname: "127.0.0.5" });
+    });
+
+    it("reads peer discovery and auto-pair CLI flags", () => {
+        const config = loadConfig([
+            "--peerDiscovery",
+            "false",
+            "--peerDiscoveryPort",
+            "15355",
+            "--peerInvite",
+            "http://node-a:5001/pair#secret",
+            "--peerUrl",
+            "https://node-b.example",
+        ]);
+        expect(config).toMatchObject({
+            peerDiscovery: false,
+            peerDiscoveryPort: 15355,
+            peerInvite: "http://node-a:5001/pair#secret",
+            peerUrl: "https://node-b.example",
+        });
+    });
+
+    it("falls back to the default discovery port on invalid values", () => {
+        process.env.IMPILA_PEER_DISCOVERY_PORT = "not-a-port";
+        expect(loadConfig([]).peerDiscoveryPort).toBe(5355);
+        process.env.IMPILA_PEER_DISCOVERY_PORT = "70000";
+        expect(loadConfig([]).peerDiscoveryPort).toBe(5355);
     });
 });

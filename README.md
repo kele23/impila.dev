@@ -15,12 +15,13 @@ At home I run a few small computers and servers on local machines. For a long ti
 impila can pair independent instances ("nodes") with each other and manage the stacks and terminals of every granted node from a single UI.
 
 - **Master-master peer mesh** - pair nodes from the **Nodes** page with a one-time link or code. Invites expire after 10 minutes, are single-use and never transmit or store a password or a shared account.
+- **LAN discovery, QR and auto-pair** - nodes advertise themselves on the LAN with a signed UDP beacon (default port 5355) and can be paired from a QR code, from the nearby-nodes list or automatically at startup with `IMPILA_PEER_INVITE`.
 - **Verified pairing** - both nodes derive the same short SAS code, which you compare over a trusted channel before trusting the link (for example in person, over a call or over another known-good channel).
 - **Per-node permissions** - every peer is granted only the `read`, `write` or `admin` scopes you choose, and you can change or revoke them at any time. User access is also scoped per instance.
 - **Encrypted tunnel** - every frame exchanged between paired nodes is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), even over plain `ws://`/`http://`. Use TLS/WSS as an additional layer of defense.
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
-See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. Mesh v1 covers node pairing, stacks and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
+See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
 
 ### MCP server
 
@@ -190,9 +191,13 @@ Rules to keep in mind:
 | `IMPILA_WEBAUTHN_ORIGINS` | same origin | Comma-separated allowed origins for passkeys behind a reverse proxy |
 | `IMPILA_WEBAUTHN_RP_ID` | request hostname | WebAuthn relying-party ID (for example `example.com`) |
 | `IMPILA_WEBAUTHN_RP_NAME` | `impila` | WebAuthn relying-party display name |
+| `IMPILA_PEER_DISCOVERY` | on | Signed UDP LAN discovery for nearby nodes (`false` disables it) |
+| `IMPILA_PEER_DISCOVERY_PORT` | `5355` | UDP port used to announce and listen for discovery beacons |
+| `IMPILA_PEER_INVITE` | - | Pairing link consumed at startup (single-use, remembered after success) |
+| `IMPILA_PEER_URL` | saved node URL | Reachable base URL advertised to peers and sent when consuming the startup invite |
 | `PUID` / `PGID` | - | Owner of stack files created by impila in rootful setups; leave unset in rootless mode |
 
-The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase` and `--enableConsole`.
+The built server also accepts matching CLI flags: `--port`, `--hostname`, `--dataDir`, `--stacksDir`, `--sslKey`, `--sslCert`, `--sslKeyPassphrase`, `--enableConsole`, `--peerDiscovery`, `--peerDiscoveryPort`, `--peerInvite` and `--peerUrl`.
 
 Compatibility flags still recognized: `IMPILA_IS_CONTAINER=1`, `IMPILA_HIDE_LOG`, `UPTIME_KUMA_WS_ORIGIN_CHECK=bypass`, `TEST_CHECK_VERSION=1`.
 
@@ -253,8 +258,12 @@ The token travels in the `Authorization` header and is never accepted as a query
 ### Pairing nodes
 
 1. On one node open the **Nodes** page and create an invite, choosing the permissions granted to the joining node and confirming its base URL.
-2. On the other node use **Pair a node** with the pairing link or the node URL and pairing code (valid for 10 minutes, single use).
+2. On the other node scan the invite QR code (it opens `/pair` and prefills the form), use a nearby discovered node, or use **Pair a node** with the pairing link or the node URL and pairing code (valid for 10 minutes, single use).
 3. Compare the SAS code shown on both nodes over a trusted channel, then adjust permissions or revoke the peer from the **Nodes** page whenever needed.
+
+To pair a node at startup, set `IMPILA_PEER_INVITE` (or `--peerInvite`) to the pairing link; the node consumes it once and remembers it. Set `IMPILA_PEER_URL` (or `--peerUrl`) when the node's reachable URL is not already saved.
+
+LAN discovery sends signed UDP beacons on port 5355 every 5 seconds; unpaired nodes appear under **Nearby nodes** for administrators and paired nodes refresh their dial addresses automatically. On a Docker bridge network multicast/broadcast is usually isolated: use host networking, publish UDP 5355 with a working L2 path, or disable discovery (`IMPILA_PEER_DISCOVERY=false`) and pair with a link. Discovery metadata is public (node ID, name, version, URL, keys and fingerprint); pairing still requires a one-time invite.
 
 See [docs/PEERING.md](./docs/PEERING.md) for details on identity, scopes and revocation.
 
