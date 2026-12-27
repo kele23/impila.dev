@@ -4,7 +4,14 @@ const { emitTopAck } = vi.hoisted(() => ({ emitTopAck: vi.fn() }));
 
 vi.mock("./socket", () => ({ emitTopAck }));
 
-import { MOVE_STACK_TIMEOUT_MS, defaultMoveTarget, moveStack, moveTargetOptions, withMoveTimeout } from "./stack-move";
+import {
+    MOVE_STACK_DATA_TIMEOUT_MS,
+    MOVE_STACK_TIMEOUT_MS,
+    defaultMoveTarget,
+    moveStack,
+    moveTargetOptions,
+    withMoveTimeout,
+} from "./stack-move";
 
 beforeEach(() => {
     emitTopAck.mockReset();
@@ -27,6 +34,18 @@ describe("stack move RPC wrapper", () => {
             stackName: "demo",
             source: "",
             target: "node-b",
+            copyData: false,
+        });
+    });
+
+    it("sends copyData: true when local stack data copy is requested", async () => {
+        emitTopAck.mockResolvedValue({ ok: true, stackName: "demo", source: "", target: "node-b" });
+        await moveStack({ stackName: "demo", source: "", target: "node-b", copyData: true });
+        expect(emitTopAck).toHaveBeenCalledWith("moveStack", {
+            stackName: "demo",
+            source: "",
+            target: "node-b",
+            copyData: true,
         });
     });
 
@@ -49,6 +68,21 @@ describe("stack move RPC wrapper", () => {
         await expect(moveStack({ stackName: "demo", source: "", target: "node-b" })).resolves.toEqual({
             ok: false,
             msg: "stacks.move.errors.generic",
+            msgi18n: true,
+        });
+    });
+
+    it("waits longer when local stack data is being streamed", async () => {
+        expect(MOVE_STACK_DATA_TIMEOUT_MS).toBe(1800000);
+        vi.useFakeTimers();
+        emitTopAck.mockReturnValue(new Promise(() => {}));
+        const pending = moveStack({ stackName: "demo", source: "", target: "node-b", copyData: true });
+        await vi.advanceTimersByTimeAsync(MOVE_STACK_TIMEOUT_MS);
+        expect(vi.getTimerCount()).toBe(1);
+        await vi.advanceTimersByTimeAsync(MOVE_STACK_DATA_TIMEOUT_MS - MOVE_STACK_TIMEOUT_MS);
+        await expect(pending).resolves.toEqual({
+            ok: false,
+            msg: "stacks.move.errors.timeout",
             msgi18n: true,
         });
     });

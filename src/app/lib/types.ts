@@ -12,6 +12,7 @@ export interface MoveStackInput {
     stackName: string;
     source: string;
     target: string;
+    copyData?: boolean;
 }
 
 export interface MoveStackRes extends BaseRes {

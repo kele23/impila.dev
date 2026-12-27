@@ -20,6 +20,7 @@ const moveStackHandler: RpcHandler = async (ctx, args, reply) => {
             stackName: data.stackName,
             source: data.source ?? "",
             target: data.target ?? "",
+            copyData: data.copyData,
         });
         reply({ ok: true, ...result });
     } catch (error) {
