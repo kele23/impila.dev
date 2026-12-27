@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { promises as fsAsync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { FileApiError, FileService, MAX_DATA_CHUNK_BYTES, MAX_DATA_LIST_ENTRIES } from "./files";
+import { FileApiError, FileService, MAX_DATA_CHUNK_BYTES, MAX_DATA_LIST_ENTRIES, type StackDataEntry } from "./files";
 import type { StackService } from "./stacks";
 
 const dirs: string[] = [];
@@ -31,18 +31,24 @@ describe("FileService.listStackDataDir", () => {
         await fsAsync.writeFile(path.join(stack, "file-a.txt"), "hello");
         await fsAsync.writeFile(path.join(stack, "file-b.txt"), "xy");
         await fsAsync.symlink("file-a.txt", path.join(stack, "link"));
-        execFileSync("mkfifo", [path.join(stack, "pipe")]);
+        const windows = process.platform === "win32";
+        if (!windows) {
+            execFileSync("mkfifo", [path.join(stack, "pipe")]);
+        }
 
         const result = await service.listStackDataDir("web", "");
         expect(result.truncated).toBe(false);
-        expect(result.entries).toEqual([
+        const expected: StackDataEntry[] = [
             { name: "dir-a", type: "directory", size: 0 },
             { name: "dir-b", type: "directory", size: 0 },
             { name: "file-a.txt", type: "file", size: 5 },
             { name: "file-b.txt", type: "file", size: 2 },
             { name: "link", type: "symlink", size: 0 },
-            { name: "pipe", type: "other", size: 0 },
-        ]);
+        ];
+        if (!windows) {
+            expected.push({ name: "pipe", type: "other", size: 0 });
+        }
+        expect(result.entries).toEqual(expected);
     });
 
     it("lists subdirectories and refuses non-directories", async () => {
