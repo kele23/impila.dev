@@ -74,6 +74,15 @@ const peerList: RpcHandler = async (ctx, _args, reply) => {
     }
 };
 
+const discoveredNodes: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
+        reply({ ok: true, discovered: ctx.runtime.discovery.listDiscovered() });
+    } catch (e) {
+        callbackError(e, reply);
+    }
+};
+
 const createPeerInvite: RpcHandler = async (ctx, args, reply) => {
     try {
         ctx.runtime.authz.requireAdmin(ctx.session.userID);
@@ -129,6 +138,7 @@ const consumePeerInvite: RpcHandler = async (ctx, args, reply) => {
             grantScopes,
         });
         ctx.runtime.peerManager.addPeer(result.peer);
+        ctx.runtime.pushDiscovered();
         const peer = ctx.runtime.peers.toInfo(
             result.peer,
             ctx.runtime.peerManager.getStatus(result.peer.node_id),
@@ -227,6 +237,7 @@ const updateLocalNode: RpcHandler = async (ctx, args, reply) => {
 
 export const peerHandlers: Record<string, RpcHandler> = {
     peerList,
+    discoveredNodes,
     createPeerInvite,
     consumePeerInvite,
     updatePeer,

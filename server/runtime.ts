@@ -33,8 +33,10 @@ import { FileService } from "./services/files";
 import { StackService } from "./services/stacks";
 import { TerminalService } from "./services/terminals";
 import { NodeIdentityService } from "./services/node-identity";
-import { PairingService } from "./services/pairing";
+import { PairingError, PairingService } from "./services/pairing";
+import { parsePairingLink, pairingLinkFingerprint, type ParsedPairingLink } from "./services/pairing-link";
 import { PeerService } from "./services/peers";
+import { DiscoveryService } from "./peer/discovery";
 import { PeerManager } from "./peer/manager";
 import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
@@ -45,6 +47,8 @@ import { genSecret, isDev } from "../common/util-common";
 import { log } from "./log";
 
 const ERROR_HANDLERS_KEY = Symbol.for("dockge.error-handlers");
+const AUTO_PAIR_MAX_ATTEMPTS = 12;
+const AUTO_PAIR_SETTING_KEY = "peerAutoPairInviteHash";
 
 interface GlobalWithErrorHandlers {
     [ERROR_HANDLERS_KEY]?: boolean;
@@ -123,6 +127,7 @@ export class Runtime {
     readonly peers: PeerService;
     readonly pairing: PairingService;
     readonly peerManager: PeerManager;
+    readonly discovery: DiscoveryService;
     readonly checkVersion: CheckVersion;
     readonly sessions = new Map<string, ClientSession>();
     /** terminalName -> owning endpoint/stack for cross-instance terminal authorization. */
@@ -140,6 +145,8 @@ export class Runtime {
     private disposed = false;
     private initialized = false;
     private dockerModeLoading = false;
+    private autoPairTimer?: ReturnType<typeof setTimeout>;
+    private autoPairAttempts = 0;
 
     constructor(readonly config: AppConfig) {
         this.database = new Database(config.dataDir);
@@ -181,6 +188,17 @@ export class Runtime {
         this.peers = new PeerService(this.peerRepo);
         this.pairing = new PairingService(this.nodeIdentity, this.peers, this.peerInviteRepo);
         this.peerManager = new PeerManager(this, { peerService: this.peers, identity: this.nodeIdentity });
+        this.discovery = new DiscoveryService({
+            identity: this.nodeIdentity,
+            peers: this.peers,
+            peerManager: this.peerManager,
+            httpPort: config.port,
+            advertisedUrl: config.peerUrl ?? null,
+            version: this.packageVersion,
+            enabled: config.peerDiscovery,
+            port: config.peerDiscoveryPort,
+            onChange: () => this.pushDiscovered(),
+        });
         this.checkVersion = new CheckVersion(this.settings);
     }
 
@@ -216,6 +234,7 @@ export class Runtime {
         log.debug("server", {
             ...this.config,
             sslKeyPassphrase: this.config.sslKeyPassphrase ? "***" : undefined,
+            peerInvite: this.config.peerInvite ? "***" : undefined,
         });
 
         installProcessErrorHandlers();
@@ -238,6 +257,10 @@ export class Runtime {
         // Create the local node identity (if missing) and start the peer mesh.
         this.nodeIdentity.getIdentity();
         this.peerManager.start();
+        void this.discovery.start().catch((error) => {
+            log.warn("peer", "LAN discovery unavailable: " + (error instanceof Error ? error.message : String(error)));
+        });
+        this.startAutoPair();
 
         const userCount = this.userRepo.count();
         log.debug("server", "User count: " + userCount);
@@ -442,6 +465,100 @@ export class Runtime {
         }
 
         this.peerManager.pushList([session]);
+        this.pushDiscovered([session]);
+    }
+
+    /** Push the unpaired LAN discovery list to admin sessions (or the given ones). */
+    pushDiscovered(sessions?: ClientSession[]): void {
+        const targets = sessions ?? Array.from(this.sessions.values());
+        const payload = { ok: true, discovered: this.discovery.listDiscovered() };
+        for (const session of targets) {
+            if (!session.userID || !this.authz.isAdmin(session.userID)) {
+                continue;
+            }
+            try {
+                session.sendEvent("discoveredNodes", payload);
+            } catch (error) {
+                log.debug("peer", "Failed to push discovered nodes: " + (error instanceof Error ? error.message : String(error)));
+            }
+        }
+    }
+
+    /** Consume an invite from IMPILA_PEER_INVITE/--peerInvite once, retrying while unreachable. */
+    private startAutoPair(): void {
+        const rawInvite = this.config.peerInvite;
+        if (!rawInvite) {
+            return;
+        }
+        const link = parsePairingLink(rawInvite);
+        if (!link) {
+            log.warn("peer", "Auto-pair skipped: invalid peer invite link");
+            return;
+        }
+        const hash = pairingLinkFingerprint(link);
+        if (this.settingRepo.getValue(AUTO_PAIR_SETTING_KEY) === hash) {
+            log.debug("peer", "Auto-pair invite already consumed; skipping.");
+            return;
+        }
+        this.autoPairAttempts = 0;
+        void this.pairWithInvite(link, hash);
+    }
+
+    private async pairWithInvite(link: ParsedPairingLink, hash: string): Promise<void> {
+        if (this.disposed) {
+            return;
+        }
+        const myUrl = this.config.peerUrl ?? this.nodeIdentity.getLocalInfo().url ?? undefined;
+        try {
+            const result = await this.pairing.consumeInvite({
+                url: link.url,
+                kind: link.kind,
+                credential: link.credential,
+                myUrl,
+            });
+            if (this.disposed) {
+                return;
+            }
+            this.peerManager.addPeer(result.peer);
+            this.persistAutoPairHash(hash);
+            log.info("peer", "Auto-paired with node " + result.peer.name + " (" + result.peer.node_id + ")");
+            this.pushDiscovered();
+        } catch (error) {
+            if (error instanceof PairingError) {
+                if (error.code === "unreachable") {
+                    this.autoPairAttempts += 1;
+                    if (this.autoPairAttempts < AUTO_PAIR_MAX_ATTEMPTS && !this.disposed) {
+                        const delay = Math.min(30000, 1000 * 2 ** Math.min(this.autoPairAttempts - 1, 5));
+                        log.warn("peer", "Auto-pair peer unreachable; retrying in " + Math.round(delay / 1000) + "s");
+                        this.autoPairTimer = setTimeout(() => {
+                            this.autoPairTimer = undefined;
+                            void this.pairWithInvite(link, hash);
+                        }, delay);
+                        this.autoPairTimer.unref?.();
+                    } else {
+                        log.error("peer", "Auto-pair failed: unable to reach the peer node");
+                    }
+                    return;
+                }
+                if (error.code === "invalid_invite") {
+                    log.warn("peer", "Auto-pair failed: invite is invalid or expired");
+                    return;
+                }
+                if (error.code === "rate_limited") {
+                    log.warn("peer", "Auto-pair failed: rate limited");
+                    return;
+                }
+            }
+            log.error("peer", "Auto-pair failed: " + (error instanceof Error ? error.message : String(error)));
+        }
+    }
+
+    private persistAutoPairHash(hash: string): void {
+        if (this.settingRepo.findByKey(AUTO_PAIR_SETTING_KEY)) {
+            this.settingRepo.updateValueByKey(AUTO_PAIR_SETTING_KEY, hash);
+        } else {
+            this.settingRepo.insert(AUTO_PAIR_SETTING_KEY, hash, null);
+        }
     }
 
     async getClientIP(session: ClientSession): Promise<string> {
@@ -607,6 +724,11 @@ export class Runtime {
         }
 
         // Close peer tunnels before the database is closed.
+        if (this.autoPairTimer) {
+            clearTimeout(this.autoPairTimer);
+            this.autoPairTimer = undefined;
+        }
+        this.discovery.dispose();
         this.peerManager.dispose();
 
         // TODO: Close all terminals (now implemented on shutdown).

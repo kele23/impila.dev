@@ -322,3 +322,22 @@ Branch `feat/mcp-node-routing` (worktree `.agents/worktrees/feat/mcp-node-routin
       remote `stack_save`, error mapping, peer-side execution/validation and peer scope denial.
 - [x] Verified: `pnpm run lint`, `pnpm run fmt:check`, `pnpm run check-ts`, `pnpm test`
       (39 files / 315 tests), `pnpm run build`.
+
+## Peer mesh phase 2 (2026-12-27)
+
+Branch `feat/peer-phase2` (worktree `.agents/worktrees/feat/peer-phase2`).
+- [x] Discovery: signed UDP LAN beacons (`server/peer/discovery.ts`) with multicast/broadcast targets,
+      probe/reply, fingerprint/signature/timestamp validation, 30 s stale pruning, admin
+      `discoveredNodes` RPC/push and paired address refresh that triggers redial; config
+      `IMPILA_PEER_DISCOVERY`/`IMPILA_PEER_DISCOVERY_PORT` and CLI flags.
+- [x] QR pairing: invite card renders the pairing link as an SVG QR (`uqr`), new `/pair` route
+      prefills the pairing form after admin login, discovered nearby nodes can prefill the URL.
+- [x] Auto-pair: `IMPILA_PEER_INVITE`/`--peerInvite` + `IMPILA_PEER_URL`/`--peerUrl`; startup
+      consumes once, remembers the credential hash, retries unreachable inviters with backoff,
+      redacts the invite from logs; `server/services/pairing-link.ts` parser.
+- [x] Docs: README environment/CLI/pairing, docs/PEERING.md discovery/QR/auto-pair, RPC contract,
+      networking, limits, troubleshooting and code map.
+- [x] Verified: `pnpm fmt:check`, `pnpm lint` (0/0), `pnpm check-ts`, `pnpm test`
+      (43 files / 336 tests), `pnpm build`; two-instance production verification: /pair SPA 200,
+      automatic pairing via env, discovery address refresh on both nodes, invite secret 0 hits in
+      logs, restart skips the consumed invite and keeps one peer.

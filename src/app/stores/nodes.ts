@@ -2,7 +2,7 @@ import { computed, reactive } from "vue";
 import { translateMessage } from "../lib/i18n";
 import { connection, onEvent } from "../lib/socket";
 import { toastError } from "./toasts";
-import type { LocalNodeInfo, PeerInfo, PeerListRes, PeerStatus } from "../lib/types";
+import type { DiscoveredNodeInfo, DiscoveredNodesRes, LocalNodeInfo, PeerInfo, PeerListRes, PeerStatus } from "../lib/types";
 
 export interface NodeOption {
     endpoint: string;
@@ -15,10 +15,12 @@ export interface NodeOption {
 export const nodes = reactive<{
     local: LocalNodeInfo | null;
     list: Record<string, PeerInfo>;
+    discovered: Record<string, DiscoveredNodeInfo>;
     currentEndpoint: string;
 }>({
     local: null,
     list: {},
+    discovered: {},
     currentEndpoint: "",
 });
 
@@ -86,6 +88,7 @@ export function setCurrentEndpoint(endpoint: string): void {
 export function resetNodes(): void {
     nodes.local = null;
     nodes.list = {};
+    nodes.discovered = {};
     nodes.currentEndpoint = "";
     localStorage.removeItem(CURRENT_ENDPOINT_KEY);
 }
@@ -116,6 +119,25 @@ export function applyPeerList(res: PeerListRes): void {
     }
 }
 
+/** Apply a `discoveredNodes` push or RPC reply to the store. */
+export function applyDiscoveredNodes(res: DiscoveredNodesRes): void {
+    if (!res.ok) {
+        if (res.msg) {
+            toastError(translateMessage(res.msg, res.msgi18n === true));
+        }
+        return;
+    }
+    if (Array.isArray(res.discovered)) {
+        const discovered: Record<string, DiscoveredNodeInfo> = {};
+        for (const node of res.discovered) {
+            if (node && typeof node.nodeId === "string" && node.nodeId !== "") {
+                discovered[node.nodeId] = node;
+            }
+        }
+        nodes.discovered = discovered;
+    }
+}
+
 let initialized = false;
 
 /** Register the peer list push; local status follows the socket connection. Idempotent. */
@@ -129,6 +151,12 @@ export function initNodes(): void {
     onEvent("peerList", (raw) => {
         if (raw && typeof raw === "object") {
             applyPeerList(raw as PeerListRes);
+        }
+    });
+
+    onEvent("discoveredNodes", (raw) => {
+        if (raw && typeof raw === "object") {
+            applyDiscoveredNodes(raw as DiscoveredNodesRes);
         }
     });
 }

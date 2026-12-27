@@ -304,6 +304,20 @@ export interface PeerListPush extends BaseRes {
 
 export type PeerListRes = PeerListPush;
 
+export interface DiscoveredNodeInfo {
+    nodeId: string;
+    name: string;
+    version: string | null;
+    url: string;
+    addresses: string[];
+    fingerprint: string;
+    lastSeenAt: string;
+}
+
+export interface DiscoveredNodesRes extends BaseRes {
+    discovered?: DiscoveredNodeInfo[];
+}
+
 export interface PeerInvite {
     id: number;
     url: string;

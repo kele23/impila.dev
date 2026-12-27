@@ -287,6 +287,27 @@ export class PeerManager {
         return this.peerService.toInfo(row, this.getStatus(nodeId), this.getVersion(nodeId));
     }
 
+    /** Refresh a peer row after discovery updated its candidate addresses and dial it soon. */
+    notifyPeerAddressesChanged(nodeId: string): void {
+        const row = this.peerService.get(nodeId);
+        const state = this.states.get(nodeId);
+        if (!row || !state) {
+            return;
+        }
+        state.peer = row;
+        if (this.started && !this.disposed && !state.stopped && !state.ready) {
+            state.attempts = 0;
+            if (state.dialTimer) {
+                clearTimeout(state.dialTimer);
+                state.dialTimer = undefined;
+            }
+            if (!state.dialing) {
+                this.scheduleDial(state, 250);
+            }
+        }
+        this.pushList();
+    }
+
     getStatus(nodeId: string): PeerStatus {
         const state = this.states.get(nodeId);
         if (state?.ready?.isReady()) {

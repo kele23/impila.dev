@@ -2,6 +2,8 @@ import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import { log } from "./log";
 
+const DEFAULT_PEER_DISCOVERY_PORT = 5355;
+
 export interface AppConfig {
     sslKey?: string;
     sslCert?: string;
@@ -11,6 +13,10 @@ export interface AppConfig {
     dataDir: string;
     stacksDir: string;
     enableConsole: boolean;
+    peerDiscovery: boolean;
+    peerDiscoveryPort: number;
+    peerInvite?: string;
+    peerUrl?: string;
 }
 
 interface CliArguments {
@@ -22,6 +28,10 @@ interface CliArguments {
     dataDir?: string;
     stacksDir?: string;
     enableConsole?: boolean;
+    peerDiscovery?: boolean;
+    peerDiscoveryPort?: number;
+    peerInvite?: string;
+    peerUrl?: string;
 }
 
 function defaultStacksDir() {
@@ -65,6 +75,24 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
                 }
                 break;
             }
+            case "peerInvite":
+            case "peerUrl": {
+                const [value, consumed] = readValue(i, inline);
+                if (value !== undefined) {
+                    args[name] = value;
+                    i = consumed;
+                }
+                break;
+            }
+            case "peerDiscoveryPort": {
+                const [value, consumed] = readValue(i, inline);
+                const port = Number(value);
+                if (value !== undefined && Number.isInteger(port) && port >= 0 && port <= 65535) {
+                    args.peerDiscoveryPort = port;
+                    i = consumed;
+                }
+                break;
+            }
             case "port": {
                 const [value, consumed] = readValue(i, inline);
                 const port = Number(value);
@@ -74,17 +102,24 @@ export function parseCliArguments(argv: string[] = process.argv.slice(2)): CliAr
                 }
                 break;
             }
-            case "enableConsole": {
+            case "enableConsole":
+            case "peerDiscovery": {
+                let value: boolean;
                 if (inline !== undefined) {
-                    args.enableConsole = inline !== "false" && inline !== "0";
+                    value = inline !== "false" && inline !== "0";
                 } else {
                     const next = argv[i + 1];
                     if (next === "true" || next === "false") {
-                        args.enableConsole = next === "true";
+                        value = next === "true";
                         i++;
                     } else {
-                        args.enableConsole = true;
+                        value = true;
                     }
+                }
+                if (name === "enableConsole") {
+                    args.enableConsole = value;
+                } else {
+                    args.peerDiscovery = value;
                 }
                 break;
             }
@@ -101,6 +136,18 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
 
     const port = Number(args.port ?? process.env.IMPILA_PORT ?? process.env.NITRO_PORT ?? process.env.PORT) || 5001;
     const hostname = args.hostname ?? process.env.IMPILA_HOSTNAME ?? process.env.NITRO_HOST ?? process.env.HOST ?? undefined;
+    const rawDiscoveryPort = args.peerDiscoveryPort ?? process.env.IMPILA_PEER_DISCOVERY_PORT;
+    const parsedDiscoveryPort = rawDiscoveryPort === undefined ? Number.NaN : Number(rawDiscoveryPort);
+    const peerDiscoveryPort =
+        Number.isInteger(parsedDiscoveryPort) && parsedDiscoveryPort >= 0 && parsedDiscoveryPort <= 65535
+            ? parsedDiscoveryPort
+            : DEFAULT_PEER_DISCOVERY_PORT;
+    const envDiscovery = process.env.IMPILA_PEER_DISCOVERY;
+    const peerDiscovery = args.peerDiscovery ?? (envDiscovery === undefined ? true : envDiscovery !== "false" && envDiscovery !== "0");
+    const rawPeerInvite = args.peerInvite ?? process.env.IMPILA_PEER_INVITE ?? undefined;
+    const peerInvite = rawPeerInvite?.trim() ? rawPeerInvite.trim() : undefined;
+    const rawPeerUrl = args.peerUrl ?? process.env.IMPILA_PEER_URL ?? undefined;
+    const peerUrl = rawPeerUrl?.trim() ? rawPeerUrl.trim() : undefined;
 
     return {
         sslKey: args.sslKey ?? process.env.IMPILA_SSL_KEY ?? undefined,
@@ -111,6 +158,10 @@ export function loadConfig(argv: string[] = process.argv.slice(2)): AppConfig {
         dataDir: args.dataDir ?? process.env.IMPILA_DATA_DIR ?? "./data/",
         stacksDir: args.stacksDir ?? process.env.IMPILA_STACKS_DIR ?? defaultStacksDir(),
         enableConsole: args.enableConsole ?? process.env.IMPILA_ENABLE_CONSOLE === "true",
+        peerDiscovery,
+        peerDiscoveryPort,
+        peerInvite,
+        peerUrl,
     };
 }
 
