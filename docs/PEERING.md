@@ -300,7 +300,7 @@ exchanged. No application frame crosses before the encrypted `ready` exchange.
   the local label only while it still matches the previous remote name; `last_seen_at` is
   updated. `updateLocalNode` pushes a fresh `info` frame so renames propagate live. Protocol
  compatibility is enforced only by the hello `v: 1` check; the package version is informational.
-  The frame also carries `capabilities` (for example `snapshot-store`, `move-v2`), stored per
+  The frame also carries `capabilities` (for example `snapshot-store`, `move-v2`, `port-inventory-v1`), stored per
   peer (migration v8) and shown in the node UI; a peer without a capability is treated as not
   supporting it (legacy move falls back to compose files only).
 - Ping: encrypted `{ "t": "ping", "id": <number> }` → `{ "t": "pong", "id": <same> }`;
@@ -332,7 +332,7 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 |---|---|
 | `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk`, `snapshotTargets`, `listStackSnapshots`, `getSnapshotSchedule`, `listSnapshotRuns`, `listSnapshotStatus` |
 | `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack`, `createStackSnapshot`, `setSnapshotSchedule`, `deleteSnapshotSchedule` |
-| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `nodeInventory`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
+| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `nodeInventory`, `nodePorts`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
 scope is the scope of the requested tool (`read`, `write` or `admin`, see
@@ -351,7 +351,10 @@ Snapshots in a store are namespaced by the owning node id (`<backupDir>/<nodeId>
 <snapshotId>`), so a shared store never exposes one node's snapshots to another.
 The `nodeInventory` admin-scope event returns the host inventory (hostname, platform, CPU,
 memory, disk usage for the data/stacks/backup directories, stack counts and version) to paired
-nodes, so a node granted `admin` can see this node's capacity and host paths. Ops settings, alert delivery
+nodes, so a node granted `admin` can see this node's capacity and host paths. The `nodePorts`
+admin-scope event (gated by the `port-inventory-v1` capability) returns the node's declared
+host-port bindings per stack and service, the stack run state and warnings for bindings that
+could not be resolved; see docs/PORTS.md. Ops settings, alert delivery
 and update/heal/prune tasks are admin-only on the local node and are not relayed over the
 peer tunnel.
 
@@ -575,8 +578,19 @@ performs the whole move:
    preserved). In the opt-in data mode (`copyData: true`) the source tree is listed with
    `listStackDataDir` (`lstat` per entry), rejecting symlinks and special files and
    enforcing at most 5000 entries and 1 GiB total.
-3. Stop the source stack.
-4. Copy the stack to the target. In the default mode the file map is sent with the internal
+3. Check host ports. When the source and target nodes advertise `port-inventory-v1`, the
+   source stack's declared host ports are compared with the target's entries (fetched with
+   `nodePorts` for a peer target). A conflict with a **running** target stack aborts the move
+   before anything is stopped, unless every conflicting binding is resolved by a `portRemap`
+   entry (`{ service, protocol?, hostPort, newHostPort }`); conflicts with declared-but-stopped
+   stacks are reported as warnings and do not block. The remap is applied to the target copy
+   only: in the collected compose file for local/legacy targets, or as the 4th argument of
+   `migrationRestore` for move-v2 targets, where the target rewrites the restored compose file
+   and re-checks its running stacks before starting. Variables in a port entry cannot be
+   remapped and are rejected with an explicit error. Peers without the capability keep the
+   old behavior and no conflict check.
+4. Stop the source stack.
+5. Copy the stack to the target. In the default mode the file map is sent with the internal
    `importStack` peer event (or imported locally). In `copyData` mode the canonical
    compose and `.env` files are imported as text together with the empty directories and
    folder layout via `importStackFiles`, and every other file is streamed in 1 MiB base64
@@ -587,7 +601,7 @@ performs the whole move:
    stops any partial services and removes the imported directory; if streaming fails, the
    orchestrator calls `removeImportedStack` (admin scope) on the target. The source is
    restarted best-effort in every failure case.
-5. Remove the source stack (`docker compose down --remove-orphans` plus recursive directory
+6. Remove the source stack (`docker compose down --remove-orphans` plus recursive directory
    removal), move the stack's tag assignments from the source endpoint to the target endpoint
    in the primary database and refresh the stack lists.
 

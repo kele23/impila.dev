@@ -2,13 +2,16 @@ import type { PeerRepository, PeerRow } from "../db/repositories";
 import { fingerprintOf } from "../peer/crypto";
 import { API_SCOPES, type ApiScope } from "./api-tokens";
 import type { AuthzService } from "./authz";
+import type { Runtime } from "../runtime";
 
 export type PeerStatus = "online" | "connecting" | "offline";
 
 /** Capability advertised by peers that can receive snapshot-based moves. */
 export const PEER_CAPABILITY_MOVE_V2 = "move-v2";
+/** Capability advertised by peers that expose a host port inventory. */
+export const PEER_CAPABILITY_PORT_INVENTORY = "port-inventory-v1";
 /** Local capabilities advertised in the tunnel info frame. */
-export const PEER_CAPABILITIES: string[] = ["snapshot-store", PEER_CAPABILITY_MOVE_V2];
+export const PEER_CAPABILITIES: string[] = ["snapshot-store", PEER_CAPABILITY_MOVE_V2, PEER_CAPABILITY_PORT_INVENTORY];
 
 export interface PeerInfo {
     nodeId: string;
@@ -140,6 +143,19 @@ export function parseStoredPeerCapabilities(raw: string): string[] {
         return normalizePeerCapabilities(JSON.parse(raw) as unknown);
     } catch {
         return [];
+    }
+}
+
+/** True when a paired node advertised the port-inventory capability. */
+export function peerSupportsPortInventory(runtime: Runtime, nodeId: string): boolean {
+    try {
+        const row = runtime.peers.get(nodeId);
+        if (!row) {
+            return false;
+        }
+        return parseStoredPeerCapabilities(row.capabilities).includes(PEER_CAPABILITY_PORT_INVENTORY);
+    } catch {
+        return false;
     }
 }
 

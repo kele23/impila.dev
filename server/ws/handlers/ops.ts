@@ -5,6 +5,7 @@ import { getOpsConfigPublic, setOpsConfig } from "../../services/ops-config";
 import { listAlertEvents, testOpsWebhook } from "../../services/ops-alerts";
 import { listOpsRuns } from "../../services/ops-runs";
 import { getOpsInventory } from "../../services/ops-inventory";
+import { getOpsPorts } from "../../services/port-inventory";
 import { runOpsPolicyTick } from "../../services/ops-policies";
 import { runOpsHygiene } from "../../services/ops-hygiene";
 
@@ -108,6 +109,15 @@ const getOpsInventoryHandler: RpcHandler = async (ctx, _args, reply) => {
     }
 };
 
+const getOpsPortsHandler: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        const nodes = await getOpsPorts(ctx.runtime);
+        reply({ ok: true, nodes });
+    } catch (error) {
+        fail(reply, "getOpsPorts", error);
+    }
+};
+
 /** Top-level ops events; the dispatcher keeps every one of them admin-only. */
 export const opsHandlers: Record<string, RpcHandler> = {
     getOpsConfig,
@@ -117,4 +127,5 @@ export const opsHandlers: Record<string, RpcHandler> = {
     testAlertChannel,
     runOpsTask,
     getOpsInventory: getOpsInventoryHandler,
+    getOpsPorts: getOpsPortsHandler,
 };

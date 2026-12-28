@@ -159,13 +159,15 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_exec` | `stack`, `service`, `command`, `timeoutMs?` (1–60000, default 30000) | Non-interactive `docker compose exec -T <service> sh -lc <command>` with bounded output/timeout |
 | `stack_snapshot_restore` | `stack`, `snapshotId`, `targetStack`, `target?`, `start?` | Restore a snapshot into a NEW stack (`targetStack`) without overwriting the original; requires create access for the source stack's tags and checksums every part |
 | `stack_snapshot_delete` | `stack`, `snapshotId`, `target?` | Delete one snapshot from the local or paired-node backup store |
-| `stack_move` | `stack`, `target`, `source?`, `keepSource?`, `copyData?` | Move (or clone with `keepSource`) a stack between this node and a paired node; volume-preserving v2 when the target supports it, legacy file-only move otherwise. `source` defaults to `""` (this node). Admin scope because it can delete the source stack |
-| `node_drain` | `target`, `dryRun?`, `keepSource?`, `stacks?` | Move local managed stacks sequentially to a paired node (admin-only); `dryRun` preflights and reports planned/failed stacks without moving, a real run stops at the first failure |
+| `stack_move` | `stack`, `target`, `source?`, `keepSource?`, `copyData?`, `portRemap?` | Move (or clone with `keepSource`) a stack between this node and a paired node; volume-preserving v2 when the target supports it, legacy file-only move otherwise. `source` defaults to `""` (this node). `portRemap` is an optional array (max 50) of `{ service, protocol?, hostPort, newHostPort }` applied to the target copy to resolve host-port conflicts. Admin scope because it can delete the source stack |
+| `stack_move_preflight` | `stack`, `source?`, `target` | Read-only host-port conflict preview for a move (same data as the UI preview): `{ ok, supported, conflicts, sourceWarnings, targetWarnings }`, with a suggested free port per conflict when computable. `supported: false` when a node lacks `port-inventory-v1` |
+| `node_drain` | `target`, `dryRun?`, `keepSource?`, `stacks?` | Move local managed stacks sequentially to a paired node (admin-only); `dryRun` preflights and reports planned/failed stacks without moving (including per-stack `conflicts`, with stacks planned earlier in the same dry-run treated as running on the target), a real run stops at the first failure |
 | `ops_config_get` | — | Get the public ops config (webhook secret masked as `secretSet`) |
 | `ops_config_set` | `config` (object) | Replace the ops config: alert webhook/thresholds/cooldown, per-stack update/heal policies, hygiene settings and update timings. Validate fields server-side; omit the webhook secret to keep the stored one or pass `""` to clear it |
 | `ops_events_list` | `limit?` (1–200, default 50), `kind?` | Recent alert events (kind, subject, message, status, attempts, error, timestamps) |
 | `ops_runs_list` | `limit?` (1–200, default 50), `kind?` | Recent ops runs (update, heal, prune) with status and bounded detail |
 | `ops_inventory` | — | Local and paired-peer capacity/host inventory |
+| `ops_ports` | — | Cluster-wide host-port inventory per node, returned as `{ ok: true, ports: [...] }` (status, entries with stack/service/protocol/host IP/range and running flag, warnings); the browser RPC `getOpsPorts` returns the same data under `nodes` |
 | `ops_run_task` | `task` (`update-check` or `prune`) | Run the update/heal policy tick or configured prune commands manually |
 
 ### Limits and safety
@@ -189,6 +191,17 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 - Move v2 requires both nodes to advertise it; peers without the capability keep the legacy
   file-only move. `stack_move` and `node_drain` act on the node serving the request (no
   `node` relay); node drain is admin-only and stops at the first failed stack.
+- Host-port conflict checks require `port-inventory-v1` on the nodes involved; without it a
+  move proceeds with the old behavior and `stack_move_preflight` reports `supported: false`.
+  A capability-advertising node whose inventory cannot be read (timeout, peer error) fails
+  closed: `stack_move_preflight` errors and `stack_move` stops before touching the source.
+  Peer inventory calls use a 120 s timeout (the browser client waits 180 s). Active
+  conflicts (a running target stack) block moves unless `portRemap` resolves them; declared
+  conflicts with stopped stacks are warnings. Remap suggestions avoid the source stack's
+  own bindings, target warnings are filtered to stacks the caller may view on the target
+  and host paths are redacted. Ports driven by compose variables cannot be remapped and
+  must be edited in the compose file. `ops_ports` and `stack_move_preflight` are admin-only
+  like the other ops tools.
  - Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
    HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
    pull images and take snapshots, and prune tasks may remove unused images/build cache and

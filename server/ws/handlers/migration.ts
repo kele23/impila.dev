@@ -24,7 +24,7 @@ const migrationRestore: RpcHandler = async (ctx, args, reply) => {
         if (typeof ownerNodeId !== "string" || ownerNodeId.length === 0) {
             throw new Error("Unable to determine the calling peer node");
         }
-        const [stackName, snapshotId, start] = args;
+        const [stackName, snapshotId, start, portRemap] = args;
         const actor = { userId: ctx.session.userID ?? 0, endpoint: "" };
         let result: { stackName: string };
         try {
@@ -35,6 +35,7 @@ const migrationRestore: RpcHandler = async (ctx, args, reply) => {
                 targetStackName: stackName,
                 start,
                 cleanupOnStartFailure: true,
+                portRemap,
             });
         } finally {
             try {

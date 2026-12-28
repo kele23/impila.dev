@@ -1,10 +1,25 @@
+import { hasActiveConflict, type PortBinding, type PortInventoryEntry, type PortRemapEntry } from "../../common/ports";
 import { isCanonicalComposeFile, isCanonicalRootFile } from "../../common/stack-file-policy";
+import { acceptedComposeFileNames } from "../../common/util-common";
 import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { hasScope } from "./api-tokens";
 import { MAX_DATA_CHUNK_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_FILES, MAX_READ_BYTES, STACK_NAME_RE } from "./files";
 import { MOVE_V2_REMOTE_TIMEOUT_MS, emitMoveProgress, peerSupportsMoveV2 } from "./move-v2";
-import { parseStoredPeerScopes } from "./peers";
+import { parseStoredPeerScopes, peerSupportsPortInventory } from "./peers";
+import {
+    applyPortRemapToBindings,
+    describeActiveConflicts,
+    describeUnreachablePortInventory,
+    findStackPortConflicts,
+    getNodePortInventory,
+    isPortInventorySupported,
+    isPortInventoryUnreachable,
+    portBindingFromEntry,
+    redactHostPaths,
+    validatePortRemap,
+} from "./port-inventory";
+import { applyPortRemapToCompose, applyPortRemapToFiles, parsePortRemapInput } from "./port-remap";
 import { clearStackBackupState } from "./snapshot-jobs";
 import { MIGRATION_RESTORE_EVENT } from "./snapshot-types";
 import { createStackSnapshot, deleteStackSnapshot } from "./snapshots";
@@ -32,6 +47,7 @@ export interface MoveStackInput {
     target: unknown;
     copyData?: unknown;
     keepSource?: unknown;
+    portRemap?: unknown;
 }
 
 interface MoveContext {
@@ -473,6 +489,102 @@ async function verifyTargetEmpty(ctx: MoveContext, runtime: Runtime): Promise<vo
     }
 }
 
+/**
+ * Check the target node ports before anything is stopped: active conflicts
+ * with a running target stack block the move. When a port remap is given it is
+ * validated against the source bindings and applied before the final check.
+ * A node without the port-inventory capability skips the check (pre-existing
+ * behavior) unless a remap requires it; a node that advertised the capability
+ * but could not return an inventory fails closed before anything is touched.
+ */
+async function verifyTargetPorts(runtime: Runtime, ctx: MoveContext, remap: readonly PortRemapEntry[]): Promise<void> {
+    const targetInventory = await getNodePortInventory(runtime, ctx.target);
+    if (isPortInventoryUnreachable(targetInventory.status)) {
+        throw new StackMoveError(describeUnreachablePortInventory("target"));
+    }
+    if (!isPortInventorySupported(targetInventory.status)) {
+        if (remap.length > 0) {
+            throw new StackMoveError("Unable to read the target node port inventory required by portRemap");
+        }
+        return;
+    }
+    const sourceInventory = await getNodePortInventory(runtime, ctx.source);
+    if (isPortInventoryUnreachable(sourceInventory.status)) {
+        throw new StackMoveError(describeUnreachablePortInventory("source"));
+    }
+    if (!isPortInventorySupported(sourceInventory.status)) {
+        if (remap.length > 0) {
+            throw new StackMoveError("Unable to read the source node port inventory required by portRemap");
+        }
+        return;
+    }
+    const sourceBindings = sourceInventory.entries.filter((entry) => entry.stackName === ctx.stackName).map(portBindingFromEntry);
+    const targetEntries: PortInventoryEntry[] = targetInventory.entries;
+    let remaps: ReturnType<typeof validatePortRemap> = [];
+    if (remap.length > 0) {
+        try {
+            remaps = validatePortRemap(remap, sourceBindings, targetEntries, { excludeStack: ctx.stackName });
+        } catch (error) {
+            throw new StackMoveError(messageOf(error));
+        }
+    }
+    const effectiveBindings: PortBinding[] = applyPortRemapToBindings(sourceBindings, remaps);
+    const conflicts = findStackPortConflicts(effectiveBindings, targetEntries, { excludeStack: ctx.stackName });
+    if (hasActiveConflict(conflicts)) {
+        throw new StackMoveError("Port conflict on the target node: " + describeActiveConflicts(conflicts));
+    }
+}
+
+/** Read the root compose file of the source stack (local file service or peer). */
+async function readSourceRootCompose(runtime: Runtime, ctx: MoveContext): Promise<{ name: string; content: string }> {
+    let entries: SourceEntry[];
+    if (!ctx.source) {
+        try {
+            const listed = await runtime.fileService.listDir(ctx.stackName, "");
+            entries = listed.entries as SourceEntry[];
+        } catch (error) {
+            throw new StackMoveError("Failed to list source stack files: " + messageOf(error));
+        }
+    } else {
+        const res = await callRemote(runtime, ctx.source, "listStackDir", [ctx.stackName, ""], FILE_CALL_TIMEOUT_MS);
+        if (!res.ok) {
+            throw new StackMoveError("Failed to list source stack files: " + errorText(res));
+        }
+        entries = Array.isArray(res.entries) ? (res.entries as SourceEntry[]) : [];
+    }
+    const names = entries.filter((entry) => entry && entry.isDirectory !== true).map((entry) => entry.name);
+    const composeName = acceptedComposeFileNames.find((name) => names.includes(name));
+    if (!composeName) {
+        throw new StackMoveError("Source stack has no compose file at its root to remap");
+    }
+    const content = await readSourceCanonicalText(runtime, ctx.source, ctx.stackName, composeName);
+    return { name: composeName, content };
+}
+
+/**
+ * Validate in the preflight (before a snapshot or any stop/change) that every
+ * portRemap entry can actually be applied to the source stack's root compose
+ * file. Inventory bindings may come from resolved compose config, variables,
+ * includes or extends, none of which the literal compose rewrite can edit: such
+ * remaps must fail here instead of after the source was stopped.
+ */
+async function verifyRemapApplicable(runtime: Runtime, ctx: MoveContext, remap: readonly PortRemapEntry[]): Promise<void> {
+    if (remap.length === 0) {
+        return;
+    }
+    let sourceCompose: { name: string; content: string };
+    try {
+        sourceCompose = await readSourceRootCompose(runtime, ctx);
+    } catch (error) {
+        throw new StackMoveError(redactHostPaths(messageOf(error)));
+    }
+    try {
+        applyPortRemapToCompose(sourceCompose.content, remap);
+    } catch (error) {
+        throw new StackMoveError("Cannot apply portRemap to source compose file " + sourceCompose.name + ": " + messageOf(error));
+    }
+}
+
 async function stopSourceStack(ctx: MoveContext, runtime: Runtime, sink: TerminalSink): Promise<void> {
     if (!ctx.source) {
         let stack: Awaited<ReturnType<Runtime["stackService"]["getStack"]>>;
@@ -658,6 +770,7 @@ async function moveStackV2(
     userId: number,
     tags: string[],
     keepSource: boolean,
+    portRemap: readonly PortRemapEntry[],
 ): Promise<MoveStackResult> {
     let snapshotId: string | null = null;
     let restoreStarted = false;
@@ -686,15 +799,13 @@ async function moveStackV2(
         // From this point the target owns staged-snapshot cleanup: the migrationRestore
         // handler removes it in its own finally, even if this call times out here.
         restoreStarted = true;
+        const restoreArgs: unknown[] = [ctx.stackName, snapshot.snapshotId, true];
+        if (portRemap.length > 0) {
+            restoreArgs.push(portRemap);
+        }
         let reply: Record<string, unknown>;
         try {
-            reply = await callRemote(
-                runtime,
-                ctx.target,
-                MIGRATION_RESTORE_EVENT,
-                [ctx.stackName, snapshot.snapshotId, true],
-                MOVE_V2_REMOTE_TIMEOUT_MS,
-            );
+            reply = await callRemote(runtime, ctx.target, MIGRATION_RESTORE_EVENT, restoreArgs, MOVE_V2_REMOTE_TIMEOUT_MS);
         } catch (error) {
             throw error instanceof StackMoveError ? error : new StackMoveError(messageOf(error));
         }
@@ -760,6 +871,12 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     if (input.keepSource !== undefined && typeof input.keepSource !== "boolean") {
         throw new StackMoveError("keepSource must be a boolean");
     }
+    let remapEntries: PortRemapEntry[];
+    try {
+        remapEntries = parsePortRemapInput(input.portRemap);
+    } catch (error) {
+        throw new StackMoveError(messageOf(error));
+    }
     const keepSource = input.keepSource === true;
     const copyData = input.copyData === true;
     const ctx: MoveContext = { stackName, source, target, userId };
@@ -772,6 +889,14 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     const useV2 = source === "" && target !== "" && peerSupportsMoveV2(runtime, target);
     if (keepSource && !useV2) {
         throw new StackMoveError("keepSource requires a target node that supports move-v2");
+    }
+    if (remapEntries.length > 0) {
+        if (target !== "" && !peerSupportsPortInventory(runtime, target)) {
+            throw new StackMoveError("portRemap requires a target node that supports port-inventory");
+        }
+        if (source !== "" && !peerSupportsPortInventory(runtime, source)) {
+            throw new StackMoveError("portRemap requires a source node that supports port-inventory");
+        }
     }
     let releaseStackLock: () => void;
     try {
@@ -789,8 +914,10 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
 
         await verifySource(ctx, runtime);
         await verifyTargetEmpty(ctx, runtime);
+        await verifyTargetPorts(runtime, ctx, remapEntries);
+        await verifyRemapApplicable(runtime, ctx, remapEntries);
         if (useV2) {
-            return await moveStackV2(runtime, sink, ctx, userId, tags, keepSource);
+            return await moveStackV2(runtime, sink, ctx, userId, tags, keepSource, remapEntries);
         }
         let collected: CollectedSource;
         if (copyData) {
@@ -800,6 +927,13 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
         } else {
             const files = source ? await collectFromRemote(runtime, source, stackName) : await collectFromLocal(runtime, stackName);
             collected = { files, dirs: [], dataFiles: [] };
+        }
+        if (remapEntries.length > 0) {
+            try {
+                collected.files = applyPortRemapToFiles(collected.files, remapEntries);
+            } catch (error) {
+                throw new StackMoveError(messageOf(error));
+            }
         }
 
         await stopSourceStack(ctx, runtime, sink);

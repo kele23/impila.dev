@@ -1,8 +1,19 @@
+import { hasActiveConflict, type PortConflict, type PortInventoryEntry, type PortInventoryWarning } from "../../common/ports";
 import type { Runtime } from "../runtime";
 import { hasScope } from "./api-tokens";
 import { STACK_NAME_RE } from "./files";
 import { peerSupportsMoveV2 } from "./move-v2";
 import { parseStoredPeerScopes } from "./peers";
+import {
+    describeActiveConflicts,
+    describeUnreachablePortInventory,
+    findStackPortConflicts,
+    getLocalPortInventory,
+    getNodePortInventory,
+    isPortInventorySupported,
+    isPortInventoryUnreachable,
+    portBindingFromEntry,
+} from "./port-inventory";
 import { moveStack, StackMoveError } from "./stack-move";
 import type { TerminalSink } from "./terminals";
 
@@ -13,6 +24,10 @@ export interface DrainStackResult {
     status: "planned" | "moved" | "failed";
     reason?: string;
     mode?: "v2" | "legacy";
+    /** Dry-run port conflicts on the target node (declared and/or active). */
+    conflicts?: PortConflict[];
+    /** Dry-run inventory warnings for the stack (unresolved variables, malformed entries). */
+    warnings?: PortInventoryWarning[];
 }
 
 export interface DrainResult {
@@ -204,6 +219,32 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
     runtime.authz.requireUser(userId);
     runtime.authz.requireAdmin(userId);
     const names = await resolveCandidates(runtime, userId, input.stackNames);
+    interface DryRunPortContext {
+        targetEntries: PortInventoryEntry[];
+        localEntries: PortInventoryEntry[];
+        localWarnings: PortInventoryWarning[];
+        plannedEntries: PortInventoryEntry[];
+    }
+    let portContext: DryRunPortContext | null = null;
+    let portInventoryFailure: string | null = null;
+    if (dryRun) {
+        // Target inventory is fetched once for the whole dry-run; a target without
+        // the capability keeps the pre-existing plan with no conflict check. A
+        // target that advertised the capability but failed to return its inventory
+        // fails closed (reported per stack) instead of planning without checks.
+        const targetInventory = await getNodePortInventory(runtime, target);
+        if (isPortInventoryUnreachable(targetInventory.status)) {
+            portInventoryFailure = describeUnreachablePortInventory("target");
+        } else if (isPortInventorySupported(targetInventory.status)) {
+            const localInventory = await getLocalPortInventory(runtime);
+            portContext = {
+                targetEntries: targetInventory.entries,
+                localEntries: localInventory.entries,
+                localWarnings: localInventory.warnings,
+                plannedEntries: [],
+            };
+        }
+    }
     const results: DrainStackResult[] = [];
     let moved = 0;
     let failedCount = 0;
@@ -211,11 +252,50 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
     for (const stackName of names) {
         if (dryRun) {
             const preflight = await preflightStack(runtime, userId, target, stackName, keepSource);
-            if (preflight.ok) {
-                results.push(preflight.mode ? { stackName, status: "planned", mode: preflight.mode } : { stackName, status: "planned" });
-            } else {
+            if (!preflight.ok) {
                 failedCount += 1;
                 results.push({ stackName, status: "failed", reason: preflight.reason ?? "Preflight failed" });
+                continue;
+            }
+            if (portInventoryFailure) {
+                failedCount += 1;
+                results.push({ stackName, status: "failed", reason: portInventoryFailure });
+                continue;
+            }
+            if (!portContext) {
+                results.push(preflight.mode ? { stackName, status: "planned", mode: preflight.mode } : { stackName, status: "planned" });
+                continue;
+            }
+            const stackEntries = portContext.localEntries.filter((entry) => entry.stackName === stackName);
+            const stackWarnings = portContext.localWarnings.filter((warning) => warning.stackName === stackName);
+            const occupied = [...portContext.targetEntries, ...portContext.plannedEntries];
+            const conflicts = findStackPortConflicts(stackEntries.map(portBindingFromEntry), occupied, {
+                excludeStack: stackName,
+            });
+            if (hasActiveConflict(conflicts)) {
+                failedCount += 1;
+                const failedRow: DrainStackResult = {
+                    stackName,
+                    status: "failed",
+                    reason: "Port conflict on the target node: " + describeActiveConflicts(conflicts),
+                    conflicts,
+                };
+                if (stackWarnings.length > 0) {
+                    failedRow.warnings = stackWarnings;
+                }
+                results.push(failedRow);
+                continue;
+            }
+            const row: DrainStackResult = { stackName, status: "planned", conflicts };
+            if (preflight.mode) {
+                row.mode = preflight.mode;
+            }
+            if (stackWarnings.length > 0) {
+                row.warnings = stackWarnings;
+            }
+            results.push(row);
+            for (const entry of stackEntries) {
+                portContext.plannedEntries.push({ ...entry, running: true });
             }
             continue;
         }

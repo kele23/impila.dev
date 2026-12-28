@@ -4,7 +4,7 @@
             <div
                 ref="panel"
                 class="modal-panel card"
-                :class="'modal-' + size"
+                :class="['modal-' + size, { 'modal-foot-sticky': footerSticky }]"
                 role="dialog"
                 aria-modal="true"
                 :aria-labelledby="title ? titleId : undefined"
@@ -40,12 +40,14 @@ const props = withDefaults(
         size?: "sm" | "md" | "lg";
         closable?: boolean;
         zIndex?: number;
+        footerSticky?: boolean;
     }>(),
     {
         title: "",
         size: "md",
         closable: true,
         zIndex: 200,
+        footerSticky: false,
     },
 );
 
@@ -142,6 +144,16 @@ onBeforeUnmount(() => {
     justify-content: flex-end;
     gap: 6px;
     padding: 0 14px 14px;
+}
+
+.modal-foot-sticky .modal-foot {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding: 10px 14px 12px;
+    border-top: 1px solid var(--line);
+    border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+    background: var(--surface);
 }
 
 @media (max-width: 767px) {

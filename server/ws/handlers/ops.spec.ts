@@ -17,6 +17,9 @@ const runMocks = vi.hoisted(() => ({
 const inventoryMocks = vi.hoisted(() => ({
     getOpsInventory: vi.fn(),
 }));
+const portsMocks = vi.hoisted(() => ({
+    getOpsPorts: vi.fn(),
+}));
 const policyMocks = vi.hoisted(() => ({
     runOpsPolicyTick: vi.fn(),
 }));
@@ -28,6 +31,7 @@ vi.mock("../../services/ops-config", () => configMocks);
 vi.mock("../../services/ops-alerts", () => alertMocks);
 vi.mock("../../services/ops-runs", () => runMocks);
 vi.mock("../../services/ops-inventory", () => inventoryMocks);
+vi.mock("../../services/port-inventory", () => portsMocks);
 vi.mock("../../services/ops-policies", () => policyMocks);
 vi.mock("../../services/ops-hygiene", () => hygieneMocks);
 
@@ -75,10 +79,11 @@ beforeEach(() => {
 });
 
 describe("ops WS handlers", () => {
-    it("exposes the seven top-level admin events", () => {
+    it("exposes the eight top-level admin events", () => {
         expect(Object.keys(opsHandlers).sort()).toEqual([
             "getOpsConfig",
             "getOpsInventory",
+            "getOpsPorts",
             "listAlertEvents",
             "listOpsRuns",
             "runOpsTask",
@@ -195,5 +200,19 @@ describe("ops WS handlers", () => {
         inventoryMocks.getOpsInventory.mockResolvedValue(inventory);
         expect(await call(opsHandlers.getOpsInventory, ctx, [])).toEqual([{ ok: true, inventory }]);
         expect(inventoryMocks.getOpsInventory).toHaveBeenCalledWith(ctx.runtime);
+    });
+
+    it("returns the cluster port inventory and maps errors", async () => {
+        const ctx = makeContext();
+        const nodes = [
+            { nodeId: "local", name: "Local", status: "local", entries: [], warnings: [] },
+            { nodeId: "peer-a", name: "Peer A", status: "unsupported", entries: [], warnings: [] },
+        ];
+        portsMocks.getOpsPorts.mockResolvedValue(nodes);
+        expect(await call(opsHandlers.getOpsPorts, ctx, [])).toEqual([{ ok: true, nodes }]);
+        expect(portsMocks.getOpsPorts).toHaveBeenCalledWith(ctx.runtime);
+
+        portsMocks.getOpsPorts.mockRejectedValue(new Error("ports boom"));
+        expect(await call(opsHandlers.getOpsPorts, ctx, [])).toEqual([{ ok: false, msg: "ports boom" }]);
     });
 });

@@ -60,6 +60,11 @@ const opsInventoryMocks = vi.hoisted(() => ({
     getOpsInventory: vi.fn(),
 }));
 
+const portInventoryMocks = vi.hoisted(() => ({
+    getOpsPorts: vi.fn(),
+    previewMoveStackPorts: vi.fn(),
+}));
+
 const opsPolicyMocks = vi.hoisted(() => ({
     runOpsPolicyTick: vi.fn(),
 }));
@@ -74,6 +79,7 @@ vi.mock("../services/ops-config", () => opsConfigMocks);
 vi.mock("../services/ops-alerts", () => opsAlertMocks);
 vi.mock("../services/ops-runs", () => opsRunMocks);
 vi.mock("../services/ops-inventory", () => opsInventoryMocks);
+vi.mock("../services/port-inventory", () => portInventoryMocks);
 vi.mock("../services/ops-policies", () => opsPolicyMocks);
 vi.mock("../services/ops-hygiene", () => opsHygieneMocks);
 
@@ -286,6 +292,7 @@ describe("MCP tool registration", () => {
         ]);
         expect(adminOnlyNames).toEqual([
             "stack_move",
+            "stack_move_preflight",
             "stack_down",
             "stack_delete",
             "stack_exec",
@@ -297,6 +304,7 @@ describe("MCP tool registration", () => {
             "ops_events_list",
             "ops_runs_list",
             "ops_inventory",
+            "ops_ports",
             "ops_run_task",
         ]);
 
@@ -340,6 +348,9 @@ describe("MCP tool registration", () => {
         expect(annotations.ops_events_list?.readOnlyHint).toBe(true);
         expect(annotations.ops_runs_list?.readOnlyHint).toBe(true);
         expect(annotations.ops_inventory?.readOnlyHint).toBe(true);
+        expect(annotations.ops_ports?.readOnlyHint).toBe(true);
+        expect(annotations.stack_move_preflight?.readOnlyHint).toBe(true);
+        expect(annotations.stack_move_preflight?.destructiveHint).toBe(false);
         expect(annotations.ops_config_set?.readOnlyHint).toBe(false);
         expect(annotations.ops_run_task?.readOnlyHint).toBe(false);
         expect(annotations.ops_run_task?.destructiveHint).toBe(false);
@@ -1338,6 +1349,7 @@ describe("MCP move and drain tools", () => {
             target: "peer-a",
             keepSource: true,
             copyData: undefined,
+            portRemap: undefined,
         });
         expect(moveMocks.moveStack).toHaveBeenNthCalledWith(2, runtime, expect.any(OutputBuffer), 7, {
             stackName: "api",
@@ -1345,17 +1357,145 @@ describe("MCP move and drain tools", () => {
             target: "",
             keepSource: undefined,
             copyData: true,
+            portRemap: undefined,
+        });
+
+        const portRemap = [{ service: "app", hostPort: "8080", newHostPort: "9090" }];
+        await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "stack_move", arguments: { stack: "api", target: "peer-a", portRemap } }),
+        );
+        expect(moveMocks.moveStack).toHaveBeenNthCalledWith(3, runtime, expect.any(OutputBuffer), 7, {
+            stackName: "api",
+            source: "",
+            target: "peer-a",
+            keepSource: undefined,
+            copyData: undefined,
+            portRemap,
         });
         expect(sendStackList).not.toHaveBeenCalled();
+    });
+
+    it("previews move port conflicts with the same authz and rejects invalid remaps", async () => {
+        const { runtime } = makeRuntime();
+        portInventoryMocks.previewMoveStackPorts.mockReset();
+        const preview = {
+            supported: true,
+            conflicts: [
+                {
+                    service: "app",
+                    protocol: "tcp",
+                    hostPort: "8080",
+                    hostIp: null,
+                    conflicts: [{ stackName: "busy", service: "api", hostPort: "8080", hostIp: null, running: true }],
+                    suggestedPort: "8081",
+                },
+            ],
+            sourceWarnings: [{ stackName: "web", message: "unresolved" }],
+            targetWarnings: [],
+        };
+        portInventoryMocks.previewMoveStackPorts.mockResolvedValue(preview);
+        const responses = await withClient(runtime, principal(["read", "write", "admin"]), async (client) => [
+            await client.callTool({ name: "stack_move_preflight", arguments: { stack: "web", target: "peer-a" } }),
+            await client.callTool({
+                name: "stack_move_preflight",
+                arguments: { stack: "web", source: "peer-b", target: "peer-a" },
+            }),
+        ]);
+        expect(responses[0].isError).not.toBe(true);
+        expect(parseText(responses[0])).toEqual({ ok: true, ...preview });
+        expect(responses[1].isError).not.toBe(true);
+        expect(portInventoryMocks.previewMoveStackPorts).toHaveBeenNthCalledWith(1, runtime, 7, {
+            stackName: "web",
+            source: "",
+            target: "peer-a",
+        });
+        expect(portInventoryMocks.previewMoveStackPorts).toHaveBeenNthCalledWith(2, runtime, 7, {
+            stackName: "web",
+            source: "peer-b",
+            target: "peer-a",
+        });
+
+        portInventoryMocks.previewMoveStackPorts.mockClear();
+        const invalid = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "stack_move_preflight", arguments: { stack: "../evil", target: "peer-a" } }),
+        );
+        expect(invalid.isError).toBe(true);
+        expect(parseText(invalid)).toMatchObject({
+            ok: false,
+            error: { code: "validation", message: "Invalid stack name" },
+        });
+        expect(portInventoryMocks.previewMoveStackPorts).not.toHaveBeenCalled();
+
+        moveMocks.moveStack.mockClear();
+        const badRemap = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({
+                name: "stack_move",
+                arguments: {
+                    stack: "web",
+                    target: "peer-a",
+                    portRemap: [{ service: "web", protocol: "icmp", hostPort: "8080", newHostPort: "9090" }],
+                },
+            }),
+        );
+        expect(badRemap.isError).toBe(true);
+        const extraRemap = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({
+                name: "stack_move",
+                arguments: {
+                    stack: "web",
+                    target: "peer-a",
+                    portRemap: [{ service: "web", hostPort: "8080", newHostPort: "9090", extra: true }],
+                },
+            }),
+        );
+        expect(extraRemap.isError).toBe(true);
+        const tooMany = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({
+                name: "stack_move",
+                arguments: {
+                    stack: "web",
+                    target: "peer-a",
+                    portRemap: Array.from({ length: 51 }, (_value, index) => ({
+                        service: "svc" + index,
+                        hostPort: "8080",
+                        newHostPort: "9090",
+                    })),
+                },
+            }),
+        );
+        expect(tooMany.isError).toBe(true);
+        expect(moveMocks.moveStack).not.toHaveBeenCalled();
+
+        const { runtime: nonAdminRuntime } = makeRuntime();
+        nonAdminRuntime.authz.requireAdmin = vi.fn(() => {
+            throw new Error("Administrator access required");
+        }) as unknown as Runtime["authz"]["requireAdmin"];
+        portInventoryMocks.previewMoveStackPorts.mockClear();
+        const forbiddenPreview = await withClient(nonAdminRuntime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "stack_move_preflight", arguments: { stack: "web", target: "peer-a" } }),
+        );
+        expect(forbiddenPreview.isError).toBe(true);
+        expect(parseText(forbiddenPreview)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "Administrator access required" },
+        });
+        expect(portInventoryMocks.previewMoveStackPorts).not.toHaveBeenCalled();
     });
 
     it("drains a node for admins and maps stacks to stackNames", async () => {
         const { runtime } = makeRuntime();
         drainMocks.drainNode.mockClear();
+        const conflict = {
+            service: "app",
+            protocol: "tcp",
+            hostPort: "8080",
+            hostIp: null,
+            conflicts: [{ stackName: "old", service: "api", hostPort: "8080", hostIp: null, running: false }],
+        };
         const result = {
             target: "peer-a",
             dryRun: true,
-            stacks: [{ stackName: "web", status: "planned", mode: "v2" }],
+            stacks: [{ stackName: "web", status: "planned", mode: "v2", conflicts: [conflict] }],
             moved: 0,
             failed: 0,
             stopped: false,
@@ -1481,7 +1621,15 @@ const opsPublicConfig = {
 
 describe("ops MCP tools", () => {
     beforeEach(() => {
-        for (const mock of [opsConfigMocks, opsAlertMocks, opsRunMocks, opsInventoryMocks, opsPolicyMocks, opsHygieneMocks]) {
+        for (const mock of [
+            opsConfigMocks,
+            opsAlertMocks,
+            opsRunMocks,
+            opsInventoryMocks,
+            portInventoryMocks,
+            opsPolicyMocks,
+            opsHygieneMocks,
+        ]) {
             for (const fn of Object.values(mock)) {
                 fn.mockReset();
             }
@@ -1490,7 +1638,15 @@ describe("ops MCP tools", () => {
 
     it("registers the ops tools only for admin-scoped tokens", async () => {
         const { runtime } = makeRuntime();
-        const opsTools = ["ops_config_get", "ops_config_set", "ops_events_list", "ops_runs_list", "ops_inventory", "ops_run_task"];
+        const opsTools = [
+            "ops_config_get",
+            "ops_config_set",
+            "ops_events_list",
+            "ops_runs_list",
+            "ops_inventory",
+            "ops_ports",
+            "ops_run_task",
+        ];
         for (const scopes of [["read"], ["read", "write"]] as ApiScope[][]) {
             const names = await withClient(runtime, principal(scopes), async (client) =>
                 (await client.listTools()).tools.map((tool) => tool.name),
@@ -1640,6 +1796,18 @@ describe("ops MCP tools", () => {
         expect(result.isError).not.toBe(true);
         expect(parseText(result)).toEqual({ ok: true, inventory });
         expect(opsInventoryMocks.getOpsInventory).toHaveBeenCalledWith(runtime);
+
+        const ports = [
+            { nodeId: "local", name: "Local", status: "local", entries: [], warnings: [] },
+            { nodeId: "peer-a", name: "Peer A", status: "unsupported", entries: [], warnings: [] },
+        ];
+        portInventoryMocks.getOpsPorts.mockResolvedValue(ports);
+        const portsResult = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_ports", arguments: {} }),
+        );
+        expect(portsResult.isError).not.toBe(true);
+        expect(parseText(portsResult)).toEqual({ ok: true, ports });
+        expect(portInventoryMocks.getOpsPorts).toHaveBeenCalledWith(runtime);
     });
 
     it("routes manual ops tasks and reports task errors", async () => {

@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { MAX_PORT_REMAP_ENTRIES } from "../../common/ports";
 import { acceptedComposeFileNames } from "../../common/util-common";
 import { isCanonicalRootFile } from "../../common/stack-file-policy";
 import { log } from "../log";
@@ -29,6 +30,7 @@ import { getOpsConfigPublic, setOpsConfig } from "../services/ops-config";
 import { listAlertEvents } from "../services/ops-alerts";
 import { listOpsRuns } from "../services/ops-runs";
 import { getOpsInventory } from "../services/ops-inventory";
+import { getOpsPorts, previewMoveStackPorts } from "../services/port-inventory";
 import { runOpsPolicyTick } from "../services/ops-policies";
 import { runOpsHygiene } from "../services/ops-hygiene";
 
@@ -266,6 +268,23 @@ async function fileCreate(runtime: Runtime, principal: ApiTokenPrincipal, args: 
 }
 
 const stackSchema = z.string().min(1).max(128);
+
+const portRemapSchema = z
+    .array(
+        z
+            .object({
+                service: z.string().min(1).max(256),
+                protocol: z.enum(["tcp", "udp", "sctp"]).optional(),
+                hostPort: z.string().min(1).max(32),
+                newHostPort: z.string().min(1).max(32),
+            })
+            .strict(),
+    )
+    .max(MAX_PORT_REMAP_ENTRIES)
+    .optional()
+    .describe(
+        "Optional host-side port remap applied to the root compose file on the target before start: array of { service, protocol?, hostPort, newHostPort } (max 50). Variable-driven ports cannot be remapped.",
+    );
 const snapshotTargetSchema = z.string().max(128).optional().describe('Backup store target: "local" or a paired nodeId (default: local).');
 const scheduleFrequencySchema = z.enum(["daily", "weekly"]).describe("Schedule frequency: daily or weekly.");
 const scheduleInputSchema = {
@@ -738,7 +757,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "stack_move",
         scope: "admin",
         description:
-            "Move a stack between this node and a paired node (admin scope): stop the source, deploy it on the target, and remove the source unless keepSource is set. With a move-v2 target the stack directory and named volumes move as a verified snapshot.",
+            "Move a stack between this node and a paired node (admin scope): stop the source, deploy it on the target, and remove the source unless keepSource is set. With a move-v2 target the stack directory and named volumes move as a verified snapshot. Active port conflicts with a running target stack block the move before the source is touched; pass portRemap to rewrite conflicting host ports on the target.",
         inputSchema: {
             stack: stackSchema,
             source: z.string().max(128).optional().describe('Source node id from nodes_list; omit or use "" for this node.'),
@@ -748,6 +767,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 .optional()
                 .describe("Keep the source stack after a successful move (clone); requires a move-v2 target."),
             copyData: z.boolean().optional().describe("Also copy the stack data directory (legacy move mode)."),
+            portRemap: portRemapSchema,
         },
         annotations: OVERWRITE,
         run: async (runtime, principal, args) => {
@@ -761,8 +781,32 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 target: args.target,
                 keepSource: args.keepSource,
                 copyData: args.copyData,
+                portRemap: args.portRemap,
             });
             return { ok: true, ...result };
+        },
+    },
+    {
+        name: "stack_move_preflight",
+        scope: "admin",
+        description:
+            "Preview host port conflicts for moving a stack between this node and a paired node (read-only): returns supported, conflicts with suggested free ports, and source/target inventory warnings. Same payload as previewMoveStackPorts.",
+        inputSchema: {
+            stack: stackSchema,
+            source: z.string().max(128).optional().describe('Source node id from nodes_list; omit or use "" for this node.'),
+            target: z.string().max(128).describe('Target node id from nodes_list, or "" for this node.'),
+        },
+        annotations: READ,
+        run: async (runtime, principal, args) => {
+            if (!STACK_NAME_RE.test(args.stack)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            const preview = await previewMoveStackPorts(runtime, principal.userId, {
+                stackName: args.stack,
+                source: args.source ?? "",
+                target: args.target,
+            });
+            return { ok: true, ...preview };
         },
     },
     {
@@ -824,7 +868,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "node_drain",
         scope: "admin",
         description:
-            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan without moving; keepSource keeps source stacks on move-v2 targets.",
+            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan (including port conflicts) without moving; keepSource keeps source stacks on move-v2 targets.",
         inputSchema: {
             target: z.string().min(1).max(128).describe("Target node id from nodes_list."),
             dryRun: z.boolean().optional().describe("Preflight each stack and report the plan without moving anything."),
@@ -958,6 +1002,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
     },
     {
+        name: "ops_ports",
+        scope: "admin",
+        description:
+            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings and inventory warnings. Same data as getOpsPorts.",
+        inputSchema: {},
+        annotations: READ,
+        run: async (runtime) => {
+            const ports = await getOpsPorts(runtime);
+            return { ok: true, ports };
+        },
+    },
+    {
         name: "ops_run_task",
         scope: "admin",
         description:
@@ -1022,7 +1078,17 @@ const SNAPSHOT_TOOL_NAMES = new Set([
     "stack_snapshot_schedule_set",
 ]);
 
-const OPS_TOOL_NAMES = new Set(["ops_config_get", "ops_config_set", "ops_events_list", "ops_runs_list", "ops_inventory", "ops_run_task"]);
+const OPS_TOOL_NAMES = new Set([
+    "ops_config_get",
+    "ops_config_set",
+    "ops_events_list",
+    "ops_runs_list",
+    "ops_inventory",
+    "ops_ports",
+    "ops_run_task",
+    // Admin-scoped move preflight is enforced like the other admin ops tools.
+    "stack_move_preflight",
+]);
 
 /** Scope a paired peer needs to relay a node-aware MCP tool; undefined when it may not be relayed. */
 export function mcpToolScopeForPeer(toolName: string): ApiScope | undefined {

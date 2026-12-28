@@ -118,6 +118,9 @@ export function moveStack(input: MoveStackInput): Promise<MoveStackRes> {
     if (input.keepSource === true) {
         payload.keepSource = true;
     }
+    if (Array.isArray(input.portRemap) && input.portRemap.length > 0) {
+        payload.portRemap = input.portRemap;
+    }
     // Any move touching another node may stream the stack directory and volumes (legacy
     // copyData or migration v2), so give it the long budget.
     const crossNode = input.source !== "" || input.target !== "";

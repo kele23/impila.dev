@@ -5,13 +5,17 @@ import path from "node:path";
 import { Database } from "../db/database";
 import { PeerRepository } from "../db/repositories";
 import { fingerprintOf, generateNodeKeys } from "../peer/crypto";
+import type { Runtime } from "../runtime";
 import {
+    PEER_CAPABILITIES,
+    PEER_CAPABILITY_PORT_INVENTORY,
     PeerService,
     normalizePeerCapabilities,
     normalizePeerScopes,
     parseStoredAddresses,
     parseStoredPeerCapabilities,
     parseStoredPeerScopes,
+    peerSupportsPortInventory,
 } from "./peers";
 
 const tempDirs: string[] = [];
@@ -271,5 +275,18 @@ describe("peer helper functions", () => {
         expect(parseStoredPeerCapabilities(JSON.stringify(["move-v2"]))).toEqual(["move-v2"]);
         expect(parseStoredPeerCapabilities("not json")).toEqual([]);
         expect(parseStoredPeerCapabilities(JSON.stringify({ move: true }))).toEqual([]);
+    });
+
+    it("advertises the port inventory capability and gates peer rows on it", () => {
+        expect(PEER_CAPABILITIES).toContain(PEER_CAPABILITY_PORT_INVENTORY);
+        const rows = new Map<string, { capabilities: string }>();
+        const runtime = { peers: { get: (nodeId: string) => rows.get(nodeId) } } as unknown as Runtime;
+        rows.set("inventory", { capabilities: JSON.stringify([PEER_CAPABILITY_PORT_INVENTORY]) });
+        rows.set("legacy", { capabilities: JSON.stringify(["move-v2"]) });
+        rows.set("corrupt", { capabilities: "not json" });
+        expect(peerSupportsPortInventory(runtime, "inventory")).toBe(true);
+        expect(peerSupportsPortInventory(runtime, "legacy")).toBe(false);
+        expect(peerSupportsPortInventory(runtime, "corrupt")).toBe(false);
+        expect(peerSupportsPortInventory(runtime, "missing")).toBe(false);
     });
 });

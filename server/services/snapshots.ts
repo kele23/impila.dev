@@ -6,10 +6,21 @@ import { hostname } from "node:os";
 import * as path from "node:path";
 import type { Writable } from "node:stream";
 import { getComposeCommandArgs } from "../../common/compose-command";
+import { hasActiveConflict, type PortRemapEntry } from "../../common/ports";
 import { RESERVED_STACK_ROOT_NAMES } from "../../common/stack-file-policy";
+import { acceptedComposeFileNames } from "../../common/util-common";
 import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { runCommand, type CommandResult } from "./commands";
+import {
+    describeActiveConflicts,
+    extractComposePortBindings,
+    extractPortBindingsFromComposeConfig,
+    findStackPortConflicts,
+    getLocalPortInventory,
+    validatePortRemap,
+} from "./port-inventory";
+import { applyPortRemapToCompose, parsePortRemapInput } from "./port-remap";
 import { ownContainerIdCandidates } from "./self-stack";
 import { withStackLocks } from "./stack-locks";
 import {
@@ -1686,6 +1697,10 @@ interface RestoreSnapshotIntoStackInput {
     actor: SnapshotActor;
     copyTags: boolean;
     cleanupOnStartFailure: boolean;
+    /** Validated host-port remap to apply to the restored root compose file. */
+    portRemap: PortRemapEntry[];
+    /** Re-check active port conflicts against running local stacks before starting. */
+    portConflictGuard: boolean;
 }
 
 function assertRestorableTargetName(targetStackName: string): void {
@@ -1700,7 +1715,19 @@ async function restoreSnapshotIntoStack(
     sink: TerminalSink,
     input: RestoreSnapshotIntoStackInput,
 ): Promise<{ stackName: string }> {
-    const { store, ownerNodeId, sourceStackName, snapshotId, targetStackName, start, actor, copyTags, cleanupOnStartFailure } = input;
+    const {
+        store,
+        ownerNodeId,
+        sourceStackName,
+        snapshotId,
+        targetStackName,
+        start,
+        actor,
+        copyTags,
+        cleanupOnStartFailure,
+        portRemap,
+        portConflictGuard,
+    } = input;
     return withStackLocks([sourceStackName, targetStackName], async () => {
         let targetExists = false;
         try {
@@ -1778,6 +1805,31 @@ async function restoreSnapshotIntoStack(
                 const filePath = await resolveTargetFilePath(targetDir, rel);
                 await writeStackFilePart(store, sourceStackName, snapshotId, part, filePath, false);
             }
+            if (portRemap.length > 0) {
+                const rootComposeName = acceptedComposeFileNames.find((name) =>
+                    manifest.parts.some((part) => part.kind === "stack-file" && part.path === "stack/" + name),
+                );
+                if (!rootComposeName) {
+                    throw new SnapshotError("The restored stack has no root compose file to remap");
+                }
+                const composePath = path.join(targetDir, rootComposeName);
+                let composeText: string;
+                try {
+                    composeText = await fsAsync.readFile(composePath, "utf8");
+                } catch {
+                    throw new SnapshotError("Unable to read the restored compose file");
+                }
+                let rewritten: string;
+                try {
+                    const sourceBindings = extractComposePortBindings(composeText).bindings;
+                    rewritten = applyPortRemapToCompose(composeText, portRemap);
+                    const inventory = await getLocalPortInventory(runtime);
+                    validatePortRemap(portRemap, sourceBindings, inventory.entries, { excludeStack: targetStackName });
+                } catch (error) {
+                    throw new SnapshotError(messageOf(error));
+                }
+                await fsAsync.writeFile(composePath, rewritten, "utf8");
+            }
             const composeArgs = getComposeCommandArgs("config", ["--format", "json"], {
                 globalEnv: fs.existsSync(path.join(stacksDir, "global.env")),
                 stackEnv: fs.existsSync(path.join(targetDir, ".env")),
@@ -1797,6 +1849,16 @@ async function restoreSnapshotIntoStack(
             }
             if (!rawConfig || typeof rawConfig !== "object" || Array.isArray(rawConfig)) {
                 throw new SnapshotError("Failed to parse the restored stack compose configuration");
+            }
+            if (portConflictGuard || portRemap.length > 0) {
+                const restoredBindings = extractPortBindingsFromComposeConfig(rawConfig);
+                const inventory = await getLocalPortInventory(runtime);
+                const conflicts = findStackPortConflicts(restoredBindings, inventory.entries, {
+                    excludeStack: targetStackName,
+                });
+                if (hasActiveConflict(conflicts)) {
+                    throw new SnapshotError("Port conflict on the target node: " + describeActiveConflicts(conflicts));
+                }
             }
             const targetVolumes = parseComposeVolumes(rawConfig as Record<string, unknown>, targetDir);
             for (const part of volumeParts) {
@@ -1900,6 +1962,8 @@ export async function restoreStackSnapshot(
         actor,
         copyTags: true,
         cleanupOnStartFailure: false,
+        portRemap: [],
+        portConflictGuard: false,
     });
 }
 
@@ -2089,6 +2153,7 @@ export async function restoreStagedSnapshot(
         targetStackName?: unknown;
         start?: unknown;
         cleanupOnStartFailure?: unknown;
+        portRemap?: unknown;
     },
 ): Promise<{ stackName: string }> {
     const ownerNodeId = validateOwnerNodeId(input.ownerNodeId);
@@ -2104,6 +2169,12 @@ export async function restoreStagedSnapshot(
         throw new SnapshotError("cleanupOnStartFailure must be a boolean");
     }
     const cleanupOnStartFailure = input.cleanupOnStartFailure === true;
+    let portRemap: PortRemapEntry[];
+    try {
+        portRemap = parsePortRemapInput(input.portRemap);
+    } catch (error) {
+        throw new SnapshotError(messageOf(error));
+    }
     assertRestorableTargetName(targetStackName);
     const store = createLocalStoreClient(runtime.config.backupDir, ownerNodeId);
     return restoreSnapshotIntoStack(runtime, sink, {
@@ -2116,6 +2187,8 @@ export async function restoreStagedSnapshot(
         actor,
         copyTags: false,
         cleanupOnStartFailure,
+        portRemap,
+        portConflictGuard: true,
     });
 }
 

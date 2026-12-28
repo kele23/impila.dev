@@ -1398,6 +1398,56 @@ describe("restoreStagedSnapshot", () => {
         expect(docker.removedVolumes).toContain("web_data");
         expect(failingStack.start).toHaveBeenCalledTimes(1);
     });
+
+    it("applies an optional portRemap to the restored root compose file and validates the argument", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120008-abcd";
+        const composeContent = ["services:", "  app:", "    # keep comment", "    ports:", '      - "8080:80"', ""].join("\n");
+        await writeSnapshotFixture(backupDir, "web", snapshotId, {
+            files: { "compose.yaml": composeContent },
+            ownerNodeId: "node-remote",
+        });
+        const targetDir = path.join(stacksDir, "web");
+        installDocker({
+            configs: [
+                {
+                    cwd: targetDir,
+                    config: {
+                        name: "web",
+                        volumes: {},
+                        services: { app: { ports: [{ target: 80, published: "9090", protocol: "tcp" }] } },
+                    },
+                },
+            ],
+        });
+
+        await expect(
+            restoreStagedSnapshot(
+                harness.typed,
+                sink,
+                { userId: 0, endpoint: "" },
+                { ownerNodeId: "node-remote", stackName: "web", snapshotId, portRemap: "bad" },
+            ),
+        ).rejects.toThrow(/portRemap must be an array/);
+        await expect(fsAsync.stat(targetDir)).rejects.toThrow();
+
+        const result = await restoreStagedSnapshot(
+            harness.typed,
+            sink,
+            { userId: 0, endpoint: "" },
+            {
+                ownerNodeId: "node-remote",
+                stackName: "web",
+                snapshotId,
+                portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+            },
+        );
+        expect(result).toEqual({ stackName: "web" });
+        const restored = await fsAsync.readFile(path.join(targetDir, "compose.yaml"), "utf8");
+        expect(restored).toContain("9090:80");
+        expect(restored).toContain("# keep comment");
+        expect(restored).not.toContain("8080:80");
+    });
 });
 
 describe("internal lock opt-out", () => {

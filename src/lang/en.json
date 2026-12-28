@@ -570,6 +570,43 @@
                     "failed": "Failed"
                 }
             },
+            "portConflicts": {
+                "title": "Port conflicts",
+                "checking": "Checking destination ports…",
+                "none": "No port conflicts were found on the destination node.",
+                "unsupported": "The destination node does not report ports; conflicts are not checked.",
+                "activeCount": "{count} blocking conflict | {count} blocking conflicts",
+                "declaredCount": "{count} warning | {count} warnings",
+                "activeBadge": "Blocks move",
+                "declaredBadge": "Warning",
+                "conflictTarget": "Conflicts with {stack} / {service} ({hostPort})",
+                "running": "running",
+                "stopped": "stopped",
+                "remapLabel": "New host port for {service}",
+                "remapHintRequired": "Required: this port is bound by a running stack on the destination.",
+                "remapHintOptional": "Optional: the conflicting stack is stopped. Leave empty to keep {hostPort}.",
+                "remapPlaceholder": "e.g. 9090 or 9090-9092",
+                "useSuggestion": "Use {port}",
+                "suggested": "Suggested free port: {port}",
+                "showMore": "Show {count} more",
+                "showFewer": "Show fewer",
+                "retry": "Retry check",
+                "warningsTitle": "Port warnings",
+                "warningLine": "{stack}: {message}",
+                "remapErrors": {
+                    "required": "Enter a new host port for this binding.",
+                    "invalid": "Enter a port from 1 to 65535, or a start-end range.",
+                    "length": "The range must have the same number of ports as {hostPort}.",
+                    "unchanged": "Enter a host port different from {hostPort}.",
+                    "duplicate": "This new host port is already assigned by another remap."
+                },
+                "errors": {
+                    "failed": "Could not check port conflicts.",
+                    "timeout": "The port conflict check timed out. Retry the check to continue.",
+                    "generic": "Could not check port conflicts because the connection failed.",
+                    "hint": "Retry the check to continue; nothing has been moved."
+                }
+            },
             "errors": {
                 "failed": "Could not move the stack.",
                 "timeout": "The move did not finish in time. It may still be running on the node; refresh to check its state.",
@@ -971,6 +1008,19 @@
                 "v2": "move v2 (volumes)",
                 "legacy": "legacy (files only)"
             },
+            "portConflicts": {
+                "title": "Port conflicts",
+                "count": "{count} conflict | {count} conflicts",
+                "active": "Blocks move",
+                "declared": "Stopped conflict",
+                "target": "{stack} / {service} ({hostPort})",
+                "running": "running",
+                "stopped": "stopped",
+                "showMore": "Show {count} more",
+                "showFewer": "Show fewer",
+                "warningsTitle": "Port warnings",
+                "warningLine": "{stack}: {message}"
+            },
             "confirmTitle": "Drain stacks",
             "confirmMessage": "Move all managed stacks from this node to {target}? Each stack is stopped, moved and removed from this node. The drain stops at the first failure.",
             "confirmMessageClone": "Clone all managed stacks from this node to {target}? Each stack is copied while the source is kept. The drain stops at the first failure.",
@@ -1343,6 +1393,7 @@
             "policies": "Policies",
             "hygiene": "Hygiene",
             "inventory": "Inventory",
+            "ports": "Ports",
             "activity": "Activity"
         },
         "kinds": {
@@ -1374,6 +1425,7 @@
             "loadEvents": "Could not load alert events.",
             "loadRuns": "Could not load ops runs.",
             "loadInventory": "Could not load node inventory.",
+            "loadPorts": "Could not load the port inventory.",
             "test": "The alert test failed.",
             "task": "The ops task failed.",
             "stackName": "Enter a valid stack name (letters, digits, dot, underscore or dash).",
@@ -1531,6 +1583,30 @@
                 "online": "Online",
                 "offline": "Offline",
                 "unreachable": "Unreachable"
+            }
+        },
+        "ports": {
+            "title": "Ports",
+            "description": "Host ports published by managed stacks on this node and paired nodes.",
+            "summary": "Stacks: {stacks} · Ports: {ports}",
+            "conflictCount": "{count} conflicting port | {count} conflicting ports",
+            "warnings": "Warnings",
+            "refresh": "Refresh ports",
+            "empty": "No nodes reported",
+            "emptyDescription": "Port inventory appears once this node or a paired node responds.",
+            "noEntries": "No published host ports reported.",
+            "unsupported": "This node does not report ports.",
+            "offline": "No port inventory is available while this node is offline.",
+            "warningLine": "{stack}: {message}",
+            "running": "Running",
+            "stopped": "Stopped",
+            "conflictBadge": "Conflict",
+            "status": {
+                "local": "This node",
+                "online": "Online",
+                "offline": "Offline",
+                "unreachable": "Unreachable",
+                "unsupported": "Unsupported"
             }
         },
         "activity": {
