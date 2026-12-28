@@ -499,3 +499,86 @@ Branch `feat/port-inventory` (worktree `.agents/worktrees/feat/port-inventory`),
 - [ ] Follow-ups: per-stack remap in the drain UI/input, remapping variable-driven ports,
       ingress/proxy awareness, live container port discovery, inventory caching.
 
+## Host port inventory phase 2 (2026-12-28)
+
+Branch `feat/port-inventory-p2` (worktree `.agents/worktrees/feat/port-inventory-p2`),
+stacked on `feat/port-inventory` (phase 1, `bdbad4f`). Design: `docs/PORTS.md`.
+- [x] Shared contract/API: `PortRemapMap`, `PortIngressEntry`/`IngressConflict` +
+      `normalizeIngressHost`/`findIngressConflicts`, entry `declared`/`observed` flags,
+      snapshot/ops `ingress` arrays with `nodeId`, preview `ingressConflicts` with
+      `stackName`/`nodeId` identity, drain `portRemaps` and `ingressConflicts`, node-level
+      warnings (empty `stackName`); `port-inventory-v1` unchanged (additive optional fields,
+      old peers tolerated).
+- [x] Variable-driven port remap: single-variable host port expressions (`${VAR}`,
+      `${VAR:-default}`, `${VAR-default}`, `$VAR`) in short/long syntax update or create the
+      stack `.env` (existing line edited in place preserving comments, order, `export`,
+      quotes and inline comment; appended when absent); shared dotenv parser for inventory
+      and remap; refuses compound expressions, a variable reused in another field, a
+      variable referenced anywhere else in the root compose document (outside matched
+      host-published bindings remapped to the same value) and variables locked in the target
+      process environment; mixed literal+variable bindings rewritten together; post-rewrite
+      validation. Source-side resolution only (local: process env + stack `.env` + local
+      `global.env`; peer: root compose + `.env` only, so peer process env/global.env
+      variables are rejected preflight); touched source-resolved values carried to the target
+      (bounded payload). Local targets apply with coordinator locks before stop; legacy
+      targets receive original files + optional `{ portRemap, env }` import argument and
+      validate/apply before writing/starting (literal-only remaps pre-rewritten for old
+      peers; variable remaps not applied by old peers that ignore the argument); move-v2
+      restores apply compose + `.env` with carried env before validation/start (5th `{ env }`
+      argument) and reject target process-env locks.
+- [x] Drain per-stack remap: `drainNode`/WS/`node_drain` accept `portRemaps` (max 200
+      stacks, selected stacks only, 50 entries per stack); the whole map is parsed/validated
+      up front before any action and a real run validates source applicability for every
+      selected stack with a remap before moving anything; dry-run validates per stack,
+      simulates declared remapped bindings/planned stacks/ingress, returns conflicts after
+      remap plus non-blocking `ingressConflicts`, and may report per-row applicability
+      failures; live-only source bindings are excluded while live-only target entries stay
+      occupied; drain UI adds per-conflict remap inputs with suggestions, validation,
+      stale-dry-run gating and editable/removable planned remaps (registry pruned to latest
+      dry-run stacks and cleared on target change/close/reopen).
+- [x] Move-v2 source restart policy: a move-v2 failing after stopping a previously running
+      source restarts only when the target definitively did not start (failure after stop
+      before the restore call, or a `migrationRestore` reply with `started: false`),
+      appending whether the restart succeeded. Timeouts/network errors, `started: true`
+      replies and replies without `started` leave the source stopped and report that the
+      target state is uncertain; originally stopped sources, failures before the stop,
+      `keepSource` clones and failures after the target restore are not restarted.
+- [x] Live container port discovery: one bounded `docker ps` call (5 s, 8 MiB, max 2000
+      containers) for running managed compose containers, mapped by compose
+      project/working_dir (resolved top-level name or directory-derived default project,
+      falling back to the sanitized stack name only without a directory); declared entries
+      get `observed: true` when matched, live-only
+      bindings are added `declared: false`, `observed: true`, `running: true` (IPv4/IPv6
+      wildcard duplicates collapsed, 1000-entry cap) and excluded from move/drain source
+      checks; a failed call while a managed stack is running adds one node-level warning
+      (`stackName: ""`); Ops Ports shows Live/observed indicators.
+- [x] Ingress awareness: Traefik `traefik.http.routers.<name>.rule` `Host(...)` and Caddy
+      `caddy`/`caddy_<digits>` host lists extracted from resolved config + static fallback,
+      normalized/deduped and bounded; ingress entries carry `nodeId` in
+      snapshots/ops/preview; preview/drain report duplicate hostnames as non-blocking
+      `ingressConflicts` with `stackName`/`nodeId` row and target identity (same-named
+      stacks on different nodes conflict; Traefik/Caddy sources stay separate rows); Ops UI
+      shows ingress hosts, cross-node duplicate-host targets and bare node-level warnings;
+      Nodes page Ports action links to `/ops?tab=ports&node=<id>` (focus).
+- [x] Inventory caching: 5 s TTL in-memory cache for local and peer inventories with
+      single-flight dedupe; `fresh: true` bypass/refresh used by preview/move/drain
+      conflict-sensitive reads; `nodePorts` accepts optional `[{ fresh: true }]`; Ops listing
+      uses cached reads; failed/offline/unsupported peer statuses are not cached; no SQLite
+      storage.
+- [x] Frontend/MCP: MoveStackModal non-blocking ingress warnings; NodeDrainModal ingress
+      warnings + remap flow with editable/removable planned remaps and stale-dry-run
+      gating; Ops Ports live/ingress/duplicate warnings keyed by node identity, bare
+      node-level warning and node focus; Nodes page Ports links; i18n keys; MCP
+      `ops_ports`/`stack_move_preflight` payload updates and `node_drain` `portRemaps`.
+- [x] Docs: docs/PORTS.md, docs/MCP.md, docs/PLAN.md, docs/PEERING.md, docs/BACKUP.md,
+      README.
+- [x] Verified: `pnpm check-ts`, `pnpm lint` (0/0), `pnpm fmt:check`, `pnpm test` (88 files /
+      924 tests), `pnpm build`; UI verified in Chromium against the mock (Ops Ports
+      ingress/duplicate/live/focus, Nodes Ports links, Move ingress warnings, Drain
+      remap/edit/remove/re-check, light/dark, mobile 390x844, no console errors), plus two
+      independent read-only diff reviews whose high/medium findings were fixed with
+      regression tests.
+- [ ] Follow-ups: automatic placement/port allocation, wildcard host overlap detection,
+      proxy configuration management, longer-lived/persistent inventory cache, live
+      discovery of ports bound outside impila/compose, variable-remap compatibility with
+      old legacy peers that ignore the extra import argument.

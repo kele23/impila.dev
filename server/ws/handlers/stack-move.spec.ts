@@ -193,6 +193,7 @@ describe("stack move WS handlers", () => {
             dryRun: false,
             keepSource: true,
             stackNames: ["web"],
+            portRemaps: undefined,
         });
 
         await call(stackMoveHandlers.drainNode, ctx, [{ target: "peer-b", stackNames: ["api"] }]);
@@ -201,6 +202,7 @@ describe("stack move WS handlers", () => {
             dryRun: undefined,
             keepSource: undefined,
             stackNames: ["api"],
+            portRemaps: undefined,
         });
 
         await call(stackMoveHandlers.drainNode, ctx, [{ target: "peer-b", stacks: [], stackNames: ["ignored"] }]);
@@ -209,6 +211,17 @@ describe("stack move WS handlers", () => {
             dryRun: undefined,
             keepSource: undefined,
             stackNames: [],
+            portRemaps: undefined,
+        });
+
+        const portRemaps = { a: [{ service: "app", hostPort: "8080", newHostPort: "9090" }] };
+        await call(stackMoveHandlers.drainNode, ctx, [{ target: "peer-b", portRemaps }]);
+        expect(drainMocks.drainNode).toHaveBeenLastCalledWith(ctx.runtime, ctx.session, 1, {
+            target: "peer-b",
+            dryRun: undefined,
+            keepSource: undefined,
+            stackNames: undefined,
+            portRemaps,
         });
     });
 
@@ -222,5 +235,12 @@ describe("stack move WS handlers", () => {
         drainMocks.drainNode.mockClear();
         expect(await call(stackMoveHandlers.drainNode, ctx, [42])).toEqual([{ ok: false, msg: "Request data must be an object" }]);
         expect(drainMocks.drainNode).not.toHaveBeenCalled();
+
+        drainMocks.drainNode.mockRejectedValue(
+            new moveMocks.StackMoveError("portRemaps must be an object mapping stack names to port remap arrays"),
+        );
+        expect(await call(stackMoveHandlers.drainNode, ctx, [{ target: "peer-a", portRemaps: [] }])).toEqual([
+            { ok: false, msg: "portRemaps must be an object mapping stack names to port remap arrays" },
+        ]);
     });
 });

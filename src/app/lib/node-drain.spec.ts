@@ -201,6 +201,101 @@ describe("node drain RPC wrapper", () => {
         ]);
     });
 
+    it("normalizes per-stack ingress conflicts and drops malformed rows", async () => {
+        emitTopAck.mockResolvedValue({
+            ok: true,
+            target: "node-b",
+            dryRun: true,
+            stacks: [
+                {
+                    stackName: "alpha",
+                    status: "planned",
+                    ingressConflicts: [
+                        {
+                            stackName: " alpha ",
+                            nodeId: " node-b ",
+                            service: "web",
+                            host: " App.Example.com. ",
+                            source: "traefik",
+                            conflicts: [
+                                { stackName: "blog", nodeId: " node-a ", service: "app", host: " app.example.com ", running: true },
+                                { stackName: "", service: "app", host: "app.example.com" },
+                            ],
+                        },
+                        { service: "bad", host: "x.test", source: "nginx", conflicts: [{ stackName: "a", service: "b", host: "x.test" }] },
+                        { service: "empty", host: "app.example.com", source: "caddy", conflicts: [] },
+                    ],
+                },
+                { stackName: "beta", status: "planned", ingressConflicts: "bogus" },
+                { stackName: "gamma", status: "planned" },
+            ],
+            moved: 0,
+            failed: 0,
+            stopped: false,
+        });
+
+        const res = await drainNode({ target: "node-b", dryRun: true });
+
+        expect(res.stacks).toEqual([
+            {
+                stackName: "alpha",
+                status: "planned",
+                ingressConflicts: [
+                    {
+                        stackName: "alpha",
+                        nodeId: "node-b",
+                        service: "web",
+                        host: "app.example.com",
+                        source: "traefik",
+                        conflicts: [
+                            { stackName: "blog", nodeId: "node-a", service: "app", host: "app.example.com", running: true },
+                            { stackName: "", service: "app", host: "app.example.com", running: false },
+                        ],
+                    },
+                ],
+            },
+            { stackName: "beta", status: "planned" },
+            { stackName: "gamma", status: "planned" },
+        ]);
+    });
+
+    it("sends per-stack portRemaps when provided and omits empty maps", async () => {
+        emitTopAck.mockResolvedValue({
+            ok: true,
+            target: "node-b",
+            dryRun: true,
+            stacks: [],
+            moved: 0,
+            failed: 0,
+            stopped: false,
+        });
+        const portRemaps = {
+            alpha: [{ service: "web", protocol: "tcp" as const, hostPort: "8080", newHostPort: "9090" }],
+        };
+
+        await drainNode({ target: "node-b", dryRun: true, portRemaps });
+        expect(emitTopAck).toHaveBeenLastCalledWith("drainNode", {
+            target: "node-b",
+            dryRun: true,
+            keepSource: false,
+            portRemaps,
+        });
+
+        await drainNode({ target: "node-b", dryRun: true, portRemaps: {} });
+        expect(emitTopAck).toHaveBeenLastCalledWith("drainNode", {
+            target: "node-b",
+            dryRun: true,
+            keepSource: false,
+        });
+
+        await drainNode({ target: "node-b", dryRun: true, portRemaps: { alpha: [] } });
+        expect(emitTopAck).toHaveBeenLastCalledWith("drainNode", {
+            target: "node-b",
+            dryRun: true,
+            keepSource: false,
+        });
+    });
+
     it("uses a twelve-hour timeout and maps timeout and rejection to translated errors", async () => {
         expect(DRAIN_NODE_TIMEOUT_MS).toBe(12 * 60 * 60 * 1000);
         vi.useFakeTimers();

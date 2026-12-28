@@ -353,8 +353,11 @@ The `nodeInventory` admin-scope event returns the host inventory (hostname, plat
 memory, disk usage for the data/stacks/backup directories, stack counts and version) to paired
 nodes, so a node granted `admin` can see this node's capacity and host paths. The `nodePorts`
 admin-scope event (gated by the `port-inventory-v1` capability) returns the node's declared
-host-port bindings per stack and service, the stack run state and warnings for bindings that
-could not be resolved; see docs/PORTS.md. Ops settings, alert delivery
+and live-observed host-port bindings per stack and service, ingress hostnames from
+Traefik/Caddy labels (tagged with the node id), the stack run state and warnings for
+bindings that could not be resolved (a node-level warning uses an empty `stackName`); it
+accepts an optional `{ fresh: true }` argument to bypass the 5 s inventory cache, and
+phase-1 peers tolerate the additive optional fields. See docs/PORTS.md. Ops settings, alert delivery
 and update/heal/prune tasks are admin-only on the local node and are not relayed over the
 peer tunnel.
 
@@ -579,16 +582,34 @@ performs the whole move:
    `listStackDataDir` (`lstat` per entry), rejecting symlinks and special files and
    enforcing at most 5000 entries and 1 GiB total.
 3. Check host ports. When the source and target nodes advertise `port-inventory-v1`, the
-   source stack's declared host ports are compared with the target's entries (fetched with
-   `nodePorts` for a peer target). A conflict with a **running** target stack aborts the move
-   before anything is stopped, unless every conflicting binding is resolved by a `portRemap`
-   entry (`{ service, protocol?, hostPort, newHostPort }`); conflicts with declared-but-stopped
-   stacks are reported as warnings and do not block. The remap is applied to the target copy
-   only: in the collected compose file for local/legacy targets, or as the 4th argument of
-   `migrationRestore` for move-v2 targets, where the target rewrites the restored compose file
-   and re-checks its running stacks before starting. Variables in a port entry cannot be
-   remapped and are rejected with an explicit error. Peers without the capability keep the
-   old behavior and no conflict check.
+   source stack's declared host ports (live-only entries excluded) are compared with the
+   target's entries (fetched with `nodePorts` fresh for a peer target; live-only target
+   entries remain occupied). A conflict with a **running** target stack aborts the move
+   before anything is stopped, unless every conflicting binding is resolved by a
+   `portRemap` entry (`{ service, protocol?, hostPort, newHostPort }`); conflicts with
+   declared-but-stopped stacks are reported as warnings and do not block. Remaps apply to
+   literal host ports and single-variable host port expressions (`${VAR}`, `${VAR:-default}`,
+   `${VAR-default}`, `$VAR`); compound expressions, variables referenced anywhere else in
+   the root compose document (outside matched host-published bindings remapped to the same
+   value), and variables locked in the target process environment are rejected. Preflight
+   validates against the source root compose/`.env` using only source-side environment: a
+   local source may also use local process env + `global.env`, while a peer source uses only
+   its root compose/`.env` (a variable resolved only from the peer's process env or
+   `global.env` is rejected because confined reads cannot see them). Source-resolved values
+   of touched variables are carried to the target. The remap is applied to the target copy
+   only: a local target applies with the coordinator process env before the source is stopped;
+   a legacy peer target receives original files plus an optional `{ portRemap, env }` import
+   argument and applies/validates it (including target process-env locks) before
+   writing/starting (a literal-only remap is pre-rewritten on the source so old peers work; a
+   variable-driven remap to an old peer that ignores the extra argument is not applied); a
+   move-v2 target receives `portRemap` as the 4th argument and the carried `{ env }` as the
+   5th argument of `migrationRestore`, resolves the source binding with the carried
+   environment only (not target `global.env` or process env), rewrites compose/`.env`,
+   validates the config, rejects target process-env locks and re-checks its running stacks
+   before starting. Duplicate Traefik/Caddy ingress hostnames against the target are reported
+   by the preview as non-blocking warnings (exact host match after normalization; rows carry
+   node/stack identity, so same-named stacks on different nodes conflict) and are not checked
+   here. Peers without the capability keep the old behavior and no conflict check.
 4. Stop the source stack.
 5. Copy the stack to the target. In the default mode the file map is sent with the internal
    `importStack` peer event (or imported locally). In `copyData` mode the canonical
@@ -599,8 +620,15 @@ performs the whole move:
    compose/.env content, imports the files and starts the stack with `docker compose up -d`
    (in `copyData` mode via `startImportedStack`). If import or start fails, the target
    stops any partial services and removes the imported directory; if streaming fails, the
-   orchestrator calls `removeImportedStack` (admin scope) on the target. The source is
-   restarted best-effort in every failure case.
+   orchestrator calls `removeImportedStack` (admin scope) on the target. Legacy moves
+   restart the source best-effort when the target copy/start fails after it was stopped
+   (including failures returned by the target's import remap validation). For move-v2, a
+   source stopped by the move is restarted only when the target is definitively not started:
+   a failure before the restore call or a `migrationRestore` failure reply with
+   `started: false`. Timeouts/network errors, `started: true` replies (a target start was
+   attempted) and replies without `started` leave the source stopped and report that the
+   target state is uncertain; originally stopped sources and failures after the target
+   restore do not restart it.
 6. Remove the source stack (`docker compose down --remove-orphans` plus recursive directory
    removal), move the stack's tag assignments from the source endpoint to the target endpoint
    in the primary database and refresh the stack lists.

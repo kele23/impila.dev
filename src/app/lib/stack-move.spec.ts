@@ -9,6 +9,7 @@ import {
     MOVE_STACK_TIMEOUT_MS,
     MOVE_V2_CAPABILITY,
     defaultMoveTarget,
+    ingressConflictKey,
     isMoveProgressForStack,
     moveProgressLabel,
     moveStack,
@@ -209,6 +210,18 @@ describe("move-v2 capability and progress events", () => {
             "Copying volumes",
         );
         expect(moveProgressLabel(null, translatePhase)).toBe("");
+    });
+
+    it("builds stable keys for duplicate ingress host warnings", () => {
+        const warning = { service: "web", host: "app.example.com", source: "traefik" as const };
+        expect(ingressConflictKey(warning)).toBe(ingressConflictKey({ ...warning }));
+        expect(ingressConflictKey(warning)).not.toBe(ingressConflictKey({ ...warning, service: "api" }));
+        expect(ingressConflictKey(warning)).not.toBe(ingressConflictKey({ ...warning, host: "other.example.com" }));
+        expect(ingressConflictKey(warning)).not.toBe(ingressConflictKey({ ...warning, source: "caddy" }));
+        expect(ingressConflictKey(warning)).not.toBe(ingressConflictKey({ ...warning, stackName: "alpha" }));
+        expect(ingressConflictKey({ ...warning, stackName: "alpha" })).not.toBe(
+            ingressConflictKey({ ...warning, stackName: "alpha", nodeId: "node-b" }),
+        );
     });
 });
 

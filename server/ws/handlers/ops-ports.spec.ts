@@ -44,6 +44,16 @@ describe("nodePorts peer handler", () => {
                 },
             ],
             warnings: [{ stackName: "web", message: "unresolved" }],
+            ingress: [
+                {
+                    stackName: "web",
+                    service: "app",
+                    host: "example.com",
+                    source: "traefik" as const,
+                    running: true,
+                    nodeId: "node-a",
+                },
+            ],
         };
         getLocalPortInventoryMock.mockResolvedValue(snapshot);
         const ctx = makeContext({ id: "peer:node-b", peerNodeId: "node-b", peerAuthorized: true, userID: 0 });
@@ -52,10 +62,32 @@ describe("nodePorts peer handler", () => {
         expect(getLocalPortInventoryMock).toHaveBeenCalledWith(ctx.runtime);
     });
 
+    it("passes an optional fresh option through to the local inventory reader", async () => {
+        const snapshot = { nodeId: "node-a", entries: [], warnings: [], ingress: [] };
+        getLocalPortInventoryMock.mockResolvedValue(snapshot);
+        const ctx = makeContext({ id: "peer:node-b", peerNodeId: "node-b", peerAuthorized: true, userID: 0 });
+        const replies = await call(nodePortsHandlers.nodePorts, ctx, [{ fresh: true }]);
+        expect(replies).toEqual([{ ok: true, ports: snapshot }]);
+        expect(getLocalPortInventoryMock).toHaveBeenCalledWith(ctx.runtime, { fresh: true });
+
+        getLocalPortInventoryMock.mockClear();
+        for (const args of [[{ fresh: false }], [null], ["fresh"], [true], [{ fresh: "yes" }]]) {
+            getLocalPortInventoryMock.mockResolvedValue(snapshot);
+            expect(await call(nodePortsHandlers.nodePorts, ctx, args)).toEqual([{ ok: true, ports: snapshot }]);
+        }
+        expect(getLocalPortInventoryMock).toHaveBeenCalledTimes(5);
+        for (const callArgs of getLocalPortInventoryMock.mock.calls) {
+            expect(callArgs).toEqual([ctx.runtime]);
+        }
+    });
+
     it("rejects browser sessions and reports service errors", async () => {
         const ctx = makeContext({ id: "session-1", userID: 1, endpoint: "" });
         const replies = await call(nodePortsHandlers.nodePorts, ctx, []);
         expect(replies).toEqual([{ ok: false, msg: "nodePorts is only allowed over a peer tunnel" }]);
+        expect(getLocalPortInventoryMock).not.toHaveBeenCalled();
+        const unauthFresh = await call(nodePortsHandlers.nodePorts, ctx, [{ fresh: true }]);
+        expect(unauthFresh).toEqual([{ ok: false, msg: "nodePorts is only allowed over a peer tunnel" }]);
         expect(getLocalPortInventoryMock).not.toHaveBeenCalled();
 
         getLocalPortInventoryMock.mockRejectedValue(new Error("inventory boom"));

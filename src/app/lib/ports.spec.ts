@@ -6,13 +6,25 @@ vi.mock("./socket", () => ({ emitTopAck }));
 
 import {
     PORTS_REQUEST_TIMEOUT_MS,
+    buildDrainPortRemaps,
     buildPortRemap,
+    drainRemapDescriptor,
+    drainRemapKey,
     findConflictingEntries,
+    findIngressConflictsForEntry,
+    findNodeIngressConflicts,
     formatHostIpLabel,
     getOpsPorts,
+    groupIngressByStack,
     groupInventoryByStack,
     hasActivePortConflict,
+    ingressEntriesWithNodeId,
+    ingressIdentityKey,
     isConflictActive,
+    normalizeIngressConflict,
+    normalizeIngressConflicts,
+    normalizeIngressEntries,
+    normalizeIngressEntry,
     normalizeOpsPortsNode,
     normalizeOpsPortsNodes,
     normalizeOpsPortsResult,
@@ -21,13 +33,16 @@ import {
     normalizePortInventoryWarning,
     normalizePortInventoryWarnings,
     normalizePreviewMoveStackPortsRes,
+    plannedDrainRemaps,
     portConflictKey,
+    portInventoryWarningLine,
     previewMoveStackPorts,
+    validateDrainRemapValue,
     validatePortRemapDraft,
     validatePortRemapValue,
     withPortsTimeout,
 } from "./ports";
-import type { PortConflict, PortInventoryEntry } from "./ports";
+import type { IngressConflict, OpsPortsNode, PortConflict, PortIngressEntry, PortInventoryEntry } from "./ports";
 
 function conflict(overrides: Partial<PortConflict> = {}): PortConflict {
     return {
@@ -89,6 +104,26 @@ describe("previewMoveStackPorts", () => {
             ],
             sourceWarnings: [{ stackName: "web", message: "  no ports  " }],
             targetWarnings: [{ stackName: "blog", message: "" }, { message: "bad compose" }],
+            ingressConflicts: [
+                {
+                    stackName: " demo ",
+                    nodeId: " node-a ",
+                    service: "web",
+                    host: "  App.Example.COM. ",
+                    source: "traefik",
+                    conflicts: [
+                        { stackName: "blog", nodeId: " node-b ", service: "app", host: " app.example.com ", running: true },
+                        { stackName: "", service: "app", host: "app.example.com" },
+                    ],
+                },
+                {
+                    service: "bad",
+                    host: "x.test",
+                    source: "nginx",
+                    conflicts: [{ stackName: "a", service: "b", host: "x.test" }],
+                },
+                { service: "empty", host: "", source: "caddy", conflicts: [{ stackName: "a", service: "b", host: "x.test" }] },
+            ],
         });
 
         const res = await previewMoveStackPorts({ stackName: "demo", source: "", target: "node-b" });
@@ -116,6 +151,19 @@ describe("previewMoveStackPorts", () => {
             ],
             sourceWarnings: [{ stackName: "web", message: "no ports" }],
             targetWarnings: [{ stackName: "", message: "bad compose" }],
+            ingressConflicts: [
+                {
+                    stackName: "demo",
+                    nodeId: "node-a",
+                    service: "web",
+                    host: "app.example.com",
+                    source: "traefik",
+                    conflicts: [
+                        { stackName: "blog", nodeId: "node-b", service: "app", host: "app.example.com", running: true },
+                        { stackName: "", service: "app", host: "app.example.com", running: false },
+                    ],
+                },
+            ],
         });
     });
 
@@ -124,11 +172,20 @@ describe("previewMoveStackPorts", () => {
             ok: true,
             supported: false,
             conflicts: [conflict()],
+            ingressConflicts: [
+                {
+                    service: "web",
+                    host: "app.example.com",
+                    source: "traefik",
+                    conflicts: [{ stackName: "blog", service: "app", host: "app.example.com", running: true }],
+                },
+            ],
         });
         await expect(previewMoveStackPorts({ stackName: "demo", source: "", target: "node-b" })).resolves.toEqual({
             ok: true,
             supported: false,
             conflicts: [],
+            ingressConflicts: [],
             sourceWarnings: [],
             targetWarnings: [],
         });
@@ -138,6 +195,7 @@ describe("previewMoveStackPorts", () => {
             ok: true,
             supported: false,
             conflicts: [],
+            ingressConflicts: [],
             sourceWarnings: [],
             targetWarnings: [],
         });
@@ -168,6 +226,7 @@ describe("previewMoveStackPorts", () => {
             ok: true,
             supported: true,
             conflicts: [],
+            ingressConflicts: [],
             sourceWarnings: [],
             targetWarnings: [],
         });
@@ -243,6 +302,10 @@ describe("getOpsPorts", () => {
                         { stackName: "demo", message: "unresolved variable" },
                         { stackName: "demo", message: "" },
                     ],
+                    ingress: [
+                        { stackName: "demo", service: "web", host: " Demo.Example.com. ", source: "traefik", running: true },
+                        { stackName: "demo", service: "bad", host: "", source: "caddy", running: true },
+                    ],
                 },
                 { nodeId: "peer-new", name: "Basement", status: "unsupported", entries: [], warnings: [] },
                 { nodeId: "", status: "online", entries: [], warnings: [] },
@@ -274,9 +337,17 @@ describe("getOpsPorts", () => {
                         },
                     ],
                     warnings: [{ stackName: "demo", message: "unresolved variable" }],
+                    ingress: [{ stackName: "demo", service: "web", host: "demo.example.com", source: "traefik", running: true }],
                 },
-                { nodeId: "peer-new", name: "Basement", status: "unsupported", entries: [], warnings: [] },
-                { nodeId: "peer-off", name: "Attic", status: "offline", entries: [], warnings: [] },
+                {
+                    nodeId: "peer-new",
+                    name: "Basement",
+                    status: "unsupported",
+                    entries: [],
+                    warnings: [],
+                    ingress: [],
+                },
+                { nodeId: "peer-off", name: "Attic", status: "offline", entries: [], warnings: [], ingress: [] },
             ],
         });
     });
@@ -403,6 +474,112 @@ describe("port conflict helpers", () => {
     });
 });
 
+describe("drain remap helpers", () => {
+    const activeDescriptor = drainRemapDescriptor("alpha", conflict({ suggestedPort: "9090" }));
+    const stoppedDescriptor = drainRemapDescriptor(
+        "beta",
+        conflict({
+            service: "api",
+            hostPort: "8081",
+            conflicts: [{ stackName: "old", service: "site", hostPort: "8081", hostIp: null, running: false }],
+        }),
+    );
+
+    it("builds descriptors and validates drain remap values", () => {
+        expect(activeDescriptor).toEqual({
+            stackName: "alpha",
+            service: "web",
+            protocol: "tcp",
+            hostPort: "8080",
+            suggestedPort: "9090",
+            active: true,
+        });
+        expect(stoppedDescriptor.active).toBe(false);
+        expect(drainRemapKey("alpha", activeDescriptor)).toBe(drainRemapKey("alpha", conflict()));
+        expect(drainRemapKey("alpha", activeDescriptor)).not.toBe(drainRemapKey("beta", activeDescriptor));
+        expect(validateDrainRemapValue("8080", "9090")).toBe("");
+        expect(validateDrainRemapValue("8080-8082", "9090-9092")).toBe("");
+        expect(validateDrainRemapValue("8080-8082", "9090-9091")).toBe("length");
+        expect(validateDrainRemapValue("8080", "8080")).toBe("unchanged");
+        expect(validateDrainRemapValue("8080", "0")).toBe("invalid");
+        expect(validateDrainRemapValue("8080", "abc")).toBe("invalid");
+    });
+
+    it("builds per-stack port remaps requiring active conflicts and keeping stopped ones optional", () => {
+        const activeKey = drainRemapKey("alpha", activeDescriptor);
+        const stoppedKey = drainRemapKey("beta", stoppedDescriptor);
+
+        const missing = buildDrainPortRemaps([activeDescriptor, stoppedDescriptor], {});
+        expect(missing.valid).toBe(false);
+        expect(missing.portRemaps).toEqual({});
+        expect(missing.errors[activeKey]).toBe("required");
+        expect(missing.errors[stoppedKey]).toBeUndefined();
+
+        const resolved = buildDrainPortRemaps([activeDescriptor, stoppedDescriptor], { [activeKey]: "9090" });
+        expect(resolved.valid).toBe(true);
+        expect(resolved.errors).toEqual({});
+        expect(resolved.portRemaps).toEqual({
+            alpha: [{ service: "web", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
+        });
+
+        const both = buildDrainPortRemaps([activeDescriptor, stoppedDescriptor], {
+            [activeKey]: "9090",
+            [stoppedKey]: "9091",
+        });
+        expect(both.valid).toBe(true);
+        expect(both.portRemaps.beta).toEqual([{ service: "api", protocol: "tcp", hostPort: "8081", newHostPort: "9091" }]);
+    });
+
+    it("reports invalid lengths, unchanged values and duplicate new ports per stack", () => {
+        const first = drainRemapDescriptor("alpha", conflict());
+        const second = drainRemapDescriptor(
+            "alpha",
+            conflict({
+                service: "api",
+                hostPort: "8081",
+                conflicts: [{ stackName: "old", service: "site", hostPort: "8081", hostIp: null, running: true }],
+            }),
+        );
+        const firstKey = drainRemapKey("alpha", first);
+        const secondKey = drainRemapKey("alpha", second);
+
+        const length = buildDrainPortRemaps([first], { [firstKey]: "9000-9001" });
+        expect(length.valid).toBe(false);
+        expect(length.errors[firstKey]).toBe("length");
+
+        const unchanged = buildDrainPortRemaps([first], { [firstKey]: "8080" });
+        expect(unchanged.errors[firstKey]).toBe("unchanged");
+
+        const duplicate = buildDrainPortRemaps([first, second], { [firstKey]: "9090", [secondKey]: "9090" });
+        expect(duplicate.valid).toBe(false);
+        expect(duplicate.errors[firstKey]).toBeUndefined();
+        expect(duplicate.errors[secondKey]).toBe("duplicate");
+        expect(duplicate.portRemaps.alpha).toHaveLength(1);
+
+        const otherStack = drainRemapDescriptor("beta", conflict());
+        const acrossStacks = buildDrainPortRemaps([first, otherStack], {
+            [firstKey]: "9090",
+            [drainRemapKey("beta", otherStack)]: "9090",
+        });
+        expect(acrossStacks.valid).toBe(true);
+        expect(Object.keys(acrossStacks.portRemaps)).toEqual(["alpha", "beta"]);
+    });
+
+    it("keeps planned remap rows from the registry independent of valid remap entries", () => {
+        const descriptor = drainRemapDescriptor("alpha", conflict({ suggestedPort: "9090" }));
+        const key = drainRemapKey("alpha", descriptor);
+        const registry = { [key]: descriptor };
+
+        const invalidBuild = buildDrainPortRemaps([descriptor], { [key]: "9000-" });
+        expect(invalidBuild.portRemaps).toEqual({});
+        expect(invalidBuild.errors[key]).toBe("invalid");
+        expect(plannedDrainRemaps(registry, "alpha", new Set<string>(), { [key]: "9000-" })).toEqual([{ key, descriptor, value: "9000-" }]);
+        expect(plannedDrainRemaps(registry, "alpha", new Set<string>(), {})).toEqual([{ key, descriptor, value: "" }]);
+        expect(plannedDrainRemaps(registry, "alpha", new Set([key]), { [key]: "9090" })).toEqual([]);
+        expect(plannedDrainRemaps(registry, "beta", new Set<string>(), { [key]: "9090" })).toEqual([]);
+    });
+});
+
 describe("inventory normalization and grouping", () => {
     it("normalizes inventory entries with fallback ranges and IPv6 addresses", () => {
         expect(
@@ -462,6 +639,302 @@ describe("inventory normalization and grouping", () => {
         });
         expect(normalizePortInventoryWarning({ stackName: "demo", message: "  " })).toBeNull();
         expect(normalizePortInventoryWarnings([{ message: "a" }, null, { stackName: "x" }])).toEqual([{ stackName: "", message: "a" }]);
+        expect(normalizePortInventoryWarning({ stackName: "", message: "Live port discovery failed" })).toEqual({
+            stackName: "",
+            message: "Live port discovery failed",
+        });
+        expect(normalizePortInventoryWarnings([{ stackName: "", message: "node-level warning" }])).toEqual([
+            { stackName: "", message: "node-level warning" },
+        ]);
+        expect(portInventoryWarningLine({ stackName: "", message: "Node-level warning" }, () => "should not be used")).toBe(
+            "Node-level warning",
+        );
+        expect(portInventoryWarningLine({ stackName: "demo", message: "Broken port" }, (stack, message) => stack + ": " + message)).toBe(
+            "demo: Broken port",
+        );
+    });
+
+    it("preserves declared and observed flags and ignores malformed values", () => {
+        expect(
+            normalizePortInventoryEntry({
+                stackName: "demo",
+                service: "web",
+                protocol: "tcp",
+                hostPort: "8080",
+                running: true,
+                declared: false,
+                observed: true,
+            }),
+        ).toMatchObject({ declared: false, observed: true });
+        const plain = normalizePortInventoryEntry({ stackName: "demo", service: "web", protocol: "tcp", hostPort: "8080" });
+        expect(plain).not.toBeNull();
+        expect(plain?.declared).toBeUndefined();
+        expect(plain?.observed).toBeUndefined();
+        const malformed = normalizePortInventoryEntry({
+            stackName: "demo",
+            service: "web",
+            protocol: "tcp",
+            hostPort: "8080",
+            declared: "false",
+            observed: 1,
+        });
+        expect(malformed?.declared).toBeUndefined();
+        expect(malformed?.observed).toBeUndefined();
+    });
+
+    it("normalizes ingress entries and duplicate-host conflicts", () => {
+        expect(
+            normalizeIngressEntry({
+                stackName: " demo ",
+                service: " web ",
+                host: " App.Example.com. ",
+                source: "traefik",
+                running: true,
+                nodeId: " node-a ",
+            }),
+        ).toEqual({
+            stackName: "demo",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik",
+            running: true,
+            nodeId: "node-a",
+        });
+        expect(normalizeIngressEntry({ stackName: "demo", service: "web", host: "x.test", source: "nginx" })).toBeNull();
+        expect(normalizeIngressEntry({ stackName: "demo", service: "web", host: "  ", source: "caddy" })).toBeNull();
+        expect(normalizeIngressEntry(null)).toBeNull();
+        expect(
+            normalizeIngressEntries([
+                { stackName: "a", service: "b", host: "x.test", source: "caddy", running: false, nodeId: "n1" },
+                null,
+                "bogus",
+            ]),
+        ).toEqual([{ stackName: "a", service: "b", host: "x.test", source: "caddy", running: false, nodeId: "n1" }]);
+        expect(
+            normalizeIngressConflict({
+                stackName: " demo ",
+                nodeId: " node-a ",
+                service: "web",
+                host: " App.Example.com. ",
+                source: "traefik",
+                conflicts: [
+                    { stackName: "blog", nodeId: " node-b ", service: "app", host: " app.example.com ", running: true },
+                    { stackName: "", service: "app", host: "app.example.com" },
+                ],
+            }),
+        ).toEqual({
+            stackName: "demo",
+            nodeId: "node-a",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik",
+            conflicts: [
+                { stackName: "blog", nodeId: "node-b", service: "app", host: "app.example.com", running: true },
+                { stackName: "", service: "app", host: "app.example.com", running: false },
+            ],
+        });
+        expect(normalizeIngressConflict({ service: "web", host: "app.example.com", source: "traefik", conflicts: [] })).toBeNull();
+        expect(
+            normalizeIngressConflict({
+                service: "web",
+                host: "app.example.com",
+                source: "traefik",
+                conflicts: [{ service: "app", host: "app.example.com" }],
+            }),
+        ).toEqual({
+            stackName: "",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik",
+            conflicts: [{ stackName: "", service: "app", host: "app.example.com", running: false }],
+        });
+        expect(
+            normalizeIngressConflicts([
+                {
+                    stackName: "alpha",
+                    nodeId: "node-a",
+                    service: "web",
+                    host: "app.example.com",
+                    source: "caddy",
+                    conflicts: [{ stackName: "beta", service: "app", host: "app.example.com", running: false }],
+                },
+                null,
+            ]),
+        ).toHaveLength(1);
+    });
+
+    it("groups ingress hosts by stack and service", () => {
+        const entries: PortIngressEntry[] = [
+            { stackName: "alpha", service: "web", host: "app.example.com", source: "traefik", running: true },
+            { stackName: "alpha", service: "api", host: "api.example.com", source: "caddy", running: false },
+            { stackName: "alpha", service: "dup", host: "app.example.com", source: "caddy", running: false },
+            { stackName: "beta", service: "app", host: "APP.example.com.", source: "caddy", running: false },
+            { stackName: "gamma", service: "web", host: "app.example.com", source: "traefik", running: false },
+        ];
+        const groups = groupIngressByStack(entries);
+        expect(groups.map((group) => group.stackName)).toEqual(["alpha", "beta", "gamma"]);
+        expect(groups[0].running).toBe(true);
+        expect(groups[1].running).toBe(false);
+        expect(groups[0].services.map((service) => service.service)).toEqual(["api", "dup", "web"]);
+    });
+
+    it("attributes node ids to ingress entries and builds stable identities", () => {
+        const plain: PortIngressEntry = {
+            stackName: "s",
+            service: "web",
+            host: "h.example.com",
+            source: "traefik",
+            running: true,
+        };
+        expect(ingressEntriesWithNodeId("node-a", [plain])).toEqual([{ ...plain, nodeId: "node-a" }]);
+        expect(ingressEntriesWithNodeId("node-a", [{ ...plain, nodeId: "node-x" }])[0].nodeId).toBe("node-x");
+        expect(ingressEntriesWithNodeId("node-a", null)).toEqual([]);
+        expect(ingressIdentityKey({ ...plain, nodeId: "node-a" })).not.toBe(ingressIdentityKey({ ...plain, nodeId: "node-b" }));
+        expect(ingressIdentityKey(plain)).not.toBe(ingressIdentityKey({ ...plain, service: "api" }));
+        expect(ingressIdentityKey(plain)).not.toBe(ingressIdentityKey({ ...plain, source: "caddy" }));
+    });
+
+    it("reports same-name stacks across nodes as conflicts without self or wrong-source rows", () => {
+        const nodeA: OpsPortsNode = {
+            nodeId: "node-a",
+            name: "A",
+            status: "online",
+            entries: [],
+            warnings: [],
+            ingress: [
+                { stackName: "same", service: "web", host: "app.example.com", source: "traefik", running: true },
+                { stackName: "alpha", service: "web", host: "dup.example.com", source: "traefik", running: false },
+                { stackName: "alpha", service: "web", host: "dup.example.com", source: "caddy", running: false },
+            ],
+        };
+        const nodeB: OpsPortsNode = {
+            nodeId: "node-b",
+            name: "B",
+            status: "online",
+            entries: [],
+            warnings: [],
+            ingress: [
+                { stackName: "same", service: "app", host: "app.example.com", source: "caddy", running: false },
+                { stackName: "beta", service: "web", host: "dup.example.com", source: "traefik", running: true },
+            ],
+        };
+        const conflictsA = findNodeIngressConflicts(nodeA, [nodeA, nodeB]);
+        const sameRow = conflictsA.find((row) => row.stackName === "same" && row.service === "web");
+        expect(sameRow).toEqual({
+            stackName: "same",
+            nodeId: "node-a",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik",
+            conflicts: [{ stackName: "same", nodeId: "node-b", service: "app", host: "app.example.com", running: false }],
+        });
+        const alphaTraefik = conflictsA.find((row) => row.stackName === "alpha" && row.source === "traefik");
+        const alphaCaddy = conflictsA.find((row) => row.stackName === "alpha" && row.source === "caddy");
+        expect(alphaTraefik).toEqual({
+            stackName: "alpha",
+            nodeId: "node-a",
+            service: "web",
+            host: "dup.example.com",
+            source: "traefik",
+            conflicts: [{ stackName: "beta", nodeId: "node-b", service: "web", host: "dup.example.com", running: true }],
+        });
+        expect(alphaCaddy?.source).toBe("caddy");
+        expect(alphaCaddy?.stackName).toBe("alpha");
+        expect(alphaCaddy?.nodeId).toBe("node-a");
+        expect(alphaCaddy?.conflicts).toEqual([
+            { stackName: "beta", nodeId: "node-b", service: "web", host: "dup.example.com", running: true },
+        ]);
+        for (const row of conflictsA) {
+            expect(row.conflicts.some((target) => target.nodeId === row.nodeId && target.stackName === row.stackName)).toBe(false);
+        }
+    });
+
+    it("matches ingress conflict rows by identity and keeps duplicate services/sources separate", () => {
+        const node: OpsPortsNode = {
+            nodeId: "node-c",
+            name: "C",
+            status: "online",
+            entries: [],
+            warnings: [],
+            ingress: [
+                { stackName: "alpha", service: "web", host: "same.example.com", source: "traefik", running: true },
+                { stackName: "beta", service: "web", host: "same.example.com", source: "traefik", running: false },
+                { stackName: "alpha", service: "web", host: "same.example.com", source: "caddy", running: false },
+            ],
+        };
+        const conflicts = findNodeIngressConflicts(node, [node]);
+        expect(conflicts).toHaveLength(3);
+        const entries = ingressEntriesWithNodeId("node-c", node.ingress);
+        const alphaTraefikRow = findIngressConflictsForEntry(entries[0], conflicts);
+        expect(alphaTraefikRow).toHaveLength(1);
+        expect(alphaTraefikRow[0]).toMatchObject({ stackName: "alpha", nodeId: "node-c", source: "traefik" });
+        expect(alphaTraefikRow[0].conflicts).toEqual([
+            { stackName: "beta", nodeId: "node-c", service: "web", host: "same.example.com", running: false },
+        ]);
+        const betaRow = findIngressConflictsForEntry(entries[1], conflicts);
+        expect(betaRow).toHaveLength(1);
+        expect(betaRow[0]).toMatchObject({ stackName: "beta", nodeId: "node-c", source: "traefik" });
+        expect(betaRow[0].conflicts.every((target) => target.nodeId === "node-c" && target.stackName === "alpha")).toBe(true);
+        const alphaCaddyRow = findIngressConflictsForEntry(entries[2], conflicts);
+        expect(alphaCaddyRow).toHaveLength(1);
+        expect(alphaCaddyRow[0]).toMatchObject({ stackName: "alpha", nodeId: "node-c", source: "caddy" });
+        expect(alphaCaddyRow[0].conflicts).toEqual([
+            { stackName: "beta", nodeId: "node-c", service: "web", host: "same.example.com", running: false },
+        ]);
+        for (const row of conflicts) {
+            expect(row.conflicts.some((target) => target.nodeId === row.nodeId && target.stackName === row.stackName)).toBe(false);
+        }
+        const solo: OpsPortsNode = {
+            nodeId: "node-d",
+            name: "D",
+            status: "online",
+            entries: [],
+            warnings: [],
+            ingress: [
+                { stackName: "alpha", service: "web", host: "a.example.com", source: "traefik", running: true },
+                { stackName: "alpha", service: "api", host: "a.example.com", source: "caddy", running: false },
+            ],
+        };
+        expect(findNodeIngressConflicts(solo, [solo])).toEqual([]);
+    });
+
+    it("matches old ingress payloads lacking nodeId or stackName without borrowing sources", () => {
+        const sourceEntry = {
+            stackName: "alpha",
+            nodeId: "node-a",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik" as const,
+        };
+        const byStack: IngressConflict = {
+            stackName: "alpha",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik",
+            conflicts: [{ stackName: "beta", service: "app", host: "app.example.com", running: true }],
+        };
+        expect(findIngressConflictsForEntry(sourceEntry, [byStack])).toEqual([byStack]);
+        const byService: IngressConflict = {
+            stackName: "",
+            service: "web",
+            host: "app.example.com",
+            source: "traefik",
+            conflicts: [{ stackName: "beta", service: "app", host: "app.example.com", running: true }],
+        };
+        expect(findIngressConflictsForEntry(sourceEntry, [byService])).toEqual([byService]);
+        expect(findIngressConflictsForEntry({ ...sourceEntry, source: "caddy" }, [byService])).toEqual([]);
+        expect(findIngressConflictsForEntry(sourceEntry, [])).toEqual([]);
+    });
+
+    it("tolerates missing ingress from old peers", () => {
+        const node: OpsPortsNode | null = normalizeOpsPortsNode({
+            nodeId: "old",
+            status: "online",
+            entries: [{ stackName: "demo", service: "web", protocol: "tcp", hostPort: "80" }],
+            warnings: [],
+        });
+        expect(node?.ingress).toEqual([]);
+        expect(node?.entries[0].declared).toBeUndefined();
     });
 
     it("flags entries that overlap a binding of another stack on the same node", () => {

@@ -1,10 +1,20 @@
-import { hasActiveConflict, type PortConflict, type PortInventoryEntry, type PortInventoryWarning } from "../../common/ports";
+import {
+    findIngressConflicts,
+    hasActiveConflict,
+    type IngressConflict,
+    type PortConflict,
+    type PortIngressEntry,
+    type PortInventoryEntry,
+    type PortInventoryWarning,
+    type PortRemapEntry,
+} from "../../common/ports";
 import type { Runtime } from "../runtime";
 import { hasScope } from "./api-tokens";
 import { STACK_NAME_RE } from "./files";
 import { peerSupportsMoveV2 } from "./move-v2";
 import { parseStoredPeerScopes } from "./peers";
 import {
+    applyPortRemapToBindings,
     describeActiveConflicts,
     describeUnreachablePortInventory,
     findStackPortConflicts,
@@ -13,11 +23,14 @@ import {
     isPortInventorySupported,
     isPortInventoryUnreachable,
     portBindingFromEntry,
+    validatePortRemap,
 } from "./port-inventory";
-import { moveStack, StackMoveError } from "./stack-move";
+import { parsePortRemapInput } from "./port-remap";
+import { moveStack, StackMoveError, verifySourceRemapApplicable } from "./stack-move";
 import type { TerminalSink } from "./terminals";
 
 const PREFLIGHT_TIMEOUT_MS = 30_000;
+const MAX_DRAIN_REMAP_STACKS = 200;
 
 export interface DrainStackResult {
     stackName: string;
@@ -28,6 +41,8 @@ export interface DrainStackResult {
     conflicts?: PortConflict[];
     /** Dry-run inventory warnings for the stack (unresolved variables, malformed entries). */
     warnings?: PortInventoryWarning[];
+    /** Dry-run ingress hostname conflicts on the target (non-blocking). */
+    ingressConflicts?: IngressConflict[];
 }
 
 export interface DrainResult {
@@ -44,6 +59,8 @@ export interface DrainNodeInput {
     dryRun?: unknown;
     keepSource?: unknown;
     stackNames?: unknown;
+    /** Per-stack host port remaps (stack name -> remap entries). */
+    portRemaps?: unknown;
 }
 
 function messageOf(error: unknown): string {
@@ -203,6 +220,38 @@ async function resolveCandidates(runtime: Runtime, userId: number, stackNames: u
     return names;
 }
 
+/**
+ * Validate the complete per-stack portRemaps map up front: shape, stack limit,
+ * selected stack keys and every remap entry. Used by both dry-run and real
+ * drains so malformed input always fails before any stack is touched.
+ */
+function readDrainPortRemapMap(value: unknown, selectedStacks: readonly string[]): Record<string, PortRemapEntry[]> {
+    if (value === undefined || value === null) {
+        return {};
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+        throw new StackMoveError("portRemaps must be an object mapping stack names to port remap arrays");
+    }
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record);
+    if (keys.length > MAX_DRAIN_REMAP_STACKS) {
+        throw new StackMoveError("portRemaps accepts at most " + MAX_DRAIN_REMAP_STACKS + " stacks");
+    }
+    const selected = new Set(selectedStacks);
+    const parsed: Record<string, PortRemapEntry[]> = {};
+    for (const key of keys) {
+        if (!selected.has(key)) {
+            throw new StackMoveError("Unknown stack in portRemaps: '" + key + "'");
+        }
+        try {
+            parsed[key] = parsePortRemapInput(record[key]);
+        } catch (error) {
+            throw new StackMoveError("Invalid portRemaps for stack '" + key + "': " + messageOf(error));
+        }
+    }
+    return parsed;
+}
+
 export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: number, input: DrainNodeInput): Promise<DrainResult> {
     const target = typeof input.target === "string" ? input.target.trim() : "";
     if (target.length === 0) {
@@ -219,11 +268,30 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
     runtime.authz.requireUser(userId);
     runtime.authz.requireAdmin(userId);
     const names = await resolveCandidates(runtime, userId, input.stackNames);
+    const remapMap = readDrainPortRemapMap(input.portRemaps, names);
+    if (!dryRun) {
+        // Real drains validate every requested remap against the source compose
+        // before the first move, so an invalid remap cannot leave a partial drain.
+        for (const stackName of names) {
+            const stackRemap = remapMap[stackName];
+            if (!stackRemap || stackRemap.length === 0) {
+                continue;
+            }
+            try {
+                await verifySourceRemapApplicable(runtime, { stackName, source: "" }, stackRemap);
+            } catch (error) {
+                throw new StackMoveError("Cannot apply portRemaps to stack '" + stackName + "': " + messageOf(error));
+            }
+        }
+    }
     interface DryRunPortContext {
         targetEntries: PortInventoryEntry[];
         localEntries: PortInventoryEntry[];
         localWarnings: PortInventoryWarning[];
+        targetIngress: PortIngressEntry[];
+        localIngress: PortIngressEntry[];
         plannedEntries: PortInventoryEntry[];
+        plannedIngress: PortIngressEntry[];
     }
     let portContext: DryRunPortContext | null = null;
     let portInventoryFailure: string | null = null;
@@ -232,16 +300,19 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
         // the capability keeps the pre-existing plan with no conflict check. A
         // target that advertised the capability but failed to return its inventory
         // fails closed (reported per stack) instead of planning without checks.
-        const targetInventory = await getNodePortInventory(runtime, target);
+        const targetInventory = await getNodePortInventory(runtime, target, { fresh: true });
         if (isPortInventoryUnreachable(targetInventory.status)) {
             portInventoryFailure = describeUnreachablePortInventory("target");
         } else if (isPortInventorySupported(targetInventory.status)) {
-            const localInventory = await getLocalPortInventory(runtime);
+            const localInventory = await getLocalPortInventory(runtime, { fresh: true });
             portContext = {
                 targetEntries: targetInventory.entries,
                 localEntries: localInventory.entries,
                 localWarnings: localInventory.warnings,
+                targetIngress: Array.isArray(targetInventory.ingress) ? targetInventory.ingress : [],
+                localIngress: Array.isArray(localInventory.ingress) ? localInventory.ingress : [],
                 plannedEntries: [],
+                plannedIngress: [],
             };
         }
     }
@@ -262,14 +333,46 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
                 results.push({ stackName, status: "failed", reason: portInventoryFailure });
                 continue;
             }
+            const hasStackRemap = Object.prototype.hasOwnProperty.call(remapMap, stackName);
             if (!portContext) {
+                if (hasStackRemap) {
+                    failedCount += 1;
+                    results.push({
+                        stackName,
+                        status: "failed",
+                        reason: "portRemap requires a target node that supports port-inventory",
+                    });
+                    continue;
+                }
                 results.push(preflight.mode ? { stackName, status: "planned", mode: preflight.mode } : { stackName, status: "planned" });
                 continue;
             }
-            const stackEntries = portContext.localEntries.filter((entry) => entry.stackName === stackName);
+            const stackEntries = portContext.localEntries.filter((entry) => entry.stackName === stackName && entry.declared !== false);
             const stackWarnings = portContext.localWarnings.filter((warning) => warning.stackName === stackName);
+            const stackIngress = portContext.localIngress.filter((entry) => entry.stackName === stackName);
             const occupied = [...portContext.targetEntries, ...portContext.plannedEntries];
-            const conflicts = findStackPortConflicts(stackEntries.map(portBindingFromEntry), occupied, {
+            const remapEntries: PortRemapEntry[] = hasStackRemap ? remapMap[stackName] : [];
+            const sourceBindings = stackEntries.map(portBindingFromEntry);
+            let effectiveBindings = sourceBindings;
+            if (remapEntries.length > 0) {
+                try {
+                    await verifySourceRemapApplicable(runtime, { stackName, source: "" }, remapEntries);
+                    const normalized = validatePortRemap(remapEntries, sourceBindings, occupied, { excludeStack: stackName });
+                    effectiveBindings = applyPortRemapToBindings(sourceBindings, normalized);
+                } catch (error) {
+                    failedCount += 1;
+                    const failedRow: DrainStackResult = { stackName, status: "failed", reason: messageOf(error) };
+                    if (stackWarnings.length > 0) {
+                        failedRow.warnings = stackWarnings;
+                    }
+                    results.push(failedRow);
+                    continue;
+                }
+            }
+            const conflicts = findStackPortConflicts(effectiveBindings, occupied, {
+                excludeStack: stackName,
+            });
+            const ingressConflicts = findIngressConflicts(stackIngress, [...portContext.targetIngress, ...portContext.plannedIngress], {
                 excludeStack: stackName,
             });
             if (hasActiveConflict(conflicts)) {
@@ -283,6 +386,9 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
                 if (stackWarnings.length > 0) {
                     failedRow.warnings = stackWarnings;
                 }
+                if (ingressConflicts.length > 0) {
+                    failedRow.ingressConflicts = ingressConflicts;
+                }
                 results.push(failedRow);
                 continue;
             }
@@ -293,14 +399,27 @@ export async function drainNode(runtime: Runtime, sink: TerminalSink, userId: nu
             if (stackWarnings.length > 0) {
                 row.warnings = stackWarnings;
             }
+            if (ingressConflicts.length > 0) {
+                row.ingressConflicts = ingressConflicts;
+            }
             results.push(row);
-            for (const entry of stackEntries) {
-                portContext.plannedEntries.push({ ...entry, running: true });
+            for (const binding of effectiveBindings) {
+                portContext.plannedEntries.push({ ...binding, stackName, running: true });
+            }
+            for (const entry of stackIngress) {
+                portContext.plannedIngress.push({ ...entry, running: true });
             }
             continue;
         }
+        const stackRemap = Object.prototype.hasOwnProperty.call(remapMap, stackName) ? remapMap[stackName] : undefined;
         try {
-            const result = await moveStack(runtime, sink, userId, { stackName, source: "", target, keepSource });
+            const result = await moveStack(runtime, sink, userId, {
+                stackName,
+                source: "",
+                target,
+                keepSource,
+                ...(stackRemap !== undefined ? { portRemap: stackRemap } : {}),
+            });
             moved += 1;
             results.push({ stackName, status: "moved", mode: result.mode === "v2" ? "v2" : "legacy" });
         } catch (error) {

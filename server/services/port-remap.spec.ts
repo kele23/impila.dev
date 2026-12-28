@@ -1,6 +1,24 @@
 import { describe, expect, it } from "vitest";
 import { extractComposePortBindings } from "./port-inventory";
-import { PortRemapError, applyPortRemapToCompose, applyPortRemapToFiles, parsePortRemapInput } from "./port-remap";
+import {
+    PortRemapError,
+    applyPortRemap,
+    applyPortRemapToCompose,
+    applyPortRemapToFiles,
+    parsePortRemapEnvironment,
+    parsePortRemapCarriedEnvironment,
+    parsePortRemapInput,
+    parsePortRemapTransfer,
+    resolvePortRemapEnvironment,
+} from "./port-remap";
+
+function composeWithShort(mapping: string): string {
+    return ["services:", "  web:", "    ports:", '      - "' + mapping + '"', ""].join("\n");
+}
+
+function composeWithLongPublished(published: string): string {
+    return ["services:", "  web:", "    ports:", "      - target: 80", "        published: " + published, ""].join("\n");
+}
 
 describe("parsePortRemapInput", () => {
     it("defaults missing input to an empty list and normalizes entries", () => {
@@ -147,13 +165,9 @@ describe("applyPortRemapToCompose", () => {
         expect(extractComposePortBindings(result).bindings.map((item) => item.hostPort)).toEqual(["9090", "9990"]);
     });
 
-    it("rejects variable-driven entries, non-matching entries and invalid ranges", () => {
-        const shortVariable = 'services:\n  web:\n    ports:\n      - "${PORT}:80"\n';
+    it("rejects unresolved variables, non-matching entries and invalid ranges", () => {
+        const shortVariable = composeWithShort("${PORT}:80");
         expect(() => applyPortRemapToCompose(shortVariable, [{ service: "web", hostPort: "8080", newHostPort: "9090" }])).toThrow(
-            /compose variable/,
-        );
-        const longVariable = "services:\n  web:\n    ports:\n      - target: 80\n        published: ${WEB_PORT:-8080}\n";
-        expect(() => applyPortRemapToCompose(longVariable, [{ service: "web", hostPort: "8080", newHostPort: "9090" }])).toThrow(
             /compose variable/,
         );
         const compose = 'services:\n  web:\n    ports:\n      - "8080:80"\n';
@@ -241,5 +255,320 @@ describe("applyPortRemapToFiles", () => {
         expect(() =>
             applyPortRemapToFiles({ "sub/compose.yaml": "services: {}\n" }, [{ service: "web", hostPort: "8080", newHostPort: "9090" }]),
         ).toThrow(/no root compose file/);
+    });
+});
+
+describe("variable-driven and mixed port remaps", () => {
+    const remap = [{ service: "web", protocol: "tcp" as const, hostPort: "8080", newHostPort: "9090" }];
+
+    it("remaps short-syntax single variable expressions through the stack .env", () => {
+        for (const mapping of ["${PORT}:80", "127.0.0.1:${PORT}:80", "$PORT:80", "${PORT:-8080}:80"]) {
+            const result = applyPortRemap(composeWithShort(mapping), remap, {
+                envText: "PORT=8080\n",
+                processEnvironment: {},
+            });
+            expect(result.compose).toBe(composeWithShort(mapping));
+            expect(result.compose).not.toContain("9090");
+            expect(result.env).toBe("PORT=9090\n");
+            expect(result.envChanged).toBe(true);
+        }
+    });
+
+    it("remaps long-syntax published variable expressions and creates .env for defaults", () => {
+        for (const published of ['"${PORT}"', '"${PORT:-8080}"', '"$PORT"']) {
+            const result = applyPortRemap(composeWithLongPublished(published), remap, {
+                envText: "PORT=8080\n",
+                processEnvironment: {},
+            });
+            expect(result.compose).toBe(composeWithLongPublished(published));
+            expect(result.env).toBe("PORT=9090\n");
+        }
+        const defaultOnly = applyPortRemap(composeWithLongPublished("${PORT:-8080}"), remap, {
+            envText: null,
+            processEnvironment: {},
+        });
+        expect(defaultOnly.compose).toBe(composeWithLongPublished("${PORT:-8080}"));
+        expect(defaultOnly.env).toBe("PORT=9090\n");
+        expect(defaultOnly.envChanged).toBe(true);
+    });
+
+    it("updates existing .env lines preserving comments, ordering, export prefix and quotes", () => {
+        const envText = '# keep this comment\nOTHER=1\nexport PORT="8080" # inline comment\n';
+        const result = applyPortRemap(composeWithShort("${PORT}:80"), remap, { envText, processEnvironment: {} });
+        expect(result.env).toBe('# keep this comment\nOTHER=1\nexport PORT="9090" # inline comment\n');
+        const plain = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: "PORT=8080 # note\n",
+            processEnvironment: {},
+        });
+        expect(plain.env).toBe("PORT=9090 # note\n");
+    });
+
+    it("refuses to remap a variable locked in the server process environment", () => {
+        expect(() =>
+            applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+                envText: "PORT=8080\n",
+                processEnvironment: { PORT: "8080" },
+            }),
+        ).toThrow(/compose variable 'PORT'.*locked in the server process environment/);
+    });
+
+    it("rejects compound and unsupported variable host-port expressions", () => {
+        for (const mapping of ["${A}-${B}:80", "${A}0:80", "${A:+x}:80", "${A?err}:80", "${A}${B}:80"]) {
+            expect(() =>
+                applyPortRemap(composeWithShort(mapping), remap, {
+                    envText: "A=8080\nB=9090\n",
+                    processEnvironment: {},
+                }),
+            ).toThrow(/Unsupported compose variable expression/);
+        }
+    });
+
+    it("rejects the same variable name elsewhere in the entry but allows independent variables", () => {
+        expect(() =>
+            applyPortRemap(composeWithShort("${PORT}:${PORT}"), remap, {
+                envText: "PORT=8080\n",
+                processEnvironment: {},
+            }),
+        ).toThrow(/also referenced elsewhere/);
+        const longSame = ["services:", "  web:", "    ports:", '      - target: "${PORT}"', '        published: "${PORT}"', ""].join("\n");
+        expect(() =>
+            applyPortRemap(longSame, remap, {
+                envText: "PORT=8080\n",
+                processEnvironment: {},
+            }),
+        ).toThrow(/also referenced elsewhere/);
+
+        const allowedShort = applyPortRemap(composeWithShort("${BIND}:${PORT}:80"), remap, {
+            envText: "BIND=127.0.0.1\nPORT=8080\n",
+            processEnvironment: {},
+        });
+        expect(allowedShort.compose).toBe(composeWithShort("${BIND}:${PORT}:80"));
+        expect(allowedShort.env).toBe("BIND=127.0.0.1\nPORT=9090\n");
+
+        const longIndependent = [
+            "services:",
+            "  web:",
+            "    ports:",
+            "      - target: 80",
+            '        published: "${PORT}"',
+            '        host_ip: "${BIND}"',
+            "",
+        ].join("\n");
+        const allowedLong = applyPortRemap(longIndependent, remap, {
+            envText: "BIND=127.0.0.1\nPORT=8080\n",
+            processEnvironment: {},
+        });
+        expect(allowedLong.compose).toBe(longIndependent);
+        expect(allowedLong.env).toBe("BIND=127.0.0.1\nPORT=9090\n");
+    });
+
+    it("requires every binding using a shared variable to be remapped to the same value", () => {
+        const shared = [
+            "services:",
+            "  web:",
+            "    ports:",
+            '      - "${SHARED}:80"',
+            "  api:",
+            "    ports:",
+            '      - "${SHARED}:81"',
+            "",
+        ].join("\n");
+        expect(() =>
+            applyPortRemap(shared, [{ service: "web", hostPort: "8080", newHostPort: "9090" }], {
+                envText: "SHARED=8080\n",
+                processEnvironment: {},
+            }),
+        ).toThrow(/compose variable 'SHARED' is used by another host port binding/);
+
+        const sameTarget = applyPortRemap(
+            shared,
+            [
+                { service: "web", hostPort: "8080", newHostPort: "9090" },
+                { service: "api", hostPort: "8080", newHostPort: "9090" },
+            ],
+            { envText: "SHARED=8080\n", processEnvironment: {} },
+        );
+        expect(sameTarget.env).toBe("SHARED=9090\n");
+        expect(sameTarget.compose).toBe(shared);
+
+        expect(() =>
+            applyPortRemap(
+                shared,
+                [
+                    { service: "web", hostPort: "8080", newHostPort: "9090" },
+                    { service: "api", hostPort: "8080", newHostPort: "9091" },
+                ],
+                { envText: "SHARED=8080\n", processEnvironment: {} },
+            ),
+        ).toThrow(/multiple host port bindings and must be remapped to the same host port/);
+    });
+
+    it("rewrites mixed literal and variable bindings of the same host port together", () => {
+        const mixed = ["services:", "  web:", "    ports:", '      - "8080:80"', '      - "${PORT}:81"', ""].join("\n");
+        const result = applyPortRemap(mixed, remap, { envText: "PORT=8080\n", processEnvironment: {} });
+        expect(result.compose).toContain("9090:80");
+        expect(result.compose).toContain("${PORT}:81");
+        expect(result.env).toBe("PORT=9090\n");
+        const bindings = extractComposePortBindings(result.compose, resolvePortRemapEnvironment(result.env)).bindings;
+        expect(bindings.filter((item) => item.service === "web").map((item) => item.hostPort)).toEqual(["9090", "9090"]);
+    });
+
+    it("updates or creates .env in the files map returned by applyPortRemapToFiles", () => {
+        const created = applyPortRemapToFiles({ "compose.yaml": composeWithShort("${PORT:-8080}:80") }, remap, {
+            processEnvironment: {},
+        });
+        expect(created["compose.yaml"]).toBe(composeWithShort("${PORT:-8080}:80"));
+        expect(created[".env"]).toBe("PORT=9090\n");
+
+        const updated = applyPortRemapToFiles({ "compose.yaml": composeWithShort("${PORT}:80"), ".env": "# keep\nPORT=8080\n" }, remap, {
+            processEnvironment: {},
+        });
+        expect(updated[".env"]).toBe("# keep\nPORT=9090\n");
+        expect(updated["compose.yaml"]).toBe(composeWithShort("${PORT}:80"));
+    });
+
+    it("resolves the environment with process > stack .env > global.env precedence", () => {
+        expect(resolvePortRemapEnvironment("A=stack\nB=stack\n", "A=global\nB=global\nC=global\n", { C: "process" })).toEqual({
+            A: "stack",
+            B: "stack",
+            C: "process",
+        });
+        expect(resolvePortRemapEnvironment("A=stack\n", "A=global\n", { A: "process" })).toEqual({ A: "process" });
+    });
+});
+
+describe("remap environment payloads and variable reference safety", () => {
+    const remap = [{ service: "web", protocol: "tcp" as const, hostPort: "8080", newHostPort: "9090" }];
+
+    it("resolves quoted values, export prefixes, tabs and CRLF like the shared dotenv parser", () => {
+        const exported = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: 'export\tPORT="8080" # comment\n',
+            processEnvironment: {},
+        });
+        expect(exported.env).toBe('export\tPORT="9090" # comment\n');
+        const tabs = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: "PORT\t=\t'8080' # note\n",
+            processEnvironment: {},
+        });
+        expect(tabs.env).toBe("PORT\t=\t'9090' # note\n");
+        const crlf = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: "PORT=8080\r\n",
+            processEnvironment: {},
+        });
+        expect(crlf.env).toBe("PORT=9090\r\n");
+    });
+
+    it("rejects a variable referenced anywhere else in the compose document", () => {
+        const cases = [
+            ["services:", "  web:", "    ports:", '      - "${PORT}:80"', "  api:", "    environment:", '      PORT: "${PORT}"', ""].join(
+                "\n",
+            ),
+            ["services:", "  web:", "    ports:", '      - "${PORT}:80"', "    command: 'echo ${PORT}'", ""].join("\n"),
+            ["services:", "  web:", "    ports:", '      - "${PORT}:80"', "    labels:", '      demo: "port=${PORT}"', ""].join("\n"),
+            ["services:", "  web:", "    ports:", '      - "${PORT}:${PORT}:80"', ""].join("\n"),
+            ["services:", "  web:", "    ports:", '      - "${PORT}:80"', "  api:", "    ports:", '      - "${PORT}:81"', ""].join("\n"),
+        ];
+        for (let index = 0; index < cases.length; index += 1) {
+            const compose = cases[index];
+            expect(() => applyPortRemap(compose, remap, { envText: "PORT=8080\n", processEnvironment: {} }), "case " + index).toThrow(
+                /compose variable 'PORT'/,
+            );
+        }
+    });
+
+    it("ignores $$-escaped variable references while still rejecting real references", () => {
+        const escaped = [
+            "services:",
+            "  web:",
+            "    ports:",
+            '      - "${PORT}:80"',
+            "    command: 'echo $$PORT'",
+            "    environment:",
+            '      LITERAL: "$$PORT"',
+            '      BRACED: "$${PORT}"',
+            "    labels:",
+            '      demo: "$$PORT"',
+            "",
+        ].join("\n");
+        const result = applyPortRemap(escaped, remap, { envText: "PORT=8080\n", processEnvironment: {} });
+        expect(result.compose).toBe(escaped);
+        expect(result.env).toBe("PORT=9090\n");
+
+        for (const reference of ["$$$PORT", "$$${PORT}"]) {
+            const compose = ["services:", "  web:", "    ports:", '      - "${PORT}:80"', "    command: 'echo " + reference + "'", ""].join(
+                "\n",
+            );
+            expect(() => applyPortRemap(compose, remap, { envText: "PORT=8080\n", processEnvironment: {} })).toThrow(
+                /compose variable 'PORT'/,
+            );
+        }
+    });
+
+    it("returns the source-resolved values of touched variables and applies carried values without target global.env", () => {
+        const fromGlobal = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: null,
+            globalEnvText: "PORT=8080\n",
+            processEnvironment: {},
+        });
+        expect(fromGlobal.env).toBe("PORT=9090\n");
+        expect(fromGlobal.carriedEnv).toEqual({ PORT: "8080" });
+
+        const carried = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: null,
+            globalEnvText: "PORT=7070\n",
+            environment: { PORT: "8080" },
+            processEnvironment: {},
+            lockEnvironment: {},
+        });
+        expect(carried.env).toBe("PORT=9090\n");
+        expect(carried.carriedEnv).toEqual({ PORT: "8080" });
+        expect(() =>
+            applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+                envText: null,
+                environment: { PORT: "8080" },
+                processEnvironment: {},
+                lockEnvironment: { PORT: "8080" },
+            }),
+        ).toThrow(/compose variable 'PORT'.*locked in the server process environment/);
+        const unlocked = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: "PORT=8080\n",
+            processEnvironment: {},
+            lockEnvironment: { OTHER: "1" },
+        });
+        expect(unlocked.env).toBe("PORT=9090\n");
+    });
+
+    it("validates bounded remap environment and transfer payloads", () => {
+        expect(parsePortRemapEnvironment(undefined)).toEqual({});
+        expect(parsePortRemapEnvironment({ PORT: "8080" })).toEqual({ PORT: "8080" });
+        expect(() => parsePortRemapEnvironment("8080")).toThrow(/plain object/);
+        expect(() => parsePortRemapEnvironment([])).toThrow(/plain object/);
+        expect(() => parsePortRemapEnvironment({ PORT: 80 })).toThrow(/Invalid value for variable 'PORT'/);
+        expect(() => parsePortRemapEnvironment({ PORT: "x".repeat(4097) })).toThrow(/Invalid value for variable 'PORT'/);
+        expect(() => parsePortRemapEnvironment({ "1BAD": "8080" })).toThrow(/Invalid variable name/);
+        const tooMany = Object.fromEntries(Array.from({ length: 201 }, (_v, i) => ["VAR_" + i, "1"]));
+        expect(() => parsePortRemapEnvironment(tooMany)).toThrow(/at most 200 variables/);
+
+        expect(parsePortRemapTransfer(undefined)).toBeNull();
+        expect(parsePortRemapTransfer([])).toBeNull();
+        expect(parsePortRemapTransfer([{ service: "web", hostPort: "8080", newHostPort: "9090" }])).toEqual({
+            portRemap: [{ service: "web", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
+            env: {},
+        });
+        expect(
+            parsePortRemapTransfer({
+                portRemap: [{ service: "web", hostPort: "8080", newHostPort: "9090" }],
+                env: { PORT: "8080" },
+            }),
+        ).toEqual({
+            portRemap: [{ service: "web", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
+            env: { PORT: "8080" },
+        });
+        expect(() => parsePortRemapTransfer({ portRemap: [], env: {}, extra: 1 })).toThrow(/Unknown field 'extra'/);
+        expect(() => parsePortRemapTransfer("8080")).toThrow(/object or an array/);
+
+        expect(parsePortRemapCarriedEnvironment({ env: { PORT: "8080" } })).toEqual({ PORT: "8080" });
+        expect(parsePortRemapCarriedEnvironment({ PORT: "8080" })).toEqual({ PORT: "8080" });
+        expect(() => parsePortRemapCarriedEnvironment({ env: { PORT: "8080" }, other: 1 })).toThrow(/Unknown field 'other'/);
     });
 });

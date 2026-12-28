@@ -607,6 +607,11 @@
                     "hint": "Retry the check to continue; nothing has been moved."
                 }
             },
+            "ingressConflicts": {
+                "title": "Ingress host warnings",
+                "count": "{count} ingress warning | {count} ingress warnings",
+                "target": "Conflicts with {stack} / {service} ({host})"
+            },
             "errors": {
                 "failed": "Could not move the stack.",
                 "timeout": "The move did not finish in time. It may still be running on the node; refresh to check its state.",
@@ -948,6 +953,8 @@
         "title": "Nodes",
         "subtitle": "This node and the other impila nodes paired with it.",
         "adminOnly": "Node management is limited to administrators.",
+        "portsAction": "Ports",
+        "portsActionFor": "View ports for {name}",
         "loading": "Loading node information…",
         "refresh": "Refresh",
         "status": {
@@ -1019,7 +1026,32 @@
                 "showMore": "Show {count} more",
                 "showFewer": "Show fewer",
                 "warningsTitle": "Port warnings",
-                "warningLine": "{stack}: {message}"
+                "warningLine": "{stack}: {message}",
+                "remapLabel": "New host port for {service}",
+                "remapHintRequired": "Required: this port is bound by a running stack on the destination.",
+                "remapHintOptional": "Optional: the conflicting stack is stopped. Leave empty to keep {hostPort}.",
+                "remapHintEditing": "Edit the new host port, then re-run the check.",
+                "remapPlaceholder": "e.g. 9090 or 9090-9092",
+                "useSuggestion": "Use {port}",
+                "suggested": "Suggested free port: {port}",
+                "remapErrors": {
+                    "required": "Enter a new host port for this binding.",
+                    "invalid": "Enter a port from 1 to 65535, or a start-end range.",
+                    "length": "The range must have the same number of ports as {hostPort}.",
+                    "unchanged": "Enter a host port different from {hostPort}.",
+                    "duplicate": "This new host port is already assigned by another remap for this stack."
+                },
+                "pendingChanges": "Remap changes have not been checked on the destination yet.",
+                "recheck": "Re-run check",
+                "dryRunFailedHint": "Fix the destination or re-run the check to continue.",
+                "plannedRemapsTitle": "Planned remaps",
+                "plannedRemapLine": "{service} {hostPort}/{protocol} → {newHostPort}",
+                "editRemap": "Edit",
+                "closeEdit": "Close",
+                "removeRemap": "Remove",
+                "ingressTitle": "Ingress hosts",
+                "ingressCount": "{count} ingress conflict | {count} ingress conflicts",
+                "ingressTarget": "{stack} / {service} ({host})"
             },
             "confirmTitle": "Drain stacks",
             "confirmMessage": "Move all managed stacks from this node to {target}? Each stack is stopped, moved and removed from this node. The drain stops at the first failure.",
@@ -1588,8 +1620,19 @@
         "ports": {
             "title": "Ports",
             "description": "Host ports published by managed stacks on this node and paired nodes.",
-            "summary": "Stacks: {stacks} · Ports: {ports}",
+            "summary": "Stacks: {stacks} · Ports: {ports} · Ingress: {ingress}",
             "conflictCount": "{count} conflicting port | {count} conflicting ports",
+            "ingressTitle": "Ingress hosts",
+            "ingressCount": "{count} ingress host | {count} ingress hosts",
+            "ingressConflictTarget": "Also on {stack} / {service}",
+            "ingressConflictTargetNode": "Also on {stack} / {service} on {node}",
+            "duplicateHostBadge": "Duplicate host",
+            "liveBadge": "Live",
+            "liveHint": "Observed on a running container but not declared in compose.",
+            "observedBadge": "Observed",
+            "observedHint": "Confirmed by a running container.",
+            "focusBanner": "Highlighted node: {name}",
+            "showAllNodes": "Show all nodes",
             "warnings": "Warnings",
             "refresh": "Refresh ports",
             "empty": "No nodes reported",

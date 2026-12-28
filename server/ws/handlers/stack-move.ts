@@ -78,6 +78,7 @@ const drainNodeHandler: RpcHandler = async (ctx, args, reply) => {
             dryRun: data.dryRun,
             keepSource: data.keepSource,
             stackNames: data.stacks ?? data.stackNames,
+            portRemaps: data.portRemaps,
         });
         reply({ ok: true, ...result });
     } catch (error) {

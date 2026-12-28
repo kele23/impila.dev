@@ -1,6 +1,7 @@
 import type { Runtime } from "../runtime";
 import { ValidationError } from "../util";
 import { log } from "../log";
+import { applyPortRemapToFiles, parsePortRemapTransfer } from "./port-remap";
 import type { TerminalSink } from "./terminals";
 
 function notifyStackList(runtime: Runtime): void {
@@ -17,9 +18,48 @@ function notifyStackList(runtime: Runtime): void {
 }
 
 /**
+ * Apply the optional target-side remap to imported files before anything is written.
+ * Variable-driven remaps use the carried source resolution and check the target
+ * process environment for locked variables (the target's global.env never changes
+ * how the original source binding resolves).
+ */
+function applyImportRemap(stackName: string, files: unknown, remap: unknown): unknown {
+    const transfer = parsePortRemapTransfer(remap);
+    if (!transfer || transfer.portRemap.length === 0) {
+        return files;
+    }
+    if (!files || typeof files !== "object" || Array.isArray(files)) {
+        throw new ValidationError("Stack files must be an object when applying a port remap");
+    }
+    const fileMap = files as Record<string, unknown>;
+    const textFiles: Record<string, string> = {};
+    for (const [rel, value] of Object.entries(fileMap)) {
+        if (typeof value !== "string") {
+            throw new ValidationError("Stack files must contain text content when applying a port remap");
+        }
+        textFiles[rel] = value;
+    }
+    const envText = Object.prototype.hasOwnProperty.call(textFiles, ".env") ? textFiles[".env"] : null;
+    try {
+        return applyPortRemapToFiles(textFiles, transfer.portRemap, {
+            envText,
+            globalEnvText: null,
+            environment: transfer.env,
+            processEnvironment: {},
+            lockEnvironment: process.env,
+        });
+    } catch (error) {
+        throw new ValidationError(
+            (error instanceof Error ? error.message : String(error)) || "Failed to apply the port remap on " + stackName,
+        );
+    }
+}
+
+/**
  * Import a stack's files on a node and create any optional data directories.
  * On a failed directory step the imported directory is removed so a failed
- * move does not leave a half-written stack on the target.
+ * move does not leave a half-written stack on the target. An optional remap
+ * transfer is validated and applied to the files before anything is written.
  */
 export async function importStackFiles(
     runtime: Runtime,
@@ -27,8 +67,10 @@ export async function importStackFiles(
     files: unknown,
     dirs: unknown,
     actor: { userId?: number },
+    remap?: unknown,
 ): Promise<void> {
-    await runtime.fileService.importStack(stackName, files, actor);
+    const targetFiles = applyImportRemap(stackName, files, remap);
+    await runtime.fileService.importStack(stackName, targetFiles, actor);
     if (dirs === undefined) {
         return;
     }
@@ -104,7 +146,8 @@ export async function importAndStartStack(
     stackName: string,
     files: unknown,
     actor: { userId?: number },
+    remap?: unknown,
 ): Promise<void> {
-    await importStackFiles(runtime, stackName, files, undefined, actor);
+    await importStackFiles(runtime, stackName, files, undefined, actor, remap);
     await startImportedStack(runtime, sink, stackName);
 }

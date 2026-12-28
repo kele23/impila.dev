@@ -46,6 +46,16 @@
                 </h2>
                 <div class="local-card-actions">
                     <BaseBadge :tone="statusTone(localStatus)" dot>{{ statusLabel(localStatus) }}</BaseBadge>
+                    <RouterLink
+                        v-if="isAdmin && local"
+                        :to="{ path: '/ops', query: { tab: 'ports', node: local.nodeId } }"
+                        class="btn btn-secondary btn-sm"
+                        :aria-label="$t('nodes.portsActionFor', { name: local.name || local.nodeId })"
+                        data-cy="local-ports-link"
+                    >
+                        <Icon name="list" :size="15" />
+                        <span>{{ $t("nodes.portsAction") }}</span>
+                    </RouterLink>
                     <BaseButton
                         v-if="isAdmin"
                         size="sm"
@@ -271,7 +281,7 @@
                             <Icon name="server" :size="15" class="nearby-icon" />
                             <h3 class="peer-name">{{ node.name || node.nodeId }}</h3>
                         </div>
-                        <div class="peer-actions">
+                        <div v-if="isAdmin" class="peer-actions">
                             <span class="nearby-use-hint">{{ $t("nodes.nearby.useHint") }}</span>
                             <BaseButton
                                 size="sm"
@@ -324,32 +334,44 @@
                             <BaseBadge :tone="statusTone(peer.status)">{{ statusLabel(peer.status) }}</BaseBadge>
                         </div>
                         <div v-if="isAdmin" class="peer-actions">
-                            <span v-if="pingLatency[peer.nodeId] !== undefined" class="ping-latency mono" role="status">
-                                {{ $t("nodes.peers.latency", { ms: pingLatency[peer.nodeId] }) }}
-                            </span>
-                            <BaseButton
-                                size="sm"
-                                variant="secondary"
-                                icon="activity"
-                                :loading="pingingId === peer.nodeId"
-                                :disabled="!online || pingingId !== null || peer.status !== 'online'"
-                                @click="ping(peer)"
+                            <RouterLink
+                                v-if="isAdmin"
+                                :to="{ path: '/ops', query: { tab: 'ports', node: peer.nodeId } }"
+                                class="btn btn-secondary btn-sm"
+                                :aria-label="$t('nodes.portsActionFor', { name: peer.name || peer.nodeId })"
+                                data-cy="peer-ports-link"
                             >
-                                {{ $t("nodes.peers.ping") }}
-                            </BaseButton>
-                            <BaseButton size="sm" variant="secondary" icon="edit" :disabled="!online" @click="openEdit(peer)">
-                                {{ $t("nodes.peers.edit") }}
-                            </BaseButton>
-                            <BaseButton
-                                size="sm"
-                                variant="danger"
-                                icon="trash"
-                                :loading="revokingId === peer.nodeId"
-                                :disabled="!online || revokingId !== null"
-                                @click="revoke(peer)"
-                            >
-                                {{ $t("nodes.peers.revoke") }}
-                            </BaseButton>
+                                <Icon name="list" :size="15" />
+                                <span>{{ $t("nodes.portsAction") }}</span>
+                            </RouterLink>
+                            <template v-if="isAdmin">
+                                <span v-if="pingLatency[peer.nodeId] !== undefined" class="ping-latency mono" role="status">
+                                    {{ $t("nodes.peers.latency", { ms: pingLatency[peer.nodeId] }) }}
+                                </span>
+                                <BaseButton
+                                    size="sm"
+                                    variant="secondary"
+                                    icon="activity"
+                                    :loading="pingingId === peer.nodeId"
+                                    :disabled="!online || pingingId !== null || peer.status !== 'online'"
+                                    @click="ping(peer)"
+                                >
+                                    {{ $t("nodes.peers.ping") }}
+                                </BaseButton>
+                                <BaseButton size="sm" variant="secondary" icon="edit" :disabled="!online" @click="openEdit(peer)">
+                                    {{ $t("nodes.peers.edit") }}
+                                </BaseButton>
+                                <BaseButton
+                                    size="sm"
+                                    variant="danger"
+                                    icon="trash"
+                                    :loading="revokingId === peer.nodeId"
+                                    :disabled="!online || revokingId !== null"
+                                    @click="revoke(peer)"
+                                >
+                                    {{ $t("nodes.peers.revoke") }}
+                                </BaseButton>
+                            </template>
                         </div>
                     </div>
                     <dl class="facts peer-facts">
@@ -416,6 +438,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { renderSVG } from "uqr";
+import { RouterLink } from "vue-router";
 import NodeDrainModal from "../components/nodes/NodeDrainModal.vue";
 import ScopeChecklist from "../components/nodes/ScopeChecklist.vue";
 import { copyText } from "../components/terminal/clipboard";

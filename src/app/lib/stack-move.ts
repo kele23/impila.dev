@@ -1,5 +1,6 @@
 import { emitTopAck } from "./socket";
 import type { MoveStackInput, MoveStackRes, PeerStatus, SelectOption } from "./types";
+import type { IngressConflict } from "../../../common/ports";
 
 /** Guard for local-only requests; real cross-node moves use the long budget below. */
 export const MOVE_STACK_TIMEOUT_MS = 10 * 60 * 1000;
@@ -65,6 +66,13 @@ export function moveProgressLabel(progress: MoveProgress | null | undefined, tra
     const key = `stacks.move.progress.phases.${progress.phase}`;
     const translated = translateFn(key);
     return translated === key ? progress.phase : translated;
+}
+
+/** Stable key for a duplicate ingress hostname warning reported by the move preflight. */
+export function ingressConflictKey(
+    conflict: Pick<IngressConflict, "service" | "host" | "source"> & { nodeId?: string; stackName?: string },
+): string {
+    return [conflict.nodeId ?? "", conflict.stackName ?? "", conflict.service, conflict.host, conflict.source].join("\u0000");
 }
 
 function timeoutResult<T extends MoveStackRes>(key: string): T {

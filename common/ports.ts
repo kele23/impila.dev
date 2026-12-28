@@ -25,6 +25,14 @@ export interface PortInventoryEntry extends PortBinding {
     stackName: string;
     /** True when the stack is running on the node that owns the entry. */
     running: boolean;
+    /**
+     * False when the entry was observed on a running container but is not declared
+     * in the compose configuration (for example host-network containers or extra
+     * bindings). Absent means declared.
+     */
+    declared?: boolean;
+    /** True when a running container currently binds this host port (live discovery). */
+    observed?: boolean;
 }
 
 export interface PortInventoryWarning {
@@ -49,6 +57,41 @@ export interface PortConflict {
     /** Free host port with the same range length suggested on the target, when computable. */
     suggestedPort?: string;
 }
+
+/** One ingress hostname declared by a compose service through proxy labels. */
+export interface PortIngressEntry {
+    stackName: string;
+    service: string;
+    /** Lower-case hostname without a trailing dot. */
+    host: string;
+    source: "traefik" | "caddy";
+    running: boolean;
+    /** Node that owns the stack (distinguishes same-named stacks on different nodes). */
+    nodeId?: string;
+}
+
+export interface IngressConflictTarget {
+    stackName: string;
+    service: string;
+    host: string;
+    running: boolean;
+    nodeId?: string;
+}
+
+/** Ingress hostname declared by the source stack that another stack also routes. */
+export interface IngressConflict {
+    /** Stack that declares this ingress hostname. */
+    stackName: string;
+    /** Node of the declaring stack, when known. */
+    nodeId?: string;
+    service: string;
+    host: string;
+    source: "traefik" | "caddy";
+    conflicts: IngressConflictTarget[];
+}
+
+/** Per-stack remap map accepted by drainNode and the drain UI. */
+export type PortRemapMap = Record<string, PortRemapEntry[]>;
 
 /** Maximum number of remap entries accepted for one move. */
 export const MAX_PORT_REMAP_ENTRIES = 50;
@@ -457,4 +500,82 @@ export function findPortConflicts(
 /** True when a conflict involves at least one running target stack (blocks moves). */
 export function hasActiveConflict(conflicts: readonly PortConflict[]): boolean {
     return conflicts.some((conflict) => conflict.conflicts.some((target) => target.running));
+}
+
+/** Normalize an ingress hostname for comparisons (trim, lower-case, no trailing dot). */
+export function normalizeIngressHost(value: unknown): string {
+    if (typeof value !== "string") {
+        return "";
+    }
+    return value.trim().toLowerCase().replace(/\.$/, "");
+}
+
+/** True when an ingress conflict involves at least one running target stack. */
+export function hasActiveIngressConflict(conflicts: readonly IngressConflict[]): boolean {
+    return conflicts.some((conflict) => conflict.conflicts.some((target) => target.running));
+}
+
+/**
+ * Compare the ingress hostnames of a stack with the ingress entries already on the
+ * target and return one row per duplicate host. Matching is exact after
+ * normalization (wildcard hosts are compared literally).
+ */
+export function findIngressConflicts(
+    source: readonly PortIngressEntry[],
+    occupied: readonly PortIngressEntry[],
+    options: { excludeStack?: string; excludeNodeId?: string } = {},
+): IngressConflict[] {
+    const targets = occupied.filter((entry) => {
+        if (entry.nodeId !== undefined) {
+            return true;
+        }
+        if (options.excludeStack === undefined || entry.stackName !== options.excludeStack) {
+            return true;
+        }
+        return options.excludeNodeId !== undefined;
+    });
+    const consolidated = new Map<string, IngressConflict>();
+    for (const entry of source) {
+        const host = normalizeIngressHost(entry.host);
+        if (!host) {
+            continue;
+        }
+        const key = [entry.nodeId ?? "", entry.stackName, entry.service, entry.source, host].join("\u0000");
+        let row = consolidated.get(key);
+        if (!row) {
+            row = { stackName: entry.stackName, service: entry.service, host, source: entry.source, conflicts: [] };
+            if (entry.nodeId !== undefined) {
+                row.nodeId = entry.nodeId;
+            }
+            consolidated.set(key, row);
+        }
+        for (const target of targets) {
+            if (target.stackName === entry.stackName && (target.nodeId ?? "") === (entry.nodeId ?? "")) {
+                continue;
+            }
+            if (normalizeIngressHost(target.host) !== host) {
+                continue;
+            }
+            const seen = row.conflicts.some(
+                (item) =>
+                    item.stackName === target.stackName &&
+                    (item.nodeId ?? "") === (target.nodeId ?? "") &&
+                    item.service === target.service &&
+                    item.host === host,
+            );
+            if (!seen) {
+                const conflict: IngressConflictTarget = {
+                    stackName: target.stackName,
+                    service: target.service,
+                    host,
+                    running: target.running === true,
+                };
+                if (target.nodeId !== undefined) {
+                    conflict.nodeId = target.nodeId;
+                }
+                row.conflicts.push(conflict);
+            }
+        }
+    }
+    return [...consolidated.values()].filter((row) => row.conflicts.length > 0);
 }
