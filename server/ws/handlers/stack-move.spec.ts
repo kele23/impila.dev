@@ -16,8 +16,13 @@ const drainMocks = vi.hoisted(() => ({
     drainNode: vi.fn(),
 }));
 
+const portsMocks = vi.hoisted(() => ({
+    previewMoveStackPorts: vi.fn(),
+}));
+
 vi.mock("../../services/stack-move", () => moveMocks);
 vi.mock("../../services/drain", () => drainMocks);
+vi.mock("../../services/port-inventory", () => portsMocks);
 
 function makeContext(options: { userID?: number } = {}) {
     const requireUser = vi.fn((userId?: number) => {
@@ -42,8 +47,9 @@ async function call(handler: RpcHandler | undefined, ctx: RpcContext, args: unkn
 }
 
 describe("stack move WS handlers", () => {
-    it("exposes moveStack and drainNode handlers", () => {
+    it("exposes moveStack, previewMoveStackPorts and drainNode handlers", () => {
         expect(stackMoveHandlers.moveStack).toBeTypeOf("function");
+        expect(stackMoveHandlers.previewMoveStackPorts).toBeTypeOf("function");
         expect(stackMoveHandlers.drainNode).toBeTypeOf("function");
     });
 
@@ -61,6 +67,7 @@ describe("stack move WS handlers", () => {
             target: "peer-a",
             copyData: false,
             keepSource: true,
+            portRemap: undefined,
         });
         expect(requireUser).toHaveBeenCalledWith(7);
 
@@ -71,7 +78,69 @@ describe("stack move WS handlers", () => {
             target: "peer-b",
             copyData: undefined,
             keepSource: undefined,
+            portRemap: undefined,
         });
+
+        const portRemap = [{ service: "app", hostPort: "8080", newHostPort: "9090" }];
+        await call(stackMoveHandlers.moveStack, ctx, [{ stackName: "api", target: "peer-b", portRemap }]);
+        expect(moveMocks.moveStack).toHaveBeenLastCalledWith(ctx.runtime, ctx.session, 7, {
+            stackName: "api",
+            source: "",
+            target: "peer-b",
+            copyData: undefined,
+            keepSource: undefined,
+            portRemap,
+        });
+    });
+
+    it("previews move ports through the service with strict request validation", async () => {
+        const { ctx, requireUser } = makeContext({ userID: 7 });
+        const preview = {
+            supported: true,
+            conflicts: [
+                {
+                    service: "app",
+                    protocol: "tcp",
+                    hostPort: "8080",
+                    hostIp: null,
+                    conflicts: [{ stackName: "busy", service: "api", hostPort: "8080", hostIp: null, running: true }],
+                    suggestedPort: "8081",
+                },
+            ],
+            sourceWarnings: [{ stackName: "web", message: "unresolved" }],
+            targetWarnings: [],
+        };
+        portsMocks.previewMoveStackPorts.mockResolvedValue(preview);
+        const replies = await call(stackMoveHandlers.previewMoveStackPorts, ctx, [{ stackName: "web", target: "peer-a" }]);
+        expect(replies).toEqual([{ ok: true, ...preview }]);
+        expect(portsMocks.previewMoveStackPorts).toHaveBeenCalledWith(ctx.runtime, 7, {
+            stackName: "web",
+            source: "",
+            target: "peer-a",
+        });
+        expect(requireUser).toHaveBeenCalledWith(7);
+
+        portsMocks.previewMoveStackPorts.mockClear();
+        expect(
+            await call(stackMoveHandlers.previewMoveStackPorts, ctx, [
+                { stackName: "web", source: "peer-b", target: "peer-a", extra: true },
+            ]),
+        ).toEqual([{ ok: false, msg: "Unknown request field: extra" }]);
+        expect(await call(stackMoveHandlers.previewMoveStackPorts, ctx, [{ target: "peer-a" }])).toEqual([
+            { ok: false, msg: "stackName must be a non-empty string" },
+        ]);
+        expect(await call(stackMoveHandlers.previewMoveStackPorts, ctx, [{ stackName: "web", source: 1, target: "peer-a" }])).toEqual([
+            { ok: false, msg: "Source and target nodes must be strings" },
+        ]);
+        expect(await call(stackMoveHandlers.previewMoveStackPorts, ctx, [["bad"]])).toEqual([
+            { ok: false, msg: "Request data must be an object" },
+        ]);
+        expect(portsMocks.previewMoveStackPorts).not.toHaveBeenCalled();
+
+        portsMocks.previewMoveStackPorts.mockRejectedValue(new Error("permission denied"));
+        expect(await call(stackMoveHandlers.previewMoveStackPorts, ctx, [{ stackName: "web", target: "peer-a" }])).toEqual([
+            { ok: false, msg: "permission denied" },
+        ]);
     });
 
     it("reports moveStack failures and rejects non-object request data", async () => {
@@ -96,8 +165,12 @@ describe("stack move WS handlers", () => {
         expect(await call(stackMoveHandlers.drainNode, ctx, [{ target: "peer-a" }])).toEqual([
             { ok: false, msg: "You are not logged in." },
         ]);
+        expect(await call(stackMoveHandlers.previewMoveStackPorts, ctx, [{ stackName: "web", target: "peer-a" }])).toEqual([
+            { ok: false, msg: "You are not logged in." },
+        ]);
         expect(moveMocks.moveStack).not.toHaveBeenCalled();
         expect(drainMocks.drainNode).not.toHaveBeenCalled();
+        expect(portsMocks.previewMoveStackPorts).not.toHaveBeenCalled();
     });
 
     it("drains with stacks or legacy stackNames and returns the result verbatim", async () => {

@@ -74,6 +74,26 @@ describe("stack move RPC wrapper", () => {
         });
     });
 
+    it("includes portRemap only when entries are present", async () => {
+        emitTopAck.mockResolvedValue({ ok: true, stackName: "demo", source: "", target: "node-b" });
+        await moveStack({ stackName: "demo", source: "", target: "node-b", portRemap: [] });
+        expect(emitTopAck).toHaveBeenLastCalledWith("moveStack", {
+            stackName: "demo",
+            source: "",
+            target: "node-b",
+            copyData: false,
+        });
+        const portRemap = [{ service: "web", protocol: "tcp" as const, hostPort: "8080", newHostPort: "9090" }];
+        await moveStack({ stackName: "demo", source: "", target: "node-b", portRemap });
+        expect(emitTopAck).toHaveBeenLastCalledWith("moveStack", {
+            stackName: "demo",
+            source: "",
+            target: "node-b",
+            copyData: false,
+            portRemap,
+        });
+    });
+
     it("uses a ten-minute budget for a local-only request and maps timeout and rejection to translated errors", async () => {
         expect(MOVE_STACK_TIMEOUT_MS).toBe(600000);
         vi.useFakeTimers();

@@ -52,6 +52,8 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     terminalResize: "admin",
     // Inventory exposes host paths and system details, so it requires admin.
     nodeInventory: "admin",
+    // Host port bindings include stack and service names, so they require admin.
+    nodePorts: "admin",
 
     // snapshots (agent events)
     snapshotTargets: "read",

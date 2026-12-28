@@ -72,6 +72,8 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "getOAuthConsentRequest",
     "decideOAuthConsent",
     "moveStack",
+    // Mirrors moveStack authorization (manage source + create target with tags), read-only.
+    "previewMoveStackPorts",
     // File handlers enforce per-stack view/manage grants inside the handler.
     "listStackDir",
     "readStackFile",

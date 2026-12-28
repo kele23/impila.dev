@@ -314,6 +314,8 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
   verification and optional start, through the peer-only `migrationRestore` event (admin peer
   scope, owner derived from the calling peer session). Stack files and volume data are now
   moved; the legacy 1 GiB / 5000-entry limits and `copyData` text mode do not apply to v2.
+  `migrationRestore` takes an optional 4th argument `portRemap` (see docs/PORTS.md): the
+  target rewrites the restored compose file before validating and starting it.
 - **keepSource / clone** (`keepSource: true`): the target stack is created and started while
   the source stack and its tags are left in place; the staged snapshot is still removed
   afterwards. `keepSource` is rejected for legacy-only targets instead of silently dropping

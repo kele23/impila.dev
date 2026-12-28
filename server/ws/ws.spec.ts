@@ -46,8 +46,14 @@ const opsWsMocks = vi.hoisted(() => ({
     runOpsHygiene: vi.fn(),
 }));
 
+const portsWsMocks = vi.hoisted(() => ({
+    getOpsPorts: vi.fn(),
+    previewMoveStackPorts: vi.fn(),
+}));
+
 vi.mock("../services/stack-move", () => stackMoveWsMocks);
 vi.mock("../services/drain", () => drainWsMocks);
+vi.mock("../services/port-inventory", () => portsWsMocks);
 vi.mock("../services/ops-config", () => opsWsMocks);
 vi.mock("../services/ops-alerts", () => opsWsMocks);
 vi.mock("../services/ops-runs", () => opsWsMocks);
@@ -217,6 +223,7 @@ describe("WS envelope handling", () => {
             "testAlertChannel",
             "runOpsTask",
             "getOpsInventory",
+            "getOpsPorts",
         ];
         const nonAdmin = new FakeSession();
         nonAdmin.userID = 2;
@@ -250,6 +257,7 @@ describe("WS envelope handling", () => {
         opsWsMocks.getOpsInventory.mockResolvedValue([{ nodeId: "local", status: "local" }]);
         opsWsMocks.runOpsHygiene.mockResolvedValue({ id: 3, kind: "prune" });
         opsWsMocks.runOpsPolicyTick.mockResolvedValue(undefined);
+        portsWsMocks.getOpsPorts.mockResolvedValue([{ nodeId: "local", status: "local", entries: [], warnings: [] }]);
         send(admin, { t: "call", id: 200, event: "getOpsConfig", args: [] });
         send(admin, { t: "call", id: 201, event: "listAlertEvents", args: [{ limit: 5, kind: "backup-failed" }] });
         send(admin, { t: "call", id: 202, event: "listOpsRuns", args: [{ limit: 10, kind: "prune" }] });
@@ -257,6 +265,7 @@ describe("WS envelope handling", () => {
         send(admin, { t: "call", id: 204, event: "runOpsTask", args: [{ task: "update-check" }] });
         send(admin, { t: "call", id: 205, event: "runOpsTask", args: [{ task: "prune" }] });
         send(admin, { t: "call", id: 206, event: "getOpsInventory", args: [] });
+        send(admin, { t: "call", id: 207, event: "getOpsPorts", args: [] });
         await flush();
         expect([...admin.acks].sort((a, b) => a.id - b.id)).toEqual([
             { id: 200, args: [{ ok: true, config }] },
@@ -266,6 +275,10 @@ describe("WS envelope handling", () => {
             { id: 204, args: [{ ok: true, task: "update-check", run: null }] },
             { id: 205, args: [{ ok: true, task: "prune", run: { id: 3, kind: "prune" } }] },
             { id: 206, args: [{ ok: true, inventory: [{ nodeId: "local", status: "local" }] }] },
+            {
+                id: 207,
+                args: [{ ok: true, nodes: [{ nodeId: "local", status: "local", entries: [], warnings: [] }] }],
+            },
         ]);
         expect(opsWsMocks.runOpsPolicyTick).toHaveBeenCalledWith(admin.runtime, expect.any(Date), { manual: true });
         expect(opsWsMocks.runOpsHygiene).toHaveBeenCalledWith(admin.runtime, expect.any(Date), { manual: true });
@@ -298,11 +311,28 @@ describe("WS envelope handling", () => {
             target: "peer-a",
             copyData: undefined,
             keepSource: true,
+            portRemap: undefined,
         });
         expect(session.acks.at(-1)).toEqual({
             id: 21,
             args: [{ ok: true, stackName: "web", source: "", target: "peer-a", mode: "v2" }],
         });
+
+        const preview = { supported: true, conflicts: [], sourceWarnings: [], targetWarnings: [] };
+        portsWsMocks.previewMoveStackPorts.mockResolvedValue(preview);
+        send(session, {
+            t: "call",
+            id: 23,
+            event: "previewMoveStackPorts",
+            args: [{ stackName: "web", source: "peer-a", target: "peer-b" }],
+        });
+        await flush();
+        expect(portsWsMocks.previewMoveStackPorts).toHaveBeenCalledWith(session.runtime, 2, {
+            stackName: "web",
+            source: "peer-a",
+            target: "peer-b",
+        });
+        expect(session.acks.at(-1)).toEqual({ id: 23, args: [{ ok: true, ...preview }] });
 
         const drain = {
             target: "peer-a",

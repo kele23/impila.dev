@@ -23,6 +23,7 @@ import { snapshotHandlers } from "../ws/handlers/snapshots";
 import { migrationHandlers } from "../ws/handlers/migration";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
+import { nodePortsHandlers } from "../ws/handlers/ops-ports";
 import { generateNodeKeys, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
 import { PeerSession } from "./session";
@@ -582,13 +583,14 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("setSnapshotSchedule")).toBe("write");
         expect(requiredPeerScope("deleteSnapshotSchedule")).toBe("write");
         expect(requiredPeerScope("nodeInventory")).toBe("admin");
+        expect(requiredPeerScope("nodePorts")).toBe("admin");
         expect(requiredPeerScope("migrationRestore")).toBe("admin");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(59);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(60);
     });
 
     it("covers every stack, file, snapshot, terminal and inventory handler with a scope", () => {
@@ -602,6 +604,7 @@ describe("peer event scopes", () => {
             ...Object.keys(migrationHandlers),
             ...Object.keys(terminalHandlers),
             ...Object.keys(nodeInventoryHandlers),
+            ...Object.keys(nodePortsHandlers),
         ]) {
             expect(requiredPeerScope(event), event).toBeDefined();
         }
@@ -1143,9 +1146,9 @@ describe("PeerManager", () => {
             t: "info",
             name: "A",
             version: "1.5.0",
-            capabilities: ["snapshot-store", "move-v2", "move-v2"],
+            capabilities: [...PEER_CAPABILITIES, "move-v2"],
         });
-        await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 2);
+        await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === PEER_CAPABILITIES.length);
         expect(b.manager.listPayload().peers[0]?.capabilities).toEqual(PEER_CAPABILITIES);
         expect(b.peerService.get("node-a")?.capabilities).toBe(JSON.stringify(PEER_CAPABILITIES));
 

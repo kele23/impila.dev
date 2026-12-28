@@ -80,6 +80,127 @@ describe("node drain RPC wrapper", () => {
         });
     });
 
+    it("carries normalized per-stack port conflicts and keeps stacks without conflicts unchanged", async () => {
+        emitTopAck.mockResolvedValue({
+            ok: true,
+            target: "node-b",
+            dryRun: true,
+            stacks: [
+                {
+                    stackName: "alpha",
+                    status: "failed",
+                    reason: "Port conflict",
+                    conflicts: [
+                        {
+                            service: "web",
+                            protocol: "tcp",
+                            hostPort: "8080",
+                            hostIp: "0.0.0.0",
+                            conflicts: [{ stackName: "blog", service: "app", hostPort: "8080", hostIp: "", running: true }],
+                            suggestedPort: "9090",
+                        },
+                        { service: "", protocol: "tcp", hostPort: "8081", conflicts: [] },
+                    ],
+                },
+                {
+                    stackName: "beta",
+                    status: "planned",
+                    conflicts: [
+                        {
+                            service: "api",
+                            protocol: "tcp",
+                            hostPort: "9000",
+                            hostIp: null,
+                            conflicts: [{ stackName: "old", service: "site", hostPort: "9000", hostIp: "127.0.0.1", running: false }],
+                        },
+                    ],
+                },
+                { stackName: "gamma", status: "planned", conflicts: "bogus" },
+            ],
+            moved: 0,
+            failed: 1,
+            stopped: false,
+        });
+
+        const res = await drainNode({ target: "node-b", dryRun: true });
+
+        expect(res.stacks).toEqual([
+            {
+                stackName: "alpha",
+                status: "failed",
+                reason: "Port conflict",
+                conflicts: [
+                    {
+                        service: "web",
+                        protocol: "tcp",
+                        hostPort: "8080",
+                        hostIp: null,
+                        conflicts: [{ stackName: "blog", service: "app", hostPort: "8080", hostIp: null, running: true }],
+                        suggestedPort: "9090",
+                    },
+                ],
+            },
+            {
+                stackName: "beta",
+                status: "planned",
+                conflicts: [
+                    {
+                        service: "api",
+                        protocol: "tcp",
+                        hostPort: "9000",
+                        hostIp: null,
+                        conflicts: [{ stackName: "old", service: "site", hostPort: "9000", hostIp: "127.0.0.1", running: false }],
+                    },
+                ],
+            },
+            { stackName: "gamma", status: "planned" },
+        ]);
+    });
+
+    it("normalizes per-stack port warnings and drops malformed entries", async () => {
+        emitTopAck.mockResolvedValue({
+            ok: true,
+            target: "node-b",
+            dryRun: true,
+            stacks: [
+                {
+                    stackName: "alpha",
+                    status: "planned",
+                    warnings: [
+                        { stackName: "alpha", message: "  Port entry with an unresolved variable was skipped.  " },
+                        { stackName: "", message: "Global port warning" },
+                        { stackName: "alpha", message: "" },
+                        { stackName: "alpha", message: 42 },
+                        null,
+                        "bogus",
+                    ],
+                },
+                { stackName: "beta", status: "planned", warnings: [] },
+                { stackName: "gamma", status: "failed", warnings: "bogus" },
+                { stackName: "delta", status: "planned" },
+            ],
+            moved: 0,
+            failed: 0,
+            stopped: false,
+        });
+
+        const res = await drainNode({ target: "node-b", dryRun: true });
+
+        expect(res.stacks).toEqual([
+            {
+                stackName: "alpha",
+                status: "planned",
+                warnings: [
+                    { stackName: "alpha", message: "Port entry with an unresolved variable was skipped." },
+                    { stackName: "", message: "Global port warning" },
+                ],
+            },
+            { stackName: "beta", status: "planned" },
+            { stackName: "gamma", status: "failed" },
+            { stackName: "delta", status: "planned" },
+        ]);
+    });
+
     it("uses a twelve-hour timeout and maps timeout and rejection to translated errors", async () => {
         expect(DRAIN_NODE_TIMEOUT_MS).toBe(12 * 60 * 60 * 1000);
         vi.useFakeTimers();

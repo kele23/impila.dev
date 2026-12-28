@@ -1,0 +1,247 @@
+import { describe, expect, it } from "vitest";
+import {
+    MAX_PORT_REMAP_ENTRIES,
+    bindingsConflict,
+    findPortConflicts,
+    hasActiveConflict,
+    isWildcardHostIp,
+    normalizeHostIp,
+    normalizePortProtocol,
+    parseLongPortMapping,
+    parsePortRangeText,
+    parseShortPortMapping,
+    suggestHostPort,
+    validateRemapHostPort,
+    type PortBinding,
+    type PortInventoryEntry,
+} from "./ports";
+
+function binding(partial: Partial<PortBinding> = {}): PortBinding {
+    return {
+        service: "app",
+        protocol: "tcp",
+        hostIp: null,
+        hostStart: 8080,
+        hostEnd: 8080,
+        hostPort: "8080",
+        ...partial,
+    };
+}
+
+function entry(stackName: string, partial: Partial<PortInventoryEntry> = {}): PortInventoryEntry {
+    return { ...binding(), stackName, running: false, ...partial };
+}
+
+describe("port protocol and address helpers", () => {
+    it("normalizes protocols and defaults missing values to tcp", () => {
+        expect(normalizePortProtocol(undefined)).toBe("tcp");
+        expect(normalizePortProtocol(null)).toBe("tcp");
+        expect(normalizePortProtocol("")).toBe("tcp");
+        expect(normalizePortProtocol(" UDP ")).toBe("udp");
+        expect(normalizePortProtocol("sctp")).toBe("sctp");
+        expect(normalizePortProtocol("icmp")).toBeNull();
+        expect(normalizePortProtocol(42)).toBeNull();
+    });
+
+    it("normalizes bind addresses and recognizes wildcards", () => {
+        expect(normalizeHostIp(null)).toBeNull();
+        expect(normalizeHostIp("")).toBeNull();
+        expect(normalizeHostIp("0.0.0.0")).toBeNull();
+        expect(normalizeHostIp("::")).toBeNull();
+        expect(normalizeHostIp("[::]")).toBeNull();
+        expect(normalizeHostIp("[::1]")).toBe("::1");
+        expect(normalizeHostIp("FE80::1")).toBe("fe80::1");
+        expect(normalizeHostIp("127.0.0.1")).toBe("127.0.0.1");
+        expect(normalizeHostIp(123)).toBeNull();
+        expect(normalizeHostIp("0:0:0:0:0:0:0:0")).toBeNull();
+        expect(normalizeHostIp("::0")).toBeNull();
+        expect(normalizeHostIp("[0:0:0:0:0:0:0:0]")).toBeNull();
+        expect(normalizeHostIp("2001:0DB8:0:0:0:0:0:1")).toBe("2001:db8::1");
+        expect(normalizeHostIp("[2001:db8::1]")).toBe("2001:db8::1");
+        expect(isWildcardHostIp(null)).toBe(true);
+        expect(isWildcardHostIp("0.0.0.0")).toBe(true);
+        expect(isWildcardHostIp("::")).toBe(true);
+        expect(isWildcardHostIp("0:0:0:0:0:0:0:0")).toBe(true);
+        expect(isWildcardHostIp("[0:0:0:0:0:0:0:0]")).toBe(true);
+        expect(isWildcardHostIp("::0")).toBe(true);
+        expect(isWildcardHostIp("0:0:0:0:0:0:0:1")).toBe(false);
+        expect(isWildcardHostIp("127.0.0.1")).toBe(false);
+    });
+
+    it("parses bounded host port ranges", () => {
+        expect(parsePortRangeText("8080")).toEqual({ start: 8080, end: 8080, text: "8080" });
+        expect(parsePortRangeText(8080)).toEqual({ start: 8080, end: 8080, text: "8080" });
+        expect(parsePortRangeText("8080-8085")).toEqual({ start: 8080, end: 8085, text: "8080-8085" });
+        expect(parsePortRangeText("8080-8080")?.text).toBe("8080");
+        expect(parsePortRangeText("0")).toBeNull();
+        expect(parsePortRangeText("65536")).toBeNull();
+        expect(parsePortRangeText("8085-8080")).toBeNull();
+        expect(parsePortRangeText("80a")).toBeNull();
+        expect(parsePortRangeText(80.5)).toBeNull();
+    });
+});
+
+describe("compose port mapping parser", () => {
+    it("parses short syntax, IPv6, ranges, protocols and host IPs", () => {
+        expect(parseShortPortMapping("8080:80")).toEqual({
+            protocol: "tcp",
+            hostIp: null,
+            hostStart: 8080,
+            hostEnd: 8080,
+            hostPort: "8080",
+            containerStart: 80,
+            containerEnd: 80,
+        });
+        expect(parseShortPortMapping("127.0.0.1:8080:80")?.hostIp).toBe("127.0.0.1");
+        expect(parseShortPortMapping("[::1]:8080:80")?.hostIp).toBe("::1");
+        expect(parseShortPortMapping("[::]:8080:80")?.hostIp).toBeNull();
+        expect(parseShortPortMapping("8080-8082:80-82/udp")).toEqual({
+            protocol: "udp",
+            hostIp: null,
+            hostStart: 8080,
+            hostEnd: 8082,
+            hostPort: "8080-8082",
+            containerStart: 80,
+            containerEnd: 82,
+        });
+        expect(parseShortPortMapping("53:53/sctp")?.protocol).toBe("sctp");
+        expect(parseShortPortMapping(" 9090:80 ")?.hostPort).toBe("9090");
+    });
+
+    it("skips container-only and ephemeral mappings and rejects malformed ones", () => {
+        expect(parseShortPortMapping("80")).toBeNull();
+        expect(parseShortPortMapping("8080")).toBeNull();
+        expect(parseShortPortMapping(80)).toBeNull();
+        expect(parseShortPortMapping("127.0.0.1::80")).toBeNull();
+        expect(parseShortPortMapping("[::1]::80")).toBeNull();
+        expect(parseShortPortMapping("abc:80")).toBeNull();
+        expect(parseShortPortMapping("8080:80/bad")).toBeNull();
+        expect(parseShortPortMapping("0:80")).toBeNull();
+        expect(parseShortPortMapping("70000:80")).toBeNull();
+        expect(parseShortPortMapping("8085-8080:80")).toBeNull();
+        expect(parseShortPortMapping("[::1:8080:80")).toBeNull();
+        expect(parseShortPortMapping({})).toBeNull();
+    });
+
+    it("parses long syntax with numbers, ranges and protocols", () => {
+        expect(parseLongPortMapping({ target: 80, published: "8080" })).toEqual({
+            protocol: "tcp",
+            hostIp: null,
+            hostStart: 8080,
+            hostEnd: 8080,
+            hostPort: "8080",
+            containerStart: 80,
+            containerEnd: 80,
+        });
+        expect(
+            parseLongPortMapping({
+                target: "80-82",
+                published: 8080,
+                protocol: "UDP",
+                host_ip: "0.0.0.0",
+            }),
+        ).toEqual({
+            protocol: "udp",
+            hostIp: null,
+            hostStart: 8080,
+            hostEnd: 8080,
+            hostPort: "8080",
+            containerStart: 80,
+            containerEnd: 82,
+        });
+        expect(parseLongPortMapping({ target: 80, published: "8080-8085", host_ip: "[::1]" })).toMatchObject({
+            hostIp: "::1",
+            hostStart: 8080,
+            hostEnd: 8085,
+            hostPort: "8080-8085",
+        });
+    });
+
+    it("ignores long entries without a published host port and rejects malformed ones", () => {
+        expect(parseLongPortMapping({ target: 80 })).toBeNull();
+        expect(parseLongPortMapping({ target: 80, published: "" })).toBeNull();
+        expect(parseLongPortMapping({ target: 80, published: null })).toBeNull();
+        expect(parseLongPortMapping({ target: 80, published: "abc" })).toBeNull();
+        expect(parseLongPortMapping({ published: "8080" })).toBeNull();
+        expect(parseLongPortMapping({ target: 80, published: "8080", protocol: "icmp" })).toBeNull();
+        expect(parseLongPortMapping("8080:80")).toBeNull();
+        expect(parseLongPortMapping([])).toBeNull();
+    });
+});
+
+describe("conflict rules", () => {
+    it("compares ranges, protocols and bind addresses", () => {
+        expect(bindingsConflict(binding(), binding())).toBe(true);
+        expect(bindingsConflict(binding({ hostStart: 8080, hostEnd: 8082 }), binding({ hostStart: 8082, hostEnd: 8084 }))).toBe(true);
+        expect(bindingsConflict(binding({ hostStart: 8080, hostEnd: 8082 }), binding({ hostStart: 8083, hostEnd: 8084 }))).toBe(false);
+        expect(bindingsConflict(binding(), binding({ protocol: "udp" }))).toBe(false);
+        expect(bindingsConflict(binding(), binding({ hostIp: "127.0.0.1" }))).toBe(true);
+        expect(bindingsConflict(binding({ hostIp: "127.0.0.1" }), binding({ hostIp: "192.168.1.2" }))).toBe(false);
+        expect(bindingsConflict(binding({ hostIp: "127.0.0.1" }), binding({ hostIp: "127.0.0.1" }))).toBe(true);
+        expect(bindingsConflict(binding({ hostIp: "::1" }), binding({ hostIp: "[::1]" }))).toBe(true);
+        expect(bindingsConflict(binding({ hostIp: "2001:0db8::1" }), binding({ hostIp: "2001:db8:0:0:0:0:0:1" }))).toBe(true);
+        expect(bindingsConflict(binding({ hostIp: "2001:db8::1" }), binding({ hostIp: "2001:db8::2" }))).toBe(false);
+    });
+
+    it("finds conflicts across stacks, consolidates rows and suggests a port", () => {
+        const target = [
+            entry("web", { running: true }),
+            entry("old", { running: false }),
+            entry("other", { service: "db", hostStart: 9090, hostEnd: 9090, hostPort: "9090", running: false }),
+        ];
+        const source = [binding({ hostStart: 8080, hostEnd: 8081, hostPort: "8080-8081" })];
+        const conflicts = findPortConflicts(source, target, {
+            suggest: (item, occupied) => suggestHostPort(item, occupied),
+        });
+        expect(conflicts).toHaveLength(1);
+        expect(conflicts[0]).toMatchObject({
+            service: "app",
+            protocol: "tcp",
+            hostPort: "8080-8081",
+            conflicts: [
+                { stackName: "web", service: "app", hostPort: "8080", hostIp: null, running: true },
+                { stackName: "old", service: "app", hostPort: "8080", hostIp: null, running: false },
+            ],
+        });
+        expect(conflicts[0].suggestedPort).toBe("8081-8082");
+        expect(hasActiveConflict(conflicts)).toBe(true);
+
+        const declaredOnly = findPortConflicts([binding()], [entry("old", { running: false })]);
+        expect(declaredOnly).toHaveLength(1);
+        expect(hasActiveConflict(declaredOnly)).toBe(false);
+
+        expect(findPortConflicts([binding()], [entry("web", { running: true })], { excludeStack: "web" })).toEqual([]);
+        expect(findPortConflicts([binding({ service: "cache" })], [entry("web")])).toHaveLength(1);
+    });
+
+    it("suggests free ports keeping the range length and bind address semantics", () => {
+        expect(suggestHostPort(binding(), [entry("web", { running: true })])).toBe("8081");
+        expect(suggestHostPort(binding(), [entry("web"), entry("other", { hostPort: "8081", hostStart: 8081, hostEnd: 8081 })])).toBe(
+            "8082",
+        );
+        expect(
+            suggestHostPort(binding({ hostStart: 8080, hostEnd: 8081, hostPort: "8080-8081" }), [
+                entry("web", { hostStart: 8081, hostEnd: 8082, hostPort: "8081-8082" }),
+            ]),
+        ).toBe("8083-8084");
+        // A specific source IP only conflicts with a wildcard or the same IP.
+        expect(suggestHostPort(binding({ hostIp: "127.0.0.1" }), [entry("web", { hostIp: "192.168.1.2" })])).toBe("8081");
+        expect(suggestHostPort(binding({ hostIp: "127.0.0.1" }), [entry("web", { hostIp: "0.0.0.0" })])).toBe("8081");
+        // Another protocol on the same port does not block the suggestion.
+        expect(suggestHostPort(binding(), [entry("web", { protocol: "udp" })])).toBe("8081");
+        expect(suggestHostPort(binding({ hostStart: 1, hostEnd: 1001, hostPort: "1-1001" }), [])).toBeNull();
+    });
+
+    it("validates remap host ranges and exposes the entry limit", () => {
+        expect(validateRemapHostPort("8080", "9090")).toEqual({ ok: true, range: { start: 9090, end: 9090, text: "9090" } });
+        expect(validateRemapHostPort("8080-8082", "9090-9092")).toEqual({
+            ok: true,
+            range: { start: 9090, end: 9092, text: "9090-9092" },
+        });
+        expect(validateRemapHostPort("8080-8082", "9090").ok).toBe(false);
+        expect(validateRemapHostPort("8080", "9090-9091").ok).toBe(false);
+        expect(validateRemapHostPort("8080", "70000").ok).toBe(false);
+        expect(validateRemapHostPort("bad", "9090").ok).toBe(false);
+        expect(MAX_PORT_REMAP_ENTRIES).toBe(50);
+    });
+});

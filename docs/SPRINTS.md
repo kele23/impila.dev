@@ -466,3 +466,36 @@ Branch `feat/stack-move-data` (worktree `.agents/worktrees/feat/stack-move-data`
       412 tests), `pnpm build`.
 - [ ] Follow-up: optional transfer of named Docker volumes between nodes (protocol and
       storage design still to be defined).
+
+## Host port inventory and conflict-aware moves (2026-12-28)
+
+Branch `feat/port-inventory` (worktree `.agents/worktrees/feat/port-inventory`), stacked on
+`main`. Design: `docs/PORTS.md`.
+- [x] Shared contract `common/ports.ts`: bindings, conflict rule (protocol, host range
+      overlap, wildcard and URL-canonicalized IPv6 bind IPs), range validation, suggestion
+      scan avoiding the source stack's own bindings and earlier suggestions, conflict
+      consolidation.
+- [x] Inventory service: resolved `docker compose config --format json` plus static YAML
+      fallback (process.env > stack .env > global.env), 1000-binding bound, redacted generic
+      warnings, running state; `nodePorts` admin peer event + `port-inventory-v1`
+      capability (120 s timeout; a capability-advertising node that fails to answer fails
+      closed).
+- [x] Move/drain: `previewMoveStackPorts` self-service with warnings filtered by view
+      rights; active-conflict (running target stack) blocking before the source is
+      stopped; optional `portRemap` validated against the source root compose before any
+      snapshot/stop, applied to every matching service/protocol/hostPort binding for
+      local/legacy and move-v2 (4th `migrationRestore` argument) with a target race guard;
+      drain dry-run conflicts/warnings including planned-stack simulation.
+- [x] UI: Ops Ports tab (cluster port map, conflicts, unsupported/offline states), Move
+      modal conflict/remap section (suggestions, progressive disclosure, loading/error
+      gating, mobile sticky footer), drain conflict/warning rows; English i18n keys.
+- [x] MCP: `ops_ports`, `stack_move_preflight`, `stack_move` `portRemap` argument and
+      `node_drain` dry-run conflicts; admin enforcement and scopes.
+- [x] Docs: docs/PORTS.md, README, PLAN, PEERING, MCP, BACKUP.
+- [x] Verified: `pnpm check-ts`, `pnpm lint` (0/0), `pnpm fmt:check`, `pnpm test` (83 files /
+      804 tests), `pnpm build`; UI verified in Chromium against the mock (dark/light/mobile,
+      conflicts, suggestion, unsupported, drain warnings), plus an independent read-only
+      diff review whose high/medium findings were fixed with regression tests.
+- [ ] Follow-ups: per-stack remap in the drain UI/input, remapping variable-driven ports,
+      ingress/proxy awareness, live container port discovery, inventory caching.
+

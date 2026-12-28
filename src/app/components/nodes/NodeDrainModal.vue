@@ -1,5 +1,5 @@
 <template>
-    <BaseModal :open="open" :title="t('nodes.drain.title')" size="lg" :closable="!busy" @close="requestClose">
+    <BaseModal :open="open" :title="t('nodes.drain.title')" size="lg" :closable="!busy" footer-sticky @close="requestClose">
         <div class="drain-modal">
             <p class="drain-intro">{{ t("nodes.drain.description") }}</p>
             <BaseField id="drain-target" :label="t('nodes.drain.targetLabel')" :hint="t('nodes.drain.targetHint')">
@@ -50,6 +50,108 @@
                             </span>
                         </div>
                         <p v-if="stack.reason" class="drain-row-reason">{{ stack.reason }}</p>
+                        <div v-if="stack.conflicts && stack.conflicts.length > 0" class="drain-conflicts" data-cy="drain-stack-conflicts">
+                            <div class="drain-conflicts-head">
+                                <h4 class="drain-conflicts-title">{{ t("nodes.drain.portConflicts.title") }}</h4>
+                                <BaseBadge :tone="stackHasActiveConflict(stack) ? 'err' : 'warn'">
+                                    {{ t("nodes.drain.portConflicts.count", stack.conflicts.length) }}
+                                </BaseBadge>
+                            </div>
+                            <ul class="drain-conflict-list">
+                                <li
+                                    v-for="conflict in visibleStackConflicts(stack)"
+                                    :key="portConflictKey(conflict)"
+                                    class="drain-conflict"
+                                    :class="{ 'is-active': isConflictActive(conflict) }"
+                                    data-cy="drain-conflict"
+                                >
+                                    <div class="drain-conflict-head">
+                                        <span class="drain-conflict-binding mono">
+                                            {{ conflict.service }} · {{ conflict.hostPort }}/{{ conflict.protocol }}
+                                        </span>
+                                        <BaseBadge :tone="isConflictActive(conflict) ? 'err' : 'warn'">
+                                            {{
+                                                isConflictActive(conflict)
+                                                    ? t("nodes.drain.portConflicts.active")
+                                                    : t("nodes.drain.portConflicts.declared")
+                                            }}
+                                        </BaseBadge>
+                                    </div>
+                                    <ul class="drain-conflict-targets">
+                                        <li
+                                            v-for="target in conflict.conflicts"
+                                            :key="
+                                                target.stackName +
+                                                '-' +
+                                                target.service +
+                                                '-' +
+                                                target.hostPort +
+                                                '-' +
+                                                (target.hostIp ?? 'any')
+                                            "
+                                            class="drain-conflict-target"
+                                        >
+                                            <span class="drain-conflict-target-text">
+                                                {{
+                                                    t("nodes.drain.portConflicts.target", {
+                                                        stack: target.stackName,
+                                                        service: target.service,
+                                                        hostPort: target.hostPort,
+                                                    })
+                                                }}
+                                            </span>
+                                            <BaseBadge :tone="target.running ? 'err' : 'neutral'">
+                                                {{
+                                                    target.running
+                                                        ? t("nodes.drain.portConflicts.running")
+                                                        : t("nodes.drain.portConflicts.stopped")
+                                                }}
+                                            </BaseBadge>
+                                        </li>
+                                    </ul>
+                                </li>
+                            </ul>
+                            <BaseButton
+                                v-if="hasMoreStackConflicts(stack)"
+                                variant="ghost"
+                                size="sm"
+                                class="drain-conflicts-toggle"
+                                :icon="isStackExpanded(stack.stackName) ? 'chevron-down' : 'chevron-right'"
+                                :aria-expanded="isStackExpanded(stack.stackName) ? 'true' : 'false'"
+                                data-cy="drain-conflicts-toggle"
+                                @click="toggleStackConflicts(stack.stackName)"
+                            >
+                                {{
+                                    isStackExpanded(stack.stackName)
+                                        ? t("nodes.drain.portConflicts.showFewer")
+                                        : t("nodes.drain.portConflicts.showMore", {
+                                              count: hiddenConflictCount(stack),
+                                          })
+                                }}
+                            </BaseButton>
+                        </div>
+                        <div
+                            v-if="stack.warnings && stack.warnings.length > 0"
+                            class="drain-warnings"
+                            role="note"
+                            :aria-label="t('nodes.drain.portConflicts.warningsTitle')"
+                            data-cy="drain-stack-warnings"
+                        >
+                            <div class="drain-warnings-title">{{ t("nodes.drain.portConflicts.warningsTitle") }}</div>
+                            <ul class="drain-warning-list">
+                                <li v-for="(warning, index) in stack.warnings" :key="index" class="drain-warning">
+                                    <Icon name="alert" :size="12" />
+                                    <span>
+                                        {{
+                                            t("nodes.drain.portConflicts.warningLine", {
+                                                stack: warning.stackName || "—",
+                                                message: warning.message,
+                                            })
+                                        }}
+                                    </span>
+                                </li>
+                            </ul>
+                        </div>
                     </li>
                 </ul>
             </section>
@@ -92,6 +194,7 @@ import Icon from "../ui/Icon.vue";
 import { confirm } from "../../stores/confirm";
 import { translate, translateMessage, useI18n } from "../../lib/i18n";
 import { drainNode } from "../../lib/node-drain";
+import { hasActivePortConflict, isConflictActive, portConflictKey } from "../../lib/ports";
 import { onAgentEvent } from "../../lib/socket";
 import {
     MOVE_PROGRESS_EVENT,
@@ -103,6 +206,7 @@ import {
 } from "../../lib/stack-move";
 import { endpoints } from "../../stores/nodes";
 import { requestStackList } from "../../stores/stacks";
+import type { PortConflict } from "../../lib/ports";
 import type { MoveProgress, MoveProgressPayload } from "../../lib/stack-move";
 import type { DrainNodeRes, DrainStackResult, DrainStackStatus } from "../../lib/types";
 
@@ -119,6 +223,8 @@ const result = ref<DrainNodeRes | null>(null);
 const selectedTarget = ref("");
 const keepSource = ref(false);
 const activeProgress = ref<MoveProgress | null>(null);
+const expandedConflictStacks = ref<Record<string, boolean>>({});
+const CONFLICT_PREVIEW_LIMIT = 3;
 
 const localLabel = computed(() => t("appShell.nodes.local"));
 const targetOptions = computed(() => moveTargetOptions(endpoints.value, "", localLabel.value));
@@ -169,6 +275,31 @@ function modeLabel(mode: "v2" | "legacy"): string {
     return t(`nodes.drain.mode.${mode}`);
 }
 
+function stackHasActiveConflict(stack: DrainStackResult): boolean {
+    return hasActivePortConflict(stack.conflicts);
+}
+
+function isStackExpanded(stackName: string): boolean {
+    return expandedConflictStacks.value[stackName] === true;
+}
+
+function visibleStackConflicts(stack: DrainStackResult): PortConflict[] {
+    const conflicts = stack.conflicts ?? [];
+    return isStackExpanded(stack.stackName) ? conflicts : conflicts.slice(0, CONFLICT_PREVIEW_LIMIT);
+}
+
+function hasMoreStackConflicts(stack: DrainStackResult): boolean {
+    return (stack.conflicts?.length ?? 0) > CONFLICT_PREVIEW_LIMIT;
+}
+
+function hiddenConflictCount(stack: DrainStackResult): number {
+    return Math.max(0, (stack.conflicts?.length ?? 0) - CONFLICT_PREVIEW_LIMIT);
+}
+
+function toggleStackConflicts(stackName: string): void {
+    expandedConflictStacks.value = { ...expandedConflictStacks.value, [stackName]: !isStackExpanded(stackName) };
+}
+
 function errorText(res: DrainNodeRes): string {
     return translateMessage(res.msg, res.msgi18n === true) || translate("nodes.drain.errors.failed");
 }
@@ -208,6 +339,7 @@ async function execute(dryRun: boolean): Promise<void> {
     error.value = "";
     result.value = null;
     activeProgress.value = null;
+    expandedConflictStacks.value = {};
     busyKind.value = dryRun ? "dryRun" : "run";
     try {
         const res = await drainNode({ target, dryRun, ...(keep ? { keepSource: true } : {}) });
@@ -266,6 +398,7 @@ watch(
             error.value = "";
             result.value = null;
             activeProgress.value = null;
+            expandedConflictStacks.value = {};
             keepSource.value = false;
             selectedTarget.value = defaultMoveTarget(targetOptions.value) ?? "";
             subscribeMoveProgress();
@@ -291,6 +424,7 @@ watch(selectedTarget, () => {
         result.value = null;
         error.value = "";
         activeProgress.value = null;
+        expandedConflictStacks.value = {};
     }
 });
 
@@ -498,10 +632,148 @@ onBeforeUnmount(unsubscribeMoveProgress);
 
 .drain-row-reason {
     margin: 0;
-    color: var(--muted);
+    padding-left: 8px;
+    border-left: 2px solid var(--line);
+    color: var(--ink);
     font-size: 11.5px;
     line-height: 1.45;
     overflow-wrap: anywhere;
+}
+
+.drain-conflicts {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+.drain-conflicts-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.drain-conflicts-title {
+    margin: 0;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.drain-conflict-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.drain-conflict {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--warn);
+    border-radius: var(--radius-control);
+    background: var(--field);
+}
+
+.drain-conflict.is-active {
+    border-color: var(--err-line);
+    border-left-color: var(--err);
+    background: var(--err-soft);
+}
+
+.drain-conflict-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.drain-conflict-binding {
+    flex: 1 1 auto;
+    min-width: 0;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 550;
+    overflow-wrap: anywhere;
+}
+
+.drain-conflict-targets {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.drain-conflict-target {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.drain-conflict-target-text {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.drain-conflicts-toggle {
+    align-self: flex-start;
+}
+
+.drain-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drain-warnings-title {
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+
+.drain-warning-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.drain-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    color: var(--warn);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.drain-warning :deep(.icon) {
+    flex: none;
+    margin-top: 1px;
 }
 
 @media (max-width: 480px) {

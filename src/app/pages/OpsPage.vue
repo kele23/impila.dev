@@ -101,6 +101,14 @@
                         :disabled="offline"
                         @refresh="loadInventory"
                     />
+                    <OpsPortsSection
+                        v-else-if="activeTab === 'ports'"
+                        :nodes="ports"
+                        :loading="portsLoading"
+                        :error="portsError"
+                        :disabled="offline"
+                        @refresh="loadPorts"
+                    />
                     <OpsActivitySection
                         v-else-if="activeTab === 'activity'"
                         :runs="runs"
@@ -136,16 +144,19 @@ import OpsAlertsSection from "../components/ops/OpsAlertsSection.vue";
 import OpsHygieneSection from "../components/ops/OpsHygieneSection.vue";
 import OpsInventorySection from "../components/ops/OpsInventorySection.vue";
 import OpsPoliciesSection from "../components/ops/OpsPoliciesSection.vue";
+import OpsPortsSection from "../components/ops/OpsPortsSection.vue";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { OPS_LIST_DEFAULT_LIMIT, getOpsConfig, getOpsInventory, listAlertEvents, listOpsRuns } from "../lib/ops";
+import { getOpsPorts } from "../lib/ports";
 import type { OpsAlertEvent, OpsConfigPublic, OpsInventoryNode, OpsRun } from "../lib/ops";
+import type { OpsPortsNode } from "../lib/ports";
 import { connection } from "../lib/socket";
 import type { TabItem } from "../lib/types";
 import { session } from "../stores/session";
 
 const { t } = useI18n();
 
-type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "activity";
+type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity";
 
 const activeTab = ref<OpsTab>("alerts");
 const isAdmin = computed(() => session.role === "admin");
@@ -169,18 +180,24 @@ const inventory = ref<OpsInventoryNode[]>([]);
 const inventoryLoading = ref(false);
 const inventoryError = ref("");
 
+const ports = ref<OpsPortsNode[]>([]);
+const portsLoading = ref(false);
+const portsError = ref("");
+
 const refreshing = ref(false);
 
 let configRequest = 0;
 let eventsRequest = 0;
 let runsRequest = 0;
 let inventoryRequest = 0;
+let portsRequest = 0;
 
 const tabs = computed<TabItem[]>(() => [
     { key: "alerts", label: t("ops.tabs.alerts"), icon: "alert" },
     { key: "policies", label: t("ops.tabs.policies"), icon: "sliders" },
     { key: "hygiene", label: t("ops.tabs.hygiene"), icon: "boxes" },
     { key: "inventory", label: t("ops.tabs.inventory"), icon: "server" },
+    { key: "ports", label: t("ops.tabs.ports"), icon: "list" },
     { key: "activity", label: t("ops.tabs.activity"), icon: "activity" },
 ]);
 
@@ -189,7 +206,14 @@ function errorText(res: { msg?: string; msgi18n?: boolean }, fallbackKey: string
 }
 
 function isOpsTab(value: string): value is OpsTab {
-    return value === "alerts" || value === "policies" || value === "hygiene" || value === "inventory" || value === "activity";
+    return (
+        value === "alerts" ||
+        value === "policies" ||
+        value === "hygiene" ||
+        value === "inventory" ||
+        value === "ports" ||
+        value === "activity"
+    );
 }
 
 function setTab(value: string): void {
@@ -274,12 +298,31 @@ async function loadInventory(): Promise<void> {
     inventory.value = res.inventory ?? [];
 }
 
+async function loadPorts(): Promise<void> {
+    if (!isAdmin.value || offline.value) {
+        return;
+    }
+    const current = ++portsRequest;
+    portsLoading.value = true;
+    portsError.value = "";
+    const res = await getOpsPorts();
+    if (current !== portsRequest) {
+        return;
+    }
+    portsLoading.value = false;
+    if (!res.ok) {
+        portsError.value = errorText(res, "ops.errors.loadPorts");
+        return;
+    }
+    ports.value = res.nodes ?? [];
+}
+
 async function refreshAll(): Promise<void> {
     if (!isAdmin.value || offline.value || refreshing.value) {
         return;
     }
     refreshing.value = true;
-    await Promise.all([loadConfig(), loadEvents(), loadRuns(), loadInventory()]);
+    await Promise.all([loadConfig(), loadEvents(), loadRuns(), loadInventory(), loadPorts()]);
     refreshing.value = false;
 }
 

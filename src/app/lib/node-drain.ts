@@ -1,5 +1,8 @@
 import { emitTopAck } from "./socket";
+import { normalizePortConflicts, normalizePortInventoryWarnings } from "./ports";
 import type { BaseRes, DrainNodeInput, DrainNodeRes, DrainStackResult } from "./types";
+
+export type { DrainStackResult } from "./types";
 
 /**
  * Draining moves several stacks sequentially, each potentially streaming volumes and waiting on a
@@ -33,6 +36,18 @@ function normalizeStacks(raw: unknown): DrainStackResult[] {
         }
         if (record.mode === "v2" || record.mode === "legacy") {
             stack.mode = record.mode;
+        }
+        if (Array.isArray(record.conflicts)) {
+            const conflicts = normalizePortConflicts(record.conflicts);
+            if (conflicts.length > 0) {
+                stack.conflicts = conflicts;
+            }
+        }
+        if (Array.isArray(record.warnings)) {
+            const warnings = normalizePortInventoryWarnings(record.warnings);
+            if (warnings.length > 0) {
+                stack.warnings = warnings;
+            }
         }
         stacks.push(stack);
     }
