@@ -20,6 +20,13 @@
                     </BaseButton>
                 </div>
             </div>
+            <div v-if="focusedNodeId" class="ports-focus" role="status" data-cy="ops-ports-focus">
+                <Icon name="list" :size="14" />
+                <span class="ports-focus-text">{{ t("ops.ports.focusBanner", { name: focusedNodeLabel }) }}</span>
+                <BaseButton size="sm" variant="ghost" data-cy="ops-ports-clear-focus" @click="emit('clear-focus')">
+                    {{ t("ops.ports.showAllNodes") }}
+                </BaseButton>
+            </div>
             <p v-if="loading && nodes.length === 0" class="ops-state" role="status" data-cy="ops-ports-loading">
                 <BaseSpinner size="sm" />
                 <span>{{ t("ops.loading") }}</span>
@@ -41,8 +48,12 @@
                 <article
                     v-for="(node, nodeIndex) in nodes"
                     :key="node.nodeId"
+                    :ref="(el) => setCardRef(node.nodeId, el)"
                     class="ports-node-card"
+                    :class="{ 'is-focused': isFocusedNode(node) }"
                     :data-node-status="node.status"
+                    :data-focused="isFocusedNode(node) ? 'true' : undefined"
+                    :aria-current="isFocusedNode(node) ? 'true' : undefined"
                     :aria-labelledby="'ops-ports-node-' + nodeIndex"
                     data-cy="ops-ports-node"
                 >
@@ -54,18 +65,21 @@
                         </div>
                         <span class="ports-node-id mono" :title="node.nodeId">{{ node.nodeId }}</span>
                     </header>
-                    <div v-if="node.entries.length > 0" class="ports-node-meta">
+                    <div v-if="node.entries.length > 0 || nodeViewFor(node).ingressCount > 0" class="ports-node-meta">
                         <span>
                             {{
                                 t("ops.ports.summary", {
                                     stacks: nodeViewFor(node).stacks,
                                     ports: node.entries.length,
+                                    ingress: nodeViewFor(node).ingressCount,
                                 })
                             }}
                         </span>
-                        <BaseBadge v-if="nodeViewFor(node).conflicts > 0" tone="warn">
-                            {{ t("ops.ports.conflictCount", nodeViewFor(node).conflicts) }}
-                        </BaseBadge>
+                        <span class="ports-node-meta-badges">
+                            <BaseBadge v-if="nodeViewFor(node).conflicts > 0" tone="warn">
+                                {{ t("ops.ports.conflictCount", nodeViewFor(node).conflicts) }}
+                            </BaseBadge>
+                        </span>
                     </div>
                     <section v-if="node.warnings.length > 0" class="ports-warnings" data-cy="ops-ports-warnings">
                         <h4 class="ports-section-label">{{ t("ops.ports.warnings") }}</h4>
@@ -73,12 +87,7 @@
                             <li v-for="(warning, index) in node.warnings" :key="index" class="ports-warning">
                                 <Icon name="alert" :size="12" />
                                 <span>
-                                    {{
-                                        t("ops.ports.warningLine", {
-                                            stack: warning.stackName || "—",
-                                            message: warning.message,
-                                        })
-                                    }}
+                                    {{ warningText(warning) }}
                                 </span>
                             </li>
                         </ul>
@@ -109,20 +118,108 @@
                                         v-for="row in service.rows"
                                         :key="row.key"
                                         class="ports-binding"
-                                        :class="{ 'is-conflict': row.conflict }"
+                                        :class="{ 'is-conflict': row.conflict, 'is-live': row.entry.declared === false }"
                                         data-cy="ops-ports-entry"
                                     >
                                         <BaseBadge tone="neutral" mono>{{ row.entry.protocol }}</BaseBadge>
                                         <span class="ports-address mono">
                                             {{ formatHostIpLabel(row.entry.hostIp) }}:{{ row.entry.hostPort }}
                                         </span>
+                                        <BaseBadge v-if="row.entry.declared === false" tone="accent" :title="t('ops.ports.liveHint')">
+                                            {{ t("ops.ports.liveBadge") }}
+                                        </BaseBadge>
+                                        <BaseBadge
+                                            v-else-if="row.entry.observed === true"
+                                            tone="neutral"
+                                            dot
+                                            :title="t('ops.ports.observedHint')"
+                                        >
+                                            {{ t("ops.ports.observedBadge") }}
+                                        </BaseBadge>
                                         <BaseBadge v-if="row.conflict" tone="warn">{{ t("ops.ports.conflictBadge") }}</BaseBadge>
                                     </li>
                                 </ul>
                             </div>
                         </section>
                     </div>
-                    <p v-else class="ports-note" role="note" data-cy="ops-ports-node-note">
+                    <section v-if="nodeViewFor(node).ingressGroups.length > 0" class="ports-ingress-section" data-cy="ops-ports-ingress">
+                        <div class="ports-ingress-head">
+                            <h4 class="ports-section-label">{{ t("ops.ports.ingressTitle") }}</h4>
+                            <BaseBadge tone="neutral">
+                                {{ t("ops.ports.ingressCount", nodeViewFor(node).ingressCount) }}
+                            </BaseBadge>
+                        </div>
+                        <section
+                            v-for="(stack, stackIndex) in nodeViewFor(node).ingressGroups"
+                            :key="stack.stackName"
+                            class="ports-stack"
+                            :aria-labelledby="'ops-ports-ingress-stack-' + nodeIndex + '-' + stackIndex"
+                            data-cy="ops-ports-ingress-stack"
+                        >
+                            <header class="ports-stack-head">
+                                <div class="ports-stack-title">
+                                    <Icon name="link" :size="13" class="ports-stack-icon" />
+                                    <h4 :id="'ops-ports-ingress-stack-' + nodeIndex + '-' + stackIndex" class="ports-stack-name mono">
+                                        {{ stack.stackName }}
+                                    </h4>
+                                </div>
+                                <BaseBadge :tone="stack.running ? 'ok' : 'neutral'" dot>
+                                    {{ stack.running ? t("ops.ports.running") : t("ops.ports.stopped") }}
+                                </BaseBadge>
+                            </header>
+                            <div
+                                v-for="service in stack.services"
+                                :key="service.service"
+                                class="ports-service"
+                                data-cy="ops-ports-ingress-service"
+                            >
+                                <div class="ports-service-name mono">{{ service.service }}</div>
+                                <ul class="ports-bindings">
+                                    <li
+                                        v-for="row in service.rows"
+                                        :key="row.key"
+                                        class="ports-binding ports-ingress-row"
+                                        :class="{ 'is-conflict': row.conflict }"
+                                        data-cy="ops-ports-ingress-entry"
+                                    >
+                                        <div class="ports-ingress-main">
+                                            <BaseBadge tone="neutral" mono>{{ row.entry.source }}</BaseBadge>
+                                            <span class="ports-address mono">{{ row.entry.host }}</span>
+                                            <BaseBadge v-if="row.conflict" tone="warn">
+                                                {{ t("ops.ports.duplicateHostBadge") }}
+                                            </BaseBadge>
+                                        </div>
+                                        <ul v-if="row.targets.length > 0" class="ports-ingress-targets">
+                                            <li
+                                                v-for="target in row.targets"
+                                                :key="target.stackName + '-' + target.service + '-' + target.host"
+                                                class="ports-ingress-target"
+                                            >
+                                                <span>
+                                                    {{
+                                                        target.nodeId
+                                                            ? t("ops.ports.ingressConflictTargetNode", {
+                                                                  stack: target.stackName || "—",
+                                                                  service: target.service,
+                                                                  node: nodeLabelFor(target.nodeId),
+                                                              })
+                                                            : t("ops.ports.ingressConflictTarget", {
+                                                                  stack: target.stackName || "—",
+                                                                  service: target.service,
+                                                              })
+                                                    }}
+                                                </span>
+                                                <BaseBadge :tone="target.running ? 'err' : 'neutral'">
+                                                    {{ target.running ? t("ops.ports.running") : t("ops.ports.stopped") }}
+                                                </BaseBadge>
+                                            </li>
+                                        </ul>
+                                    </li>
+                                </ul>
+                            </div>
+                        </section>
+                    </section>
+                    <p v-if="showNodeNote(node)" class="ports-note" role="note" data-cy="ops-ports-node-note">
                         <Icon name="info" :size="14" />
                         <span>{{ nodeNote(node) }}</span>
                     </p>
@@ -133,7 +230,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, watch } from "vue";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import BaseCard from "../ui/BaseCard.vue";
@@ -141,8 +238,24 @@ import BaseEmptyState from "../ui/BaseEmptyState.vue";
 import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 import { useI18n } from "../../lib/i18n";
-import { findConflictingEntries, formatHostIpLabel, groupInventoryByStack } from "../../lib/ports";
-import type { OpsPortsNode, OpsPortsNodeStatus, PortInventoryEntry } from "../../lib/ports";
+import {
+    findConflictingEntries,
+    findIngressConflictsForEntry,
+    findNodeIngressConflicts,
+    formatHostIpLabel,
+    groupIngressByStack,
+    groupInventoryByStack,
+    ingressEntriesWithNodeId,
+    portInventoryWarningLine,
+} from "../../lib/ports";
+import type {
+    IngressConflictTarget,
+    OpsPortsNode,
+    OpsPortsNodeStatus,
+    PortIngressEntry,
+    PortInventoryEntry,
+    PortInventoryWarning,
+} from "../../lib/ports";
 
 const props = withDefaults(
     defineProps<{
@@ -150,16 +263,18 @@ const props = withDefaults(
         loading?: boolean;
         error?: string;
         disabled?: boolean;
+        focusNode?: string;
     }>(),
     {
         nodes: () => [],
         loading: false,
         error: "",
         disabled: false,
+        focusNode: "",
     },
 );
 
-const emit = defineEmits<{ (e: "refresh"): void }>();
+const emit = defineEmits<{ (e: "refresh"): void; (e: "clear-focus"): void }>();
 
 const { t } = useI18n();
 
@@ -180,15 +295,36 @@ interface StackGroup {
     services: ServiceGroup[];
 }
 
+interface IngressRow {
+    key: string;
+    entry: PortIngressEntry;
+    conflict: boolean;
+    targets: IngressConflictTarget[];
+}
+
+interface IngressServiceGroup {
+    service: string;
+    rows: IngressRow[];
+}
+
+interface IngressStackGroup {
+    stackName: string;
+    running: boolean;
+    services: IngressServiceGroup[];
+}
+
 interface NodeView {
     groups: StackGroup[];
     stacks: number;
     conflicts: number;
+    ingressGroups: IngressStackGroup[];
+    ingressCount: number;
 }
 
-function buildNodeView(node: OpsPortsNode): NodeView {
-    const conflicted = findConflictingEntries(node.entries);
-    const groups = groupInventoryByStack(node.entries).map((group) => ({
+function buildNodeView(node: OpsPortsNode, allNodes: readonly OpsPortsNode[]): NodeView {
+    const entries = Array.isArray(node.entries) ? node.entries : [];
+    const conflicted = findConflictingEntries(entries);
+    const groups = groupInventoryByStack(entries).map((group) => ({
         stackName: group.stackName,
         running: group.running,
         services: group.services.map((service) => ({
@@ -200,20 +336,91 @@ function buildNodeView(node: OpsPortsNode): NodeView {
             })),
         })),
     }));
-    return { groups, stacks: groups.length, conflicts: conflicted.size };
+    const ingressEntries = ingressEntriesWithNodeId(node.nodeId, node.ingress);
+    const ingressConflicts = findNodeIngressConflicts(node, allNodes);
+    const ingressGroups = groupIngressByStack(ingressEntries).map((group) => ({
+        stackName: group.stackName,
+        running: group.running,
+        services: group.services.map((service) => ({
+            service: service.service,
+            rows: service.entries.map((entry) => {
+                const targets = findIngressConflictsForEntry(entry, ingressConflicts).flatMap((conflict) => conflict.conflicts);
+                return {
+                    key: [entry.nodeId ?? "", entry.stackName, entry.service, entry.host, entry.source].join("|"),
+                    entry,
+                    conflict: targets.length > 0,
+                    targets,
+                };
+            }),
+        })),
+    }));
+    const stackNames = new Set<string>();
+    for (const group of groups) {
+        stackNames.add(group.stackName);
+    }
+    for (const group of ingressGroups) {
+        stackNames.add(group.stackName);
+    }
+    return {
+        groups,
+        stacks: stackNames.size,
+        conflicts: conflicted.size,
+        ingressGroups,
+        ingressCount: ingressEntries.length,
+    };
 }
 
 const nodeViews = computed(() => {
     const map = new Map<string, NodeView>();
     for (const node of props.nodes) {
-        map.set(node.nodeId, buildNodeView(node));
+        map.set(node.nodeId, buildNodeView(node, props.nodes));
     }
     return map;
 });
 
+const emptyNodeView: NodeView = { groups: [], stacks: 0, conflicts: 0, ingressGroups: [], ingressCount: 0 };
+
 function nodeViewFor(node: OpsPortsNode): NodeView {
-    return nodeViews.value.get(node.nodeId) ?? { groups: [], stacks: 0, conflicts: 0 };
+    return nodeViews.value.get(node.nodeId) ?? emptyNodeView;
 }
+
+const focusedNodeId = computed(() => (props.focusNode ?? "").trim());
+const focusedNodeLabel = computed(() => {
+    const id = focusedNodeId.value;
+    if (!id) {
+        return "";
+    }
+    const node = props.nodes.find((item) => item.nodeId === id);
+    return node ? node.name || node.nodeId : id;
+});
+const cardElements = new Map<string, HTMLElement>();
+
+function setCardRef(nodeId: string, el: unknown): void {
+    if (el instanceof HTMLElement) {
+        cardElements.set(nodeId, el);
+    } else {
+        cardElements.delete(nodeId);
+    }
+}
+
+function isFocusedNode(node: OpsPortsNode): boolean {
+    return focusedNodeId.value.length > 0 && node.nodeId === focusedNodeId.value;
+}
+
+watch(
+    () => [focusedNodeId.value, props.nodes.map((node) => node.nodeId).join("|")] as const,
+    async ([focused]) => {
+        if (!focused) {
+            return;
+        }
+        await nextTick();
+        const target = cardElements.get(focused);
+        if (target && typeof target.scrollIntoView === "function") {
+            target.scrollIntoView({ block: "center", behavior: "smooth" });
+        }
+    },
+    { flush: "post", immediate: true },
+);
 
 function statusTone(status: OpsPortsNodeStatus): "accent" | "ok" | "neutral" | "warn" {
     if (status === "local") {
@@ -240,6 +447,26 @@ function nodeNote(node: OpsPortsNode): string {
         return t("ops.ports.offline");
     }
     return t("ops.ports.noEntries");
+}
+
+function warningText(warning: PortInventoryWarning): string {
+    return portInventoryWarningLine(warning, (stack, message) => t("ops.ports.warningLine", { stack, message }));
+}
+
+function nodeLabelFor(nodeId: string | undefined): string {
+    if (!nodeId) {
+        return "";
+    }
+    const node = props.nodes.find((item) => item.nodeId === nodeId);
+    return node ? node.name || node.nodeId : nodeId;
+}
+
+function showNodeNote(node: OpsPortsNode): boolean {
+    if (node.status === "unsupported" || node.status === "offline" || node.status === "unreachable") {
+        return true;
+    }
+    const view = nodeViewFor(node);
+    return view.groups.length === 0 && view.ingressGroups.length === 0;
 }
 </script>
 
@@ -302,6 +529,32 @@ function nodeNote(node: OpsPortsNode): string {
     min-width: 140px;
 }
 
+.ports-focus {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 10px;
+    padding: 7px 9px;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-control);
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+
+.ports-focus :deep(.icon) {
+    flex: none;
+    color: var(--accent);
+}
+
+.ports-focus-text {
+    flex: 1;
+    min-width: 140px;
+    overflow-wrap: anywhere;
+}
+
 .ports-node-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
@@ -315,10 +568,16 @@ function nodeNote(node: OpsPortsNode): string {
     flex-direction: column;
     gap: 10px;
     min-width: 0;
+    scroll-margin: 12px;
     padding: 12px 14px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--field);
+}
+
+.ports-node-card.is-focused {
+    border-color: var(--accent-line);
+    box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .ports-node-head {
@@ -368,6 +627,13 @@ function nodeNote(node: OpsPortsNode): string {
     color: var(--muted);
     font-size: 11px;
     line-height: 1.4;
+}
+
+.ports-node-meta-badges {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
 }
 
 .ports-section-label {
@@ -423,6 +689,23 @@ function nodeNote(node: OpsPortsNode): string {
     flex-direction: column;
     gap: 10px;
     min-width: 0;
+}
+
+.ports-ingress-section {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    padding-top: 10px;
+    border-top: 1px solid var(--line-soft);
+}
+
+.ports-ingress-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .ports-stack {
@@ -510,6 +793,49 @@ function nodeNote(node: OpsPortsNode): string {
 .ports-binding.is-conflict {
     border-color: var(--warn-line);
     background: var(--warn-soft);
+}
+
+.ports-binding.is-live:not(.is-conflict) {
+    border-style: dashed;
+}
+
+.ports-binding.ports-ingress-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+}
+
+.ports-ingress-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.ports-ingress-targets {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.ports-ingress-target {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.ports-ingress-target > span {
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .ports-address {

@@ -5,7 +5,9 @@ import { getComposeCommandArgs } from "../../common/compose-command";
 import {
     MAX_PORT_REMAP_ENTRIES,
     bindingsConflict,
+    findIngressConflicts,
     findPortConflicts,
+    normalizeIngressHost,
     normalizeHostIp,
     normalizePortProtocol,
     parseLongPortMapping,
@@ -13,10 +15,12 @@ import {
     parseShortPortMapping,
     suggestHostPort,
     validateRemapHostPort,
+    type IngressConflict,
     type NormalizedPortRemap,
     type ParsedPortBinding,
     type PortBinding,
     type PortConflict,
+    type PortIngressEntry,
     type PortInventoryEntry,
     type PortInventoryWarning,
     type PortRemapEntry,
@@ -26,7 +30,10 @@ import type { PeerRow } from "../db/repositories";
 import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { runCommand } from "./commands";
+import { parseDotenv } from "./dotenv";
 import { STACK_NAME_RE } from "./files";
+import { extractIngressFromComposeConfig, extractIngressFromComposeText, isValidIngressHost } from "./port-ingress";
+import { collectLivePortObservations, defaultComposeProjectName, type LiveManagedStack, type LivePortObservation } from "./port-live";
 import { peerSupportsPortInventory } from "./peers";
 
 const COMMAND_TIMEOUT_MS = 30_000;
@@ -38,6 +45,11 @@ const MAX_WARNINGS_PER_NODE = 200;
 const MAX_SERVICES = 2048;
 const MAX_PORT_ENTRIES_PER_SERVICE = 4096;
 const INVENTORY_CONCURRENCY = 4;
+const MAX_INGRESS_PER_NODE = 1000;
+const LIVE_DISCOVERY_FAILED_WARNING = "Live container port discovery failed; only declared ports are shown.";
+
+/** How long a computed local or peer port inventory stays cached for default reads. */
+export const PORT_INVENTORY_CACHE_TTL_MS = 5_000;
 
 export type NodePortInventoryStatus = "local" | "online" | "offline" | "unreachable" | "unsupported";
 
@@ -46,6 +58,7 @@ export interface PortInventorySnapshot {
     nodeId: string;
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
+    ingress: PortIngressEntry[];
 }
 
 /** Cluster-wide port map row for one node (local or paired). */
@@ -55,6 +68,7 @@ export interface OpsPortsNode {
     status: NodePortInventoryStatus;
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
+    ingress: PortIngressEntry[];
 }
 
 /** Port inventory fetched from one node, with the node availability status. */
@@ -62,14 +76,22 @@ export interface NodePortInventory {
     status: NodePortInventoryStatus;
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
+    ingress: PortIngressEntry[];
 }
 
 /** Conflict preview for a move between two nodes. */
 export interface MoveStackPortsPreview {
     supported: boolean;
     conflicts: PortConflict[];
+    ingressConflicts?: IngressConflict[];
     sourceWarnings: PortInventoryWarning[];
     targetWarnings: PortInventoryWarning[];
+}
+
+/** Options accepted by local and peer port inventory reads. */
+export interface PortInventoryOptions {
+    /** Bypass the short-lived cache, refresh it and return the fresh inventory. */
+    fresh?: boolean;
 }
 
 /** Raised when a compose document/window cannot be parsed for port extraction. */
@@ -164,54 +186,13 @@ function addWarning(warnings: PortInventoryWarning[], stackName: string, message
     warnings.push({ stackName, message: trimmed });
 }
 
-function parseEnvFile(text: string): Record<string, string> {
-    const env: Record<string, string> = {};
-    const lines = text.split(/\r?\n/);
-    for (const line of lines) {
-        let trimmed = line.trim();
-        if (trimmed.length === 0 || trimmed.startsWith("#")) {
-            continue;
-        }
-        if (trimmed.startsWith("export ")) {
-            trimmed = trimmed.slice("export ".length).trim();
-        }
-        const equals = trimmed.indexOf("=");
-        if (equals <= 0) {
-            continue;
-        }
-        const key = trimmed.slice(0, equals).trim();
-        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-            continue;
-        }
-        let value = trimmed.slice(equals + 1).trim();
-        if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
-            value = value
-                .slice(1, -1)
-                .replace(/\\n/g, "\n")
-                .replace(/\\r/g, "\r")
-                .replace(/\\t/g, "\t")
-                .replace(/\\"/g, '"')
-                .replace(/\\\\/g, "\\");
-        } else if (value.length >= 2 && value.startsWith("'") && value.endsWith("'")) {
-            value = value.slice(1, -1);
-        } else {
-            const comment = value.indexOf(" #");
-            if (comment !== -1) {
-                value = value.slice(0, comment).trim();
-            }
-        }
-        env[key] = value;
-    }
-    return env;
-}
-
 function buildStackEnv(stacksDir: string, stackPath: string): Record<string, string> {
     const env: Record<string, string> = {};
     if (stacksDir) {
         try {
             const globalEnvPath = path.join(stacksDir, "global.env");
             if (fs.existsSync(globalEnvPath)) {
-                Object.assign(env, parseEnvFile(fs.readFileSync(globalEnvPath, "utf8")));
+                Object.assign(env, parseDotenv(fs.readFileSync(globalEnvPath, "utf8")));
             }
         } catch {
             // Ignore an unreadable global.env: stack .env and the process environment still apply.
@@ -220,7 +201,7 @@ function buildStackEnv(stacksDir: string, stackPath: string): Record<string, str
     try {
         const stackEnvPath = path.join(stackPath, ".env");
         if (fs.existsSync(stackEnvPath)) {
-            Object.assign(env, parseEnvFile(fs.readFileSync(stackEnvPath, "utf8")));
+            Object.assign(env, parseDotenv(fs.readFileSync(stackEnvPath, "utf8")));
         }
     } catch {
         // Ignore an unreadable stack .env.
@@ -463,15 +444,28 @@ export function extractComposePortBindings(
     return { bindings: extracted.bindings, warnings };
 }
 
+interface StackBindingCollection {
+    bindings: PortBinding[];
+    warnings: string[];
+    ingress: PortIngressEntry[];
+    /** Compose project name from the resolved config or the directory-derived default. */
+    projectName: string;
+    /** Stack directory path used for live container mapping. */
+    stackPath: string;
+}
+
 async function collectStackBindings(
     stackName: string,
     stack: StackLike,
     stacksDir: string,
     maxBindings: number,
-): Promise<{ bindings: PortBinding[]; warnings: string[] }> {
+    running: boolean,
+    nodeId: string,
+): Promise<StackBindingCollection> {
     const warnings: string[] = [];
     const stackPath =
         typeof stack.path === "string" && stack.path.length > 0 ? stack.path : stacksDir ? path.join(stacksDir, stackName) : "";
+    const defaultProjectName = defaultComposeProjectName(stackPath || stackName);
     if (stackPath) {
         let args: string[] = [];
         if (typeof stack.getComposeOptions === "function") {
@@ -502,7 +496,15 @@ async function collectStackBindings(
                     if (extracted.truncated) {
                         configWarnings.push("Port inventory truncated at " + MAX_BINDINGS_PER_NODE + " bindings");
                     }
-                    return { bindings: extracted.bindings, warnings: configWarnings };
+                    const configuredName = typeof parsed.name === "string" ? parsed.name.trim() : "";
+                    const projectName = configuredName.length > 0 ? configuredName : defaultProjectName;
+                    return {
+                        bindings: extracted.bindings,
+                        warnings: configWarnings,
+                        ingress: extractIngressFromComposeConfig(parsed, { stackName, running, nodeId }),
+                        projectName,
+                        stackPath,
+                    };
                 }
             }
         } catch (error) {
@@ -511,7 +513,7 @@ async function collectStackBindings(
     }
     if (!stackPath) {
         warnings.push("Unable to locate the stack directory");
-        return { bindings: [], warnings };
+        return { bindings: [], warnings, ingress: [], projectName: defaultProjectName, stackPath };
     }
     let composePath = "";
     for (const name of acceptedComposeFileNames) {
@@ -523,26 +525,32 @@ async function collectStackBindings(
     }
     if (!composePath) {
         warnings.push("No compose file found");
-        return { bindings: [], warnings };
+        return { bindings: [], warnings, ingress: [], projectName: defaultProjectName, stackPath };
     }
     let text: string;
     try {
         text = fs.readFileSync(composePath, "utf8");
     } catch (error) {
         warnings.push("Unable to read the compose file" + safeErrorCode(error));
-        return { bindings: [], warnings };
+        return { bindings: [], warnings, ingress: [], projectName: defaultProjectName, stackPath };
     }
     const env = buildStackEnv(stacksDir, stackPath);
+    let ingress: PortIngressEntry[] = [];
+    try {
+        ingress = extractIngressFromComposeText(text, env, { stackName, running, nodeId });
+    } catch {
+        ingress = [];
+    }
     try {
         const extracted = extractComposePortBindings(text, env);
         const bindings = extracted.bindings.length > maxBindings ? extracted.bindings.slice(0, maxBindings) : extracted.bindings;
         if (extracted.bindings.length > maxBindings) {
             warnings.push("Port inventory truncated at " + maxBindings + " bindings");
         }
-        return { bindings, warnings: [...extracted.warnings, ...warnings] };
+        return { bindings, warnings: [...extracted.warnings, ...warnings], ingress, projectName: defaultProjectName, stackPath };
     } catch (error) {
         warnings.push("Unable to parse the compose file" + safeErrorCode(error));
-        return { bindings: [], warnings };
+        return { bindings: [], warnings, ingress, projectName: defaultProjectName, stackPath };
     }
 }
 
@@ -566,24 +574,124 @@ async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, work
     return results;
 }
 
-/** Derive the host port inventory of this node from its managed stacks. */
-export async function getLocalPortInventory(runtime: Runtime): Promise<PortInventorySnapshot> {
+interface InventoryCacheSlot<T> {
+    cached?: { value: T; expiresAt: number };
+    inflight?: Promise<T>;
+    generation: number;
+}
+
+const localInventoryCaches = new WeakMap<Runtime, InventoryCacheSlot<PortInventorySnapshot>>();
+const peerInventoryCaches = new WeakMap<Runtime, Map<string, InventoryCacheSlot<NodePortInventory>>>();
+
+function localInventoryCacheSlot(runtime: Runtime): InventoryCacheSlot<PortInventorySnapshot> {
+    let slot = localInventoryCaches.get(runtime);
+    if (!slot) {
+        slot = { generation: 0 };
+        localInventoryCaches.set(runtime, slot);
+    }
+    return slot;
+}
+
+function peerInventoryCacheSlot(runtime: Runtime, nodeId: string): InventoryCacheSlot<NodePortInventory> {
+    let slots = peerInventoryCaches.get(runtime);
+    if (!slots) {
+        slots = new Map();
+        peerInventoryCaches.set(runtime, slots);
+    }
+    let slot = slots.get(nodeId);
+    if (!slot) {
+        slot = { generation: 0 };
+        slots.set(nodeId, slot);
+    }
+    return slot;
+}
+
+/**
+ * Read a value through a TTL cache with single-flight dedupe. Concurrent default
+ * reads share one computation; fresh reads bypass the cache, refresh it and win
+ * over older in-flight computations. Values rejected by cacheable are never stored.
+ */
+function readInventoryThroughCache<T>(
+    slot: InventoryCacheSlot<T>,
+    fresh: boolean,
+    cacheable: (value: T) => boolean,
+    compute: () => Promise<T>,
+): Promise<T> {
+    if (!fresh) {
+        if (slot.cached !== undefined && slot.cached.expiresAt > Date.now()) {
+            return Promise.resolve(slot.cached.value);
+        }
+        if (slot.inflight !== undefined) {
+            return slot.inflight;
+        }
+    } else {
+        slot.cached = undefined;
+    }
+    if (slot.cached !== undefined && slot.cached.expiresAt <= Date.now()) {
+        slot.cached = undefined;
+    }
+    const generation = slot.generation + 1;
+    slot.generation = generation;
+    const promise = compute().then(
+        (value) => {
+            if (slot.generation === generation) {
+                slot.inflight = undefined;
+                if (cacheable(value)) {
+                    slot.cached = { value, expiresAt: Date.now() + PORT_INVENTORY_CACHE_TTL_MS };
+                }
+            }
+            return value;
+        },
+        (error: unknown) => {
+            if (slot.generation === generation) {
+                slot.inflight = undefined;
+            }
+            throw error;
+        },
+    );
+    slot.inflight = promise;
+    return promise;
+}
+
+function dedupeLiveObservations(observations: readonly LivePortObservation[]): LivePortObservation[] {
+    const unique: LivePortObservation[] = [];
+    const seen = new Set<string>();
+    for (const observation of observations) {
+        const key = [
+            observation.stackName,
+            observation.service,
+            observation.protocol,
+            observation.hostIp ?? "",
+            observation.hostStart,
+            observation.hostEnd,
+        ].join("\u0000");
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        unique.push(observation);
+    }
+    return unique;
+}
+
+async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventorySnapshot> {
     const identity = localNodeIdentity(runtime);
     const entries: PortInventoryEntry[] = [];
     const warnings: PortInventoryWarning[] = [];
+    const ingress: PortIngressEntry[] = [];
     const stacksDir = typeof runtime.config?.stacksDir === "string" ? runtime.config.stacksDir : "";
     let stackList: Map<string, unknown>;
     try {
         if (typeof runtime.stackService.getStackList !== "function") {
-            return { nodeId: identity.nodeId, entries, warnings };
+            return { nodeId: identity.nodeId, entries, warnings, ingress };
         }
         stackList = await runtime.stackService.getStackList();
     } catch (error) {
         log.warn("ports", "Failed to list stacks for the port inventory: " + messageOf(error));
-        return { nodeId: identity.nodeId, entries, warnings };
+        return { nodeId: identity.nodeId, entries, warnings, ingress };
     }
     if (!(stackList instanceof Map)) {
-        return { nodeId: identity.nodeId, entries, warnings };
+        return { nodeId: identity.nodeId, entries, warnings, ingress };
     }
     const stacks: Array<{ name: string; stack: StackLike }> = [];
     for (const [key, raw] of stackList) {
@@ -602,13 +710,36 @@ export async function getLocalPortInventory(runtime: Runtime): Promise<PortInven
     }
     const collected = await mapWithConcurrency(stacks, INVENTORY_CONCURRENCY, async ({ name, stack }) => {
         const running = stack.status === RUNNING;
-        const result = await collectStackBindings(name, stack, stacksDir, MAX_BINDINGS_PER_NODE);
+        const result = await collectStackBindings(name, stack, stacksDir, MAX_BINDINGS_PER_NODE, running, identity.nodeId);
         return { name, running, ...result };
     });
+    let liveObservations: LivePortObservation[] = [];
+    let liveFailed = false;
+    if (collected.length > 0) {
+        const liveStacks: LiveManagedStack[] = collected.map((stack) => ({
+            name: stack.name,
+            projectName: stack.projectName,
+            directories: stack.stackPath ? [stack.stackPath] : [],
+        }));
+        const live = await collectLivePortObservations({ stacks: liveStacks });
+        liveObservations = live.bindings;
+        liveFailed = live.failed;
+    }
     let truncated = false;
+    let ingressTruncated = false;
     for (const stack of collected) {
         for (const warning of stack.warnings) {
             addWarning(warnings, stack.name, warning);
+        }
+        if (!ingressTruncated) {
+            for (const entry of stack.ingress) {
+                if (ingress.length >= MAX_INGRESS_PER_NODE) {
+                    ingressTruncated = true;
+                    addWarning(warnings, stack.name, "Ingress host inventory truncated at " + MAX_INGRESS_PER_NODE + " entries");
+                    break;
+                }
+                ingress.push({ ...entry, nodeId: identity.nodeId });
+            }
         }
         if (truncated) {
             continue;
@@ -622,7 +753,63 @@ export async function getLocalPortInventory(runtime: Runtime): Promise<PortInven
             entries.push({ ...binding, stackName: stack.name, running: stack.running });
         }
     }
-    return { nodeId: identity.nodeId, entries, warnings };
+    if (liveFailed && collected.some((stack) => stack.running)) {
+        addWarning(warnings, "", LIVE_DISCOVERY_FAILED_WARNING);
+    }
+    const uniqueLive = dedupeLiveObservations(liveObservations);
+    if (uniqueLive.length > 0) {
+        for (const entry of entries) {
+            if (
+                uniqueLive.some(
+                    (observation) =>
+                        observation.stackName === entry.stackName &&
+                        observation.service === entry.service &&
+                        bindingsConflict(entry, observation),
+                )
+            ) {
+                entry.observed = true;
+            }
+        }
+        for (const observation of uniqueLive) {
+            const matched = entries.some(
+                (entry) =>
+                    entry.declared !== false &&
+                    entry.stackName === observation.stackName &&
+                    entry.service === observation.service &&
+                    bindingsConflict(entry, observation),
+            );
+            if (matched) {
+                continue;
+            }
+            if (entries.length >= MAX_BINDINGS_PER_NODE) {
+                addWarning(warnings, observation.stackName, "Port inventory truncated at " + MAX_BINDINGS_PER_NODE + " bindings");
+                break;
+            }
+            entries.push({
+                stackName: observation.stackName,
+                service: observation.service,
+                protocol: observation.protocol,
+                hostIp: observation.hostIp,
+                hostStart: observation.hostStart,
+                hostEnd: observation.hostEnd,
+                hostPort: observation.hostPort,
+                running: true,
+                declared: false,
+                observed: true,
+            });
+        }
+    }
+    return { nodeId: identity.nodeId, entries, warnings, ingress };
+}
+
+/** Derive the host port inventory of this node from its managed stacks (cached, fresh optional). */
+export async function getLocalPortInventory(runtime: Runtime, options: PortInventoryOptions = {}): Promise<PortInventorySnapshot> {
+    return readInventoryThroughCache(
+        localInventoryCacheSlot(runtime),
+        options.fresh === true,
+        () => true,
+        () => computeLocalPortInventory(runtime),
+    );
 }
 
 function sanitizeInventoryEntry(raw: unknown): PortInventoryEntry | null {
@@ -652,6 +839,12 @@ function sanitizeInventoryEntry(raw: unknown): PortInventoryEntry | null {
     if (raw.running !== undefined && typeof raw.running !== "boolean") {
         return null;
     }
+    if (raw.declared !== undefined && typeof raw.declared !== "boolean") {
+        return null;
+    }
+    if (raw.observed !== undefined && typeof raw.observed !== "boolean") {
+        return null;
+    }
     const entry: PortInventoryEntry = {
         stackName,
         service,
@@ -673,6 +866,12 @@ function sanitizeInventoryEntry(raw: unknown): PortInventoryEntry | null {
     if (typeof raw.containerEnd === "number" && Number.isInteger(raw.containerEnd) && raw.containerEnd >= 1 && raw.containerEnd <= 65535) {
         entry.containerEnd = raw.containerEnd;
     }
+    if (raw.declared === true || raw.declared === false) {
+        entry.declared = raw.declared;
+    }
+    if (raw.observed === true || raw.observed === false) {
+        entry.observed = raw.observed;
+    }
     return entry;
 }
 
@@ -688,7 +887,49 @@ function sanitizeInventoryWarning(raw: unknown): PortInventoryWarning | null {
     return { stackName, message };
 }
 
-function callPeerPorts(runtime: Runtime, nodeId: string, timeoutMs: number): Promise<Record<string, unknown>> {
+function sanitizeIngressEntry(raw: unknown): PortIngressEntry | null {
+    if (!isPlainObject(raw)) {
+        return null;
+    }
+    const stackName = typeof raw.stackName === "string" ? raw.stackName : "";
+    const service = typeof raw.service === "string" ? raw.service : "";
+    if (stackName.length === 0 || service.length === 0 || stackName.length > 256 || service.length > 256) {
+        return null;
+    }
+    const source = raw.source;
+    if (source !== "traefik" && source !== "caddy") {
+        return null;
+    }
+    if (typeof raw.host !== "string") {
+        return null;
+    }
+    const host = normalizeIngressHost(raw.host);
+    if (!isValidIngressHost(host)) {
+        return null;
+    }
+    if (raw.running !== undefined && typeof raw.running !== "boolean") {
+        return null;
+    }
+    let entryNodeId: string | undefined;
+    if (raw.nodeId !== undefined) {
+        if (typeof raw.nodeId !== "string" || raw.nodeId.length === 0 || raw.nodeId.length > 256) {
+            return null;
+        }
+        entryNodeId = raw.nodeId;
+    }
+    const entry: PortIngressEntry = { stackName, service, host, source, running: raw.running === true };
+    if (entryNodeId !== undefined) {
+        entry.nodeId = entryNodeId;
+    }
+    return entry;
+}
+
+function callPeerPorts(
+    runtime: Runtime,
+    nodeId: string,
+    timeoutMs: number,
+    options: PortInventoryOptions = {},
+): Promise<Record<string, unknown>> {
     return new Promise((resolve) => {
         let settled = false;
         const timer = setTimeout(() => {
@@ -711,7 +952,7 @@ function callPeerPorts(runtime: Runtime, nodeId: string, timeoutMs: number): Pro
             runtime.peerManager.call(
                 nodeId,
                 "nodePorts",
-                [],
+                options.fresh === true ? [{ fresh: true }] : [],
                 (replyArgs: unknown[]) => {
                     const first = Array.isArray(replyArgs) ? replyArgs[0] : replyArgs;
                     finish(first);
@@ -724,7 +965,7 @@ function callPeerPorts(runtime: Runtime, nodeId: string, timeoutMs: number): Pro
     });
 }
 
-async function fetchPeerPortInventory(runtime: Runtime, nodeId: string): Promise<NodePortInventory> {
+async function fetchPeerPortInventory(runtime: Runtime, nodeId: string, options: PortInventoryOptions = {}): Promise<NodePortInventory> {
     let row: PeerRow | undefined;
     try {
         row = runtime.peers.get(nodeId);
@@ -732,7 +973,7 @@ async function fetchPeerPortInventory(runtime: Runtime, nodeId: string): Promise
         row = undefined;
     }
     if (!row) {
-        return { status: "offline", entries: [], warnings: [] };
+        return { status: "offline", entries: [], warnings: [], ingress: [] };
     }
     let online = false;
     try {
@@ -741,17 +982,17 @@ async function fetchPeerPortInventory(runtime: Runtime, nodeId: string): Promise
         online = false;
     }
     if (!online) {
-        return { status: "offline", entries: [], warnings: [] };
+        return { status: "offline", entries: [], warnings: [], ingress: [] };
     }
     if (!peerSupportsPortInventory(runtime, nodeId)) {
-        return { status: "unsupported", entries: [], warnings: [] };
+        return { status: "unsupported", entries: [], warnings: [], ingress: [] };
     }
-    const reply = await callPeerPorts(runtime, nodeId, PEER_PORTS_TIMEOUT_MS);
+    const reply = await callPeerPorts(runtime, nodeId, PEER_PORTS_TIMEOUT_MS, options);
     if (reply.ok !== true || !isPlainObject(reply.ports)) {
         // The peer advertised port-inventory-v1 but did not return a usable
         // inventory: callers must treat this as an error (fail closed), never as
         // an unsupported node that can silently skip the conflict check.
-        return { status: "unreachable", entries: [], warnings: [] };
+        return { status: "unreachable", entries: [], warnings: [], ingress: [] };
     }
     const ports = reply.ports;
     const entries: PortInventoryEntry[] = [];
@@ -778,16 +1019,56 @@ async function fetchPeerPortInventory(runtime: Runtime, nodeId: string): Promise
             }
         }
     }
-    return { status: "online", entries, warnings };
+    const ingress: PortIngressEntry[] = [];
+    if (Array.isArray(ports.ingress)) {
+        const seenIngress = new Set<string>();
+        for (const raw of ports.ingress) {
+            if (ingress.length >= MAX_INGRESS_PER_NODE) {
+                break;
+            }
+            const entry = sanitizeIngressEntry(raw);
+            if (!entry) {
+                continue;
+            }
+            if (entry.nodeId === undefined) {
+                entry.nodeId = nodeId;
+            }
+            const key =
+                (entry.nodeId ?? "") +
+                "\u0000" +
+                entry.stackName +
+                "\u0000" +
+                entry.service +
+                "\u0000" +
+                entry.host +
+                "\u0000" +
+                entry.source;
+            if (seenIngress.has(key)) {
+                continue;
+            }
+            seenIngress.add(key);
+            ingress.push(entry);
+        }
+    }
+    return { status: "online", entries, warnings, ingress };
 }
 
-/** Fetch the port inventory of the local node ("") or a paired peer. */
-export async function getNodePortInventory(runtime: Runtime, nodeId: string): Promise<NodePortInventory> {
+/** Fetch the port inventory of the local node ("") or a paired peer (cached, fresh optional). */
+export async function getNodePortInventory(
+    runtime: Runtime,
+    nodeId: string,
+    options: PortInventoryOptions = {},
+): Promise<NodePortInventory> {
     if (nodeId === "") {
-        const snapshot = await getLocalPortInventory(runtime);
-        return { status: "local", entries: snapshot.entries, warnings: snapshot.warnings };
+        const snapshot = await getLocalPortInventory(runtime, options);
+        return { status: "local", entries: snapshot.entries, warnings: snapshot.warnings, ingress: snapshot.ingress };
     }
-    return fetchPeerPortInventory(runtime, nodeId);
+    return readInventoryThroughCache(
+        peerInventoryCacheSlot(runtime, nodeId),
+        options.fresh === true,
+        (inventory) => inventory.status === "online",
+        () => fetchPeerPortInventory(runtime, nodeId, options),
+    );
 }
 
 /** True when an inventory status means the node returned a usable inventory. */
@@ -815,6 +1096,7 @@ export async function getOpsPorts(runtime: Runtime): Promise<OpsPortsNode[]> {
         status: "local",
         entries: localSnapshot.entries,
         warnings: localSnapshot.warnings,
+        ingress: localSnapshot.ingress,
     };
     let peers: PeerRow[] = [];
     try {
@@ -824,13 +1106,14 @@ export async function getOpsPorts(runtime: Runtime): Promise<OpsPortsNode[]> {
     }
     const remote = await Promise.all(
         peers.map(async (peer) => {
-            const inventory = await fetchPeerPortInventory(runtime, peer.node_id);
+            const inventory = await getNodePortInventory(runtime, peer.node_id);
             const node: OpsPortsNode = {
                 nodeId: peer.node_id,
                 name: peerDisplayName(peer),
                 status: inventory.status,
                 entries: inventory.entries,
                 warnings: inventory.warnings,
+                ingress: inventory.ingress,
             };
             return node;
         }),
@@ -1118,22 +1401,27 @@ export async function previewMoveStackPorts(
     runtime.authz.requireStackAccess(userId, source, stackName, "manage");
     const tags = runtime.authz.getStackTags(source, stackName);
     runtime.authz.requireStackCreate(userId, target, tags);
-    const sourceInventory = await getNodePortInventory(runtime, source);
+    const sourceInventory = await getNodePortInventory(runtime, source, { fresh: true });
     if (isPortInventoryUnreachable(sourceInventory.status)) {
         throw new Error(describeUnreachablePortInventory("source"));
     }
-    const targetInventory = await getNodePortInventory(runtime, target);
+    const targetInventory = await getNodePortInventory(runtime, target, { fresh: true });
     if (isPortInventoryUnreachable(targetInventory.status)) {
         throw new Error(describeUnreachablePortInventory("target"));
     }
     if (!isPortInventorySupported(sourceInventory.status) || !isPortInventorySupported(targetInventory.status)) {
-        return { supported: false, conflicts: [], sourceWarnings: [], targetWarnings: [] };
+        return { supported: false, conflicts: [], ingressConflicts: [], sourceWarnings: [], targetWarnings: [] };
     }
-    const sourceBindings = sourceInventory.entries.filter((entry) => entry.stackName === stackName).map(portBindingFromEntry);
+    const sourceBindings = sourceInventory.entries
+        .filter((entry) => entry.stackName === stackName && entry.declared !== false)
+        .map(portBindingFromEntry);
     const conflicts = findStackPortConflicts(sourceBindings, targetInventory.entries, { excludeStack: stackName });
+    const sourceIngress = sourceInventory.ingress.filter((entry) => entry.stackName === stackName);
+    const ingressConflicts = findIngressConflicts(sourceIngress, targetInventory.ingress, { excludeStack: stackName });
     return {
         supported: true,
         conflicts,
+        ingressConflicts,
         sourceWarnings: sourceInventory.warnings.filter((warning) => warning.stackName === stackName),
         targetWarnings: targetInventory.warnings.filter((warning) => canViewTargetStackWarning(runtime, userId, target, warning.stackName)),
     };

@@ -108,7 +108,24 @@ function setup() {
                 void peerHandler(endpoint, event, args).then((reply) => onReply([reply]));
             }),
         },
+        config: { stacksDir: "/virtual/stacks" },
         sessions: new Map(),
+        fileService: {
+            listDir: vi.fn(
+                async (
+                    _stackName: string,
+                    _subPath = "",
+                ): Promise<{
+                    entries: Array<{ name: string; isDirectory: boolean; size: number; mtimeMs: number }>;
+                    truncated: boolean;
+                }> => ({ entries: [], truncated: false }),
+            ),
+            read: vi.fn(async (_stackName: string, _rel: string): Promise<{ content: string; size: number; mtimeMs: number }> => ({
+                content: "",
+                size: 0,
+                mtimeMs: 0,
+            })),
+        },
         accessControl: { setStackTagsInternal: vi.fn(), clearStackTags: vi.fn() },
     };
     return {
@@ -132,7 +149,12 @@ function addStack(harness: ReturnType<typeof setup>, name: string, manageable = 
     }
 }
 
-function configureComposeStack(harness: ReturnType<typeof setup>, name: string, hostPort: string) {
+function configureComposeStack(
+    harness: ReturnType<typeof setup>,
+    name: string,
+    hostPort: string,
+    serviceExtra: Record<string, unknown> = {},
+) {
     const stack = harness.stacks.get(name);
     if (!stack) {
         throw new Error("Missing stack " + name);
@@ -146,7 +168,7 @@ function configureComposeStack(harness: ReturnType<typeof setup>, name: string, 
         if (options?.cwd === stack.path) {
             return {
                 stdout: JSON.stringify({
-                    services: { app: { ports: [{ target: 80, published: hostPort, protocol: "tcp" }] } },
+                    services: { app: { ports: [{ target: 80, published: hostPort, protocol: "tcp" }], ...serviceExtra } },
                 }),
                 stderr: "",
                 code: 0,
@@ -157,6 +179,25 @@ function configureComposeStack(harness: ReturnType<typeof setup>, name: string, 
             return previous(file, args, options);
         }
         return { stdout: "", stderr: "unavailable", code: 1, signal: null };
+    });
+}
+
+function configureSourceFiles(harness: ReturnType<typeof setup>, filesByStack: Record<string, Record<string, string>>) {
+    harness.runtime.fileService.listDir.mockImplementation(async (stackName: string) => {
+        const files = filesByStack[stackName] ?? {};
+        return {
+            entries: Object.keys(files).map((name) => ({
+                name,
+                isDirectory: false,
+                size: Buffer.byteLength(files[name]),
+                mtimeMs: 1,
+            })),
+            truncated: false,
+        };
+    });
+    harness.runtime.fileService.read.mockImplementation(async (stackName: string, rel: string) => {
+        const content = filesByStack[stackName]?.[rel] ?? "";
+        return { content, size: Buffer.byteLength(content), mtimeMs: 1 };
     });
 }
 
@@ -562,5 +603,291 @@ describe("drainNode", () => {
         expect(result.failed).toBe(1);
         expect(result.moved).toBe(0);
         expect(moveStackMock).not.toHaveBeenCalled();
+    });
+    it("dry-run applies per-stack portRemaps, validates applicability and plans remapped entries", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        addStack(harness, "b");
+        configureComposeStack(harness, "a", "8080");
+        configureComposeStack(harness, "b", "9090");
+        configureSourceFiles(harness, {
+            a: { "compose.yaml": 'services:\n  app:\n    ports:\n      - "8080:80"\n' },
+        });
+        addOnlineTarget(harness, "node-b", ["snapshot-store", "move-v2", "port-inventory-v1"]);
+        harness.setPeerHandler(async (_endpoint, event) => {
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [targetEntry("existing", "8080", true)], warnings: [] } };
+            }
+            return { ok: false, msg: "Stack not found" };
+        });
+
+        const result = await drainNode(harness.typed, sink, 7, {
+            target: "node-b",
+            dryRun: true,
+            stackNames: ["a", "b"],
+            portRemaps: { a: [{ service: "app", hostPort: "8080", newHostPort: "9090" }] },
+        });
+        expect(result.stacks[0]).toMatchObject({ stackName: "a", status: "planned", mode: "v2", conflicts: [] });
+        expect(result.stacks[1]).toMatchObject({
+            stackName: "b",
+            status: "failed",
+            reason: expect.stringMatching(/Port conflict on the target node: .*running stack 'a'/),
+        });
+        expect(result.failed).toBe(1);
+        expect(moveStackMock).not.toHaveBeenCalled();
+    });
+
+    it("dry-run validates variable remaps against the source compose and .env", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        configureComposeStack(harness, "a", "8080");
+        configureSourceFiles(harness, {
+            a: {
+                "compose.yaml": 'services:\n  app:\n    ports:\n      - "${DRAIN_VAR}:80"\n',
+                ".env": "DRAIN_VAR=8080\n",
+            },
+        });
+        addOnlineTarget(harness, "node-b", ["snapshot-store", "move-v2", "port-inventory-v1"]);
+        harness.setPeerHandler(async (_endpoint, event) => {
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [targetEntry("existing", "8080", true)], warnings: [] } };
+            }
+            return { ok: false, msg: "Stack not found" };
+        });
+
+        const result = await drainNode(harness.typed, sink, 7, {
+            target: "node-b",
+            dryRun: true,
+            stackNames: ["a"],
+            portRemaps: { a: [{ service: "app", hostPort: "8080", newHostPort: "9090" }] },
+        });
+        expect(result.stacks[0]).toMatchObject({ stackName: "a", status: "planned", mode: "v2", conflicts: [] });
+    });
+
+    it("dry-run reports unapplicable per-stack remaps as failed rows", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        addStack(harness, "b");
+        configureComposeStack(harness, "a", "8080");
+        configureComposeStack(harness, "b", "9090");
+        configureSourceFiles(harness, {
+            b: {
+                "compose.yaml": "services:\n  app:\n    extends:\n      file: common.yaml\n      service: base\n",
+            },
+        });
+        addOnlineTarget(harness, "node-b", ["snapshot-store", "move-v2", "port-inventory-v1"]);
+        harness.setPeerHandler(async (_endpoint, event) => {
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [], warnings: [] } };
+            }
+            return { ok: false, msg: "Stack not found" };
+        });
+
+        const result = await drainNode(harness.typed, sink, 7, {
+            target: "node-b",
+            dryRun: true,
+            stackNames: ["a", "b"],
+            portRemaps: {
+                b: [{ service: "app", hostPort: "9090", newHostPort: "9990" }],
+            },
+        });
+        expect(result.stacks[0]).toMatchObject({ stackName: "a", status: "planned" });
+        expect(result.stacks[1]).toMatchObject({
+            stackName: "b",
+            status: "failed",
+            reason: expect.stringMatching(/Cannot apply portRemap to source compose file compose\.yaml: .*has no ports to change/),
+        });
+        expect(result.failed).toBe(1);
+        expect(result.moved).toBe(0);
+    });
+
+    it("real run forwards parsed per-stack portRemaps after validating them up front", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        addStack(harness, "b");
+        configureSourceFiles(harness, {
+            a: { "compose.yaml": 'services:\n  app:\n    ports:\n      - "8080:80"\n' },
+            b: { "compose.yaml": 'services:\n  app:\n    ports:\n      - "9090:80"\n' },
+        });
+        addOnlineTarget(harness);
+        moveStackMock.mockImplementation(async (_runtime, _sink, _userId, input) => ({
+            stackName: input.stackName as string,
+            source: "",
+            target: "node-b",
+            mode: "v2" as const,
+        }));
+
+        const forwarded = await drainNode(harness.typed, sink, 7, {
+            target: "node-b",
+            stackNames: ["a"],
+            portRemaps: { a: [{ service: "app", hostPort: "8080", newHostPort: "9090" }] },
+        });
+        expect(forwarded.stacks).toEqual([{ stackName: "a", status: "moved", mode: "v2" }]);
+        expect(moveStackMock).toHaveBeenLastCalledWith(harness.runtime, sink, 7, {
+            stackName: "a",
+            source: "",
+            target: "node-b",
+            keepSource: false,
+            portRemap: [{ service: "app", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
+        });
+
+        moveStackMock.mockClear();
+        await expect(
+            drainNode(harness.typed, sink, 7, {
+                target: "node-b",
+                portRemaps: { b: "bad" },
+            }),
+        ).rejects.toThrow(/Invalid portRemaps for stack 'b': portRemap must be an array/);
+        expect(moveStackMock).not.toHaveBeenCalled();
+        expect(harness.events).toHaveLength(0);
+
+        // An unapplicable remap on a later stack is rejected before any move runs.
+        await expect(
+            drainNode(harness.typed, sink, 7, {
+                target: "node-b",
+                stackNames: ["a", "b"],
+                portRemaps: { b: [{ service: "app", hostPort: "1111", newHostPort: "2222" }] },
+            }),
+        ).rejects.toThrow(/Cannot apply portRemaps to stack 'b':/);
+        expect(moveStackMock).not.toHaveBeenCalled();
+        expect(harness.events).toHaveLength(0);
+    });
+
+    it("rejects invalid portRemaps maps before any drain action", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        addStack(harness, "b");
+        addOnlineTarget(harness);
+
+        await expect(drainNode(harness.typed, sink, 7, { target: "node-b", stackNames: ["a"], portRemaps: [] })).rejects.toThrow(
+            /portRemaps must be an object mapping stack names to port remap arrays/,
+        );
+        await expect(drainNode(harness.typed, sink, 7, { target: "node-b", stackNames: ["a"], portRemaps: { b: [] } })).rejects.toThrow(
+            /Unknown stack in portRemaps: 'b'/,
+        );
+        const tooMany = Object.fromEntries(Array.from({ length: 201 }, (_value, index) => ["s" + index, []]));
+        await expect(drainNode(harness.typed, sink, 7, { target: "node-b", stackNames: ["a"], portRemaps: tooMany })).rejects.toThrow(
+            /portRemaps accepts at most 200 stacks/,
+        );
+        await expect(
+            drainNode(harness.typed, sink, 7, {
+                target: "node-b",
+                dryRun: true,
+                stackNames: ["a", "b"],
+                portRemaps: { b: [{ service: "app", hostPort: "8080", newHostPort: "9090" }], a: "bad" },
+            }),
+        ).rejects.toThrow(/Invalid portRemaps for stack 'a': portRemap must be an array/);
+        expect(moveStackMock).not.toHaveBeenCalled();
+        expect(harness.events).toHaveLength(0);
+    });
+
+    it("ignores live-only source bindings while keeping live-only target entries occupied", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        addStack(harness, "b");
+        configureComposeStack(harness, "a", "8080");
+        configureComposeStack(harness, "b", "9999");
+        const previous = runCommandMock.getMockImplementation();
+        runCommandMock.mockImplementation(async (file, args, options) => {
+            if (args[0] === "ps") {
+                return {
+                    stdout: JSON.stringify({
+                        Labels: "com.docker.compose.project=a,com.docker.compose.service=app",
+                        Ports: "0.0.0.0:9999->99/tcp",
+                        State: "running",
+                    }),
+                    stderr: "",
+                    code: 0,
+                    signal: null,
+                };
+            }
+            return previous!(file, args, options);
+        });
+        configureSourceFiles(harness, {
+            a: { "compose.yaml": 'services:\n  app:\n    ports:\n      - "8080:80"\n' },
+            b: { "compose.yaml": 'services:\n  app:\n    ports:\n      - "9999:99"\n' },
+        });
+        addOnlineTarget(harness, "node-b", ["snapshot-store", "move-v2", "port-inventory-v1"]);
+        harness.setPeerHandler(async (_endpoint, event) => {
+            if (event === "nodePorts") {
+                return {
+                    ok: true,
+                    ports: {
+                        nodeId: "node-b",
+                        entries: [{ ...targetEntry("live-target", "9999", true), declared: false, observed: true }],
+                        warnings: [],
+                    },
+                };
+            }
+            return { ok: false, msg: "Stack not found" };
+        });
+
+        const result = await drainNode(harness.typed, sink, 7, {
+            target: "node-b",
+            dryRun: true,
+            stackNames: ["a", "b"],
+            portRemaps: { a: [{ service: "app", hostPort: "8080", newHostPort: "9090" }] },
+        });
+        // Stack a's live-only 9999 binding must not be remapped, conflict with the
+        // target's live-only 9999 entry, or become a planned entry for later stacks.
+        expect(result.stacks[0]).toMatchObject({ stackName: "a", status: "planned", conflicts: [] });
+        expect(result.stacks[1]).toMatchObject({ stackName: "b", status: "failed" });
+        const bConflicts = result.stacks[1] as {
+            conflicts?: Array<{ conflicts: Array<{ stackName: string }> }>;
+        };
+        expect(bConflicts.conflicts?.flatMap((conflict) => conflict.conflicts.map((target) => target.stackName))).toEqual(["live-target"]);
+        expect(result.failed).toBe(1);
+    });
+
+    it("dry-run reports ingress conflicts without blocking and simulates planned ingress", async () => {
+        const harness = setup();
+        addStack(harness, "a");
+        addStack(harness, "b");
+        configureComposeStack(harness, "a", "8080", {
+            labels: { "traefik.http.routers.a.rule": "Host(`web.example.com`)" },
+        });
+        configureComposeStack(harness, "b", "9090", {
+            labels: { "traefik.http.routers.b.rule": "Host(`web.example.com`)" },
+        });
+        addOnlineTarget(harness, "node-b", ["snapshot-store", "move-v2", "port-inventory-v1"]);
+        harness.setPeerHandler(async (_endpoint, event) => {
+            if (event === "nodePorts") {
+                return {
+                    ok: true,
+                    ports: {
+                        nodeId: "node-b",
+                        entries: [],
+                        ingress: [{ stackName: "existing", service: "proxy", host: "web.example.com", source: "traefik", running: true }],
+                        warnings: [],
+                    },
+                };
+            }
+            return { ok: false, msg: "Stack not found" };
+        });
+
+        const result = await drainNode(harness.typed, sink, 7, {
+            target: "node-b",
+            dryRun: true,
+            stackNames: ["a", "b"],
+        });
+        expect(result.stacks[0]).toMatchObject({ stackName: "a", status: "planned", mode: "v2", conflicts: [] });
+        expect(result.stacks[0].ingressConflicts).toEqual([
+            {
+                stackName: "a",
+                nodeId: "local",
+                service: "app",
+                host: "web.example.com",
+                source: "traefik",
+                conflicts: [{ stackName: "existing", nodeId: "node-b", service: "proxy", host: "web.example.com", running: true }],
+            },
+        ]);
+        expect(result.stacks[1]).toMatchObject({ stackName: "b", status: "planned", conflicts: [] });
+        expect(result.stacks[1].ingressConflicts?.[0].conflicts).toEqual(
+            expect.arrayContaining([
+                { stackName: "existing", nodeId: "node-b", service: "proxy", host: "web.example.com", running: true },
+                { stackName: "a", nodeId: "local", service: "app", host: "web.example.com", running: true },
+            ]),
+        );
+        expect(result.failed).toBe(0);
     });
 });

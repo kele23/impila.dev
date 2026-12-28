@@ -1520,13 +1520,76 @@ describe("MCP move and drain tools", () => {
             dryRun: true,
             keepSource: true,
             stackNames: ["web"],
+            portRemaps: undefined,
         });
         expect(drainMocks.drainNode).toHaveBeenNthCalledWith(2, runtime, expect.any(OutputBuffer), 7, {
             target: "peer-b",
             dryRun: undefined,
             keepSource: undefined,
             stackNames: undefined,
+            portRemaps: undefined,
         });
+    });
+
+    it("forwards per-stack portRemaps and validates the node_drain schema", async () => {
+        const { runtime } = makeRuntime();
+        drainMocks.drainNode.mockClear();
+        const result = {
+            target: "peer-a",
+            dryRun: true,
+            stacks: [{ stackName: "web", status: "planned", mode: "v2", conflicts: [] }],
+            moved: 0,
+            failed: 0,
+            stopped: false,
+        };
+        drainMocks.drainNode.mockResolvedValue(result);
+        const portRemaps = { web: [{ service: "app", hostPort: "8080", newHostPort: "9090" }] };
+        const res = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+            client.callTool({ name: "node_drain", arguments: { target: "peer-a", dryRun: true, portRemaps } }),
+        );
+        expect(res.isError).not.toBe(true);
+        expect(parseText(res)).toEqual({ ok: true, ...result });
+        expect(drainMocks.drainNode).toHaveBeenCalledWith(runtime, expect.any(OutputBuffer), 7, {
+            target: "peer-a",
+            dryRun: true,
+            keepSource: undefined,
+            stackNames: undefined,
+            portRemaps,
+        });
+
+        drainMocks.drainNode.mockClear();
+        const invalidCases = [
+            { target: "peer-a", portRemaps: [] },
+            {
+                target: "peer-a",
+                portRemaps: { web: [{ service: "app", protocol: "icmp", hostPort: "8080", newHostPort: "9090" }] },
+            },
+            {
+                target: "peer-a",
+                portRemaps: { web: [{ service: "app", hostPort: "8080", newHostPort: "9090", extra: true }] },
+            },
+            {
+                target: "peer-a",
+                portRemaps: {
+                    web: Array.from({ length: 51 }, (_value, index) => ({
+                        service: "svc" + index,
+                        hostPort: "8080",
+                        newHostPort: "9090",
+                    })),
+                },
+            },
+            {
+                target: "peer-a",
+                portRemaps: Object.fromEntries(Array.from({ length: 201 }, (_value, index) => ["s" + index, []])),
+            },
+        ];
+        for (const args of invalidCases) {
+            const invalid = await withClient(runtime, principal(["read", "write", "admin"]), (client) =>
+                client.callTool({ name: "node_drain", arguments: args }),
+            );
+            expect(invalid.isError).toBe(true);
+        }
+        expect(drainMocks.drainNode).not.toHaveBeenCalled();
     });
 
     it("enforces tool scopes, validates arguments, and reports service errors", async () => {

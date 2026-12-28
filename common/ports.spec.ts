@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
     MAX_PORT_REMAP_ENTRIES,
     bindingsConflict,
+    findIngressConflicts,
     findPortConflicts,
+    hasActiveIngressConflict,
+    normalizeIngressHost,
     hasActiveConflict,
     isWildcardHostIp,
     normalizeHostIp,
@@ -30,6 +33,27 @@ function binding(partial: Partial<PortBinding> = {}): PortBinding {
 
 function entry(stackName: string, partial: Partial<PortInventoryEntry> = {}): PortInventoryEntry {
     return { ...binding(), stackName, running: false, ...partial };
+}
+
+function ingress(
+    stackName: string,
+    service: string,
+    host: string,
+    running = true,
+    source: "traefik" | "caddy" = "traefik",
+    nodeId?: string,
+): { stackName: string; service: string; host: string; source: "traefik" | "caddy"; running: boolean; nodeId?: string } {
+    const value: { stackName: string; service: string; host: string; source: "traefik" | "caddy"; running: boolean; nodeId?: string } = {
+        stackName,
+        service,
+        host,
+        source,
+        running,
+    };
+    if (nodeId !== undefined) {
+        value.nodeId = nodeId;
+    }
+    return value;
 }
 
 describe("port protocol and address helpers", () => {
@@ -243,5 +267,64 @@ describe("conflict rules", () => {
         expect(validateRemapHostPort("8080", "70000").ok).toBe(false);
         expect(validateRemapHostPort("bad", "9090").ok).toBe(false);
         expect(MAX_PORT_REMAP_ENTRIES).toBe(50);
+    });
+
+    it("normalizes ingress hosts and finds duplicate hosts across stacks", () => {
+        expect(normalizeIngressHost(" Example.COM. ")).toBe("example.com");
+        expect(normalizeIngressHost(undefined)).toBe("");
+        const conflicts = findIngressConflicts(
+            [ingress("app", "web", "Example.com."), ingress("app", "web", "example.com")],
+            [
+                ingress("media", "jellyfin", "example.com"),
+                ingress("media", "jellyfin", "other.example.com", true, "caddy"),
+                ingress("app", "web", "example.com"),
+            ],
+            { excludeStack: "app" },
+        );
+        expect(conflicts).toHaveLength(1);
+        expect(conflicts[0]).toEqual({
+            stackName: "app",
+            service: "web",
+            host: "example.com",
+            source: "traefik",
+            conflicts: [{ stackName: "media", service: "jellyfin", host: "example.com", running: true }],
+        });
+        expect(hasActiveIngressConflict(conflicts)).toBe(true);
+        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("media", "web", "api.example.com")])).toEqual([]);
+    });
+
+    it("keeps ingress identities and proxy sources separate across nodes", () => {
+        // Same stack name on two nodes is a real duplicate (e.g. a keepSource clone).
+        const acrossNodes = findIngressConflicts(
+            [ingress("app", "web", "example.com", true, "traefik", "node-a")],
+            [
+                ingress("app", "web", "example.com", true, "traefik", "node-b"),
+                ingress("app", "web", "example.com", true, "traefik", "node-a"),
+            ],
+        );
+        expect(acrossNodes).toEqual([
+            {
+                stackName: "app",
+                nodeId: "node-a",
+                service: "web",
+                host: "example.com",
+                source: "traefik",
+                conflicts: [{ stackName: "app", nodeId: "node-b", service: "web", host: "example.com", running: true }],
+            },
+        ]);
+        // Traefik and Caddy labels for the same host stay separate rows with the right target source service.
+        const bySource = findIngressConflicts(
+            [
+                ingress("app", "web", "example.com", true, "traefik", "node-a"),
+                ingress("app", "web", "example.com", true, "caddy", "node-a"),
+            ],
+            [
+                ingress("media", "jellyfin", "example.com", true, "traefik", "node-b"),
+                ingress("media", "jellyfin", "example.com", true, "caddy", "node-b"),
+            ],
+        );
+        expect(bySource).toHaveLength(2);
+        expect(bySource.map((row) => row.source).sort()).toEqual(["caddy", "traefik"]);
+        expect(bySource.every((row) => row.conflicts.length === 1)).toBe(true);
     });
 });

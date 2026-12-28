@@ -193,14 +193,61 @@
                         <ul class="move-stack-port-warning-list">
                             <li v-for="(warning, index) in portPreviewWarnings" :key="index" class="move-stack-port-warning">
                                 <Icon name="alert" :size="12" />
-                                <span>
-                                    {{
-                                        t("stacks.move.portConflicts.warningLine", {
-                                            stack: warning.stackName || "—",
-                                            message: warning.message,
-                                        })
-                                    }}
-                                </span>
+                                <span>{{ warningText(warning) }}</span>
+                            </li>
+                        </ul>
+                    </div>
+                    <div
+                        v-if="portPreviewIngressConflicts.length > 0"
+                        class="move-stack-ingress"
+                        role="note"
+                        :aria-label="t('stacks.move.ingressConflicts.title')"
+                        data-cy="move-stack-ingress-conflicts"
+                    >
+                        <div class="move-stack-ingress-head">
+                            <h4 class="move-stack-ingress-title">
+                                <Icon name="link" :size="13" />
+                                <span>{{ t("stacks.move.ingressConflicts.title") }}</span>
+                            </h4>
+                            <BaseBadge tone="warn">
+                                {{ t("stacks.move.ingressConflicts.count", portPreviewIngressConflicts.length) }}
+                            </BaseBadge>
+                        </div>
+                        <ul class="move-stack-ingress-list">
+                            <li
+                                v-for="conflict in portPreviewIngressConflicts"
+                                :key="ingressConflictKey(conflict)"
+                                class="move-stack-ingress-row"
+                                data-cy="move-stack-ingress-conflict"
+                            >
+                                <div class="move-stack-port-head">
+                                    <span class="move-stack-port-binding mono">{{ conflict.service }} · {{ conflict.host }}</span>
+                                    <BaseBadge tone="warn" mono>{{ conflict.source }}</BaseBadge>
+                                </div>
+                                <ul class="move-stack-port-targets">
+                                    <li
+                                        v-for="target in conflict.conflicts"
+                                        :key="(target.nodeId ?? '') + '-' + target.stackName + '-' + target.service + '-' + target.host"
+                                        class="move-stack-port-target"
+                                    >
+                                        <span class="move-stack-port-target-text">
+                                            {{
+                                                t("stacks.move.ingressConflicts.target", {
+                                                    stack: target.stackName || "—",
+                                                    service: target.service,
+                                                    host: target.host,
+                                                })
+                                            }}
+                                        </span>
+                                        <BaseBadge :tone="target.running ? 'err' : 'neutral'">
+                                            {{
+                                                target.running
+                                                    ? t("stacks.move.portConflicts.running")
+                                                    : t("stacks.move.portConflicts.stopped")
+                                            }}
+                                        </BaseBadge>
+                                    </li>
+                                </ul>
                             </li>
                         </ul>
                     </div>
@@ -274,11 +321,12 @@ import BaseSelect from "../ui/BaseSelect.vue";
 import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 import { translate, translateMessage, useI18n } from "../../lib/i18n";
-import { buildPortRemap, isConflictActive, portConflictKey, previewMoveStackPorts } from "../../lib/ports";
+import { buildPortRemap, isConflictActive, portConflictKey, portInventoryWarningLine, previewMoveStackPorts } from "../../lib/ports";
 import { onAgentEvent } from "../../lib/socket";
 import {
     MOVE_PROGRESS_EVENT,
     defaultMoveTarget,
+    ingressConflictKey,
     isMoveProgressForStack,
     moveProgressLabel,
     moveStack,
@@ -288,7 +336,7 @@ import {
 import { endpoints, nodeLabel, setCurrentEndpoint } from "../../stores/nodes";
 import { requestStackList } from "../../stores/stacks";
 import { toastSuccess } from "../../stores/toasts";
-import type { PortConflict, PortInventoryWarning } from "../../lib/ports";
+import type { IngressConflict, PortConflict, PortInventoryWarning } from "../../lib/ports";
 import type { MoveProgress, MoveProgressPayload } from "../../lib/stack-move";
 import type { MoveStackRes } from "../../lib/types";
 
@@ -310,6 +358,7 @@ const portPreviewLoaded = ref(false);
 const portPreviewLoading = ref(false);
 const portPreviewError = ref("");
 const portPreviewWarnings = ref<PortInventoryWarning[]>([]);
+const portPreviewIngressConflicts = ref<IngressConflict[]>([]);
 const portRemapValues = ref<Record<string, string>>({});
 const portRemapTouched = ref<Record<string, boolean>>({});
 const showAllDeclared = ref(false);
@@ -359,6 +408,10 @@ function errorText(res: MoveStackRes): string {
     return translateMessage(res.msg, res.msgi18n === true) || translate("stacks.move.errors.failed");
 }
 
+function warningText(warning: PortInventoryWarning): string {
+    return portInventoryWarningLine(warning, (stack, message) => t("stacks.move.portConflicts.warningLine", { stack, message }));
+}
+
 function clearPortPreview(): void {
     portConflicts.value = [];
     portPreviewSupported.value = true;
@@ -366,6 +419,7 @@ function clearPortPreview(): void {
     portPreviewLoading.value = false;
     portPreviewError.value = "";
     portPreviewWarnings.value = [];
+    portPreviewIngressConflicts.value = [];
     portRemapValues.value = {};
     portRemapTouched.value = {};
     showAllDeclared.value = false;
@@ -412,12 +466,14 @@ async function loadPortPreview(key: string, requestId: number): Promise<void> {
         portPreviewSupported.value = true;
         portConflicts.value = [];
         portPreviewWarnings.value = [];
+        portPreviewIngressConflicts.value = [];
         return;
     }
     const supported = res.supported !== false;
     portPreviewSupported.value = supported;
     portConflicts.value = supported ? (res.conflicts ?? []) : [];
     portPreviewWarnings.value = supported ? [...(res.sourceWarnings ?? []), ...(res.targetWarnings ?? [])] : [];
+    portPreviewIngressConflicts.value = supported ? (res.ingressConflicts ?? []) : [];
     portRemapValues.value = {};
 }
 
@@ -951,6 +1007,58 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .move-stack-port-warning :deep(.icon) {
     flex: none;
     margin-top: 1px;
+}
+
+.move-stack-ingress {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-control);
+    background: var(--warn-soft);
+}
+
+.move-stack-ingress-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.move-stack-ingress-title {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0;
+    color: var(--warn);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.move-stack-ingress-title :deep(.icon) {
+    flex: none;
+}
+
+.move-stack-ingress-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.move-stack-ingress-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-control);
+    background: var(--field);
 }
 
 .move-stack-copy {

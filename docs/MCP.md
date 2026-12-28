@@ -159,15 +159,15 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_exec` | `stack`, `service`, `command`, `timeoutMs?` (1–60000, default 30000) | Non-interactive `docker compose exec -T <service> sh -lc <command>` with bounded output/timeout |
 | `stack_snapshot_restore` | `stack`, `snapshotId`, `targetStack`, `target?`, `start?` | Restore a snapshot into a NEW stack (`targetStack`) without overwriting the original; requires create access for the source stack's tags and checksums every part |
 | `stack_snapshot_delete` | `stack`, `snapshotId`, `target?` | Delete one snapshot from the local or paired-node backup store |
-| `stack_move` | `stack`, `target`, `source?`, `keepSource?`, `copyData?`, `portRemap?` | Move (or clone with `keepSource`) a stack between this node and a paired node; volume-preserving v2 when the target supports it, legacy file-only move otherwise. `source` defaults to `""` (this node). `portRemap` is an optional array (max 50) of `{ service, protocol?, hostPort, newHostPort }` applied to the target copy to resolve host-port conflicts. Admin scope because it can delete the source stack |
-| `stack_move_preflight` | `stack`, `source?`, `target` | Read-only host-port conflict preview for a move (same data as the UI preview): `{ ok, supported, conflicts, sourceWarnings, targetWarnings }`, with a suggested free port per conflict when computable. `supported: false` when a node lacks `port-inventory-v1` |
-| `node_drain` | `target`, `dryRun?`, `keepSource?`, `stacks?` | Move local managed stacks sequentially to a paired node (admin-only); `dryRun` preflights and reports planned/failed stacks without moving (including per-stack `conflicts`, with stacks planned earlier in the same dry-run treated as running on the target), a real run stops at the first failure |
+| `stack_move` | `stack`, `target`, `source?`, `keepSource?`, `copyData?`, `portRemap?` | Move (or clone with `keepSource`) a stack between this node and a paired node; volume-preserving v2 when the target supports it, legacy file-only move otherwise. `source` defaults to `""` (this node). `portRemap` is an optional array (max 50) of `{ service, protocol?, hostPort, newHostPort }` applied to the target copy to resolve host-port conflicts: literal host ports are rewritten in the compose file (pre-rewritten on the source for legacy peers), and single-variable host ports (`${VAR}`, `${VAR:-default}`, `${VAR-default}`, `$VAR`) update or create the target stack `.env` after target-side lock validation using carried source-resolved values. Compound expressions, variables referenced anywhere else in the root compose document, process-env-locked variables (checked on the target) and shared variables not remapped to the same value are refused. A legacy variable remap needs a target that understands the extra import argument; an old peer that ignores it receives the original files and does not apply the remap. Admin scope because it can delete the source stack |
+| `stack_move_preflight` | `stack`, `source?`, `target` | Read-only host-port and ingress preview for a move (same data as the UI preview): `{ ok, supported, conflicts, ingressConflicts, sourceWarnings, targetWarnings }`, with a suggested free port per conflict when computable. `ingressConflicts` lists duplicate proxy hostnames against the target as non-blocking warnings, with `stackName`/`nodeId` row and target identity (same-named stacks on different nodes conflict; Traefik/Caddy sources stay separate rows); both inventories are read fresh. Live-only source bindings are excluded while live-only target entries stay occupied. `supported: false` when a node lacks `port-inventory-v1` |
+| `node_drain` | `target`, `dryRun?`, `keepSource?`, `stacks?`, `portRemaps?` | Move local managed stacks sequentially to a paired node (admin-only); `dryRun` preflights and reports planned/failed stacks without moving (including per-stack `conflicts`, `warnings` and non-blocking `ingressConflicts`, with stacks planned earlier in the same dry-run treated as running on the target; per-stack remaps are validated and simulated, and a dry-run may report per-row applicability failures). `portRemaps` maps stack names to remap arrays (max 200 stacks, max 50 entries per stack, selected stacks only) and is parsed/validated up front before any action. A real run additionally validates source remap applicability for every selected stack with a remap before moving anything, then forwards remaps and stops at the first move failure. Live-only source bindings are excluded from checks and planned entries |
 | `ops_config_get` | — | Get the public ops config (webhook secret masked as `secretSet`) |
 | `ops_config_set` | `config` (object) | Replace the ops config: alert webhook/thresholds/cooldown, per-stack update/heal policies, hygiene settings and update timings. Validate fields server-side; omit the webhook secret to keep the stored one or pass `""` to clear it |
 | `ops_events_list` | `limit?` (1–200, default 50), `kind?` | Recent alert events (kind, subject, message, status, attempts, error, timestamps) |
 | `ops_runs_list` | `limit?` (1–200, default 50), `kind?` | Recent ops runs (update, heal, prune) with status and bounded detail |
 | `ops_inventory` | — | Local and paired-peer capacity/host inventory |
-| `ops_ports` | — | Cluster-wide host-port inventory per node, returned as `{ ok: true, ports: [...] }` (status, entries with stack/service/protocol/host IP/range and running flag, warnings); the browser RPC `getOpsPorts` returns the same data under `nodes` |
+| `ops_ports` | — | Cluster-wide host-port inventory per node, returned as `{ ok: true, ports: [...] }` (status, entries with stack/service/protocol/host IP/range, running and optional `declared`/`observed` flags including live-only bindings, ingress arrays from Traefik/Caddy labels with `nodeId`, warnings that may be node-level with `stackName: ""`); the browser RPC `getOpsPorts` returns the same data under `nodes`. Reads use the 5 s inventory cache |
 | `ops_run_task` | `task` (`update-check` or `prune`) | Run the update/heal policy tick or configured prune commands manually |
 
 ### Limits and safety
@@ -197,11 +197,55 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
   closed: `stack_move_preflight` errors and `stack_move` stops before touching the source.
   Peer inventory calls use a 120 s timeout (the browser client waits 180 s). Active
   conflicts (a running target stack) block moves unless `portRemap` resolves them; declared
-  conflicts with stopped stacks are warnings. Remap suggestions avoid the source stack's
-  own bindings, target warnings are filtered to stacks the caller may view on the target
-  and host paths are redacted. Ports driven by compose variables cannot be remapped and
-  must be edited in the compose file. `ops_ports` and `stack_move_preflight` are admin-only
-  like the other ops tools.
+  conflicts with stopped stacks are warnings, and duplicate proxy hostnames reported as
+  `ingressConflicts` (Traefik/Caddy labels, exact host match after normalization, rows keyed
+  by node/stack/service/source/host) are non-blocking warnings. Live-only source bindings
+  are excluded from conflict checks while live-only target entries remain occupied. Remap
+  suggestions avoid the source stack's own bindings, target warnings are filtered to stacks
+  the caller may view on the target and host paths are redacted.
+- Host-port remaps apply to literal ports and to single-variable host port expressions
+  (`${VAR}`, `${VAR:-default}`, `${VAR-default}`, `$VAR`): the target compose file is
+  rewritten or the target stack `.env` is updated (an existing assignment line is edited in
+  place preserving comments, ordering, `export`, quotes and inline comments; a missing one
+  is appended). Compound expressions, a variable reused in another field of the same port
+  mapping, a variable referenced anywhere else in the root compose document (unless every
+  matched host-published binding using it is remapped to the same value), and variables
+  locked in the target process environment (resolution precedence process env > stack .env
+  > global.env) are refused. Source resolution uses only source-side environment: a local
+  source resolves with local process env + stack `.env` + local `global.env`; a peer source
+  uses only its root compose and root `.env` (the coordinator environment is never used).
+  Source-resolved values of touched variables are carried to the target in a bounded payload
+  (at most 200 valid names, string values up to 4096 characters, strict fields) so target
+  `global.env` divergence cannot break a preflight-accepted remap. A local target applies
+  with the coordinator process env before stopping; a legacy target applies on import and
+  rejects target process-env locks before writing/starting; a move-v2 target applies on
+  restore via the 5th `{ env }` argument and rejects target process-env locks before
+  validation/start. Literal-only legacy remaps are pre-rewritten on the source; a
+  variable-driven legacy remap to an old peer that ignores the extra import argument is not
+  applied. Shared `.env`/`global.env` parsing uses `server/services/dotenv.ts` for both
+  inventory and remap.
+- `node_drain` parses/validates the whole `portRemaps` map up front (max 200 stacks, 50
+  entries per stack, selected stacks only); a real run also validates source remap
+  applicability for every selected stack with a remap before moving anything. A dry-run may
+  report per-row applicability failures as failed rows; once moving, a real run stops at the
+  first move failure. A move-v2 restarts a previously running source only when the target is
+  definitively not started (failure after the stop before the restore call, or a
+  `migrationRestore` failure reply with `started: false`). Timeouts/network errors,
+  `started: true` replies (start attempted; failure or cleanup may have left the target
+  running) and replies without `started` leave the source stopped and report that the target
+  state is uncertain; originally stopped sources, failures before the stop, `keepSource`
+  clones and failures after the target restore do not restart it.
+- Live container discovery maps running containers to managed stacks using
+  `com.docker.compose.project.working_dir` and/or the compose project name (resolved
+  top-level `name` or the directory-derived default project name, falling back to the
+  sanitized stack name only when no directory is known). If the `docker ps` call fails while
+  a managed stack is running, the node inventory
+  adds one node-level warning (`stackName: ""`); failures never fail the inventory.
+- Inventory is cached in memory for 5 s (local and peer, single-flight dedupe); `fresh: true`
+  bypasses and refreshes the cache, and failed/offline/unsupported peer statuses are not
+  cached. `previewMoveStackPorts`, `stack_move` and `node_drain` dry-run read fresh;
+  `ops_ports` uses cached reads. No inventory is stored in SQLite. `ops_ports` and
+  `stack_move_preflight` are admin-only like the other ops tools.
  - Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
    HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
    pull images and take snapshots, and prune tasks may remove unused images/build cache and

@@ -107,6 +107,8 @@
                         :loading="portsLoading"
                         :error="portsError"
                         :disabled="offline"
+                        :focus-node="focusNode"
+                        @clear-focus="clearFocusNode"
                         @refresh="loadPorts"
                     />
                     <OpsActivitySection
@@ -134,6 +136,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import BaseButton from "../components/ui/BaseButton.vue";
 import BaseEmptyState from "../components/ui/BaseEmptyState.vue";
 import BaseSpinner from "../components/ui/BaseSpinner.vue";
@@ -155,10 +158,32 @@ import type { TabItem } from "../lib/types";
 import { session } from "../stores/session";
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
 
 type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity";
 
-const activeTab = ref<OpsTab>("alerts");
+function isOpsTabValue(value: unknown): value is OpsTab {
+    return (
+        value === "alerts" ||
+        value === "policies" ||
+        value === "hygiene" ||
+        value === "inventory" ||
+        value === "ports" ||
+        value === "activity"
+    );
+}
+
+const activeTab = computed<OpsTab>(() => {
+    const raw = route.query.tab;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return isOpsTabValue(value) ? value : "alerts";
+});
+const focusNode = computed(() => {
+    const raw = route.query.node;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return typeof value === "string" ? value : "";
+});
 const isAdmin = computed(() => session.role === "admin");
 const offline = computed(() => !connection.connected);
 
@@ -206,20 +231,33 @@ function errorText(res: { msg?: string; msgi18n?: boolean }, fallbackKey: string
 }
 
 function isOpsTab(value: string): value is OpsTab {
-    return (
-        value === "alerts" ||
-        value === "policies" ||
-        value === "hygiene" ||
-        value === "inventory" ||
-        value === "ports" ||
-        value === "activity"
-    );
+    return isOpsTabValue(value);
 }
 
 function setTab(value: string): void {
-    if (isOpsTab(value)) {
-        activeTab.value = value;
+    if (!isOpsTab(value)) {
+        return;
     }
+    const query = { ...route.query };
+    if (value === "alerts") {
+        delete query.tab;
+    } else {
+        query.tab = value;
+    }
+    if (value === "ports") {
+        if (focusNode.value) {
+            query.node = focusNode.value;
+        }
+    } else {
+        delete query.node;
+    }
+    void router.replace({ query });
+}
+
+function clearFocusNode(): void {
+    const query = { ...route.query };
+    delete query.node;
+    void router.replace({ query });
 }
 
 async function loadConfig(): Promise<void> {

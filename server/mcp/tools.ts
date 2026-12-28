@@ -269,21 +269,26 @@ async function fileCreate(runtime: Runtime, principal: ApiTokenPrincipal, args: 
 
 const stackSchema = z.string().min(1).max(128);
 
-const portRemapSchema = z
-    .array(
-        z
-            .object({
-                service: z.string().min(1).max(256),
-                protocol: z.enum(["tcp", "udp", "sctp"]).optional(),
-                hostPort: z.string().min(1).max(32),
-                newHostPort: z.string().min(1).max(32),
-            })
-            .strict(),
-    )
-    .max(MAX_PORT_REMAP_ENTRIES)
+const portRemapEntrySchema = z
+    .object({
+        service: z.string().min(1).max(256),
+        protocol: z.enum(["tcp", "udp", "sctp"]).optional(),
+        hostPort: z.string().min(1).max(32),
+        newHostPort: z.string().min(1).max(32),
+    })
+    .strict();
+const portRemapEntriesSchema = z.array(portRemapEntrySchema).max(MAX_PORT_REMAP_ENTRIES);
+const portRemapSchema = portRemapEntriesSchema
     .optional()
     .describe(
-        "Optional host-side port remap applied to the root compose file on the target before start: array of { service, protocol?, hostPort, newHostPort } (max 50). Variable-driven ports cannot be remapped.",
+        "Optional host-side port remap applied to the root compose file and/or the stack .env before start (max 50 entries): array of { service, protocol?, hostPort, newHostPort }. Variable-driven host ports are rewritten in the stack .env using the source environment; the target validates its own process-environment locks before starting.",
+    );
+const portRemapsSchema = z
+    .record(z.string().min(1).max(128), portRemapEntriesSchema)
+    .refine((value) => Object.keys(value).length <= 200, { message: "portRemaps accepts at most 200 stacks" })
+    .optional()
+    .describe(
+        "Optional per-stack port remaps keyed by stack name: each value is an array of { service, protocol?, hostPort, newHostPort } (max 50 per stack).",
     );
 const snapshotTargetSchema = z.string().max(128).optional().describe('Backup store target: "local" or a paired nodeId (default: local).');
 const scheduleFrequencySchema = z.enum(["daily", "weekly"]).describe("Schedule frequency: daily or weekly.");
@@ -757,7 +762,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "stack_move",
         scope: "admin",
         description:
-            "Move a stack between this node and a paired node (admin scope): stop the source, deploy it on the target, and remove the source unless keepSource is set. With a move-v2 target the stack directory and named volumes move as a verified snapshot. Active port conflicts with a running target stack block the move before the source is touched; pass portRemap to rewrite conflicting host ports on the target.",
+            "Move a stack between this node and a paired node (admin scope): stop the source, deploy it on the target, and remove the source unless keepSource is set. With a move-v2 target the stack directory and named volumes move as a verified snapshot. Active port conflicts with a running target stack block the move before the source is touched; pass portRemap to rewrite conflicting host ports on the target (literal ports in the compose file, or single-variable host ports by updating the stack .env). If a move-v2 fails after stopping the source and the target definitively did not start, a previously running source is restarted; on an ambiguous restore failure (timeout or cleanup after target start) the source is left stopped and the error says so.",
         inputSchema: {
             stack: stackSchema,
             source: z.string().max(128).optional().describe('Source node id from nodes_list; omit or use "" for this node.'),
@@ -790,7 +795,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "stack_move_preflight",
         scope: "admin",
         description:
-            "Preview host port conflicts for moving a stack between this node and a paired node (read-only): returns supported, conflicts with suggested free ports, and source/target inventory warnings. Same payload as previewMoveStackPorts.",
+            "Preview host port conflicts for moving a stack between this node and a paired node (read-only): returns supported, conflicts with suggested free ports, non-blocking duplicate ingress host warnings (ingressConflicts), and source/target inventory warnings. Same payload as previewMoveStackPorts.",
         inputSchema: {
             stack: stackSchema,
             source: z.string().max(128).optional().describe('Source node id from nodes_list; omit or use "" for this node.'),
@@ -868,7 +873,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "node_drain",
         scope: "admin",
         description:
-            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan (including port conflicts) without moving; keepSource keeps source stacks on move-v2 targets.",
+            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan (including port and ingress conflicts) without moving; keepSource keeps source stacks on move-v2 targets; portRemaps applies optional per-stack host port remaps.",
         inputSchema: {
             target: z.string().min(1).max(128).describe("Target node id from nodes_list."),
             dryRun: z.boolean().optional().describe("Preflight each stack and report the plan without moving anything."),
@@ -878,6 +883,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 .max(1000)
                 .optional()
                 .describe("Optional stack names to drain (default: every local managed stack you can manage)."),
+            portRemaps: portRemapsSchema,
         },
         annotations: OVERWRITE,
         run: async (runtime, principal, args) => {
@@ -887,6 +893,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 dryRun: args.dryRun,
                 keepSource: args.keepSource,
                 stackNames: args.stacks,
+                portRemaps: args.portRemaps,
             });
             return { ok: true, ...result };
         },
@@ -1005,7 +1012,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_ports",
         scope: "admin",
         description:
-            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings and inventory warnings. Same data as getOpsPorts.",
+            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings (declared and live-observed, including live-only entries), ingress hostnames, and inventory warnings. Same data as getOpsPorts.",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {

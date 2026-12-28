@@ -314,19 +314,35 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
   verification and optional start, through the peer-only `migrationRestore` event (admin peer
   scope, owner derived from the calling peer session). Stack files and volume data are now
   moved; the legacy 1 GiB / 5000-entry limits and `copyData` text mode do not apply to v2.
-  `migrationRestore` takes an optional 4th argument `portRemap` (see docs/PORTS.md): the
-  target rewrites the restored compose file before validating and starting it.
+  `migrationRestore` takes an optional 4th argument `portRemap` and, when a remap needs
+  variable values, an optional 5th `{ env }` argument with source-resolved values (see
+  docs/PORTS.md): the target resolves the source binding with the carried environment only
+  (not target `global.env` or process env), rewrites the restored compose file and, for
+  variable-driven host ports, updates or creates the stack `.env` before validating and
+  starting it; target process-environment-locked variables are rejected. Failure replies
+  include `started`: `false` when the target stack was not started, `true` when a start was
+  attempted and the target stack may be running.
 - **keepSource / clone** (`keepSource: true`): the target stack is created and started while
   the source stack and its tags are left in place; the staged snapshot is still removed
   afterwards. `keepSource` is rejected for legacy-only targets instead of silently dropping
   volumes.
 - **Failure and cleanup**: a failed capture leaves the source as it was (the snapshot engine
-  restarts it if it was running); a failed target restore leaves the source intact and removes
-  the target stack/volumes (for v2 restores, including a failed start); a failed source
-  deletion after a successful target restore reports that the stack is running on the target
-  while the source remains. The target removes the staged snapshot after the restore attempt
-  (success or failure) so a timed-out request cannot race cleanup; the source removes it only
-  when the capture succeeded but the restore request was never sent.
+  restarts plain snapshots if the stack was running; move-v2 keeps a stopped source stopped
+  after capture and applies its own restart policy). A failed target restore removes the
+  target stack/volumes (for v2 restores, including a failed start) and leaves the source
+  intact. If the source was running and the move had stopped it, the move attempts to restart
+  it only when the target is definitively not started: a failure after the stop but before
+  the restore call, or a `migrationRestore` failure reply with `started: false`. The
+  restart result (restarted or failed) is appended to the error. Timeouts/network errors,
+  `started: true` replies (start attempted; cleanup after a failed start may also have
+  failed) and replies without `started` leave the source stopped and report that the target
+  state is uncertain, so the target should be checked before retrying. Originally stopped
+  sources, failures before the source stop, `keepSource` clones and failures after the
+  target restore succeeds are not restarted. A failed source deletion after a successful
+  target restore reports that the stack is running on the target while the source remains.
+  The target removes the staged snapshot after the restore attempt (success or failure) so a
+  timed-out request cannot race cleanup; the source removes it only when the capture
+  succeeded but the restore request was never sent.
 - **Progress**: a v2 move emits `moveProgress` agent events
   (`{ ok: true, endpoint: "", progress: { stackName, phase, message? } }`, phases `preflight`, `stopping`,
   `capturing`, `uploading`, `finalizing`, `restoring`, `starting-target`, `deleting-source`,
@@ -336,9 +352,15 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
   run on the local node: candidates are the local managed stacks the user can manage (or an
   explicit `stackNames` list, with per-stack access failures reported). Dry-run performs
   preflight (target online/admin/capability, target stack collisions, create access) and
-  reports planned/failed stacks without changing anything; a real drain moves stacks
-  sequentially and stops at the first failure. The Nodes page offers an admin-only drain
-  dialog for the local node; draining a paired node starts from that node's UI.
+  reports planned/failed stacks without changing anything (including per-stack port
+  conflicts, warnings and non-blocking ingress host warnings); optional per-stack
+  `portRemaps` are parsed/validated up front, validated/simulated in the dry-run and
+  forwarded on the real run; a real drain additionally validates source applicability for
+  every selected stack with a remap before moving anything, then moves stacks sequentially
+  and stops at the first move failure. Live-only source bindings are excluded from checks
+  and planned entries while live-only target entries stay occupied. The Nodes page offers an
+  admin-only drain dialog for the local node; draining a paired node starts from that node's
+  UI.
 - **MCP / UI**: new tools `stack_move` (admin, because it can remove the source stack) and
   `node_drain` (admin); MoveStackModal shows
   the clone option only for v2-capable targets and warns when volumes will stay behind.

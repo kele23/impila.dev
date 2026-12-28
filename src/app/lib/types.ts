@@ -1,6 +1,6 @@
 import type { DockerStatsEntry as HostDockerStatsEntry } from "../../util-hoststats";
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/browser";
-import type { PortConflict, PortInventoryWarning, PortRemapEntry } from "../../../common/ports";
+import type { IngressConflict, PortConflict, PortInventoryWarning, PortRemapEntry, PortRemapMap } from "../../../common/ports";
 
 /** Normal ack envelope used by the backend socket handlers. */
 export interface BaseRes {
@@ -33,6 +33,7 @@ export interface DrainStackResult {
     reason?: string;
     mode?: "v2" | "legacy";
     conflicts?: PortConflict[];
+    ingressConflicts?: IngressConflict[];
     warnings?: PortInventoryWarning[];
 }
 
@@ -50,6 +51,7 @@ export interface DrainNodeInput {
     dryRun?: boolean;
     keepSource?: boolean;
     stacks?: string[];
+    portRemaps?: PortRemapMap;
 }
 
 export interface DrainNodeRes extends BaseRes, Partial<DrainResult> {}

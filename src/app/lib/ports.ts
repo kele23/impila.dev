@@ -1,15 +1,38 @@
-import { bindingsConflict, formatHostPort, normalizeHostIp, normalizePortProtocol, parsePortRangeText } from "../../../common/ports";
-import type { PortConflict, PortInventoryEntry, PortInventoryWarning, PortRemapEntry } from "../../../common/ports";
-import { emitTopAck } from "./socket";
-import type { BaseRes } from "./types";
-
-export type {
+import {
+    bindingsConflict,
+    findIngressConflicts,
+    formatHostPort,
+    normalizeHostIp,
+    normalizeIngressHost,
+    normalizePortProtocol,
+    parsePortRangeText,
+    validateRemapHostPort,
+} from "../../../common/ports";
+import type {
+    IngressConflict,
+    IngressConflictTarget,
     PortConflict,
-    PortConflictTarget,
+    PortIngressEntry,
     PortInventoryEntry,
     PortInventoryWarning,
     PortProtocol,
     PortRemapEntry,
+    PortRemapMap,
+} from "../../../common/ports";
+import { emitTopAck } from "./socket";
+import type { BaseRes } from "./types";
+
+export type {
+    IngressConflict,
+    IngressConflictTarget,
+    PortConflict,
+    PortConflictTarget,
+    PortIngressEntry,
+    PortInventoryEntry,
+    PortInventoryWarning,
+    PortProtocol,
+    PortRemapEntry,
+    PortRemapMap,
 } from "../../../common/ports";
 
 /** Standard ceiling for port inventory and move preflight requests. */
@@ -24,6 +47,8 @@ export interface OpsPortsNode {
     status: OpsPortsNodeStatus;
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
+    /** Proxy hostnames declared by compose labels; absent on inventories from old peers. */
+    ingress?: PortIngressEntry[];
 }
 
 export interface OpsPortsRes extends BaseRes {
@@ -39,6 +64,7 @@ export interface PreviewMoveStackPortsInput {
 export interface PreviewMoveStackPortsRes extends BaseRes {
     supported?: boolean;
     conflicts?: PortConflict[];
+    ingressConflicts?: IngressConflict[];
     sourceWarnings?: PortInventoryWarning[];
     targetWarnings?: PortInventoryWarning[];
 }
@@ -216,6 +242,12 @@ export function normalizePortInventoryEntry(raw: unknown): PortInventoryEntry | 
     if (containerEnd !== undefined) {
         entry.containerEnd = containerEnd;
     }
+    if (typeof record.declared === "boolean") {
+        entry.declared = record.declared;
+    }
+    if (typeof record.observed === "boolean") {
+        entry.observed = record.observed;
+    }
     return entry;
 }
 
@@ -247,6 +279,122 @@ export function normalizePortInventoryWarnings(raw: unknown): PortInventoryWarni
     return warnings;
 }
 
+/** Format an inventory warning for display; node-level warnings (empty stackName) show just the message. */
+export function portInventoryWarningLine(
+    warning: Pick<PortInventoryWarning, "stackName" | "message">,
+    formatStackLine: (stackName: string, message: string) => string,
+): string {
+    return warning.stackName ? formatStackLine(warning.stackName, warning.message) : warning.message;
+}
+
+function normalizeIngressSource(value: unknown): "traefik" | "caddy" | null {
+    return value === "traefik" || value === "caddy" ? value : null;
+}
+
+/** Normalize one proxy ingress hostname entry; null when required fields are unusable. */
+export function normalizeIngressEntry(raw: unknown): PortIngressEntry | null {
+    const record = recordOrNull(raw);
+    if (!record) {
+        return null;
+    }
+    const stackName = trimmedString(record.stackName);
+    const service = trimmedString(record.service);
+    const host = normalizeIngressHost(record.host);
+    const source = normalizeIngressSource(record.source);
+    if (!stackName || !service || !host || !source) {
+        return null;
+    }
+    const entry: PortIngressEntry = { stackName, service, host, source, running: record.running === true };
+    const nodeId = trimmedString(record.nodeId);
+    if (nodeId) {
+        entry.nodeId = nodeId;
+    }
+    return entry;
+}
+
+/** Normalize an array of ingress entries, skipping malformed rows. */
+export function normalizeIngressEntries(raw: unknown): PortIngressEntry[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const entries: PortIngressEntry[] = [];
+    for (const entry of raw) {
+        const normalized = normalizeIngressEntry(entry);
+        if (normalized) {
+            entries.push(normalized);
+        }
+    }
+    return entries;
+}
+
+/** Normalize one conflicting ingress target; null when required fields are unusable. */
+export function normalizeIngressConflictTarget(raw: unknown): IngressConflictTarget | null {
+    const record = recordOrNull(raw);
+    if (!record) {
+        return null;
+    }
+    const stackName = trimmedString(record.stackName);
+    const service = trimmedString(record.service);
+    const host = normalizeIngressHost(record.host);
+    if (!service || !host) {
+        return null;
+    }
+    const target: IngressConflictTarget = { stackName, service, host, running: record.running === true };
+    const nodeId = trimmedString(record.nodeId);
+    if (nodeId) {
+        target.nodeId = nodeId;
+    }
+    return target;
+}
+
+/** Normalize one duplicate ingress hostname conflict; null when unusable. */
+export function normalizeIngressConflict(raw: unknown): IngressConflict | null {
+    const record = recordOrNull(raw);
+    if (!record) {
+        return null;
+    }
+    const service = trimmedString(record.service);
+    const host = normalizeIngressHost(record.host);
+    const source = normalizeIngressSource(record.source);
+    const stackName = trimmedString(record.stackName);
+    if (!service || !host || !source) {
+        return null;
+    }
+    const conflicts: IngressConflictTarget[] = [];
+    if (Array.isArray(record.conflicts)) {
+        for (const target of record.conflicts) {
+            const normalized = normalizeIngressConflictTarget(target);
+            if (normalized) {
+                conflicts.push(normalized);
+            }
+        }
+    }
+    if (conflicts.length === 0) {
+        return null;
+    }
+    const conflict: IngressConflict = { stackName, service, host, source, conflicts };
+    const nodeId = trimmedString(record.nodeId);
+    if (nodeId) {
+        conflict.nodeId = nodeId;
+    }
+    return conflict;
+}
+
+/** Normalize an array of ingress conflicts, skipping malformed rows. */
+export function normalizeIngressConflicts(raw: unknown): IngressConflict[] {
+    if (!Array.isArray(raw)) {
+        return [];
+    }
+    const conflicts: IngressConflict[] = [];
+    for (const entry of raw) {
+        const conflict = normalizeIngressConflict(entry);
+        if (conflict) {
+            conflicts.push(conflict);
+        }
+    }
+    return conflicts;
+}
+
 /** Normalize one Ops Ports node row; null when it has no usable node id. */
 export function normalizeOpsPortsNode(raw: unknown): OpsPortsNode | null {
     const record = recordOrNull(raw);
@@ -274,6 +422,7 @@ export function normalizeOpsPortsNode(raw: unknown): OpsPortsNode | null {
         status,
         entries,
         warnings: normalizePortInventoryWarnings(record.warnings),
+        ingress: normalizeIngressEntries(record.ingress),
     };
 }
 
@@ -324,6 +473,7 @@ export function normalizePreviewMoveStackPortsRes(raw: unknown): PreviewMoveStac
         ok: true,
         supported,
         conflicts: supported ? normalizePortConflicts(record.conflicts) : [],
+        ingressConflicts: supported ? normalizeIngressConflicts(record.ingressConflicts) : [],
         sourceWarnings: normalizePortInventoryWarnings(record.sourceWarnings),
         targetWarnings: normalizePortInventoryWarnings(record.targetWarnings),
     };
@@ -605,4 +755,311 @@ export function groupInventoryByStack(entries: readonly PortInventoryEntry[]): P
                 .sort(([left], [right]) => left.localeCompare(right))
                 .map(([service, list]) => ({ service, entries: list })),
         }));
+}
+
+export type DrainRemapValueError = "" | "invalid" | "length" | "unchanged";
+export type DrainRemapError = "" | "required" | DrainRemapValueError | "duplicate";
+
+/** One conflict binding known to the drain remap UI; active bindings require a remap. */
+export interface DrainRemapDescriptor {
+    stackName: string;
+    service: string;
+    protocol: PortProtocol;
+    hostPort: string;
+    suggestedPort?: string;
+    active: boolean;
+}
+
+export interface DrainRemapBuildResult {
+    /** Per-stack remap maps to send with drainNode, containing only changed valid entries. */
+    portRemaps: PortRemapMap;
+    /** Errors keyed by drainRemapKey. */
+    errors: Record<string, DrainRemapError>;
+    /** True when every active conflict has a valid remap and no provided value is invalid. */
+    valid: boolean;
+}
+
+/** Composite key for one stack conflict remap input (stackName + service + protocol + hostPort). */
+export function drainRemapKey(stackName: string, conflict: Pick<PortConflict, "service" | "protocol" | "hostPort">): string {
+    return stackName + "\u0000" + portConflictKey(conflict);
+}
+
+/** Build a remap descriptor from a dry-run conflict. */
+export function drainRemapDescriptor(stackName: string, conflict: PortConflict): DrainRemapDescriptor {
+    const descriptor: DrainRemapDescriptor = {
+        stackName,
+        service: conflict.service,
+        protocol: conflict.protocol,
+        hostPort: conflict.hostPort,
+        active: isConflictActive(conflict),
+    };
+    if (conflict.suggestedPort) {
+        descriptor.suggestedPort = conflict.suggestedPort;
+    }
+    return descriptor;
+}
+
+/**
+ * Validate a proposed drain remap using the shared host range validator.
+ * Returns "" when valid, otherwise an error code the UI maps to a localized message.
+ */
+export function validateDrainRemapValue(oldHostPort: string, rawValue: string): DrainRemapValueError {
+    const value = typeof rawValue === "string" ? rawValue.trim() : "";
+    const validation = validateRemapHostPort(oldHostPort, value);
+    if (!validation.ok) {
+        const oldRange = parsePortRangeText(oldHostPort);
+        const newRange = parsePortRangeText(value);
+        if (oldRange && newRange) {
+            const oldLength = oldRange.end - oldRange.start + 1;
+            const newLength = newRange.end - newRange.start + 1;
+            if (oldLength !== newLength) {
+                return "length";
+            }
+        }
+        return "invalid";
+    }
+    const oldRange = parsePortRangeText(oldHostPort);
+    if (oldRange && validation.range.text === oldRange.text) {
+        return "unchanged";
+    }
+    return "";
+}
+
+/**
+ * Build and validate the per-stack portRemaps map from the drain UI inputs.
+ * Active conflicts with an empty or invalid value make the result invalid; stopped-only
+ * conflicts stay optional. Duplicate new ports within one stack are rejected.
+ */
+export function buildDrainPortRemaps(
+    descriptors: readonly DrainRemapDescriptor[],
+    values: Readonly<Record<string, string | undefined>> = {},
+): DrainRemapBuildResult {
+    const errors: Record<string, DrainRemapError> = {};
+    const portRemaps: PortRemapMap = {};
+    const seen = new Map<string, string>();
+    const list = Array.isArray(descriptors) ? descriptors : [];
+    for (const descriptor of list) {
+        const key = drainRemapKey(descriptor.stackName, descriptor);
+        const raw = values[key];
+        const value = typeof raw === "string" ? raw.trim() : "";
+        if (value.length === 0) {
+            if (descriptor.active) {
+                errors[key] = "required";
+            }
+            continue;
+        }
+        const error = validateDrainRemapValue(descriptor.hostPort, value);
+        if (error !== "") {
+            errors[key] = error;
+            continue;
+        }
+        const range = parsePortRangeText(value);
+        if (!range) {
+            errors[key] = "invalid";
+            continue;
+        }
+        const identity = descriptor.stackName + "\u0000" + descriptor.protocol + "\u0000" + range.text;
+        if (seen.has(identity)) {
+            errors[key] = "duplicate";
+            continue;
+        }
+        seen.set(identity, key);
+        const entry: PortRemapEntry = {
+            service: descriptor.service,
+            protocol: descriptor.protocol,
+            hostPort: descriptor.hostPort,
+            newHostPort: range.text,
+        };
+        const stackEntries = portRemaps[descriptor.stackName];
+        if (stackEntries) {
+            stackEntries.push(entry);
+        } else {
+            portRemaps[descriptor.stackName] = [entry];
+        }
+    }
+    return { portRemaps, errors, valid: Object.keys(errors).length === 0 };
+}
+
+export interface PlannedDrainRemapRow {
+    key: string;
+    descriptor: DrainRemapDescriptor;
+    value: string;
+}
+
+/**
+ * Registry entries for a stack that are no longer current conflict rows. Rows come from the
+ * descriptor registry rather than valid portRemaps entries, so empty or invalid intermediate
+ * edits keep their planned row and input mounted.
+ */
+export function plannedDrainRemaps(
+    registry: Readonly<Record<string, DrainRemapDescriptor>>,
+    stackName: string,
+    currentConflictKeys: ReadonlySet<string>,
+    values: Readonly<Record<string, string | undefined>> = {},
+): PlannedDrainRemapRow[] {
+    const rows: PlannedDrainRemapRow[] = [];
+    if (!registry || typeof registry !== "object") {
+        return rows;
+    }
+    for (const [key, descriptor] of Object.entries(registry)) {
+        if (!descriptor || descriptor.stackName !== stackName || currentConflictKeys.has(key)) {
+            continue;
+        }
+        const raw = values[key];
+        rows.push({ key, descriptor, value: typeof raw === "string" ? raw : "" });
+    }
+    return rows;
+}
+
+export interface PortIngressServiceGroup {
+    service: string;
+    entries: PortIngressEntry[];
+}
+
+export interface PortIngressStackGroup {
+    stackName: string;
+    running: boolean;
+    services: PortIngressServiceGroup[];
+}
+
+/** Group ingress hostname entries by stack and service for the Ops Ports view, sorted by name. */
+export function groupIngressByStack(entries: readonly PortIngressEntry[]): PortIngressStackGroup[] {
+    const stacks = new Map<string, { running: boolean; services: Map<string, PortIngressEntry[]> }>();
+    if (Array.isArray(entries)) {
+        for (const entry of entries) {
+            if (!entry) {
+                continue;
+            }
+            let stack = stacks.get(entry.stackName);
+            if (!stack) {
+                stack = { running: false, services: new Map() };
+                stacks.set(entry.stackName, stack);
+            }
+            stack.running = stack.running || entry.running === true;
+            let service = stack.services.get(entry.service);
+            if (!service) {
+                service = [];
+                stack.services.set(entry.service, service);
+            }
+            service.push(entry);
+        }
+    }
+    return [...stacks.entries()]
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([stackName, stack]) => ({
+            stackName,
+            running: stack.running,
+            services: [...stack.services.entries()]
+                .sort(([left], [right]) => left.localeCompare(right))
+                .map(([service, list]) => ({ service, entries: list })),
+        }));
+}
+
+/** Stable identity for one ingress declaration: nodeId + stackName + service + source + host. */
+export function ingressIdentityKey(
+    entry: Pick<IngressConflict | PortIngressEntry, "service" | "host" | "source"> & {
+        nodeId?: string;
+        stackName?: string;
+    },
+): string {
+    return [entry.nodeId ?? "", entry.stackName ?? "", entry.service, entry.source, normalizeIngressHost(entry.host)].join("\u0000");
+}
+
+/** Attach the owning node id to ingress entries whose payload omitted it. */
+export function ingressEntriesWithNodeId(nodeId: string, entries: readonly PortIngressEntry[] | null | undefined): PortIngressEntry[] {
+    const result: PortIngressEntry[] = [];
+    if (!Array.isArray(entries)) {
+        return result;
+    }
+    for (const entry of entries) {
+        if (!entry) {
+            continue;
+        }
+        if (entry.nodeId !== undefined && entry.nodeId !== "") {
+            result.push(entry);
+        } else {
+            const withNode: PortIngressEntry = { ...entry };
+            if (nodeId) {
+                withNode.nodeId = nodeId;
+            }
+            result.push(withNode);
+        }
+    }
+    return result;
+}
+
+/** Flatten every node's ingress entries with node ids attached. */
+export function collectIngressEntries(nodes: readonly OpsPortsNode[]): PortIngressEntry[] {
+    const result: PortIngressEntry[] = [];
+    if (!Array.isArray(nodes)) {
+        return result;
+    }
+    for (const node of nodes) {
+        result.push(...ingressEntriesWithNodeId(node.nodeId, node.ingress));
+    }
+    return result;
+}
+
+/** Duplicate ingress host conflicts for one node's entries against every node's entries. */
+export function findNodeIngressConflicts(
+    node: Pick<OpsPortsNode, "nodeId" | "ingress">,
+    allNodes: readonly OpsPortsNode[],
+): IngressConflict[] {
+    const source = ingressEntriesWithNodeId(node.nodeId, node.ingress);
+    const occupied = collectIngressEntries(Array.isArray(allNodes) ? allNodes : []);
+    return findIngressConflicts(source, occupied);
+}
+
+/**
+ * Return the ingress conflict rows belonging to one entry, matched by full identity
+ * (nodeId + stackName + service + source + host). Old payloads that omitted nodeId or
+ * stackName fall back to narrower keys, still requiring service, source and host to match.
+ */
+export function findIngressConflictsForEntry(
+    entry: Pick<PortIngressEntry, "service" | "host" | "source"> & { nodeId?: string; stackName?: string },
+    conflicts: readonly IngressConflict[],
+): IngressConflict[] {
+    if (!Array.isArray(conflicts) || conflicts.length === 0) {
+        return [];
+    }
+    const exactKey = ingressIdentityKey(entry);
+    const exact = conflicts.filter((conflict) => ingressIdentityKey(conflict) === exactKey);
+    if (exact.length > 0) {
+        return exact;
+    }
+    if (entry.stackName) {
+        const stackKey = ingressIdentityKey({
+            stackName: entry.stackName,
+            service: entry.service,
+            host: entry.host,
+            source: entry.source,
+        });
+        const byStack = conflicts.filter(
+            (conflict) =>
+                !conflict.nodeId &&
+                ingressIdentityKey({
+                    stackName: conflict.stackName,
+                    service: conflict.service,
+                    host: conflict.host,
+                    source: conflict.source,
+                }) === stackKey,
+        );
+        if (byStack.length > 0) {
+            return byStack;
+        }
+    }
+    const serviceKey = ingressIdentityKey({
+        service: entry.service,
+        host: entry.host,
+        source: entry.source,
+    });
+    return conflicts.filter(
+        (conflict) =>
+            !conflict.stackName &&
+            ingressIdentityKey({
+                service: conflict.service,
+                host: conflict.host,
+                source: conflict.source,
+            }) === serviceKey,
+    );
 }

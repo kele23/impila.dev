@@ -20,7 +20,7 @@ import {
     getLocalPortInventory,
     validatePortRemap,
 } from "./port-inventory";
-import { applyPortRemapToCompose, parsePortRemapInput } from "./port-remap";
+import { applyPortRemap, parsePortRemapCarriedEnvironment, parsePortRemapInput, resolvePortRemapEnvironment } from "./port-remap";
 import { ownContainerIdCandidates } from "./self-stack";
 import { withStackLocks } from "./stack-locks";
 import {
@@ -1513,6 +1513,10 @@ export async function createStackSnapshot(
         lock?: boolean;
         onProgress?: (phase: string) => void;
         onFinalized?: (snapshot: SnapshotSummary) => void;
+        /** Leave a stopped running source stack stopped after capture (move-v2 owns its restart policy). */
+        keepStopped?: boolean;
+        /** Invoked after the source stack was stopped, so callers can track restart responsibility. */
+        onSourceStopped?: () => void;
     },
 ): Promise<SnapshotSummary> {
     void actor;
@@ -1593,6 +1597,11 @@ export async function createStackSnapshot(
                 reportProgress("stopping");
                 await stack.stop(sink);
                 notifyStackList(runtime);
+                try {
+                    input.onSourceStopped?.();
+                } catch {
+                    // Callback errors must never break a snapshot.
+                }
             }
             beginAttempted = true;
             reportProgress("capturing");
@@ -1633,7 +1642,7 @@ export async function createStackSnapshot(
                     message += ". Aborting the incomplete snapshot also failed: " + messageOf(abortError);
                 }
             }
-            if (wasRunning && stopAttempted) {
+            if (wasRunning && stopAttempted && input.keepStopped !== true) {
                 try {
                     reportProgress("restarting");
                     await stack.start(sink);
@@ -1645,7 +1654,7 @@ export async function createStackSnapshot(
             }
             throw new SnapshotError(message);
         }
-        if (wasRunning && stopAttempted) {
+        if (wasRunning && stopAttempted && input.keepStopped !== true) {
             try {
                 reportProgress("restarting");
                 await stack.start(sink);
@@ -1687,6 +1696,17 @@ export async function deleteStackSnapshot(
     });
 }
 
+/** Restore failure that reports whether a target container start was attempted (may be running). */
+export class SnapshotRestoreStartedError extends SnapshotError {
+    readonly started: boolean;
+
+    constructor(message: string, started: boolean) {
+        super(message);
+        this.name = "SnapshotError";
+        this.started = started;
+    }
+}
+
 interface RestoreSnapshotIntoStackInput {
     store: SnapshotStoreClient;
     ownerNodeId: string;
@@ -1699,6 +1719,8 @@ interface RestoreSnapshotIntoStackInput {
     cleanupOnStartFailure: boolean;
     /** Validated host-port remap to apply to the restored root compose file. */
     portRemap: PortRemapEntry[];
+    /** Source-resolved values of the variables touched by the remap. */
+    portRemapEnv: Record<string, string>;
     /** Re-check active port conflicts against running local stacks before starting. */
     portConflictGuard: boolean;
 }
@@ -1726,6 +1748,7 @@ async function restoreSnapshotIntoStack(
         copyTags,
         cleanupOnStartFailure,
         portRemap,
+        portRemapEnv,
         portConflictGuard,
     } = input;
     return withStackLocks([sourceStackName, targetStackName], async () => {
@@ -1819,16 +1842,35 @@ async function restoreSnapshotIntoStack(
                 } catch {
                     throw new SnapshotError("Unable to read the restored compose file");
                 }
-                let rewritten: string;
+                let envText: string | null = null;
                 try {
-                    const sourceBindings = extractComposePortBindings(composeText).bindings;
-                    rewritten = applyPortRemapToCompose(composeText, portRemap);
-                    const inventory = await getLocalPortInventory(runtime);
+                    envText = await fsAsync.readFile(path.join(targetDir, ".env"), "utf8");
+                } catch {
+                    envText = null;
+                }
+                let result: { compose: string; env: string | null; envChanged: boolean };
+                try {
+                    // Resolve source bindings with the carried source environment only: the
+                    // target global.env/process env must not change how the source binding
+                    // was resolved. Target process-env locks are still enforced by the apply.
+                    const envMap = resolvePortRemapEnvironment(envText, null, {}, portRemapEnv);
+                    const sourceBindings = extractComposePortBindings(composeText, envMap).bindings;
+                    result = applyPortRemap(composeText, portRemap, {
+                        envText,
+                        globalEnvText: null,
+                        environment: portRemapEnv,
+                        processEnvironment: {},
+                        lockEnvironment: process.env,
+                    });
+                    const inventory = await getLocalPortInventory(runtime, { fresh: true });
                     validatePortRemap(portRemap, sourceBindings, inventory.entries, { excludeStack: targetStackName });
                 } catch (error) {
                     throw new SnapshotError(messageOf(error));
                 }
-                await fsAsync.writeFile(composePath, rewritten, "utf8");
+                await fsAsync.writeFile(composePath, result.compose, "utf8");
+                if (result.envChanged && result.env !== null) {
+                    await fsAsync.writeFile(path.join(targetDir, ".env"), result.env, "utf8");
+                }
             }
             const composeArgs = getComposeCommandArgs("config", ["--format", "json"], {
                 globalEnv: fs.existsSync(path.join(stacksDir, "global.env")),
@@ -1852,7 +1894,7 @@ async function restoreSnapshotIntoStack(
             }
             if (portConflictGuard || portRemap.length > 0) {
                 const restoredBindings = extractPortBindingsFromComposeConfig(rawConfig);
-                const inventory = await getLocalPortInventory(runtime);
+                const inventory = await getLocalPortInventory(runtime, { fresh: true });
                 const conflicts = findStackPortConflicts(restoredBindings, inventory.entries, {
                     excludeStack: targetStackName,
                 });
@@ -1914,8 +1956,10 @@ async function restoreSnapshotIntoStack(
         }
         notifyStackList(runtime);
         if (start) {
+            let startAttempted = false;
             try {
                 const stack = await runtime.stackService.getStack(targetStackName);
+                startAttempted = true;
                 await stack.start(sink);
                 notifyStackList(runtime);
             } catch (error) {
@@ -1928,7 +1972,7 @@ async function restoreSnapshotIntoStack(
                 if (cleanupErrors.length > 0) {
                     message += ". Cleanup also failed: " + cleanupErrors.join("; ");
                 }
-                throw new SnapshotError(message);
+                throw new SnapshotRestoreStartedError(message, startAttempted);
             }
         }
         return { stackName: targetStackName };
@@ -1963,6 +2007,7 @@ export async function restoreStackSnapshot(
         copyTags: true,
         cleanupOnStartFailure: false,
         portRemap: [],
+        portRemapEnv: {},
         portConflictGuard: false,
     });
 }
@@ -2154,6 +2199,7 @@ export async function restoreStagedSnapshot(
         start?: unknown;
         cleanupOnStartFailure?: unknown;
         portRemap?: unknown;
+        portRemapEnv?: unknown;
     },
 ): Promise<{ stackName: string }> {
     const ownerNodeId = validateOwnerNodeId(input.ownerNodeId);
@@ -2170,8 +2216,10 @@ export async function restoreStagedSnapshot(
     }
     const cleanupOnStartFailure = input.cleanupOnStartFailure === true;
     let portRemap: PortRemapEntry[];
+    let portRemapEnv: Record<string, string>;
     try {
         portRemap = parsePortRemapInput(input.portRemap);
+        portRemapEnv = parsePortRemapCarriedEnvironment(input.portRemapEnv);
     } catch (error) {
         throw new SnapshotError(messageOf(error));
     }
@@ -2188,6 +2236,7 @@ export async function restoreStagedSnapshot(
         copyTags: false,
         cleanupOnStartFailure,
         portRemap,
+        portRemapEnv,
         portConflictGuard: true,
     });
 }

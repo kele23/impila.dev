@@ -5,7 +5,8 @@ import { MIGRATION_RESTORE_EVENT } from "../../services/snapshot-types";
 import { restoreStagedSnapshot } from "../../services/snapshots";
 
 function fail(reply: RpcReply, error: unknown) {
-    reply({ ok: false, msg: error instanceof Error ? error.message : String(error) });
+    const started = (error as { started?: unknown } | null)?.started === true;
+    reply({ ok: false, msg: error instanceof Error ? error.message : String(error), started });
 }
 
 /**
@@ -24,7 +25,7 @@ const migrationRestore: RpcHandler = async (ctx, args, reply) => {
         if (typeof ownerNodeId !== "string" || ownerNodeId.length === 0) {
             throw new Error("Unable to determine the calling peer node");
         }
-        const [stackName, snapshotId, start, portRemap] = args;
+        const [stackName, snapshotId, start, portRemap, portRemapEnv] = args;
         const actor = { userId: ctx.session.userID ?? 0, endpoint: "" };
         let result: { stackName: string };
         try {
@@ -36,6 +37,7 @@ const migrationRestore: RpcHandler = async (ctx, args, reply) => {
                 start,
                 cleanupOnStartFailure: true,
                 portRemap,
+                portRemapEnv,
             });
         } finally {
             try {

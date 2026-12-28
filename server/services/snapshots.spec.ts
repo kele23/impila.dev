@@ -581,6 +581,55 @@ describe("createStackSnapshot", () => {
         expect(await listStackSnapshots(harness.typed, { stackName: "web" })).toEqual([]);
     });
 
+    it("keeps a running source stopped and notifies onSourceStopped when keepStopped is set", async () => {
+        const harness = makeHarness();
+        const stackDir = path.join(stacksDir, "web");
+        await fsAsync.mkdir(stackDir, { recursive: true });
+        await fsAsync.writeFile(path.join(stackDir, "compose.yaml"), "services: {}\n");
+        const stack = makeFakeStack("web", stackDir);
+        harness.stacks.set("web", stack);
+        installDocker({
+            configs: [{ cwd: stackDir, config: { name: "web", volumes: {}, services: {} } }],
+            psOutput: JSON.stringify({ Name: "web-app-1", Service: "app", State: "running", Health: "" }) + "\n",
+        });
+        const onSourceStopped = vi.fn();
+
+        const summary = await createStackSnapshot(
+            harness.typed,
+            sink,
+            { userId: 1, endpoint: "" },
+            { stackName: "web", keepStopped: true, onSourceStopped },
+        );
+        expect(summary.consistency).toBe("stopped");
+        expect(stack.stop).toHaveBeenCalledTimes(1);
+        expect(stack.start).not.toHaveBeenCalled();
+        expect(onSourceStopped).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not call onSourceStopped when the source stack was not running", async () => {
+        const harness = makeHarness();
+        const stackDir = path.join(stacksDir, "web");
+        await fsAsync.mkdir(stackDir, { recursive: true });
+        await fsAsync.writeFile(path.join(stackDir, "compose.yaml"), "services: {}\n");
+        const stack = makeFakeStack("web", stackDir);
+        harness.stacks.set("web", stack);
+        installDocker({
+            configs: [{ cwd: stackDir, config: { name: "web", volumes: {}, services: {} } }],
+            psOutput: "",
+        });
+        const onSourceStopped = vi.fn();
+
+        await createStackSnapshot(
+            harness.typed,
+            sink,
+            { userId: 1, endpoint: "" },
+            { stackName: "web", keepStopped: true, onSourceStopped },
+        );
+        expect(stack.stop).not.toHaveBeenCalled();
+        expect(stack.start).not.toHaveBeenCalled();
+        expect(onSourceStopped).not.toHaveBeenCalled();
+    });
+
     it("notifies onFinalized before a failed post-finalize restart and keeps the created snapshot", async () => {
         const harness = makeHarness();
         const stackDir = path.join(stacksDir, "web");
@@ -1447,6 +1496,45 @@ describe("restoreStagedSnapshot", () => {
         expect(restored).toContain("9090:80");
         expect(restored).toContain("# keep comment");
         expect(restored).not.toContain("8080:80");
+    });
+    it("applies a variable-driven portRemap to the restored .env", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120009-abcd";
+        const composeContent = ["services:", "  app:", "    # keep comment", "    ports:", '      - "${IMPILA_RESTORE_VAR}:80"', ""].join(
+            "\n",
+        );
+        await writeSnapshotFixture(backupDir, "web", snapshotId, {
+            files: { "compose.yaml": composeContent, ".env": "# keep env\nIMPILA_RESTORE_VAR=8080\n" },
+            ownerNodeId: "node-remote",
+        });
+        const targetDir = path.join(stacksDir, "web");
+        installDocker({
+            configs: [
+                {
+                    cwd: targetDir,
+                    config: {
+                        name: "web",
+                        volumes: {},
+                        services: { app: { ports: [{ target: 80, published: "9090", protocol: "tcp" }] } },
+                    },
+                },
+            ],
+        });
+
+        const result = await restoreStagedSnapshot(
+            harness.typed,
+            sink,
+            { userId: 0, endpoint: "" },
+            {
+                ownerNodeId: "node-remote",
+                stackName: "web",
+                snapshotId,
+                portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+            },
+        );
+        expect(result).toEqual({ stackName: "web" });
+        expect(await fsAsync.readFile(path.join(targetDir, "compose.yaml"), "utf8")).toBe(composeContent);
+        expect(await fsAsync.readFile(path.join(targetDir, ".env"), "utf8")).toBe("# keep env\nIMPILA_RESTORE_VAR=9090\n");
     });
 });
 

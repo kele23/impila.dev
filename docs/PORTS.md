@@ -5,30 +5,39 @@
 Stacks are file-based and each node binds host ports independently. Moving a stack
 between paired nodes (or draining a node) copies the compose file as-is: if the target
 already publishes one of those host ports, the move fails after the source has been
-stopped or, worse, leaves two stacks that cannot run together. There is also no single
-place that answers "which host port belongs to which stack on which node?".
+stopped or, worse, leaves two stacks that cannot run together. Ports can also be bound
+by running containers that diverge from the declared compose configuration, and proxy
+labels can route the same hostname to stacks on different nodes. There is also no single
+place that answers which host port belongs to which stack on which node.
 
 ## Goals
 
-- Compute a per-node inventory of host-published ports from each managed stack's compose
-  configuration, including the stack run state.
+- Compute a per-node inventory of host-published ports declared by each managed stack's
+  compose configuration, host ports observed on its running containers, and proxy
+  hostnames declared through Traefik/Caddy labels, including the stack run state.
 - Show the cluster port map to admins (Ops page) and through MCP.
-- Detect conflicts before a move or a drain touches anything; block only conflicts with a
-  **running** target stack (the port is actually bound) and report declared-but-stopped
-  conflicts as warnings.
-- Optionally remap the host side of conflicting bindings during a move, without touching
-  the source stack and without requiring any new state on disk.
+- Detect conflicts before a move or a drain touches anything; block only port conflicts
+  with a **running** target stack (the port is actually bound) and report
+  declared-but-stopped port conflicts as warnings. Ingress hostname duplicates are
+  non-blocking warnings.
+- Remap the host side of conflicting bindings during a move and from the drain flow,
+  including single-variable host port expressions through the stack `.env`, without
+  touching the source stack and without requiring any new state on disk.
 - Keep the stack format vanilla Dockge compatible: no sidecar files, no database state.
 
-## Non-goals (phase 1)
+## Non-goals
 
 - No port allocation across nodes at compose-save time, no scheduler placement.
-- No container-level live port discovery beyond the declared compose configuration, no
-  NAT/firewall or ingress/proxy management.
-- No remap of ports supplied through compose variables (`${VAR}`); those bindings are
-  reported and must be edited manually.
-- No remap from the drain UI (drain reports conflicts; move resolves them one stack at a time).
-- No SQLite migration: the inventory is derived on demand.
+- No NAT/firewall or proxy configuration management. Ingress awareness reads
+  Traefik/Caddy labels only; matching is exact after normalization (`*.example.com`
+  and `example.com` do not overlap, and wildcard hosts are compared literally).
+- No remap of compound or multi-variable host port expressions, and no remap of a variable
+  referenced elsewhere in the root compose document outside matched host-published
+  bindings remapped to the same new value.
+- No SQLite migration and no persistent inventory: the cache is in-memory per process.
+- Live discovery is one bounded `docker ps` snapshot of running managed compose
+  containers; ports bound by processes outside impila or compose are not visible.
+- A source stack that was already stopped before a move-v2 is not started.
 
 ## Core concepts
 
@@ -57,9 +66,14 @@ export interface PortInventoryEntry extends PortBinding {
     stackName: string;
     /** True when the stack is running on the node that owns the entry. */
     running: boolean;
+    /** False when observed on a running container but not declared in compose. */
+    declared?: boolean;
+    /** True when a running container currently binds this host port. */
+    observed?: boolean;
 }
 
 export interface PortInventoryWarning {
+    /** Empty for a node-level warning (for example live discovery failed). */
     stackName: string;
     message: string;
 }
@@ -89,6 +103,9 @@ export interface PortRemapEntry {
     /** New published host side: "9090" or "9090-9095". */
     newHostPort: string;
 }
+
+/** Per-stack remap map accepted by drainNode and the drain UI. */
+export type PortRemapMap = Record<string, PortRemapEntry[]>;
 ```
 
 `expose` and container-only `ports` entries (no host side) are not bindings and never
@@ -96,6 +113,53 @@ conflict. Long syntax (`target`/`published`/`protocol`/`host_ip`) and short synt
 (`[host_ip:]host_start[-host_end]:container_start[-container_end][/protocol]`, including
 IPv6 brackets) produce the same binding shape. A **range** is kept as one binding
 (`hostStart`..`hostEnd`) instead of expanding every port.
+
+### Ingress
+
+Proxy ingress hostnames are derived from compose labels. Traefik
+`traefik.http.routers.<name>.rule` values contribute every `Host(...)` matcher argument
+(double, single or backtick quotes); Caddy `caddy` and `caddy_<digits>` labels contribute
+a comma-separated host list (schemes and paths are stripped).
+
+```ts
+export interface PortIngressEntry {
+    stackName: string;
+    service: string;
+    /** Lower-case hostname without a trailing dot. */
+    host: string;
+    source: "traefik" | "caddy";
+    running: boolean;
+    /** Node that owns the stack (distinguishes same-named stacks on different nodes). */
+    nodeId?: string;
+}
+
+/** Ingress hostname declared by the source stack that another stack also routes. */
+export interface IngressConflict {
+    stackName: string;
+    nodeId?: string;
+    service: string;
+    host: string;
+    source: "traefik" | "caddy";
+    conflicts: Array<{
+        stackName: string;
+        service: string;
+        host: string;
+        running: boolean;
+        nodeId?: string;
+    }>;
+}
+```
+
+Host matching is exact after normalization (trim, lower-case, trailing dot removed).
+Wildcard hosts are compared literally and never expanded. Ingress entries carry the owning
+node id in snapshots and Ops data; conflict rows carry it in previews and drains. Rows are
+consolidated per
+`(nodeId, stackName, service, source, host)`: a same-named stack on another node counts as
+a separate stack, and Traefik/Caddy sources stay separate rows. Matching compares only the
+normalized hostname (a Traefik entry can conflict with a Caddy entry for the same host),
+while rows keep their own source/stack/node identity and target rows carry the target
+node/stack/service identity. Ingress conflicts are reported as warnings and are never
+blocking.
 
 ### Conflict rule
 
@@ -112,12 +176,22 @@ Conflicts are only computed **across stacks**; a binding never conflicts with an
 binding of the same stack (compose already validates that). A conflict is **active** when
 the conflicting target stack has `running: true`; otherwise it is a **declared** conflict.
 
+For ingress, a conflict exists when two distinct stacks (a same-named stack on another
+node counts as distinct) declare the same normalized hostname. Rows keep their
+node/stack/service/source identity; live and declared entries are both considered.
+
 ### Blocking rule
 
-- Active conflicts block a move/drain unless every conflicting source binding is resolved
-  by a `portRemap` entry.
-- Declared conflicts with stopped target stacks are reported (UI warnings, preflight result
-  and drain dry-run) but do not block.
+- Active port conflicts block a move/drain unless every conflicting source binding is
+  resolved by a `portRemap` entry.
+- Declared port conflicts with stopped target stacks are reported (UI warnings, preflight
+  result and drain dry-run) but do not block.
+- Live-only entries (`declared: false`) are observed rather than declared: source live-only
+  bindings are excluded from conflict checks, remap requirements and planned drain entries,
+  while live-only target entries remain occupied for conflict checks.
+- Ingress conflicts are non-blocking warnings in `previewMoveStackPorts` and drain dry-run
+  rows (and the matching UI); rows carry `stackName`/`nodeId` identity, they never block
+  and are not re-checked by `moveStack`.
 - A remap is valid only for a `(service, protocol, hostPort)` binding that exists in the
   source stack, with a valid new host port/range of the same length. A remap entry applies
   to **every** binding of that service with that protocol and published host port on the
@@ -126,10 +200,17 @@ the conflicting target stack has `running: true`; otherwise it is a **declared**
   not be active on the target and must not duplicate another binding of the same stack;
   otherwise the move fails before the source is touched. Suggested ports avoid the target
   entries, the source stack's other bindings and the other suggestions of the same
-  preflight. Remaps are validated against the actual root compose file (rewrite check,
-  output discarded) before a move-v2 snapshot is taken or the source is stopped, so a
-  variable-driven or inherited port binding is rejected up front rather than after the
-  source is down.
+  preflight.
+- Remaps are validated against the actual root compose file (and root `.env` for
+  variable-driven host ports; rewrite check, output discarded) before a move-v2 snapshot
+  is taken or the source is stopped, so a binding the rewrite cannot edit (inherited,
+  included, compound-variable or locked-variable) is rejected up front rather than after
+  the source is down.
+- Drain validates the whole `portRemaps` map up front and, on a real run, validates source
+  remap applicability for every selected stack with a remap before moving anything. The
+  dry-run also validates each stack's remap against its root compose/`.env` and target
+  entries (including planned remapped stacks), applies the remapped bindings to the
+  simulated target and reports conflicts after the remap.
 
 ## Inventory resolution
 
@@ -143,16 +224,49 @@ the conflicting target stack has `running: true`; otherwise it is a **declared**
    back to parsing the root compose file with `yaml.parseDocument` after expanding
    variables from `process.env`, `global.env` and the stack `.env` (same precedence as
    compose: the process environment wins over the stack `.env`, which overrides
-   `global.env`). Parse short and long syntax directly.
+   `global.env`). Parse short and long syntax directly. The inventory fallback and the remap
+   code share `server/services/dotenv.ts`, so quoted values, trailing comments, tabs,
+   `export` prefixes, escapes and CRLF resolve identically.
 3. A binding whose host side still contains an unresolved variable, or an unparsable entry,
    is skipped and produces a `PortInventoryWarning` for that stack. The stack is still
-   listed; the warning is shown in the Ops Ports view, preflight results and dry-run.
+   listed; the warning is shown in the Ops Ports view, preflight results and dry-run. A
+   node-level warning uses an empty `stackName` (see live discovery below).
 4. `running` comes from the stack status the stack service already resolves for the stack
    list (`RUNNING`).
+5. **Live discovery**: one bounded `docker ps --format '{{json .}}'` call (5 s timeout,
+   8 MiB output cap, at most 2000 containers parsed) observes bound host ports of running
+   managed compose containers. A container needs `com.docker.compose.service` and at least
+   one of `com.docker.compose.project` or `com.docker.compose.project.working_dir`. It is
+   mapped to a managed stack by working-directory path (resolved and realpath variants)
+   first, then by compose project name: the resolved compose top-level `name`, or the
+   Docker default project name derived from the stack directory when the resolved config is
+   unavailable (sanitized stack name only when no directory is known). IPv4/IPv6 wildcard
+   duplicates of the same publish
+   collapse; malformed lines are skipped. A declared entry gets `observed: true` when a
+   live observation matches it (same stack/service, same protocol and overlapping host
+   binding). Live-only bindings are appended with `declared: false`, `observed: true`,
+   `running: true`, still inside the 1000-entry node cap (truncation produces a warning).
+   If the `docker ps` call fails (unavailable, spawn error, timeout or non-zero exit) while
+   any managed stack is running, the node inventory adds one node-level warning
+   (`stackName: ""`, `Live container port discovery failed; only declared ports are shown.`);
+   failures never fail the inventory.
+6. **Ingress**: Traefik/Caddy labels are read from the resolved configuration, with a
+   static YAML fallback (variable-expanded) when the resolved configuration cannot be read.
+   Hostnames are normalized, validated (at most 253 characters, DNS labels, optional leading
+   `*.`) and deduped per stack/service/host/source, with the owning node id attached.
+   Bounds: 2048 services, 4096 labels per service and 1000 ingress entries per node
+   (truncation warning).
+7. **Caching**: local and peer inventories are kept in an in-memory TTL cache (5 s per
+   runtime). Concurrent default reads share one computation (single-flight); `fresh: true`
+   bypasses the cache, refreshes it and wins over older in-flight reads. Failed, offline and
+   unsupported peer statuses are never cached; a cached peer result is only stored for
+   `online`. Ops listing reads use the cache, while conflict-sensitive paths
+   (`previewMoveStackPorts`, `moveStack`, `drainNode` dry-run, snapshot restore port checks)
+   request fresh inventories.
 
-No inventory is cached or stored in SQLite. Every request recomputes it (bounded by the
-stack count and one compose process per stack; failure of one stack never fails the node
-inventory).
+No inventory is stored in SQLite or on disk; the cache lives in the runtime process and is
+lost on restart. Every cache miss recomputes it (bounded by the stack count and one compose
+process per stack; failure of one stack never fails the node inventory).
 
 ## API surface
 
@@ -161,9 +275,9 @@ inventory).
 | Event | Auth | Arguments | Result |
 |---|---|---|---|
 | `getOpsPorts` | admin only (top-level ops) | none | `{ ok, nodes: OpsPortsNode[] }` |
-| `previewMoveStackPorts` | same authz as `moveStack` (self-service top-level event) | `{ stackName, source, target }` | `{ ok, supported, conflicts, sourceWarnings, targetWarnings }` |
+| `previewMoveStackPorts` | same authz as `moveStack` (self-service top-level event) | `{ stackName, source, target }` | `{ ok, supported, conflicts, ingressConflicts, sourceWarnings, targetWarnings }` |
 | `moveStack` | existing | adds optional `portRemap: PortRemapEntry[]` | existing result |
-| `drainNode` | existing (admin) | unchanged | dry-run stack rows gain `conflicts?: PortConflict[]` and `warnings?: PortInventoryWarning[]` |
+| `drainNode` | existing (admin) | adds optional `portRemaps: PortRemapMap` (`stacks`/`stackNames` as before) | dry-run stack rows gain `conflicts?`, `warnings?`, `ingressConflicts?` |
 
 `source` / `target` are `""` for the local node or a paired node id, as in `moveStack`.
 
@@ -174,40 +288,65 @@ export interface OpsPortsNode {
     status: "local" | "online" | "offline" | "unreachable" | "unsupported";
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
+    ingress: PortIngressEntry[];
+}
+
+export interface MoveStackPortsPreview {
+    supported: boolean;
+    conflicts: PortConflict[];
+    ingressConflicts?: IngressConflict[];
+    sourceWarnings: PortInventoryWarning[];
+    targetWarnings: PortInventoryWarning[];
 }
 ```
 
 `getOpsPorts` returns the local node plus every paired peer. A peer that does not
 advertise the `port-inventory-v1` capability is reported as `unsupported` with empty
-entries; offline/unreachable peers keep their status and empty entries.
+entries/ingress; offline/unreachable peers keep their status and empty arrays. Reads use
+the 5 s cache. Frontend normalization tolerates missing `ingress` arrays and missing
+`declared`/`observed` flags from older peers. Ingress entries carry `nodeId`, and
+warnings may be node-level (`stackName: ""`). The Ops Ports UI keys ingress rows by
+`nodeId + stackName + service + source + host` (no self or merged rows), names the other
+node for cross-node duplicates and renders node-level warnings bare.
 
-`previewMoveStackPorts` returns `supported: false` (and `conflicts: []`) when the source or
-target node does not advertise `port-inventory-v1`, or when a capable peer is offline (an
-offline move/drain target is rejected by the existing preflight before ports matter). The
-move then proceeds with the pre-existing behavior and no conflict check. A node that
-**advertises** the capability but whose inventory cannot be read (timeout, peer error,
-inventory failure) is an error: the preview fails, and a move fails before stopping
-anything instead of skipping the check (fail closed). The browser/WS client timeout for
-`getOpsPorts` and `previewMoveStackPorts` is 180 s, above the 120 s peer inventory timeout. It validates the same permissions as `moveStack` (manage on the
-source stack, create on the target with the stack's tags) and does not stop or change
+`previewMoveStackPorts` returns `supported: false` (and empty conflict arrays) when the
+source or target node does not advertise `port-inventory-v1`, or when a capable peer is
+offline (an offline move/drain target is rejected by the existing preflight before ports
+matter). The move then proceeds with the pre-existing behavior and no conflict check. A
+node that **advertises** the capability but whose inventory cannot be read (timeout, peer
+error, inventory failure) is an error: the preview fails, and a move fails before stopping
+anything instead of skipping the check (fail closed). Both nodes are read fresh. The
+browser/WS client timeout for `getOpsPorts` and `previewMoveStackPorts` is 180 s, above the
+120 s peer inventory timeout. It validates the same permissions as `moveStack` (manage on
+the source stack, create on the target with the stack's tags) and does not stop or change
 anything. Target warnings are filtered to stacks the caller may view on the target and
-sanitized so no host paths leak; the inventory is computed on demand (one compose-config
-read per managed stack, bounded concurrency), so each preview/drain check costs a node
-inventory scan.
+sanitized so no host paths leak. `ingressConflicts` lists duplicate hosts against the
+target's ingress entries: rows carry `stackName`/`nodeId` and targets carry the target
+`nodeId`, so a same-named stack on a different node conflicts and Traefik/Caddy sources
+stay in separate rows while matching compares the normalized hostname. It is advisory and
+never blocks. Live-only source bindings are excluded from the port conflict check; live-only
+target entries remain occupied.
 
 ### Peer events
 
 | Event | Scope | Capability | Arguments | Result |
 |---|---|---|---|---|
-| `nodePorts` | admin (peer-only handler) | `port-inventory-v1` | none | `{ ok, ports: PortInventorySnapshot }` |
+| `nodePorts` | admin (peer-only handler) | `port-inventory-v1` | optional `[{ fresh: true }]` | `{ ok, ports: PortInventorySnapshot }` |
 
 The peer inventory call uses a timeout large enough for a bounded node inventory (120 s)
 instead of the old 15 s, so a slow target does not become spuriously unreachable.
 
-`PortInventorySnapshot = { nodeId, entries, warnings }`. The capability is advertised in the
-tunnel info frame via `PEER_CAPABILITIES` (`PEER_CAPABILITY_PORT_INVENTORY`) and checked on
-the calling node before `nodePorts` is used. Peers without it keep working: moves skip the
-check and `getOpsPorts` labels them `unsupported`.
+`PortInventorySnapshot = { nodeId, entries, warnings, ingress }`. The handler accepts an
+optional `{ fresh: true }` argument to bypass the local cache (any other value is ignored),
+and the calling node sends it for fresh reads; older peers simply ignore the extra argument.
+Ingress entries in the snapshot carry `nodeId`, and warnings may be node-level (empty
+`stackName`).
+Peer reads are cached for 5 s with single-flight dedupe and fresh bypass. The capability is
+advertised in the tunnel info frame via `PEER_CAPABILITIES` (`PEER_CAPABILITY_PORT_INVENTORY`)
+and checked on the calling node before `nodePorts` is used. Peers without it keep working:
+moves skip the check and `getOpsPorts` labels them `unsupported`. `port-inventory-v1` is
+unchanged: phase-2 fields are additive and optional, so phase-1 peers and callers remain
+compatible.
 
 ### MCP tools
 
@@ -215,29 +354,55 @@ Every new capability is mirrored in the MCP server:
 
 | Tool | Scope | Purpose |
 |---|---|---|
-| `ops_ports` | admin | Cluster-wide port inventory, same data as `getOpsPorts`; the payload key is `ports` (the browser RPC uses `nodes`). |
-| `stack_move_preflight` | admin | Conflict preview and suggested ports for `(stack, source, target)`; same payload as `previewMoveStackPorts`. |
-| `stack_move` | admin | New optional `portRemap` argument (`[{ service, protocol?, hostPort, newHostPort }]`). |
-| `node_drain` | admin | Unchanged arguments; a `dryRun` result now carries per-stack `conflicts`. |
+| `ops_ports` | admin | Cluster-wide port inventory, same data as `getOpsPorts`; the payload key is `ports` (the browser RPC uses `nodes`) and each node carries `ingress` arrays (with `nodeId`) and entries with optional `declared`/`observed` flags. Warnings may be node-level (`stackName: ""`). |
+| `stack_move_preflight` | admin | Conflict preview and suggested ports for `(stack, source, target)`; same payload as `previewMoveStackPorts`, including non-blocking `ingressConflicts` with stack/node identity. |
+| `stack_move` | admin | New optional `portRemap` argument (`[{ service, protocol?, hostPort, newHostPort }]`, max 50); literal and single-variable host ports are supported (variable-driven remaps update the target stack `.env` after target-side validation with source-resolved values). |
+| `node_drain` | admin | Adds optional `portRemaps` (`{ stackName: [{ service, protocol?, hostPort, newHostPort }] }`, max 200 stacks and 50 entries per stack, selected stacks only). The whole map is parsed/validated up front; a real run also validates source applicability for every selected stack with a remap before moving anything. Dry-run rows carry `conflicts`, `warnings` and non-blocking `ingressConflicts`. |
 
 ## Move flow
 
 1. `moveStack` validates input (including the strict `portRemap` shape), permissions,
    source stack and empty target as today.
 2. When the target supports port inventory, the source stack's bindings are taken from its
-   local/peer inventory and compared with the target's entries. Unresolved active conflicts
-   fail the move **before** the source is stopped, with a message naming the source binding
-   and the conflicting running target stack.
-3. Remap application differs by transport, but the rewrite is the same function
-   (`applyPortRemapToCompose` in `server/services/port-remap.ts`):
-   - **Local target or legacy peer target**: the orchestrator rewrites the compose file in
-     the collected text file map before importing/starting it there. No new peer argument.
+   local/peer inventory (read fresh) and compared with the target's fresh entries.
+   Unresolved active conflicts fail the move **before** the source is stopped, with a
+   message naming the source binding and the conflicting running target stack. Ingress
+   conflicts are not evaluated by `moveStack`; they are shown by the preview/UI as warnings.
+   Live-only source bindings (`declared: false`) are excluded from this check and from
+   remap requirements; live-only target entries remain occupied.
+3. Remap applicability is verified before any snapshot or stop, using only source-side
+   environment: a local source resolves with local `process.env` + stack `.env` + local
+   `global.env`; a peer source resolves with ONLY its root compose file and root `.env`.
+   Confined peer reads cannot see the peer node's `global.env` or process environment, so a
+   host port variable resolved only from either is reported unresolved and rejected in this
+   preflight (the coordinator's process env and `global.env` are never used for a peer
+   source). The source-resolved values of the variables touched by the remap are carried to
+   the target so target `global.env` divergence cannot change how the source binding
+   resolved. The target node owns the process-environment lock check.
+4. Remap application differs by transport, but the rewrite is the same function
+   (`applyPortRemap` / `applyPortRemapToFiles` in `server/services/port-remap.ts`):
+   - **Local target**: the orchestrator applies the rewrite to the collected files with the
+     carried source values and checks the coordinator process environment for locked
+     variables before stopping the source.
+   - **Legacy peer target**: a literal-only remap is pre-rewritten on the source before
+     sending the files, so peers that ignore the extra argument keep working. When the remap
+     updates a variable, the orchestrator sends the original files plus a remap transfer
+     `{ portRemap, env }` as an optional extra argument of `importStack` /
+     `importStackFiles`; the target applies the compose/`.env` rewrite with the carried
+     source values and rejects target process-env-locked variables before writing or
+     starting anything. A variable-driven remap to an old peer that ignores the extra
+     argument is not applied (the target receives the original files); do not assume it is
+     rewritten on old peers.
    - **move-v2 peer target**: the orchestrator passes `portRemap` as the 4th argument of
-     `migrationRestore` (`[stackName, snapshotId, start, portRemap]`). The target rewrites
-     the restored compose file before validating and starting it, and re-checks conflicts
-     against its own running stacks as a race guard (including a remap that now collides).
-4. Remap is refused with an explicit error when the target does not advertise the
-   capability (same pattern as `keepSource` without move-v2).
+     `migrationRestore` (`[stackName, snapshotId, start, portRemap, { env }]`, with the 5th
+     carried-environment argument present when variables were resolved). The target resolves
+     the source bindings with the carried environment only (not target `global.env` or
+     process env), applies the rewrite to the restored compose file and (when needed)
+     `.env` before validating the compose configuration and starting it, rejects target
+     process-env-locked variables, and re-checks conflicts against its own running stacks as
+     a race guard (including a remap that now collides).
+5. Remap is refused with an explicit error when the target (or a peer source) does not
+   advertise the capability (same pattern as `keepSource` without move-v2).
 
 ### Remap rewrite
 
@@ -246,75 +411,243 @@ the matching host side of the matching service's `ports` entry, and serializes t
 back (comments and unrelated formatting are preserved). It accepts both syntaxes and ranges;
 the new range must have the same number of ports as the old one (`8080` -> `9090`,
 `8080-8082` -> `9090-9092`), ports must be 1..65535, duplicates in the remap list are
-rejected, and a binding whose raw entry is variable-driven (`${PORT}:80`) is rejected with
-a message asking to edit the compose file. Nothing is written on failure; the whole remap
-is validated against the source bindings before any file is imported or rewritten.
+rejected. A remap applies to every matching binding of that service/protocol/hostPort
+(regardless of host IP). After rewriting, the document is parsed again and the projected
+environment is resolved to verify that every new binding exists and no old binding was left
+behind; entry order and multiple remap entries are not chained.
+
+Variable-driven host ports support single-variable expressions in short or long syntax:
+`${VAR}`, `${VAR:-default}`, `${VAR-default}` and `$VAR`. The remap updates (or creates)
+the stack's root `.env`: an existing assignment line is edited in place preserving comments,
+ordering, `export` prefix, quotes and inline comments; a missing variable is appended.
+The following are refused with an explicit error:
+
+- compound or unsupported expressions, or a variable reused in another field of the same
+  port mapping;
+- a variable referenced anywhere else in the root compose document (another host-published
+  binding, the container side of a mapping, environment, command, labels or another
+  service), unless every matched host-published binding using it is remapped to the same
+  new value. Mixed literal and variable bindings of the same `(service, protocol, hostPort)`
+  are still rewritten together;
+- a variable locked in the process environment of the node that will run the target stack
+  (the coordinator for a local target, the target node for remote legacy/move-v2 targets;
+  resolution precedence is process env > stack `.env` > `global.env`). The source
+  preflight intentionally does not enforce source-node locks because the target owns the
+  lock check.
+
+Environment resolution uses source-side values only: a local source resolves with local
+process env + stack `.env` + local `global.env`; a peer source resolves with only its root
+compose and root `.env` (no coordinator environment leak). The values of the variables
+touched by the remap are carried to the target (`env` in the legacy import transfer or the
+5th `migrationRestore` argument, `{ env }`) so target `global.env` divergence cannot break
+a preflight-accepted variable remap. The carried payload is bounded and validated (at most
+200 valid variable names, string values up to 4096 characters, strict object fields);
+malformed payloads are rejected before any file is written or stack is changed. Inventory
+and remap both parse `.env`/`global.env` through `server/services/dotenv.ts`, so quoted
+values, trailing comments, tabs, `export`, escapes and CRLF resolve consistently.
+
+The whole remap is validated before any file is imported or written: nothing is written on
+failure, the source stack is never modified, and a failed target restore cleans up the
+target stack. Source preflight, local target apply, legacy target import and move-v2 target
+restore all re-parse and verify the rewritten result; target process-env-locked variables
+are rejected. A literal-only remap on a legacy peer is pre-rewritten on the source for
+old-peer compatibility; a variable-driven remap needs the target to understand the extra
+import argument, and an old peer that ignores it receives the original files and does not
+apply the remap.
+
+### Source restart policy (move-v2)
+
+A move-v2 keeps a previously running source stopped until the target restore succeeds. The
+source is restarted only when the target is definitively not started:
+
+- a failure after the source stopped but before the target restore call (for example a
+  capture failure after the stop), or
+- a `migrationRestore` failure reply with `started: false`.
+
+In both cases the orchestrator attempts to start the source again and appends either
+`. The source stack was restarted.` or `. Restarting the source stack also failed: <error>`
+to the error.
+
+The target restore failure reply reports `started`: `false` means the target stack was not
+started; `true` means a start was attempted (the target stack may be running, including a
+failure whose cleanup after a failed start also failed). The source is **left stopped** when
+the target state is uncertain: a `migrationRestore` timeout or network/socket error, a
+failure reply with `started: true`, or a failure reply without a `started` field (for
+example an older peer). The error then appends `. The source stack was left stopped and the
+target state is uncertain; check the target before retrying.` and no restart is attempted.
+
+The source is also **not** restarted when it was already stopped before the move, when the
+failure happened before the source was stopped (preflight, validation, capability checks or
+snapshot setup before the stop), for `keepSource` clones (the snapshot flow restarts the
+source immediately and the source stays in place), or when the failure happens after the
+target restore succeeded (for example a source deletion failure, when the stack is already
+running on the target). Legacy local/peer moves keep their existing rollback behavior: the
+source is restarted best-effort when the target copy/start fails after the source stopped
+(including a target-side remap validation failure).
 
 ## Drain flow
 
-`drainNode` dry-run keeps its existing preflight and adds port detection:
+`drainNode` keeps its existing preflight and adds port/ingress detection:
 
-- The target inventory is fetched once (or once per preflight when the capability is
-  absent -> `supported: false`, no conflicts). Each stack's conflicts are computed against
-  the target's current entries plus the entries of stacks that were already `planned`
+- The whole `portRemaps` map is parsed and validated before any drain action (dry-run or
+  real): it must be an object, at most 200 stacks, every key must be one of the selected
+  stacks (by default the local managed stacks the user can manage), and each value is parsed
+  with `parsePortRemapInput` (max 50 entries, strict fields). Malformed maps reject the
+  request. A real run additionally validates source remap applicability (source root
+  compose/`.env`, source-side environment) for every selected stack with a remap before
+  moving anything; an inapplicable remap rejects the whole request before the first stack is
+  touched.
+- Dry-run fetches the target inventory fresh once (a target without the capability ->
+  `supported: false`, no conflict checks; a capability target that cannot return its
+  inventory fails closed per stack). The local inventory is read fresh. Each stack's
+  declared bindings (live-only `declared: false` entries excluded) are checked against the
+  target's current entries plus the effective (possibly remapped) entries of stacks planned
   earlier in the same dry-run, treated as `running: true` (after a move they run on the
-  target). This surfaces conflicts between drained stacks that lived on different ports'
-  nodes.
-- A stack with an unresolved active conflict is reported as `status: "failed"` with a
-  reason and its `conflicts`; a stack with only declared conflicts stays `planned` and
-  carries `conflicts`. Rows also carry optional `warnings` (inventory warnings for that
-  stack). The real run keeps moving stacks one at a time and fails at the first blocking
-  conflict through `moveStack`, stopping the drain as before.
-- The drain UI renders the per-stack conflicts (stack, service, port, running/stopped) and
-  warnings; per-stack remap in drain is a follow-up (move stacks individually from the
-  stack menu).
+  target). Live-only target entries remain occupied. Ingress conflicts are computed against
+  the target ingress plus planned ingress and are never blocking; rows carry stack/node
+  identity.
+- In dry-run, a stack with an inapplicable remap is reported as `status: "failed"` with a
+  reason (validate against the source root compose/`.env` and against the target's occupied
+  entries, then simulate the remapped bindings). Remapped bindings and planned ingress feed
+  later stacks' conflict checks; conflicts are computed after the remap. A stack with an
+  unresolved active conflict after remap is reported as `status: "failed"` with its
+  `conflicts`; a stack with only declared conflicts stays `planned` and carries
+  `conflicts`. Rows also carry optional `warnings` and `ingressConflicts`.
+- A real run moves stacks one at a time after the up-front map/applicability validation and
+  forwards each stack's remap as `portRemap` to `moveStack`, which re-validates conflicts
+  and applicability before stopping the source. The real run stops at the first move
+  failure (including a blocking conflict) as before.
+- UI: the drain dialog renders per-stack conflicts (stack, service, port, running/stopped),
+  warnings and ingress hostnames; each conflict row has a remap input (required for active
+  conflicts, optional for stopped ones) with a suggested-port button, validation (required,
+  1..65535/range, same length, changed, no duplicate target on the same stack) and stale
+  dry-run gating. Planned remaps from the latest dry-run can be edited or removed; editing,
+  removing or changing conflict inputs marks the dry-run stale and blocks confirm until the
+  check is re-run. The remap registry is pruned to stacks in the latest dry-run and cleared
+  on target change or modal close/reopen. The Move modal shows non-blocking ingress host
+  warnings; the Ops Ports tab shows live/observed badges, ingress hosts, duplicate-host
+  warnings keyed per node/stack/service/source/host, node-level warnings bare, and the Nodes
+  page Ports action links to `/ops?tab=ports&node=<id>`.
 
 ## Security and limits
 
-- `nodePorts` exposes host port bindings and stack names: admin peer scope only, and the
-  capability gate. `getOpsPorts` and both new MCP tools are admin scope.
+- `nodePorts` exposes host port bindings, ingress hostnames and stack names: admin peer
+  scope only, and the capability gate. `getOpsPorts` and the new MCP tools are admin scope.
+  The peer `nodePorts` handler ignores non-peer sessions and only honors `{ fresh: true }`.
 - `previewMoveStackPorts` mirrors `moveStack` authorization (source manage + target create
   with the source tags) and is listed in `SELF_SERVICE_TOP_EVENTS`; it is read-only.
 - Inventory input is untrusted: port strings, service names and ranges are parsed with
-  bounded loops (no expansion of ranges into arrays), a maximum number of bindings per
-  node (1000) and of remap entries per move (50), and malformed entries are skipped with a
-  warning rather than failing the node. Compose commands run with the existing per-stack
-  timeout and no shell interpolation.
-- Remap writes only validated numeric ports into the compose document; it never renames
-  services, never touches `.env`, and refuses variable-driven entries. File writes go
-  through the existing confined import/restore paths.
+  bounded loops (no expansion of ranges into arrays), a maximum of 1000 bindings and 1000
+  ingress entries per node, 2048 services and 4096 labels per service for ingress, and a
+  maximum of 50 remap entries per move (50 per stack and 200 stacks for a drain map).
+  Malformed entries are skipped with a warning rather than failing the node. Compose
+  commands run with the existing per-stack timeout and no shell interpolation.
+- Live discovery runs a single `docker ps` command with a 5 s timeout, 8 MiB output cap
+  and at most 2000 parsed containers; it only reads running containers with a service label
+  and project/working-dir labels, mapping them to managed stacks by working directory
+  (resolved/realpath variants) and compose project name (resolved top-level `name` or the
+  directory-derived default). If the call fails while a managed stack is running, one
+  node-level warning (`stackName: ""`) is added; failures never fail the inventory.
+- Ingress label parsing is bounded and validates hostnames (max 253 characters, DNS labels,
+  optional leading `*.`) before storing them. It is read-only label awareness, not proxy
+  configuration management; duplicate-host detection is exact after normalization and
+  does not model wildcard overlaps. Entries carry the owning node id; rows are consolidated
+  per node/stack/service/source/host, so same-named stacks on different nodes conflict and
+  Traefik/Caddy sources stay in separate rows.
+- Remap writes only validated host ports: literal bindings are rewritten in the compose
+  document; single-variable bindings update/create the stack `.env` (preserving comments,
+  ordering, `export`, quotes and inline comments, appending if absent). It never renames
+  services and refuses compound expressions, reused variables, variables referenced anywhere
+  else in the root compose document (except matched host-published bindings remapped to the
+  same value), and variables locked in the target process environment. Source preflight uses
+  only source-side env (peer sources: root compose + `.env`; peer process env and
+  `global.env` are not readable, so variables resolved only from them are rejected) and
+  carries touched source-resolved values to the target in a bounded payload (at most 200
+  valid variables, values up to 4096 characters, strict object fields). Local targets
+  validate/apply with the coordinator process env before stopping; legacy targets apply on
+  import before writing/starting; move-v2 targets apply on restore before validation/start
+  and reject target process-env-locked variables. Source preflight, local apply, legacy
+  import and restore all re-parse and verify the rewritten result. Legacy literal remaps are
+  pre-rewritten on the source for old-peer compatibility; a variable-driven remap to an old
+  peer that ignores the extra import argument is not applied.
+- Drain validates the whole `portRemaps` map up front and, for a real run, validates source
+  applicability for every selected stack with a remap before moving anything; malformed or
+  inapplicable input therefore rejects the drain before any stack is touched. Live-only
+  source bindings are excluded from checks, remap requirements and planned entries;
+  live-only target entries remain occupied and inventory warnings stay.
+- The inventory cache is in-memory per runtime process with a 5 s TTL and single-flight
+  dedupe; `fresh: true` bypasses and refreshes it; failed, offline and unsupported peer
+  statuses are not cached. There is no SQLite storage and no cache across restarts.
 - The block-on-running rule is intentionally conservative: it protects against a move that
-  would fail at `docker compose up`. It cannot see ports bound by processes outside
-  impila and does not replace compose's own bind check.
+  would fail at `docker compose up`. Live discovery improves visibility of running managed
+  containers but cannot see ports bound by processes outside impila and does not replace
+  compose's own bind check.
 
 ## Phasing
 
-1. **Phase 1 (implemented here)**: inventory service, `nodePorts` peer event + capability,
-   `getOpsPorts` + Ops Ports tab, `previewMoveStackPorts` + conflict section in Move stack,
-   blocking on active conflicts, optional `portRemap` for local/legacy/v2 targets, drain
-   dry-run conflicts, MCP tools (`ops_ports`, `stack_move_preflight`, `stack_move`
-   `portRemap`, `node_drain` conflicts), tests and docs.
-2. **Follow-ups**: per-stack remap in the drain UI/input; remapping variable-driven ports
-   (write the variable into `.env` or refuse as now; a mixed literal + variable binding of
-   the same service/port is conservatively rejected at apply time, and target-environment
-   divergence during a move-v2 restore can still fail after the source was stopped, which
-   would need a source restart policy); per-node port map linked from the Nodes page; live
-   container port discovery to catch ports bound outside impila; ingress and proxy
-   awareness (Traefik/Caddy labels) on top of the same inventory; caching of on-demand
-   inventory scans.
+1. **Phase 1 (implemented on `feat/port-inventory`, `bdbad4f`)**: inventory service,
+   `nodePorts` peer event + capability, `getOpsPorts` + Ops Ports tab,
+   `previewMoveStackPorts` + conflict section in Move stack, blocking on active conflicts,
+   optional `portRemap` for local/legacy/v2 targets, drain dry-run conflicts, MCP tools
+   (`ops_ports`, `stack_move_preflight`, `stack_move` `portRemap`, `node_drain` conflicts),
+   tests and docs.
+2. **Phase 2 (implemented on `feat/port-inventory-p2`, stacked on `feat/port-inventory`)**:
+   per-stack drain remap (`portRemaps`, parsed/validated up front, dry-run
+   validation/simulation, drain UI remap flow); variable-driven port remap via the stack
+   `.env` (single-variable expressions, document-wide shared-variable rule, shared dotenv
+   parser, source-side resolution, carried source values, target-side lock validation,
+   legacy import transfer with literal pre-rewrite for old peers); conditional move-v2 source
+   restart policy (restart only when the target is definitively not started; timeouts,
+   `started: true`/ambiguous replies leave the source stopped with an uncertain-target
+   error); live container port discovery (`docker ps`, mapped by compose
+   project/working_dir, node-level failure warning, live-only entries excluded from source
+   checks); Traefik/Caddy ingress host awareness with node identity, non-blocking duplicate
+   warnings and UI/Nodes-page navigation; 5 s in-memory inventory cache with `fresh` reads
+   and optional `nodePorts` fresh argument; MCP/API payload additions while keeping
+   `port-inventory-v1` unchanged; tests and docs.
+3. **Remaining follow-ups**: automatic placement/port allocation, wildcard host overlap
+   detection, proxy configuration management (editing proxy routes/labels rather than
+   reporting them), a longer-lived or persistent inventory cache, and live discovery of
+   ports bound by processes outside impila/compose, and automatic handling of
+   variable-driven legacy remaps to old peers that ignore the extra import argument.
 
 ## Testing
 
 - Unit: port binding parser (short/long/IPv6/ranges/udp/sctp), conflict overlap and IP
   wildcard rules, suggestions, YAML rewrite preserving comments with short/long/range
-  entries and rejecting variables and invalid ranges, remap validation.
-- Service: local inventory with mocked compose config and static fallback; `moveStack`
-  blocks active conflicts before stopping the source, accepts remap for v2 and legacy paths
-  and passes the 4th `migrationRestore` argument; `drainNode` dry-run reports conflicts and
-  simulates planned stacks; `nodePorts` handler capability/auth checks; `getOpsPorts`
-  fan-out with unsupported/offline peers.
-- MCP: `ops_ports`, `stack_move_preflight`, `stack_move` remap argument forwarding and
-  `node_drain` conflict payloads; peer scope/dispatch tables updated.
-- Frontend lib: payload/normalization/timeout tests for `previewMoveStackPorts`, `getOpsPorts`,
-  `moveStack` remap payload and drain conflicts; UI state is exercised through those helpers
-  (no DOM test harness in this repository).
+  entries and rejecting invalid ranges; variable-driven remap (`${VAR}`, `${VAR:-default}`,
+  `${VAR-default}`, `$VAR` in short/long syntax, `.env` updates preserving comments/order/
+  `export`/quotes and appending when absent), rejection of compound expressions,
+  document-wide variable references, process-env-locked variables and shared variables,
+  mixed literal+variable bindings and environment precedence; shared dotenv parser (quoted
+  values with trailing comments, tabs, `export`, escapes, CRLF) and bounded carried
+  environment/transfer payloads; live `docker ps` parsing (labels including working_dir,
+  IPv4/IPv6 wildcard dedupe, bounds, failures); Traefik/Caddy ingress parsing,
+  normalization, validation and dedupe; ingress conflict matching with node/stack/source
+  identity; remap input limits (50 per move, 200 stacks per drain).
+- Service: local inventory with mocked compose config and static fallback; live observed/
+  declared merging, compose project/working_dir mapping and node-level discovery warning;
+  the 1000-entry cap; ingress arrays with node ids; TTL cache expiry, `fresh` bypass,
+  single-flight, peer cache/fresh argument and non-caching of failed/offline/unsupported
+  statuses; `moveStack` blocks active conflicts before stopping the source, accepts remap
+  for v2 and legacy paths, excludes live-only source bindings while keeping live-only target
+  entries occupied, passes the 4th `migrationRestore` argument and 5th carried env, uses
+  only source-side env for peer sources, validates variable remaps against source
+  compose/`.env` before stopping, applies target-side `.env` rewrites on local/legacy/
+  peer-source targets (rejecting target process-env locks before writing) and cleans up;
+  move-v2 source restart policy (restart success, failed restart, timeout/`started: true`/
+  ambiguous cases leaving the source stopped, and the cases that must not restart);
+  `drainNode` dry-run reports conflicts and ingress warnings, applies per-stack remaps,
+  validates applicability and simulates planned remapped stacks/ingress; real-run
+  pre-validates the map and source applicability before moving and forwards remaps; invalid
+  `portRemaps` maps rejected before any action; `nodePorts` capability/auth/fresh handling;
+  `getOpsPorts` fan-out with unsupported/offline peers and phase-1 peer payloads; snapshot
+  restore applying compose + `.env` remaps with carried env before validation/start.
+- MCP: `ops_ports` payload fields, `stack_move_preflight` (including `ingressConflicts`),
+  `stack_move` remap argument forwarding and `node_drain` `portRemaps`/conflict/ingress
+  payloads and schema validation; peer scope/dispatch tables updated.
+- Frontend lib: payload/normalization/timeout tests for `previewMoveStackPorts`, `getOpsPorts`
+  (declared/observed flags, ingress arrays with node ids, cross-node duplicate-host identity,
+  no self rows), `moveStack` remap payload, drain conflicts/warnings/ingress conflicts and
+  per-stack `portRemaps`, node-level warning formatting and drain remap validation; UI
+  state is exercised through those helpers (no DOM test harness in this repository).

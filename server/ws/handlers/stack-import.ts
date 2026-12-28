@@ -30,10 +30,10 @@ function requireStackName(stackName: unknown): string {
 }
 
 const importStack: RpcHandler = async (ctx, args, reply) => {
-    const [stackName, files] = args;
+    const [stackName, files, remap] = args;
     try {
         const name = requireStackName(stackName);
-        await importAndStartStack(ctx.runtime, ctx.session, name, files, { userId: ctx.session.userID });
+        await importAndStartStack(ctx.runtime, ctx.session, name, files, { userId: ctx.session.userID }, remap);
         reply({ ok: true });
     } catch (error) {
         fail(reply, error);
@@ -41,10 +41,10 @@ const importStack: RpcHandler = async (ctx, args, reply) => {
 };
 
 const importStackFiles: RpcHandler = async (ctx, args, reply) => {
-    const [stackName, files, dirs] = args;
+    const [stackName, files, dirs, remap] = args;
     try {
         const name = requireStackName(stackName);
-        await importStackFilesOnNode(ctx.runtime, name, files, dirs, { userId: ctx.session.userID });
+        await importStackFilesOnNode(ctx.runtime, name, files, dirs, { userId: ctx.session.userID }, remap);
         reply({ ok: true });
     } catch (error) {
         fail(reply, error);

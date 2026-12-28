@@ -33,6 +33,23 @@
             <p v-if="busy && progressText" class="drain-progress" role="status" data-cy="drain-progress">{{ progressText }}</p>
             <p v-if="busy" class="drain-busy-hint">{{ t("nodes.drain.busyHint") }}</p>
             <p v-if="error" class="drain-error" role="alert" data-cy="drain-error">{{ error }}</p>
+            <p v-if="dryRunErrored" class="drain-error-hint" role="note" data-cy="drain-dry-run-hint">
+                {{ t("nodes.drain.portConflicts.dryRunFailedHint") }}
+            </p>
+            <div v-if="dryRunStale" class="drain-pending" role="status" data-cy="drain-remap-pending">
+                <Icon name="alert" :size="14" />
+                <span class="drain-pending-text">{{ t("nodes.drain.portConflicts.pendingChanges") }}</span>
+                <BaseButton
+                    size="sm"
+                    variant="secondary"
+                    icon="rotate"
+                    :disabled="busy || !hasTarget"
+                    data-cy="drain-recheck"
+                    @click="runDryRun"
+                >
+                    {{ t("nodes.drain.portConflicts.recheck") }}
+                </BaseButton>
+            </div>
             <section v-if="result" class="drain-result" aria-live="polite" data-cy="drain-result">
                 <h3 class="drain-section-title">
                     {{ result.dryRun ? t("nodes.drain.resultDryRunTitle") : t("nodes.drain.resultRunTitle") }}
@@ -41,7 +58,7 @@
                 <p v-if="result.stopped" class="drain-stopped" role="status" data-cy="drain-stopped">{{ t("nodes.drain.stopped") }}</p>
                 <p v-if="resultStacks.length === 0" class="drain-empty">{{ t("nodes.drain.empty") }}</p>
                 <ul v-else class="drain-list">
-                    <li v-for="stack in resultStacks" :key="stack.stackName" class="drain-row" data-cy="drain-stack">
+                    <li v-for="(stack, stackIndex) in resultStacks" :key="stack.stackName" class="drain-row" data-cy="drain-stack">
                         <div class="drain-row-top">
                             <span class="drain-row-name mono">{{ stack.stackName }}</span>
                             <span class="drain-row-badges">
@@ -59,7 +76,7 @@
                             </div>
                             <ul class="drain-conflict-list">
                                 <li
-                                    v-for="conflict in visibleStackConflicts(stack)"
+                                    v-for="(conflict, conflictIndex) in visibleStackConflicts(stack)"
                                     :key="portConflictKey(conflict)"
                                     class="drain-conflict"
                                     :class="{ 'is-active': isConflictActive(conflict) }"
@@ -109,6 +126,48 @@
                                             </BaseBadge>
                                         </li>
                                     </ul>
+                                    <BaseField
+                                        v-if="isDryRunResult"
+                                        :id="remapFieldId(stackIndex, conflictIndex)"
+                                        :label="t('nodes.drain.portConflicts.remapLabel', { service: conflict.service })"
+                                        :required="isConflictActive(conflict)"
+                                        :hint="remapHint(conflict)"
+                                        :error="remapErrorText(stack.stackName, conflict)"
+                                    >
+                                        <div class="drain-remap">
+                                            <BaseInput
+                                                :id="remapFieldId(stackIndex, conflictIndex)"
+                                                :model-value="remapValueFor(stack.stackName, conflict)"
+                                                :placeholder="conflict.suggestedPort || t('nodes.drain.portConflicts.remapPlaceholder')"
+                                                :invalid="remapInvalid(stack.stackName, conflict)"
+                                                :required="isConflictActive(conflict)"
+                                                :disabled="busy"
+                                                autocomplete="off"
+                                                spellcheck="false"
+                                                mono
+                                                :data-cy="'drain-remap-input-' + stackIndex + '-' + conflictIndex"
+                                                @update:model-value="setRemapValue(stack.stackName, conflict, $event)"
+                                                @blur="markRemapTouched(drainRemapKey(stack.stackName, conflict))"
+                                            />
+                                            <BaseButton
+                                                v-if="conflict.suggestedPort"
+                                                size="sm"
+                                                variant="secondary"
+                                                :disabled="busy || suggestionApplied(stack.stackName, conflict)"
+                                                :data-cy="'drain-remap-suggest-' + stackIndex + '-' + conflictIndex"
+                                                @click="applySuggestion(stack.stackName, conflict)"
+                                            >
+                                                {{
+                                                    t("nodes.drain.portConflicts.useSuggestion", {
+                                                        port: conflict.suggestedPort,
+                                                    })
+                                                }}
+                                            </BaseButton>
+                                        </div>
+                                        <p v-if="conflict.suggestedPort" class="drain-remap-suggested">
+                                            {{ t("nodes.drain.portConflicts.suggested", { port: conflict.suggestedPort }) }}
+                                        </p>
+                                    </BaseField>
                                 </li>
                             </ul>
                             <BaseButton
@@ -131,6 +190,92 @@
                             </BaseButton>
                         </div>
                         <div
+                            v-if="isDryRunResult && plannedRemapsForStack(stack).length > 0"
+                            class="drain-planned-remaps"
+                            data-cy="drain-planned-remaps"
+                        >
+                            <div class="drain-warnings-title">{{ t("nodes.drain.portConflicts.plannedRemapsTitle") }}</div>
+                            <ul class="drain-planned-remap-list">
+                                <li
+                                    v-for="(row, remapIndex) in plannedRemapsForStack(stack)"
+                                    :key="row.key"
+                                    class="drain-planned-remap-row"
+                                    data-cy="drain-planned-remap-row"
+                                >
+                                    <div class="drain-planned-remap-main">
+                                        <span class="drain-planned-remap mono">
+                                            {{
+                                                t("nodes.drain.portConflicts.plannedRemapLine", {
+                                                    service: row.descriptor.service,
+                                                    hostPort: row.descriptor.hostPort,
+                                                    protocol: row.descriptor.protocol,
+                                                    newHostPort: row.newHostPort || "—",
+                                                })
+                                            }}
+                                        </span>
+                                        <span class="drain-planned-remap-actions">
+                                            <BaseButton
+                                                size="sm"
+                                                variant="ghost"
+                                                :disabled="busy"
+                                                :aria-expanded="editingPlannedKey === row.key ? 'true' : 'false'"
+                                                data-cy="drain-planned-remap-edit"
+                                                @click="togglePlannedRemapEdit(row.key)"
+                                            >
+                                                {{
+                                                    editingPlannedKey === row.key
+                                                        ? t("nodes.drain.portConflicts.closeEdit")
+                                                        : t("nodes.drain.portConflicts.editRemap")
+                                                }}
+                                            </BaseButton>
+                                            <BaseButton
+                                                size="sm"
+                                                variant="ghost"
+                                                :disabled="busy"
+                                                data-cy="drain-planned-remap-remove"
+                                                @click="removePlannedRemap(row.key)"
+                                            >
+                                                {{ t("nodes.drain.portConflicts.removeRemap") }}
+                                            </BaseButton>
+                                        </span>
+                                    </div>
+                                    <BaseField
+                                        v-if="editingPlannedKey === row.key"
+                                        :id="plannedRemapFieldId(stackIndex, remapIndex)"
+                                        :label="t('nodes.drain.portConflicts.remapLabel', { service: row.descriptor.service })"
+                                        :hint="t('nodes.drain.portConflicts.remapHintEditing')"
+                                        :error="plannedRemapErrorText(row.key, row.descriptor.hostPort)"
+                                    >
+                                        <div class="drain-remap">
+                                            <BaseInput
+                                                :id="plannedRemapFieldId(stackIndex, remapIndex)"
+                                                :model-value="plannedRemapValue(row.key)"
+                                                :placeholder="row.suggestedPort || t('nodes.drain.portConflicts.remapPlaceholder')"
+                                                :invalid="plannedRemapErrorText(row.key, row.descriptor.hostPort) !== ''"
+                                                :disabled="busy"
+                                                autocomplete="off"
+                                                spellcheck="false"
+                                                mono
+                                                data-cy="drain-planned-remap-input"
+                                                @update:model-value="setPlannedRemapValue(row.key, $event)"
+                                                @blur="markRemapTouched(row.key)"
+                                            />
+                                        </div>
+                                        <p v-if="row.suggestedPort" class="drain-remap-suggested">
+                                            {{ t("nodes.drain.portConflicts.suggested", { port: row.suggestedPort }) }}
+                                        </p>
+                                    </BaseField>
+                                    <p
+                                        v-else-if="plannedRemapErrorText(row.key, row.descriptor.hostPort)"
+                                        class="drain-planned-remap-error"
+                                        role="alert"
+                                    >
+                                        {{ plannedRemapErrorText(row.key, row.descriptor.hostPort) }}
+                                    </p>
+                                </li>
+                            </ul>
+                        </div>
+                        <div
                             v-if="stack.warnings && stack.warnings.length > 0"
                             class="drain-warnings"
                             role="note"
@@ -142,13 +287,72 @@
                                 <li v-for="(warning, index) in stack.warnings" :key="index" class="drain-warning">
                                     <Icon name="alert" :size="12" />
                                     <span>
-                                        {{
-                                            t("nodes.drain.portConflicts.warningLine", {
-                                                stack: warning.stackName || "—",
-                                                message: warning.message,
-                                            })
-                                        }}
+                                        {{ warningText(warning) }}
                                     </span>
+                                </li>
+                            </ul>
+                        </div>
+                        <div
+                            v-if="stack.ingressConflicts && stack.ingressConflicts.length > 0"
+                            class="drain-ingress"
+                            role="note"
+                            :aria-label="t('nodes.drain.portConflicts.ingressTitle')"
+                            data-cy="drain-stack-ingress-conflicts"
+                        >
+                            <div class="drain-ingress-head">
+                                <div class="drain-conflicts-title drain-ingress-title">
+                                    <Icon name="link" :size="12" />
+                                    <span>{{ t("nodes.drain.portConflicts.ingressTitle") }}</span>
+                                </div>
+                                <BaseBadge tone="warn">
+                                    {{ t("nodes.drain.portConflicts.ingressCount", stack.ingressConflicts.length) }}
+                                </BaseBadge>
+                            </div>
+                            <ul class="drain-ingress-list">
+                                <li
+                                    v-for="conflict in stack.ingressConflicts"
+                                    :key="
+                                        (conflict.nodeId ?? '') +
+                                        '-' +
+                                        (conflict.stackName ?? '') +
+                                        '-' +
+                                        conflict.service +
+                                        '-' +
+                                        conflict.host +
+                                        '-' +
+                                        conflict.source
+                                    "
+                                    class="drain-ingress-row"
+                                    data-cy="drain-ingress-conflict"
+                                >
+                                    <div class="drain-conflict-head">
+                                        <span class="drain-conflict-binding mono"> {{ conflict.service }} · {{ conflict.host }} </span>
+                                        <BaseBadge tone="warn" mono>{{ conflict.source }}</BaseBadge>
+                                    </div>
+                                    <ul class="drain-conflict-targets">
+                                        <li
+                                            v-for="target in conflict.conflicts"
+                                            :key="(target.nodeId ?? '') + '-' + target.stackName + '-' + target.service + '-' + target.host"
+                                            class="drain-conflict-target"
+                                        >
+                                            <span class="drain-conflict-target-text">
+                                                {{
+                                                    t("nodes.drain.portConflicts.ingressTarget", {
+                                                        stack: target.stackName || "—",
+                                                        service: target.service,
+                                                        host: target.host,
+                                                    })
+                                                }}
+                                            </span>
+                                            <BaseBadge :tone="target.running ? 'err' : 'neutral'">
+                                                {{
+                                                    target.running
+                                                        ? t("nodes.drain.portConflicts.running")
+                                                        : t("nodes.drain.portConflicts.stopped")
+                                                }}
+                                            </BaseBadge>
+                                        </li>
+                                    </ul>
                                 </li>
                             </ul>
                         </div>
@@ -172,7 +376,7 @@
             <BaseButton
                 variant="primary"
                 :loading="busyKind === 'run'"
-                :disabled="busy || !hasTarget"
+                :disabled="busy || !hasTarget || drainConfirmBlocked"
                 data-cy="drain-run"
                 @click="confirmAndRun"
             >
@@ -183,10 +387,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useId, watch } from "vue";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import BaseField from "../ui/BaseField.vue";
+import BaseInput from "../ui/BaseInput.vue";
 import BaseModal from "../ui/BaseModal.vue";
 import BaseSelect from "../ui/BaseSelect.vue";
 import BaseSpinner from "../ui/BaseSpinner.vue";
@@ -194,7 +399,16 @@ import Icon from "../ui/Icon.vue";
 import { confirm } from "../../stores/confirm";
 import { translate, translateMessage, useI18n } from "../../lib/i18n";
 import { drainNode } from "../../lib/node-drain";
-import { hasActivePortConflict, isConflictActive, portConflictKey } from "../../lib/ports";
+import {
+    buildDrainPortRemaps,
+    drainRemapDescriptor,
+    drainRemapKey,
+    hasActivePortConflict,
+    isConflictActive,
+    plannedDrainRemaps,
+    portConflictKey,
+    portInventoryWarningLine,
+} from "../../lib/ports";
 import { onAgentEvent } from "../../lib/socket";
 import {
     MOVE_PROGRESS_EVENT,
@@ -206,7 +420,7 @@ import {
 } from "../../lib/stack-move";
 import { endpoints } from "../../stores/nodes";
 import { requestStackList } from "../../stores/stacks";
-import type { PortConflict } from "../../lib/ports";
+import type { DrainRemapDescriptor, DrainRemapError, PortConflict, PortInventoryWarning } from "../../lib/ports";
 import type { MoveProgress, MoveProgressPayload } from "../../lib/stack-move";
 import type { DrainNodeRes, DrainStackResult, DrainStackStatus } from "../../lib/types";
 
@@ -215,6 +429,14 @@ const emit = defineEmits<{ (e: "close"): void }>();
 const { t } = useI18n();
 
 type BusyKind = "" | "dryRun" | "run";
+
+interface PlannedRemapRow {
+    key: string;
+    descriptor: DrainRemapDescriptor;
+    value: string;
+    newHostPort: string;
+    suggestedPort?: string;
+}
 
 const busyKind = ref<BusyKind>("");
 const busy = computed(() => busyKind.value !== "");
@@ -225,6 +447,13 @@ const keepSource = ref(false);
 const activeProgress = ref<MoveProgress | null>(null);
 const expandedConflictStacks = ref<Record<string, boolean>>({});
 const CONFLICT_PREVIEW_LIMIT = 3;
+const remapFieldPrefix = useId();
+const remapInputs = ref<Record<string, string>>({});
+const remapTouched = ref<Record<string, boolean>>({});
+const remapRegistry = ref<Record<string, DrainRemapDescriptor>>({});
+const dryRunStale = ref(false);
+const dryRunErrored = ref(false);
+const editingPlannedKey = ref("");
 
 const localLabel = computed(() => t("appShell.nodes.local"));
 const targetOptions = computed(() => moveTargetOptions(endpoints.value, "", localLabel.value));
@@ -241,7 +470,7 @@ const progressText = computed(() => {
     if (!progress) {
         return "";
     }
-    return `${progress.stackName} · ${moveProgressLabel(progress, (key) => translate(key))}`;
+    return progress.stackName + " · " + moveProgressLabel(progress, (key) => translate(key));
 });
 const resultSummary = computed(() => {
     const res = result.value;
@@ -256,6 +485,19 @@ const resultSummary = computed(() => {
     }
     return t("nodes.drain.runSummary", { moved: res.moved ?? 0, failed: res.failed ?? 0 });
 });
+const isDryRunResult = computed(() => result.value?.dryRun === true);
+const drainRemapBuild = computed(() => buildDrainPortRemaps(Object.values(remapRegistry.value), remapInputs.value));
+const dryRunHasActiveConflict = computed(
+    () => isDryRunResult.value && resultStacks.value.some((stack) => hasActivePortConflict(stack.conflicts)),
+);
+const drainConfirmBlocked = computed(
+    () =>
+        busyKind.value === "dryRun" ||
+        dryRunErrored.value ||
+        dryRunStale.value ||
+        dryRunHasActiveConflict.value ||
+        !drainRemapBuild.value.valid,
+);
 
 function statusTone(status: DrainStackStatus): "ok" | "err" | "neutral" {
     if (status === "moved") {
@@ -268,11 +510,11 @@ function statusTone(status: DrainStackStatus): "ok" | "err" | "neutral" {
 }
 
 function statusLabel(status: DrainStackStatus): string {
-    return t(`nodes.drain.status.${status}`);
+    return t("nodes.drain.status." + status);
 }
 
 function modeLabel(mode: "v2" | "legacy"): string {
-    return t(`nodes.drain.mode.${mode}`);
+    return t("nodes.drain.mode." + mode);
 }
 
 function stackHasActiveConflict(stack: DrainStackResult): boolean {
@@ -300,8 +542,199 @@ function toggleStackConflicts(stackName: string): void {
     expandedConflictStacks.value = { ...expandedConflictStacks.value, [stackName]: !isStackExpanded(stackName) };
 }
 
+function clearRemapState(): void {
+    remapInputs.value = {};
+    remapTouched.value = {};
+    remapRegistry.value = {};
+    dryRunStale.value = false;
+    dryRunErrored.value = false;
+    editingPlannedKey.value = "";
+}
+
+function registerDryRunConflicts(res: DrainNodeRes): void {
+    const stackNames = new Set<string>();
+    for (const stack of res.stacks ?? []) {
+        stackNames.add(stack.stackName);
+    }
+    const nextRegistry: Record<string, DrainRemapDescriptor> = {};
+    const nextInputs: Record<string, string> = {};
+    const nextTouched: Record<string, boolean> = {};
+    for (const [key, descriptor] of Object.entries(remapRegistry.value)) {
+        if (!stackNames.has(descriptor.stackName)) {
+            continue;
+        }
+        nextRegistry[key] = descriptor;
+        if (remapInputs.value[key] !== undefined) {
+            nextInputs[key] = remapInputs.value[key];
+        }
+        if (remapTouched.value[key]) {
+            nextTouched[key] = true;
+        }
+    }
+    for (const stack of res.stacks ?? []) {
+        for (const conflict of stack.conflicts ?? []) {
+            const key = drainRemapKey(stack.stackName, conflict);
+            const existing = nextRegistry[key];
+            const descriptor = drainRemapDescriptor(stack.stackName, conflict);
+            if (!descriptor.suggestedPort && existing?.suggestedPort) {
+                descriptor.suggestedPort = existing.suggestedPort;
+            }
+            nextRegistry[key] = descriptor;
+        }
+    }
+    remapRegistry.value = nextRegistry;
+    remapInputs.value = nextInputs;
+    remapTouched.value = nextTouched;
+}
+
+function remapFieldId(stackIndex: number, conflictIndex: number): string {
+    return remapFieldPrefix + "-remap-" + stackIndex + "-" + conflictIndex;
+}
+
+function remapValueFor(stackName: string, conflict: PortConflict): string {
+    return remapInputs.value[drainRemapKey(stackName, conflict)] ?? "";
+}
+
+function markRemapTouched(key: string): void {
+    if (remapTouched.value[key]) {
+        return;
+    }
+    remapTouched.value = { ...remapTouched.value, [key]: true };
+}
+
+function setRemapValue(stackName: string, conflict: PortConflict, value: string): void {
+    const key = drainRemapKey(stackName, conflict);
+    remapInputs.value = { ...remapInputs.value, [key]: value };
+    markRemapTouched(key);
+    dryRunStale.value = true;
+}
+
+function applySuggestion(stackName: string, conflict: PortConflict): void {
+    if (conflict.suggestedPort) {
+        setRemapValue(stackName, conflict, conflict.suggestedPort);
+    }
+}
+
+function suggestionApplied(stackName: string, conflict: PortConflict): boolean {
+    const suggested = conflict.suggestedPort;
+    if (!suggested) {
+        return false;
+    }
+    return remapValueFor(stackName, conflict).trim() === suggested.trim();
+}
+
+function remapErrorCode(stackName: string, conflict: PortConflict): DrainRemapError {
+    return drainRemapBuild.value.errors[drainRemapKey(stackName, conflict)] ?? "";
+}
+
+/** Suppress the required error until the field is touched; the hint already explains the requirement. */
+function remapDisplayErrorCode(stackName: string, conflict: PortConflict): DrainRemapError {
+    const key = drainRemapKey(stackName, conflict);
+    const code = remapErrorCode(stackName, conflict);
+    if (code === "" || (code === "required" && !remapTouched.value[key])) {
+        return "";
+    }
+    return code;
+}
+
+function remapInvalid(stackName: string, conflict: PortConflict): boolean {
+    return remapDisplayErrorCode(stackName, conflict) !== "";
+}
+
+function remapErrorText(stackName: string, conflict: PortConflict): string {
+    const code = remapDisplayErrorCode(stackName, conflict);
+    return code !== "" ? t("nodes.drain.portConflicts.remapErrors." + code, { hostPort: conflict.hostPort }) : "";
+}
+
+function remapHint(conflict: PortConflict): string {
+    return isConflictActive(conflict)
+        ? t("nodes.drain.portConflicts.remapHintRequired")
+        : t("nodes.drain.portConflicts.remapHintOptional", { hostPort: conflict.hostPort });
+}
+
+/** Planned remaps for a stack whose conflicts are no longer reported by the latest dry-run. */
+function plannedRemapsForStack(stack: DrainStackResult): PlannedRemapRow[] {
+    const currentKeys = new Set((stack.conflicts ?? []).map((conflict) => drainRemapKey(stack.stackName, conflict)));
+    const baseRows = plannedDrainRemaps(remapRegistry.value, stack.stackName, currentKeys, remapInputs.value);
+    const entries = drainRemapBuild.value.portRemaps[stack.stackName] ?? [];
+    return baseRows.map((base) => {
+        const entry = entries.find((item) => {
+            return (
+                drainRemapKey(stack.stackName, {
+                    service: item.service,
+                    protocol: item.protocol ?? "tcp",
+                    hostPort: item.hostPort,
+                }) === base.key
+            );
+        });
+        const row: PlannedRemapRow = {
+            key: base.key,
+            descriptor: base.descriptor,
+            value: base.value,
+            newHostPort: entry?.newHostPort ?? base.value.trim(),
+        };
+        if (base.descriptor.suggestedPort) {
+            row.suggestedPort = base.descriptor.suggestedPort;
+        }
+        return row;
+    });
+}
+
+function plannedRemapFieldId(stackIndex: number, remapIndex: number): string {
+    return remapFieldPrefix + "-planned-" + stackIndex + "-" + remapIndex;
+}
+
+function plannedRemapValue(key: string): string {
+    return remapInputs.value[key] ?? "";
+}
+
+function setPlannedRemapValue(key: string, value: string): void {
+    const previous = remapInputs.value[key] ?? "";
+    remapInputs.value = { ...remapInputs.value, [key]: value };
+    markRemapTouched(key);
+    if (previous !== value) {
+        dryRunStale.value = true;
+    }
+}
+
+function plannedRemapErrorText(key: string, hostPort: string): string {
+    const code = drainRemapBuild.value.errors[key] ?? "";
+    if (code === "" || (code === "required" && !remapTouched.value[key])) {
+        return "";
+    }
+    return t("nodes.drain.portConflicts.remapErrors." + code, { hostPort });
+}
+
+function togglePlannedRemapEdit(key: string): void {
+    if (editingPlannedKey.value === key) {
+        editingPlannedKey.value = "";
+        return;
+    }
+    editingPlannedKey.value = key;
+}
+
+function removePlannedRemap(key: string): void {
+    const nextInputs = { ...remapInputs.value };
+    delete nextInputs[key];
+    const nextTouched = { ...remapTouched.value };
+    delete nextTouched[key];
+    const nextRegistry = { ...remapRegistry.value };
+    delete nextRegistry[key];
+    remapInputs.value = nextInputs;
+    remapTouched.value = nextTouched;
+    remapRegistry.value = nextRegistry;
+    if (editingPlannedKey.value === key) {
+        editingPlannedKey.value = "";
+    }
+    dryRunStale.value = true;
+}
+
 function errorText(res: DrainNodeRes): string {
     return translateMessage(res.msg, res.msgi18n === true) || translate("nodes.drain.errors.failed");
+}
+
+function warningText(warning: PortInventoryWarning): string {
+    return portInventoryWarningLine(warning, (stack, message) => t("nodes.drain.portConflicts.warningLine", { stack, message }));
 }
 
 let offMoveProgress: (() => void) | undefined;
@@ -336,19 +769,45 @@ async function execute(dryRun: boolean): Promise<void> {
     }
     const target = selectedTarget.value;
     const keep = targetSupportsMoveV2.value && keepSource.value;
+    const portRemaps = drainRemapBuild.value.portRemaps;
+    const hasRemaps = Object.keys(portRemaps).length > 0;
     error.value = "";
-    result.value = null;
+    if (!dryRun) {
+        result.value = null;
+    }
     activeProgress.value = null;
     expandedConflictStacks.value = {};
+    if (dryRun) {
+        dryRunErrored.value = false;
+    }
     busyKind.value = dryRun ? "dryRun" : "run";
     try {
-        const res = await drainNode({ target, dryRun, ...(keep ? { keepSource: true } : {}) });
+        const res = await drainNode({
+            target,
+            dryRun,
+            ...(keep ? { keepSource: true } : {}),
+            ...(hasRemaps ? { portRemaps } : {}),
+        });
         if (Array.isArray(res.stacks) && res.stacks.length > 0) {
+            if (dryRun) {
+                registerDryRunConflicts(res);
+            }
             result.value = res;
+        } else if (dryRun && !res.ok) {
+            result.value = null;
         }
         if (!res.ok) {
+            if (dryRun) {
+                dryRunErrored.value = true;
+            }
             error.value = errorText(res);
             return;
+        }
+        if (dryRun) {
+            dryRunErrored.value = false;
+            dryRunStale.value = false;
+            editingPlannedKey.value = "";
+            registerDryRunConflicts(res);
         }
         result.value = res;
         if (!dryRun) {
@@ -365,7 +824,7 @@ async function runDryRun(): Promise<void> {
 }
 
 async function confirmAndRun(): Promise<void> {
-    if (busy.value || !hasTarget.value) {
+    if (busy.value || !hasTarget.value || drainConfirmBlocked.value) {
         return;
     }
     const target = selectedTarget.value;
@@ -400,11 +859,13 @@ watch(
             activeProgress.value = null;
             expandedConflictStacks.value = {};
             keepSource.value = false;
+            clearRemapState();
             selectedTarget.value = defaultMoveTarget(targetOptions.value) ?? "";
             subscribeMoveProgress();
         } else {
             unsubscribeMoveProgress();
             activeProgress.value = null;
+            clearRemapState();
         }
     },
     { immediate: true },
@@ -425,6 +886,7 @@ watch(selectedTarget, () => {
         error.value = "";
         activeProgress.value = null;
         expandedConflictStacks.value = {};
+        clearRemapState();
     }
 });
 
@@ -735,6 +1197,168 @@ onBeforeUnmount(unsubscribeMoveProgress);
 
 .drain-conflicts-toggle {
     align-self: flex-start;
+}
+
+.drain-remap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.drain-remap > :first-child {
+    flex: 1 1 150px;
+    min-width: 0;
+}
+
+.drain-remap > :not(:first-child) {
+    flex: none;
+}
+
+.drain-remap-suggested {
+    margin: 5px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.drain-pending {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-control);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.drain-pending :deep(.icon) {
+    flex: none;
+}
+
+.drain-pending-text {
+    flex: 1;
+    min-width: 140px;
+    overflow-wrap: anywhere;
+}
+
+.drain-error-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
+.drain-planned-remaps {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drain-planned-remap-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.drain-planned-remap-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.drain-planned-remap-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.drain-planned-remap-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-wrap: wrap;
+    flex: none;
+}
+
+.drain-planned-remap {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.drain-planned-remap-error {
+    margin: 0;
+    color: var(--err);
+    font-size: 11px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.drain-ingress {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-control);
+    background: var(--warn-soft);
+}
+
+.drain-ingress-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.drain-ingress-title {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--warn);
+    font-size: 11.5px;
+}
+
+.drain-ingress-title :deep(.icon) {
+    flex: none;
+}
+
+.drain-ingress-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.drain-ingress-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    padding: 6px 8px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-control);
+    background: var(--field);
 }
 
 .drain-warnings {

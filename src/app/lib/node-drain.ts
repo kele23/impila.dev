@@ -1,5 +1,5 @@
 import { emitTopAck } from "./socket";
-import { normalizePortConflicts, normalizePortInventoryWarnings } from "./ports";
+import { normalizeIngressConflicts, normalizePortConflicts, normalizePortInventoryWarnings } from "./ports";
 import type { BaseRes, DrainNodeInput, DrainNodeRes, DrainStackResult } from "./types";
 
 export type { DrainStackResult } from "./types";
@@ -47,6 +47,12 @@ function normalizeStacks(raw: unknown): DrainStackResult[] {
             const warnings = normalizePortInventoryWarnings(record.warnings);
             if (warnings.length > 0) {
                 stack.warnings = warnings;
+            }
+        }
+        if (Array.isArray(record.ingressConflicts)) {
+            const ingressConflicts = normalizeIngressConflicts(record.ingressConflicts);
+            if (ingressConflicts.length > 0) {
+                stack.ingressConflicts = ingressConflicts;
             }
         }
         stacks.push(stack);
@@ -137,6 +143,18 @@ export function drainNode(input: DrainNodeInput): Promise<DrainNodeRes> {
     const stacks = Array.isArray(input.stacks) ? input.stacks.filter((name) => typeof name === "string") : [];
     if (stacks.length > 0) {
         payload.stackNames = stacks;
+    }
+    if (input.portRemaps && typeof input.portRemaps === "object" && !Array.isArray(input.portRemaps)) {
+        const portRemaps: NonNullable<DrainNodeInput["portRemaps"]> = {};
+        for (const [stackName, entries] of Object.entries(input.portRemaps)) {
+            if (stackName.length === 0 || !Array.isArray(entries) || entries.length === 0) {
+                continue;
+            }
+            portRemaps[stackName] = entries;
+        }
+        if (Object.keys(portRemaps).length > 0) {
+            payload.portRemaps = portRemaps;
+        }
     }
     return withDrainTimeout(emitTopAck<DrainNodeRes>("drainNode", payload), DRAIN_NODE_TIMEOUT_MS);
 }

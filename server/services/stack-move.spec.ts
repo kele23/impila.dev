@@ -1,3 +1,6 @@
+import * as fsAsync from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
@@ -667,6 +670,12 @@ describe("moveStack", () => {
 
         const result = await moveStack(harness.runtimeTyped, sink, 7, { ...INPUT, keepSource: true });
         expect(result).toEqual({ stackName: "web", source: "", target: "node-b", mode: "v2" });
+        expect(createStackSnapshotMock).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            sink,
+            { userId: 7, endpoint: "" },
+            expect.objectContaining({ keepStopped: false }),
+        );
         expect(localStack.delete).not.toHaveBeenCalled();
         expect(harness.runtime.accessControl.clearStackTags).not.toHaveBeenCalled();
         expect(harness.runtime.accessControl.setStackTagsInternal).toHaveBeenCalledWith(7, "node-b", "web", ["media"]);
@@ -698,7 +707,9 @@ describe("moveStack", () => {
         createStackSnapshotMock.mockResolvedValue(snapshotSummary());
 
         await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toBeInstanceOf(StackMoveError);
-        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(/restore failed on target/);
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
+            /restore failed on target\. The source stack was left stopped and the target state is uncertain; check the target before retrying\./,
+        );
         expect(localStack.stop).not.toHaveBeenCalled();
         expect(localStack.start).not.toHaveBeenCalled();
         expect(localStack.delete).not.toHaveBeenCalled();
@@ -709,7 +720,9 @@ describe("moveStack", () => {
             .filter((call) => call[0] === MOVE_PROGRESS_EVENT)
             .map((call) => (call[1] as { progress: { phase: string; message?: string } }).progress)
             .find((entry) => entry.phase === "failed");
-        expect(failed?.message).toBe("restore failed on target");
+        expect(failed?.message).toBe(
+            "restore failed on target. The source stack was left stopped and the target state is uncertain; check the target before retrying.",
+        );
     });
 
     it("leaves staged cleanup to the target after migrationRestore was invoked and reports the remote error", async () => {
@@ -769,6 +782,201 @@ describe("moveStack", () => {
         expect(harness.runtime.accessControl.clearStackTags).not.toHaveBeenCalled();
     });
 
+    it("restarts a running source stack when the target restore explicitly did not start", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: false, msg: "restore failed on target", started: false };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onSourceStopped?.();
+            return snapshotSummary();
+        });
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
+            /restore failed on target\. The source stack was restarted\./,
+        );
+        expect(localStack.start).toHaveBeenCalledTimes(1);
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.setStackTagsInternal).not.toHaveBeenCalled();
+        expect(createStackSnapshotMock).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            sink,
+            { userId: 7, endpoint: "" },
+            expect.objectContaining({ keepStopped: true, onSourceStopped: expect.any(Function) }),
+        );
+    });
+
+    it("does not restart the source when the target restore call times out or loses the connection", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onSourceStopped?.();
+            return snapshotSummary();
+        });
+        const originalCall = harness.runtime.peerManager.call.getMockImplementation();
+        harness.runtime.peerManager.call.mockImplementation((endpoint, event, args, onReply) => {
+            if (event === MIGRATION_RESTORE_EVENT) {
+                harness.events.push({ endpoint, event, args });
+                throw new Error("socket closed");
+            }
+            originalCall?.(endpoint, event, args, onReply);
+        });
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
+            /socket closed\. The source stack was left stopped and the target state is uncertain; check the target before retrying\./,
+        );
+        expect(localStack.start).not.toHaveBeenCalled();
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(harness.runtime.accessControl.clearStackTags).not.toHaveBeenCalled();
+    });
+
+    it("does not restart the source when the target reports started:true after a cleanup failure", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return {
+                    ok: false,
+                    msg: "Stack was restored but failed to start: start boom. Cleanup also failed: cleanup boom",
+                    started: true,
+                };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onSourceStopped?.();
+            return snapshotSummary();
+        });
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
+            /Cleanup also failed: cleanup boom\. The source stack was left stopped and the target state is uncertain; check the target before retrying\./,
+        );
+        expect(localStack.start).not.toHaveBeenCalled();
+        expect(localStack.delete).not.toHaveBeenCalled();
+    });
+
+    it("reports a failed source restart after the target restore did not start", async () => {
+        const localStack = makeStack({ start: vi.fn(async () => Promise.reject(new Error("start boom"))) });
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: false, msg: "restore failed on target", started: false };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onSourceStopped?.();
+            return snapshotSummary();
+        });
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
+            /restore failed on target\. Restarting the source stack also failed: start boom/,
+        );
+        expect(localStack.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not restart the source on failures before it was stopped", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockRejectedValue(new SnapshotError("capture failed before stop"));
+
+        let caught: unknown;
+        try {
+            await moveStack(harness.runtimeTyped, sink, 7, INPUT);
+        } catch (error) {
+            caught = error;
+        }
+        expect((caught as Error).message).toContain("capture failed before stop");
+        expect((caught as Error).message).not.toContain("restarted");
+        expect(localStack.start).not.toHaveBeenCalled();
+    });
+
+    it("does not start an originally stopped source when the target restore fails", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: false, msg: "restore failed on target" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockResolvedValue(snapshotSummary());
+
+        let caught: unknown;
+        try {
+            await moveStack(harness.runtimeTyped, sink, 7, INPUT);
+        } catch (error) {
+            caught = error;
+        }
+        expect((caught as Error).message).toContain("restore failed on target");
+        expect((caught as Error).message).not.toContain("restarted");
+        expect(localStack.start).not.toHaveBeenCalled();
+    });
+
+    it("does not restart the source when removing it fails after the target is running", async () => {
+        const localStack = makeStack({ delete: vi.fn(async () => Promise.reject(new Error("delete boom"))) });
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: true, stackName: "web" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockImplementation(async (_runtime, _sink, _actor, input) => {
+            input.onSourceStopped?.();
+            return snapshotSummary();
+        });
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
+            /Stack is running on the target node, but removing the source failed: delete boom/,
+        );
+        expect(localStack.start).not.toHaveBeenCalled();
+    });
     it("falls back to the legacy move when the target lacks move-v2 and rejects keepSource", async () => {
         const localStack = makeStack();
         const harness = setup(async (_endpoint, event) => {
@@ -1034,6 +1242,56 @@ describe("moveStack port conflicts and remap", () => {
         expect(localStack.delete).toHaveBeenCalledTimes(1);
     });
 
+    it("carries a source variable resolved only from the local global.env to the move-v2 target", async () => {
+        const tempStacksDir = await fsAsync.mkdtemp(path.join(os.tmpdir(), "impila-move-global-"));
+        try {
+            await fsAsync.writeFile(path.join(tempStacksDir, "global.env"), "IMPILA_GLOBAL_ONLY=8080\n", "utf8");
+            const localStack = makeStack();
+            const variableCompose = ["services:", "  app:", "    ports:", '      - "${IMPILA_GLOBAL_ONLY}:80"', ""].join("\n");
+            const harness = setup(async (_endpoint, event, args) => {
+                if (event === "getStack") {
+                    return { ok: false, msg: "Stack not found" };
+                }
+                if (event === "nodePorts") {
+                    return { ok: true, ports: { nodeId: "node-b", entries: [], warnings: [] } };
+                }
+                if (event === MIGRATION_RESTORE_EVENT) {
+                    expect(args[3]).toEqual([{ service: "app", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }]);
+                    expect(args[4]).toEqual({ env: { IMPILA_GLOBAL_ONLY: "8080" } });
+                    return { ok: true, stackName: "web" };
+                }
+                return { ok: false, msg: "unexpected event" };
+            });
+            harness.runtime.config.stacksDir = tempStacksDir;
+            harness.localStacks.set("web", localStack);
+            configureLocalSource(harness, "web", localStack);
+            harness.runtime.fileService.listDir.mockResolvedValue({
+                entries: [{ name: "compose.yaml", isDirectory: false, size: variableCompose.length, mtimeMs: 1 }],
+                truncated: false,
+            });
+            harness.runtime.fileService.read.mockResolvedValue({
+                content: variableCompose,
+                size: variableCompose.length,
+                mtimeMs: 1,
+            });
+            harness.rows.set(
+                "node-b",
+                peerRow("node-b", "Node B", ["read", "write", "admin"], ["snapshot-store", "move-v2", "port-inventory-v1"]),
+            );
+            harness.statuses.set("node-b", "online");
+            createStackSnapshotMock.mockResolvedValue(snapshotSummary());
+
+            const result = await moveStack(harness.runtimeTyped, sink, 7, {
+                ...INPUT,
+                portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+            });
+            expect(result).toEqual({ stackName: "web", source: "", target: "node-b", mode: "v2" });
+            expect(harness.events.map((entry) => entry.event)).toEqual(["getStack", "nodePorts", MIGRATION_RESTORE_EVENT]);
+        } finally {
+            await fsAsync.rm(tempStacksDir, { recursive: true, force: true });
+        }
+    });
+
     it("rejects portRemap when the target or source node lacks the port-inventory capability", async () => {
         const localStack = makeStack();
         const harness = setup(async (_endpoint, event) => {
@@ -1287,5 +1545,251 @@ describe("moveStack port conflicts and remap", () => {
             /Unable to read the port inventory of the source node/,
         );
         expect(sourceHarness.events.map((entry) => entry.event)).toEqual(["getStack", "nodePorts"]);
+    });
+    it("sends original files and the source-resolved variable context to a legacy peer target", async () => {
+        const localStack = makeStack();
+        let importedFiles: Record<string, string> | undefined;
+        let remapTransfer: unknown;
+        const harness = setup(async (_endpoint, event, args) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [], warnings: [] } };
+            }
+            if (event === "importStack") {
+                importedFiles = args[1] as Record<string, string>;
+                remapTransfer = args[2];
+                return { ok: true };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        configureLocalSource(harness, "web", localStack);
+        const variableCompose = ["services:", "  app:", "    ports:", '      - "${IMPILA_VAR_PORT}:80"', ""].join("\n");
+        const envContent = "# keep\nIMPILA_VAR_PORT=8080\n";
+        harness.runtime.fileService.listDir.mockResolvedValue({
+            entries: [
+                { name: "compose.yaml", isDirectory: false, size: variableCompose.length, mtimeMs: 1 },
+                { name: ".env", isDirectory: false, size: envContent.length, mtimeMs: 1 },
+            ],
+            truncated: false,
+        });
+        harness.runtime.fileService.read.mockImplementation(async (_name: string, rel: string) => ({
+            content: rel === ".env" ? envContent : variableCompose,
+            size: rel === ".env" ? envContent.length : variableCompose.length,
+            mtimeMs: 1,
+        }));
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.statuses.set("node-b", "online");
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, {
+            ...INPUT,
+            portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+        });
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b" });
+        expect(importedFiles?.["compose.yaml"]).toBe(variableCompose);
+        expect(importedFiles?.[".env"]).toBe("# keep\nIMPILA_VAR_PORT=8080\n");
+        expect(remapTransfer).toEqual({
+            portRemap: [{ service: "app", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
+            env: { IMPILA_VAR_PORT: "8080" },
+        });
+        expect(localStack.stop).toHaveBeenCalledTimes(1);
+        expect(localStack.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects a remote legacy variable remap locked on the target before starting and restarts the source", async () => {
+        const localStack = makeStack();
+        let importedFiles: Record<string, string> | undefined;
+        let remapTransfer: unknown;
+        const sourceCompose = ["services:", "  app:", "    ports:", '      - "${IMPILA_LOCKED_VAR}:80"', ""].join("\n");
+        const envContent = "IMPILA_LOCKED_VAR=8080\n";
+        const harness = setup(async (_endpoint, event, args) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [], warnings: [] } };
+            }
+            if (event === "importStack") {
+                importedFiles = args[1] as Record<string, string>;
+                remapTransfer = args[2];
+                return {
+                    ok: false,
+                    code: "validation",
+                    message:
+                        "Cannot remap the compose variable 'IMPILA_LOCKED_VAR' because it is locked in the server process environment; unset it or edit the stack .env manually",
+                };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        configureLocalSource(harness, "web", localStack);
+        harness.runtime.fileService.listDir.mockResolvedValue({
+            entries: [
+                { name: "compose.yaml", isDirectory: false, size: sourceCompose.length, mtimeMs: 1 },
+                { name: ".env", isDirectory: false, size: envContent.length, mtimeMs: 1 },
+            ],
+            truncated: false,
+        });
+        harness.runtime.fileService.read.mockImplementation(async (_name: string, rel: string) => ({
+            content: rel === ".env" ? envContent : sourceCompose,
+            size: rel === ".env" ? envContent.length : sourceCompose.length,
+            mtimeMs: 1,
+        }));
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.statuses.set("node-b", "online");
+
+        await expect(
+            moveStack(harness.runtimeTyped, sink, 7, {
+                ...INPUT,
+                portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+            }),
+        ).rejects.toThrow(
+            /locked in the server process environment; unset it or edit the stack \.env manually\. The source stack was restarted\./,
+        );
+        expect(importedFiles?.["compose.yaml"]).toBe(sourceCompose);
+        expect(importedFiles?.[".env"]).toBe(envContent);
+        expect(remapTransfer).toEqual({
+            portRemap: [{ service: "app", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
+            env: { IMPILA_LOCKED_VAR: "8080" },
+        });
+        expect(localStack.stop).toHaveBeenCalledTimes(1);
+        expect(localStack.start).toHaveBeenCalledTimes(1);
+        expect(localStack.delete).not.toHaveBeenCalled();
+    });
+
+    it("applies a variable-driven port remap from a peer source into a local target", async () => {
+        const targetStack = makeStack();
+        const variableCompose = ["services:", "  app:", "    ports:", '      - "${IMPILA_PEER_VAR}:80"', ""].join("\n");
+        const envContent = "IMPILA_PEER_VAR=8080\n";
+        const harness = setup(async (_endpoint, event, args) => {
+            if (event === "getStack") {
+                return { ok: true, stack: { isManagedByDockge: true, operation: null } };
+            }
+            if (event === "nodePorts") {
+                return {
+                    ok: true,
+                    ports: {
+                        nodeId: "node-a",
+                        entries: [
+                            {
+                                stackName: "web",
+                                service: "app",
+                                protocol: "tcp",
+                                hostIp: null,
+                                hostStart: 8080,
+                                hostEnd: 8080,
+                                hostPort: "8080",
+                                running: true,
+                            },
+                        ],
+                        warnings: [],
+                    },
+                };
+            }
+            if (event === "listStackDir") {
+                return {
+                    ok: true,
+                    entries: [
+                        { name: "compose.yaml", isDirectory: false, size: variableCompose.length, mtimeMs: 1 },
+                        { name: ".env", isDirectory: false, size: envContent.length, mtimeMs: 1 },
+                    ],
+                    truncated: false,
+                };
+            }
+            if (event === "readStackFile") {
+                const rel = String(args[1]);
+                const content = rel === ".env" ? envContent : variableCompose;
+                return { ok: true, content, size: content.length, mtimeMs: 1 };
+            }
+            if (event === "stopStack" || event === "deleteStack") {
+                return { ok: true };
+            }
+            return { ok: false, msg: "unexpected event: " + event };
+        });
+        harness.rows.set("node-a", peerRow("node-a", "Node A", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.statuses.set("node-a", "online");
+        harness.runtime.fileService.importStack.mockImplementation(async () => {
+            harness.localStacks.set("web", targetStack);
+        });
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, {
+            stackName: "web",
+            source: "node-a",
+            target: "",
+            portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+        });
+        expect(result).toEqual({ stackName: "web", source: "node-a", target: "" });
+        const imported = harness.runtime.fileService.importStack.mock.calls[0]?.[1] as Record<string, string>;
+        expect(imported["compose.yaml"]).toBe(variableCompose);
+        expect(imported[".env"]).toBe("IMPILA_PEER_VAR=9090\n");
+        expect(harness.events.some((entry) => entry.event === "stopStack")).toBe(true);
+        expect(targetStack.start).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not resolve peer source variables from the coordinator process environment", async () => {
+        process.env.IMPILA_COORD_ONLY_PORT = "8080";
+        try {
+            const variableCompose = ["services:", "  app:", "    ports:", '      - "${IMPILA_COORD_ONLY_PORT}:80"', ""].join("\n");
+            const harness = setup(async (_endpoint, event, args) => {
+                if (event === "getStack") {
+                    return { ok: true, stack: { isManagedByDockge: true, operation: null } };
+                }
+                if (event === "nodePorts") {
+                    return {
+                        ok: true,
+                        ports: {
+                            nodeId: "node-a",
+                            entries: [
+                                {
+                                    stackName: "web",
+                                    service: "app",
+                                    protocol: "tcp",
+                                    hostIp: null,
+                                    hostStart: 8080,
+                                    hostEnd: 8080,
+                                    hostPort: "8080",
+                                    running: true,
+                                },
+                            ],
+                            warnings: [],
+                        },
+                    };
+                }
+                if (event === "listStackDir") {
+                    return {
+                        ok: true,
+                        entries: [{ name: "compose.yaml", isDirectory: false, size: variableCompose.length, mtimeMs: 1 }],
+                        truncated: false,
+                    };
+                }
+                if (event === "readStackFile") {
+                    const rel = String(args[1]);
+                    if (rel === "compose.yaml") {
+                        return { ok: true, content: variableCompose, size: variableCompose.length, mtimeMs: 1 };
+                    }
+                    return { ok: false, msg: "File not found" };
+                }
+                return { ok: false, msg: "unexpected event: " + event };
+            });
+            harness.rows.set("node-a", peerRow("node-a", "Node A", ["read", "write", "admin"], ["port-inventory-v1"]));
+            harness.statuses.set("node-a", "online");
+
+            await expect(
+                moveStack(harness.runtimeTyped, sink, 7, {
+                    stackName: "web",
+                    source: "node-a",
+                    target: "",
+                    portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+                }),
+            ).rejects.toThrow(/Cannot apply portRemap to source compose file compose\.yaml: .*compose variable 'IMPILA_COORD_ONLY_PORT'/);
+            const events = harness.events.map((entry) => entry.event);
+            expect(events).not.toContain("stopStack");
+            expect(events).not.toContain("importStack");
+            expect(harness.runtime.fileService.importStack).not.toHaveBeenCalled();
+        } finally {
+            delete process.env.IMPILA_COORD_ONLY_PORT;
+        }
     });
 });
