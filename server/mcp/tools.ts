@@ -318,6 +318,11 @@ const opsKindSchema = z.string().trim().min(1).max(64).optional().describe("Opti
 const opsTaskSchema = z
     .enum(["update-check", "prune"])
     .describe('Task to run: "update-check" evaluates stack update/heal policies; "prune" runs resource hygiene.');
+const selfUpdateActionSchema = z
+    .enum(["check", "apply"])
+    .describe(
+        'Self-update action: "check" pulls the Impila image and compares it with the running one; "apply" recreates the Impila container when an update is available.',
+    );
 
 export const MCP_TOOLS: McpToolDefinition[] = [
     {
@@ -1040,6 +1045,33 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             throw new McpToolError("validation", "Task must be update-check or prune");
         },
     },
+    {
+        name: "ops_self_update_status",
+        scope: "admin",
+        description:
+            "Report whether this Impila container can self-update (own container, image reference and Docker socket mount), the current and latest image IDs/versions, whether an update is available, and the result of the last update attempt.",
+        inputSchema: {},
+        annotations: READ,
+        run: async (runtime) => {
+            const status = await runtime.selfUpdate.getStatus();
+            return { ok: true, status };
+        },
+    },
+    {
+        name: "ops_self_update_run",
+        scope: "admin",
+        description:
+            'Run a self-update action on this Impila node: "check" pulls the container image and reports whether a newer image is available; "apply" checks and then recreates the Impila container with the new image (the server restarts; the old container is restored when the new one fails to start).',
+        inputSchema: { action: selfUpdateActionSchema },
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            let status = await runtime.selfUpdate.check();
+            if (args.action === "apply" && status.updateAvailable) {
+                status = await runtime.selfUpdate.apply();
+            }
+            return { ok: true, action: args.action, status };
+        },
+    },
 ];
 
 const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
@@ -1093,6 +1125,8 @@ const OPS_TOOL_NAMES = new Set([
     "ops_inventory",
     "ops_ports",
     "ops_run_task",
+    "ops_self_update_status",
+    "ops_self_update_run",
     // Admin-scoped move preflight is enforced like the other admin ops tools.
     "stack_move_preflight",
 ]);

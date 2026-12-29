@@ -8,6 +8,7 @@ import type {
     OpsConfigPublic,
     OpsHygieneConfig,
     OpsPolicyMode,
+    OpsSelfUpdateConfig,
     OpsUpdateConfig,
     StackOpsPolicy,
 } from "./ops-types";
@@ -47,6 +48,11 @@ export function defaultOpsConfig(): OpsConfig {
             verifyDelaySeconds: 10,
             healCooldownMinutes: 30,
         },
+        selfUpdate: {
+            enabled: false,
+            autoApply: false,
+            checkIntervalMinutes: 1440,
+        },
     };
 }
 
@@ -72,6 +78,7 @@ function cloneConfig(config: OpsConfig): OpsConfig {
         policies,
         hygiene: { ...config.hygiene },
         updates: { ...config.updates },
+        selfUpdate: { ...config.selfUpdate },
     };
 }
 
@@ -87,6 +94,7 @@ function toPublicConfig(config: OpsConfig): OpsConfigPublic {
         policies: clone.policies,
         hygiene: clone.hygiene,
         updates: clone.updates,
+        selfUpdate: clone.selfUpdate,
     };
 }
 
@@ -208,6 +216,19 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
         }
         if (isFiniteNumber(updates.healCooldownMinutes) && updates.healCooldownMinutes >= 0) {
             target.healCooldownMinutes = updates.healCooldownMinutes;
+        }
+    }
+    if (isPlainObject(raw.selfUpdate)) {
+        const selfUpdate = raw.selfUpdate;
+        const target = config.selfUpdate;
+        if (typeof selfUpdate.enabled === "boolean") {
+            target.enabled = selfUpdate.enabled;
+        }
+        if (typeof selfUpdate.autoApply === "boolean") {
+            target.autoApply = selfUpdate.autoApply;
+        }
+        if (isFiniteNumber(selfUpdate.checkIntervalMinutes) && selfUpdate.checkIntervalMinutes > 0) {
+            target.checkIntervalMinutes = selfUpdate.checkIntervalMinutes;
         }
     }
     return config;
@@ -429,6 +450,21 @@ function applyUpdatesInput(target: OpsConfig, raw: unknown): void {
     }
 }
 
+function applySelfUpdateInput(target: OpsConfig, raw: unknown): void {
+    const selfUpdate = requireObject(raw, "selfUpdate");
+    rejectUnknownKeys(selfUpdate, ["enabled", "autoApply", "checkIntervalMinutes"], "selfUpdate");
+    const config: OpsSelfUpdateConfig = target.selfUpdate;
+    if (selfUpdate.enabled !== undefined) {
+        config.enabled = requireBoolean(selfUpdate.enabled, "selfUpdate.enabled");
+    }
+    if (selfUpdate.autoApply !== undefined) {
+        config.autoApply = requireBoolean(selfUpdate.autoApply, "selfUpdate.autoApply");
+    }
+    if (selfUpdate.checkIntervalMinutes !== undefined) {
+        config.checkIntervalMinutes = requireNumber(selfUpdate.checkIntervalMinutes, "selfUpdate.checkIntervalMinutes", 5, 525_600);
+    }
+}
+
 /**
  * Validate and persist ops configuration. Provided sections/fields override the
  * stored values; omitted fields keep their current value. Returns the public
@@ -438,7 +474,7 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     if (!isPlainObject(input)) {
         throw new ValidationError("Ops config must be an object");
     }
-    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "updates"], "config");
+    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "updates", "selfUpdate"], "config");
     const next = cloneConfig(await getOpsConfig(runtime));
     if (input.alerts !== undefined) {
         applyAlertsInput(next, input.alerts);
@@ -459,6 +495,9 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     if (input.updates !== undefined) {
         applyUpdatesInput(next, input.updates);
+    }
+    if (input.selfUpdate !== undefined) {
+        applySelfUpdateInput(next, input.selfUpdate);
     }
     await runtime.settings.set(OPS_SETTING_KEY, next, OPS_SETTING_TYPE);
     return toPublicConfig(next);

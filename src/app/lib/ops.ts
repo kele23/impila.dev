@@ -60,11 +60,18 @@ export interface OpsUpdateConfig {
     healCooldownMinutes: number;
 }
 
+export interface OpsSelfUpdateConfig {
+    enabled: boolean;
+    autoApply: boolean;
+    checkIntervalMinutes: number;
+}
+
 export interface OpsConfig {
     alerts: OpsAlertConfig;
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
+    selfUpdate: OpsSelfUpdateConfig;
 }
 
 export interface OpsWebhookPublic {
@@ -82,6 +89,7 @@ export interface OpsConfigPublic {
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
+    selfUpdate: OpsSelfUpdateConfig;
 }
 
 /** Webhook input accepted by setOpsConfig: omit `secret` to keep the stored one, "" clears it. */
@@ -101,6 +109,46 @@ export interface OpsConfigInput {
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
+    selfUpdate: OpsSelfUpdateConfig;
+}
+
+export interface SelfUpdateResult {
+    status: "success" | "failed";
+    at: string;
+    fromImageId: string | null;
+    toImageId: string | null;
+    fromVersion: string | null;
+    toVersion: string | null;
+    message: string | null;
+}
+
+export interface SelfUpdateStatus {
+    supported: boolean;
+    reason: string | null;
+    containerId: string | null;
+    containerName: string | null;
+    image: string | null;
+    currentImageId: string | null;
+    currentVersion: string | null;
+    latestImageId: string | null;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    checking: boolean;
+    applying: boolean;
+    lastCheckedAt: string | null;
+    error: string | null;
+    lastResult: SelfUpdateResult | null;
+}
+
+export type SelfUpdateAction = "check" | "apply";
+
+export interface SelfUpdateStatusRes extends BaseRes {
+    status?: SelfUpdateStatus;
+}
+
+export interface RunSelfUpdateRes extends BaseRes {
+    action?: SelfUpdateAction;
+    status?: SelfUpdateStatus;
 }
 
 export type OpsAlertStatus = "pending" | "sent" | "failed" | "skipped";
@@ -273,6 +321,7 @@ export function opsConfigToInput(config: OpsConfigPublic): OpsConfigInput {
         policies: Object.fromEntries(Object.entries(config.policies).map(([stackName, policy]) => [stackName, { ...policy }] as const)),
         hygiene: { ...config.hygiene },
         updates: { ...config.updates },
+        selfUpdate: { ...config.selfUpdate },
     };
 }
 
@@ -353,6 +402,19 @@ export async function runOpsTask(input: OpsTaskInput): Promise<OpsRunTaskRes> {
     }
     const task: OpsTask = res.task === "prune" || res.task === "update-check" ? res.task : input.task;
     return { ...res, task, run: res.run ?? null };
+}
+
+export async function getSelfUpdateStatus(): Promise<SelfUpdateStatusRes> {
+    return withOpsTimeout(emitTopAck<SelfUpdateStatusRes>("getSelfUpdateStatus"));
+}
+
+export async function runSelfUpdate(action: SelfUpdateAction): Promise<RunSelfUpdateRes> {
+    const res = await withOpsTimeout(emitTopAck<RunSelfUpdateRes>("runSelfUpdate", { action }), OPS_TASK_TIMEOUT_MS);
+    if (!res.ok) {
+        return res;
+    }
+    const resolvedAction: SelfUpdateAction = res.action === "check" || res.action === "apply" ? res.action : action;
+    return { ...res, action: resolvedAction };
 }
 
 const NODE_STATUSES: ReadonlySet<string> = new Set(["local", "online", "offline", "unreachable"]);

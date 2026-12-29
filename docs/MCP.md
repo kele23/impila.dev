@@ -169,6 +169,8 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `ops_inventory` | — | Local and paired-peer capacity/host inventory |
 | `ops_ports` | — | Cluster-wide host-port inventory per node, returned as `{ ok: true, ports: [...] }` (status, entries with stack/service/protocol/host IP/range, running and optional `declared`/`observed` flags including live-only bindings, ingress arrays from Traefik/Caddy labels with `nodeId`, warnings that may be node-level with `stackName: ""`); the browser RPC `getOpsPorts` returns the same data under `nodes`. Reads use the 5 s inventory cache |
 | `ops_run_task` | `task` (`update-check` or `prune`) | Run the update/heal policy tick or configured prune commands manually |
+| `ops_self_update_status` | — | Self-update capability and state of this Impila container: support/reason, image reference, current and latest image IDs and versions, whether an update is available, in-flight flags, last check/error and the outcome of the last update attempt |
+| `ops_self_update_run` | `action` (`check` or `apply`) | Pull the Impila container image and compare it with the running image (`check`), or check and then recreate the Impila container with the new image (`apply`); the server restarts on a successful apply and restores the previous container when the new one fails to start |
 
 ### Limits and safety
 
@@ -246,10 +248,13 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
   cached. `previewMoveStackPorts`, `stack_move` and `node_drain` dry-run read fresh;
   `ops_ports` uses cached reads. No inventory is stored in SQLite. `ops_ports` and
   `stack_move_preflight` are admin-only like the other ops tools.
- - Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
-   HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
-   pull images and take snapshots, and prune tasks may remove unused images/build cache and
-   (when enabled) Compose-labelled orphan volumes; run them deliberately.
+- Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
+  HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
+  pull images and take snapshots, and prune tasks may remove unused images/build cache and
+  (when enabled) Compose-labelled orphan volumes; run them deliberately.
+- Self-update tools are admin-only as well. `ops_self_update_run` with `apply` recreates
+  the Impila container and restarts the server, keeping the previous container as a rollback
+  until the new one stays running; it never applies anything when no update is available.
 - Files are confined to their stack directory with the same validation as the web UI
   (path traversal, symlink and size rules: read up to 256 KiB, write up to 768 KiB).
 - `stack_save` validates `.env` before writing and requires `expectedMtimeMs` when

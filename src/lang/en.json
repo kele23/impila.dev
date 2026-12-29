@@ -1448,7 +1448,8 @@
             "hygiene": "Hygiene",
             "inventory": "Machine",
             "ports": "Ports",
-            "activity": "Activity"
+            "activity": "Activity",
+            "selfUpdate": "Self-update"
         },
         "kinds": {
             "backup-failed": "Backup failed",
@@ -1727,6 +1728,56 @@
                 "healed": "Healed"
             },
             "duration": "Took {duration}"
+        },
+        "selfUpdate": {
+            "title": "Self-update",
+            "description": "Impila updates its own container by pulling its image and recreating the container with the new version.",
+            "loading": "Loading self-update status…",
+            "unsupportedTitle": "Self-update is not available",
+            "unsupportedFallback": "This Impila instance cannot update its own container.",
+            "statusTitle": "Update status",
+            "currentVersion": "Current version",
+            "image": "Image",
+            "containerName": "Container",
+            "latestVersion": "Latest version",
+            "currentDigest": "Current image digest",
+            "latestDigest": "Latest image digest",
+            "lastChecked": "Last check",
+            "never": "Never",
+            "unknown": "Unknown",
+            "state": {
+                "checking": "Checking…",
+                "applying": "Applying update…",
+                "available": "Update available",
+                "upToDate": "Up to date"
+            },
+            "check": "Check for updates",
+            "updateNow": "Update now",
+            "applyingNote": "Applying the update. The container is being recreated and this page may briefly disconnect; the app will restart on its own.",
+            "applyConfirmTitle": "Update Impila now?",
+            "applyConfirmMessage": "Impila will pull the new image and recreate its own container. The page may briefly disconnect while the container restarts.",
+            "applyConfirmButton": "Update now",
+            "lastResult": {
+                "success": "Update succeeded",
+                "failed": "Update failed",
+                "versions": "From {from} to {to}"
+            },
+            "settingsTitle": "Automatic updates",
+            "enabled": "Automatic checks",
+            "enabledHint": "Check for a new Impila image in the background on the interval below.",
+            "autoApply": "Apply updates automatically",
+            "autoApplyHint": "Start the update as soon as a newer image is found. The container restarts automatically.",
+            "intervalMinutes": "Check interval (minutes)",
+            "intervalHint": "Minimum time between automatic checks. Default is 1440 minutes (once a day).",
+            "intervalInvalid": "Enter a whole number of minutes from 5 to 525600.",
+            "fixErrors": "Fix the highlighted fields before saving.",
+            "save": "Save self-update settings",
+            "saved": "Self-update settings saved.",
+            "errors": {
+                "load": "Could not load the self-update status.",
+                "check": "The update check failed.",
+                "apply": "The self-update failed."
+            }
         }
     }
 }

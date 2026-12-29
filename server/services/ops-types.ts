@@ -49,11 +49,18 @@ export interface OpsUpdateConfig {
     healCooldownMinutes: number;
 }
 
+export interface OpsSelfUpdateConfig {
+    enabled: boolean;
+    autoApply: boolean;
+    checkIntervalMinutes: number;
+}
+
 export interface OpsConfig {
     alerts: OpsAlertConfig;
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
+    selfUpdate: OpsSelfUpdateConfig;
 }
 
 export interface OpsWebhookPublic {
@@ -71,6 +78,37 @@ export interface OpsConfigPublic {
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
+    selfUpdate: OpsSelfUpdateConfig;
+}
+
+/** Result written by the detached self-update helper after recreating the container. */
+export interface SelfUpdateResult {
+    status: "success" | "failed";
+    at: string;
+    fromImageId: string | null;
+    toImageId: string | null;
+    fromVersion: string | null;
+    toVersion: string | null;
+    message: string | null;
+}
+
+/** Current self-update capability and state reported to the admin UI. */
+export interface SelfUpdateStatus {
+    supported: boolean;
+    reason: string | null;
+    containerId: string | null;
+    containerName: string | null;
+    image: string | null;
+    currentImageId: string | null;
+    currentVersion: string | null;
+    latestImageId: string | null;
+    latestVersion: string | null;
+    updateAvailable: boolean;
+    checking: boolean;
+    applying: boolean;
+    lastCheckedAt: string | null;
+    error: string | null;
+    lastResult: SelfUpdateResult | null;
 }
 
 export type OpsAlertStatus = "pending" | "sent" | "failed" | "skipped";

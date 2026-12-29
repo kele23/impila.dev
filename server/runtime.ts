@@ -50,6 +50,7 @@ import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
 import { SnapshotScheduler } from "./services/snapshot-scheduler";
 import { OpsScheduler } from "./services/ops-scheduler";
+import { SelfUpdateService } from "./services/self-update";
 import { detectDockerMode, type DockerMode } from "./services/docker";
 import { ClientSession, type WsPeerLike } from "./ws/session";
 import { isDev } from "../common/util-common";
@@ -147,6 +148,7 @@ export class Runtime {
     readonly peerManager: PeerManager;
     readonly discovery: DiscoveryService;
     readonly checkVersion: CheckVersion;
+    readonly selfUpdate: SelfUpdateService;
     readonly snapshotScheduler: SnapshotScheduler;
     readonly opsScheduler: OpsScheduler;
     readonly sessions = new Map<string, ClientSession>();
@@ -228,6 +230,7 @@ export class Runtime {
             onChange: () => this.pushDiscovered(),
         });
         this.checkVersion = new CheckVersion(this.settings);
+        this.selfUpdate = new SelfUpdateService(this);
         this.snapshotScheduler = new SnapshotScheduler(this);
         this.opsScheduler = new OpsScheduler(this);
     }

@@ -73,6 +73,12 @@ const opsHygieneMocks = vi.hoisted(() => ({
     runOpsHygiene: vi.fn(),
 }));
 
+const selfUpdateMocks = vi.hoisted(() => ({
+    getStatus: vi.fn(),
+    check: vi.fn(),
+    apply: vi.fn(),
+}));
+
 vi.mock("../services/stack-move", () => moveMocks);
 vi.mock("../services/drain", () => drainMocks);
 vi.mock("../services/ops-config", () => opsConfigMocks);
@@ -112,6 +118,7 @@ function makeRuntime(overrides: Record<string, unknown> = {}) {
     const runtime = {
         packageVersion: "1.5.0",
         mcpAudit,
+        selfUpdate: selfUpdateMocks,
         sendStackList: vi.fn(async () => undefined),
         stackService: {
             getStack: vi.fn(),
@@ -306,6 +313,8 @@ describe("MCP tool registration", () => {
             "ops_inventory",
             "ops_ports",
             "ops_run_task",
+            "ops_self_update_status",
+            "ops_self_update_run",
         ]);
 
         const readTools = await withClient(runtime, principal(["read"]), async (client) => (await client.listTools()).tools);
@@ -354,6 +363,9 @@ describe("MCP tool registration", () => {
         expect(annotations.ops_config_set?.readOnlyHint).toBe(false);
         expect(annotations.ops_run_task?.readOnlyHint).toBe(false);
         expect(annotations.ops_run_task?.destructiveHint).toBe(false);
+        expect(annotations.ops_self_update_status?.readOnlyHint).toBe(true);
+        expect(annotations.ops_self_update_run?.readOnlyHint).toBe(false);
+        expect(annotations.ops_self_update_run?.destructiveHint).toBe(false);
     });
 });
 
@@ -1680,6 +1692,7 @@ const opsPublicConfig = {
         intervalHours: 24,
     },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
+    selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
 };
 
 describe("ops MCP tools", () => {
@@ -1692,6 +1705,7 @@ describe("ops MCP tools", () => {
             portInventoryMocks,
             opsPolicyMocks,
             opsHygieneMocks,
+            selfUpdateMocks,
         ]) {
             for (const fn of Object.values(mock)) {
                 fn.mockReset();
@@ -1709,6 +1723,8 @@ describe("ops MCP tools", () => {
             "ops_inventory",
             "ops_ports",
             "ops_run_task",
+            "ops_self_update_status",
+            "ops_self_update_run",
         ];
         for (const scopes of [["read"], ["read", "write"]] as ApiScope[][]) {
             const names = await withClient(runtime, principal(scopes), async (client) =>
@@ -1917,5 +1933,43 @@ describe("ops MCP tools", () => {
         expect(mcpAudit.record).toHaveBeenCalledWith(
             expect.objectContaining({ tool: "ops_run_task", requiredScope: "admin", ok: false, errorCode: "internal" }),
         );
+    });
+
+    it("reads self-update status and runs check/apply actions", async () => {
+        const { runtime } = makeRuntime();
+        const status = { supported: true, updateAvailable: true };
+        selfUpdateMocks.getStatus.mockResolvedValue(status);
+        const statusResult = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_self_update_status", arguments: {} }),
+        );
+        expect(statusResult.isError).not.toBe(true);
+        expect(parseText(statusResult)).toEqual({ ok: true, status });
+        expect(selfUpdateMocks.getStatus).toHaveBeenCalledWith();
+
+        selfUpdateMocks.check.mockResolvedValue(status);
+        selfUpdateMocks.apply.mockResolvedValue({ ...status, applying: true });
+        const checkResult = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_self_update_run", arguments: { action: "check" } }),
+        );
+        expect(parseText(checkResult)).toEqual({ ok: true, action: "check", status });
+        expect(selfUpdateMocks.apply).not.toHaveBeenCalled();
+
+        const applyResult = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_self_update_run", arguments: { action: "apply" } }),
+        );
+        expect(parseText(applyResult)).toEqual({ ok: true, action: "apply", status: { ...status, applying: true } });
+        expect(selfUpdateMocks.apply).toHaveBeenCalledTimes(1);
+
+        selfUpdateMocks.check.mockResolvedValue({ supported: true, updateAvailable: false });
+        const noUpdate = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_self_update_run", arguments: { action: "apply" } }),
+        );
+        expect(parseText(noUpdate)).toEqual({ ok: true, action: "apply", status: { supported: true, updateAvailable: false } });
+        expect(selfUpdateMocks.apply).toHaveBeenCalledTimes(1);
+
+        const invalid = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_self_update_run", arguments: { action: "destroy" } }),
+        );
+        expect(invalid.isError).toBe(true);
     });
 });

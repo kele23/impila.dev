@@ -10,6 +10,7 @@ on:
     paths:
       - "docker/**"
       - "scripts/healthcheck.go"
+      - "scripts/self-update-helper.mjs"
       - "package.json"
       - "pnpm-lock.yaml"
       - "src/**"

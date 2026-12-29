@@ -26,10 +26,12 @@ export class OpsScheduler {
     private alertsInFlight = false;
     private policyInFlight = false;
     private hygieneInFlight = false;
+    private selfUpdateInFlight = false;
     // Timestamp 0 means "due on the first tick".
     private lastAlertsAt = 0;
     private lastPolicyAt = 0;
     private lastHygieneAt = 0;
+    private lastSelfUpdateAt = 0;
 
     constructor(private runtime: Runtime) {}
 
@@ -41,6 +43,7 @@ export class OpsScheduler {
         this.lastAlertsAt = 0;
         this.lastPolicyAt = 0;
         this.lastHygieneAt = 0;
+        this.lastSelfUpdateAt = 0;
         this.interval = setInterval(() => {
             void this.tick().catch((error) => {
                 log.error("ops-scheduler", error);
@@ -98,6 +101,15 @@ export class OpsScheduler {
                 this.hygieneInFlight = true;
                 pending.push(this.runHygiene(now));
             }
+            if (
+                config.selfUpdate.enabled &&
+                !this.selfUpdateInFlight &&
+                (this.lastSelfUpdateAt === 0 || nowMs - this.lastSelfUpdateAt >= config.selfUpdate.checkIntervalMinutes * 60_000)
+            ) {
+                this.lastSelfUpdateAt = nowMs;
+                this.selfUpdateInFlight = true;
+                pending.push(this.runSelfUpdate(config));
+            }
         }
         await Promise.all(pending);
     }
@@ -129,6 +141,16 @@ export class OpsScheduler {
             log.error("ops-scheduler", "Hygiene run failed: " + messageOf(error));
         } finally {
             this.hygieneInFlight = false;
+        }
+    }
+
+    private async runSelfUpdate(config: OpsConfig): Promise<void> {
+        try {
+            await this.runtime.selfUpdate.check({ autoApply: config.selfUpdate.autoApply });
+        } catch (error) {
+            log.error("ops-scheduler", "Self-update check failed: " + messageOf(error));
+        } finally {
+            this.selfUpdateInFlight = false;
         }
     }
 }

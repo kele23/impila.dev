@@ -80,6 +80,7 @@ function makeConfig(policy: Partial<StackOpsPolicy> = {}, overrides: Partial<Ops
             intervalHours: 24,
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 0, healCooldownMinutes: 30 },
+        selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
     };
     return { ...base, ...overrides };
 }
