@@ -332,7 +332,7 @@ Allowed peer-invoked events (`server/peer/scopes.ts`, `PEER_EVENT_SCOPES`):
 |---|---|
 | `read` | `getStack`, `getStackOperation`, `requestStackList`, `serviceStatusList`, `dockerStats`, `getDockerNetworkList`, `checkMainTerminal`, `listStackDir`, `readStackFile`, `listStackDataDir`, `readStackDataChunk`, `snapshotTargets`, `listStackSnapshots`, `getSnapshotSchedule`, `listSnapshotRuns`, `listSnapshotStatus` |
 | `write` | `deployStack`, `saveStack`, `startStack`, `stopStack`, `restartStack`, `updateStack`, `startService`, `stopService`, `restartService`, `stopStackOperation`, `writeStackFile`, `createStackFile`, `renameStackFile`, `deleteStackFile`, `importStack`, `writeStackDataChunk`, `importStackFiles`, `startImportedStack`, `createStackSnapshot`, `setSnapshotSchedule`, `deleteSnapshotSchedule` |
-| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `nodeInventory`, `nodePorts`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
+| `admin` | `deleteStack`, `downStack`, `removeImportedStack`, `terminalInput`, `mainTerminal`, `interactiveTerminal`, `terminalJoin`, `leaveCombinedTerminal`, `terminalResize`, `restoreStackSnapshot`, `deleteStackSnapshot`, `migrationRestore`, `nodeInventory`, `nodePorts`, `getOpsConfig`, `setOpsConfig`, `listAlertEvents`, `listOpsRuns`, `testAlertChannel`, `runOpsTask`, `getSelfUpdateStatus`, `runSelfUpdate`, `snapshotStoreInfo`, `snapshotStoreBegin`, `snapshotStoreWriteChunk`, `snapshotStoreReadChunk`, `snapshotStoreReadManifest`, `snapshotStoreFinalize`, `snapshotStoreAbort`, `snapshotStoreList`, `snapshotStoreDelete` |
 
 In addition, node-aware MCP tools are reachable through the `mcpCall` event. Its required
 scope is the scope of the requested tool (`read`, `write` or `admin`, see
@@ -357,9 +357,12 @@ and live-observed host-port bindings per stack and service, ingress hostnames fr
 Traefik/Caddy labels (tagged with the node id), the stack run state and warnings for
 bindings that could not be resolved (a node-level warning uses an empty `stackName`); it
 accepts an optional `{ fresh: true }` argument to bypass the 5 s inventory cache, and
-phase-1 peers tolerate the additive optional fields. See docs/PORTS.md. Ops settings, alert delivery
-and update/heal/prune tasks are admin-only on the local node and are not relayed over the
-peer tunnel.
+phase-1 peers tolerate the additive optional fields. See docs/PORTS.md. Node-local Ops events
+(`getOpsConfig`, `setOpsConfig`, `listAlertEvents`, `listOpsRuns`, `testAlertChannel`,
+`runOpsTask`, `getSelfUpdateStatus`, `runSelfUpdate`) are admin-only agent events: once a
+peer has the `admin` scope, an administrator can manage that node's alerts, update policies,
+hygiene, activity and self-update from any paired node. The cluster-wide `getOpsInventory`
+and `getOpsPorts` events stay local because they aggregate peers.
 
 - Events in this table are accepted over the peer tunnel and dispatched to the stack, file
   and terminal handlers; `mcpCall` is the only additional relay and is checked per tool scope as

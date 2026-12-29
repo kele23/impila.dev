@@ -8,11 +8,7 @@
                 </div>
             </div>
 
-            <p v-if="!isLocalMachine" class="so-note" role="note" data-cy="stack-policy-local-only">
-                <Icon name="info" :size="14" />
-                <span>{{ t("ops.stack.localOnlyPolicy") }}</span>
-            </p>
-            <p v-else-if="configLoading && !config" class="so-state" role="status" data-cy="stack-policy-loading">
+            <p v-if="configLoading && !config" class="so-state" role="status" data-cy="stack-policy-loading">
                 <BaseSpinner size="sm" />
                 <span>{{ t("ops.stack.loading") }}</span>
             </p>
@@ -236,11 +232,7 @@
                 </div>
             </div>
 
-            <p v-if="!isLocalMachine" class="so-note" role="note" data-cy="stack-activity-local-only">
-                <Icon name="info" :size="14" />
-                <span>{{ t("ops.stack.localOnlyActivity") }}</span>
-            </p>
-            <p v-else-if="runsLoading && runs.length === 0" class="so-state" role="status" data-cy="stack-activity-loading">
+            <p v-if="runsLoading && runs.length === 0" class="so-state" role="status" data-cy="stack-activity-loading">
                 <BaseSpinner size="sm" />
                 <span>{{ t("ops.stack.loading") }}</span>
             </p>
@@ -323,9 +315,6 @@ const props = defineProps<{
 const { t, locale } = useI18n();
 const stackName = computed(() => props.stack.name);
 const offline = computed(() => !connection.connected);
-/** Ops settings and run history belong to the local machine; peer stacks only have port data. */
-const isLocalMachine = computed(() => !props.endpoint);
-
 const currentNodeId = computed(() => {
     if (!props.endpoint) {
         return nodes.local?.nodeId ?? "";
@@ -386,7 +375,7 @@ async function savePolicy(): Promise<void> {
     policyError.value = "";
     const input = opsConfigToInput(config.value);
     input.policies = { ...input.policies, [stackName.value]: { ...draft.value } };
-    const res = await setOpsConfig(input);
+    const res = await setOpsConfig(input, props.endpoint);
     saving.value = false;
     if (!res.ok || !res.config) {
         policyError.value = errorText(res, "ops.errors.saveConfig");
@@ -416,7 +405,7 @@ async function removePolicy(): Promise<void> {
     const next = { ...input.policies };
     delete next[stackName.value];
     input.policies = next;
-    const res = await setOpsConfig(input);
+    const res = await setOpsConfig(input, props.endpoint);
     removing.value = false;
     if (!res.ok || !res.config) {
         policyError.value = errorText(res, "ops.errors.saveConfig");
@@ -428,13 +417,13 @@ async function removePolicy(): Promise<void> {
 }
 
 async function loadConfig(): Promise<void> {
-    if (offline.value || !isLocalMachine.value) {
+    if (offline.value) {
         return;
     }
     const current = ++configRequest;
     configLoading.value = true;
     configError.value = "";
-    const res = await getOpsConfig();
+    const res = await getOpsConfig(props.endpoint);
     if (current !== configRequest) {
         return;
     }
@@ -623,13 +612,13 @@ function timeLabel(value: string): string {
 }
 
 async function loadRuns(): Promise<void> {
-    if (offline.value || !isLocalMachine.value) {
+    if (offline.value) {
         return;
     }
     const current = ++runsRequest;
     runsLoading.value = true;
     runsError.value = "";
-    const res = await listOpsRuns({ limit: OPS_LIST_MAX_LIMIT });
+    const res = await listOpsRuns({ limit: OPS_LIST_MAX_LIMIT }, props.endpoint);
     if (current !== runsRequest) {
         return;
     }
@@ -642,10 +631,8 @@ async function loadRuns(): Promise<void> {
 }
 
 function loadAll(): void {
-    if (isLocalMachine.value) {
-        void loadConfig();
-        void loadRuns();
-    }
+    void loadConfig();
+    void loadRuns();
     void loadPorts();
 }
 

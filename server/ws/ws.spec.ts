@@ -390,6 +390,20 @@ describe("WS envelope handling", () => {
         expect(session.acks).toEqual([{ id: 11, args: [{ ok: true, msg: "remote" }] }]);
     });
 
+    it("proxies node-local Ops callAgent requests to the peer tunnel", async () => {
+        const session = new FakeSession();
+        session.userID = 1;
+        const call = vi.fn();
+        session.runtime = {
+            ...(session.runtime as Record<string, unknown>),
+            peerManager: { hasPeer: (nodeId: string) => nodeId === "node-b", call, broadcast: vi.fn() },
+        };
+        send(session, { t: "callAgent", id: 44, endpoint: "node-b", event: "getOpsConfig", args: [] });
+        await flush();
+        expect(call).toHaveBeenCalledWith("node-b", "getOpsConfig", [], expect.any(Function));
+        expect(session.acks).toEqual([]);
+    });
+
     it("forwards ALL_ENDPOINTS to the peer broadcast and does not ack", async () => {
         const session = new FakeSession();
         session.userID = 1;

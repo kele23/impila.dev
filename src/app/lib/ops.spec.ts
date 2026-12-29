@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { emitTopAck } = vi.hoisted(() => ({ emitTopAck: vi.fn() }));
+const { agentAck, emitTopAck } = vi.hoisted(() => ({ agentAck: vi.fn(), emitTopAck: vi.fn() }));
 
-vi.mock("./socket", () => ({ emitTopAck }));
+vi.mock("./socket", () => ({ agentAck, emitTopAck }));
 
 import {
     OPS_LIST_DEFAULT_LIMIT,
@@ -120,6 +120,7 @@ function inventoryNode(overrides: Partial<OpsInventoryNode> = {}): OpsInventoryN
 }
 
 beforeEach(() => {
+    agentAck.mockReset();
     emitTopAck.mockReset();
 });
 
@@ -128,6 +129,44 @@ afterEach(() => {
 });
 
 describe("ops RPC wrappers", () => {
+    it("targets a paired node over the agent channel when an endpoint is given", async () => {
+        const config = publicConfig();
+        agentAck.mockResolvedValue({ ok: true, config });
+        await expect(getOpsConfig("node-b")).resolves.toEqual({ ok: true, config });
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "getOpsConfig");
+        expect(emitTopAck).not.toHaveBeenCalled();
+
+        const input = opsConfigToInput(config);
+        agentAck.mockResolvedValueOnce({ ok: true, config });
+        await expect(setOpsConfig(input, "node-b")).resolves.toEqual({ ok: true, config });
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "setOpsConfig", input);
+
+        agentAck.mockResolvedValueOnce({ ok: true, events: [] });
+        await listAlertEvents({ limit: 25 }, "node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "listAlertEvents", { limit: 25 });
+
+        agentAck.mockResolvedValueOnce({ ok: true, runs: [] });
+        await listOpsRuns({ limit: 10 }, "node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "listOpsRuns", { limit: 10 });
+
+        agentAck.mockResolvedValueOnce({ ok: true, delivered: true });
+        await testAlertChannel("node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "testAlertChannel");
+
+        agentAck.mockResolvedValueOnce({ ok: true, task: "prune", run: opsRun() });
+        await runOpsTask({ task: "prune" }, "node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "runOpsTask", { task: "prune" });
+
+        const status = { supported: true, updateAvailable: false };
+        agentAck.mockResolvedValueOnce({ ok: true, status });
+        await getSelfUpdateStatus("node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "getSelfUpdateStatus");
+
+        agentAck.mockResolvedValueOnce({ ok: true, action: "check", status });
+        await runSelfUpdate("check", "node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "runSelfUpdate", { action: "check" });
+    });
+
     it("exposes standard and task timeouts plus list limits", () => {
         expect(OPS_REQUEST_TIMEOUT_MS).toBe(30 * 1000);
         expect(OPS_TASK_TIMEOUT_MS).toBe(30 * 60 * 1000);

@@ -208,6 +208,7 @@ import { toastSuccess } from "../../stores/toasts";
 const props = defineProps<{
     config: OpsConfigPublic;
     disabled: boolean;
+    endpoint: string;
 }>();
 
 const emit = defineEmits<{
@@ -383,7 +384,7 @@ function onSelfUpdateEvent(raw: unknown): void {
 async function loadStatus(): Promise<void> {
     const current = ++statusRequest;
     statusLoading.value = true;
-    const res = await getSelfUpdateStatus();
+    const res = await getSelfUpdateStatus(props.endpoint);
     if (current !== statusRequest) {
         return;
     }
@@ -435,7 +436,7 @@ async function checkForUpdates(): Promise<void> {
     }
     actionBusy.value = "check";
     actionError.value = "";
-    const res = await runSelfUpdate("check");
+    const res = await runSelfUpdate("check", props.endpoint);
     actionBusy.value = null;
     if (!res.ok) {
         actionError.value = errorText(res, "ops.selfUpdate.errors.check");
@@ -464,7 +465,7 @@ async function applyUpdate(): Promise<void> {
     actionBusy.value = "apply";
     actionError.value = "";
     applyRequested.value = true;
-    const res = await runSelfUpdate("apply");
+    const res = await runSelfUpdate("apply", props.endpoint);
     actionBusy.value = null;
     if (!res.ok) {
         applyRequested.value = false;
@@ -506,7 +507,7 @@ async function save(): Promise<void> {
     };
     saving.value = true;
     actionError.value = "";
-    const res = await setOpsConfig(input);
+    const res = await setOpsConfig(input, props.endpoint);
     saving.value = false;
     if (!res.ok || !res.config) {
         actionError.value = errorText(res, "ops.errors.saveConfig");
@@ -521,6 +522,21 @@ watch(
     () => props.disabled,
     (disabled) => {
         if (!disabled) {
+            void loadStatus();
+        }
+    },
+);
+
+watch(
+    () => props.endpoint,
+    () => {
+        status.value = null;
+        statusError.value = "";
+        actionError.value = "";
+        applyRequested.value = false;
+        pollAttempts = 0;
+        clearPoll();
+        if (!props.disabled) {
             void loadStatus();
         }
     },

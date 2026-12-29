@@ -16,7 +16,7 @@ import { accessHandlers } from "./handlers/access";
 import { oauthHandlers } from "./handlers/oauth";
 import { stackMoveHandlers } from "./handlers/stack-move";
 import { snapshotHandlers } from "./handlers/snapshots";
-import { opsHandlers } from "./handlers/ops";
+import { nodeOpsHandlers, opsHandlers } from "./handlers/ops";
 import { normalizeSnapshotTarget, snapshotTargetId } from "../services/snapshot-types";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -41,6 +41,7 @@ const agentHandlers: Record<string, RpcHandler> = {
     ...terminalHandlers,
     ...fileHandlers,
     ...snapshotHandlers,
+    ...nodeOpsHandlers,
 };
 
 const PUBLIC_TOP_EVENTS = new Set([
@@ -140,6 +141,15 @@ const AGENT_RULES: Record<string, AgentRule> = {
     listSnapshotRuns: { kind: "stack", stackArg: 0, mode: "view" },
     // Not stack-scoped: active users only, filtered per stack inside the handler.
     listSnapshotStatus: { kind: "list" },
+    // Node-local Ops settings and actions: admins can target a paired node.
+    getOpsConfig: { kind: "admin" },
+    setOpsConfig: { kind: "admin" },
+    listAlertEvents: { kind: "admin" },
+    listOpsRuns: { kind: "admin" },
+    testAlertChannel: { kind: "admin" },
+    runOpsTask: { kind: "admin" },
+    getSelfUpdateStatus: { kind: "admin" },
+    runSelfUpdate: { kind: "admin" },
 };
 
 /** Positional argument holding the optional backup-store target for snapshot agent events. */

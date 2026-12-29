@@ -281,6 +281,7 @@ const props = defineProps<{
     error: string;
     limit: number;
     disabled: boolean;
+    endpoint: string;
 }>();
 
 const emit = defineEmits<{
@@ -457,7 +458,7 @@ async function save(): Promise<void> {
     }
     saving.value = true;
     actionError.value = "";
-    const res = await setOpsConfig(input);
+    const res = await setOpsConfig(input, props.endpoint);
     saving.value = false;
     if (!res.ok || !res.config) {
         actionError.value = errorText(res, "ops.errors.saveConfig");
@@ -477,7 +478,7 @@ async function testAlert(): Promise<void> {
     }
     testing.value = true;
     testResult.value = null;
-    const res = await testAlertChannel();
+    const res = await testAlertChannel(props.endpoint);
     testing.value = false;
     if (!res.ok) {
         testResult.value = { ok: false, message: errorText(res, "ops.errors.test") };
