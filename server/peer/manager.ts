@@ -20,6 +20,7 @@ import type { ClientSession } from "../ws/session";
 import type { RpcContext, RpcHandler } from "../ws/context";
 import { stackHandlers } from "../ws/handlers/stacks";
 import { gatewayHandlers } from "../ws/handlers/gateway";
+import { gatewayAnnouncementHandlers } from "../ws/handlers/gateway-announcements";
 import { fileHandlers } from "../ws/handlers/files";
 import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
@@ -602,6 +603,7 @@ export class PeerManager {
         this.touchPeer(nodeId);
         this.pushList();
         this.requestStackRefresh();
+        this.notifyGatewayPeerReady(nodeId);
     }
 
     private handleTunnelClose(tunnel: PeerTunnel, peerNodeId: string | null): void {
@@ -637,6 +639,7 @@ export class PeerManager {
         }
         log.info("peer", "Peer disconnected: " + peerNodeId);
         this.pushList();
+        this.notifyGatewayPeerOffline(peerNodeId);
     }
 
     private handleTunnelFrame(tunnel: PeerTunnel, peerNodeId: string, frame: PeerRpcFrame): void {
@@ -724,6 +727,7 @@ export class PeerManager {
         const handler: RpcHandler | undefined =
             stackHandlers[event] ??
             gatewayHandlers[event] ??
+            gatewayAnnouncementHandlers[event] ??
             fileHandlers[event] ??
             stackDataHandlers[event] ??
             stackImportHandlers[event] ??
@@ -888,6 +892,7 @@ export class PeerManager {
             }
         }
         this.pushList();
+        this.notifyGatewayPeerChanged(peerNodeId);
     }
 
     private handlePong(tunnel: PeerTunnel, frame: PeerRpcFrame): void {
@@ -1217,6 +1222,42 @@ export class PeerManager {
             if (state.ready) {
                 this.sendInfoFrame(state.ready);
             }
+        }
+        if (typeof gateway.requestReconcile === "function") {
+            gateway.requestReconcile("gateway-descriptor");
+        }
+    }
+
+    private notifyGatewayPeerReady(nodeId: string): void {
+        try {
+            const gateway = this.runtime.gateway;
+            if (gateway && typeof gateway.handlePeerReady === "function") {
+                gateway.handlePeerReady(nodeId);
+            }
+        } catch (error) {
+            log.debug("peer", "Gateway peer-ready hook failed: " + (error instanceof Error ? error.message : String(error)));
+        }
+    }
+
+    private notifyGatewayPeerOffline(nodeId: string): void {
+        try {
+            const gateway = this.runtime.gateway;
+            if (gateway && typeof gateway.handlePeerOffline === "function") {
+                gateway.handlePeerOffline(nodeId);
+            }
+        } catch (error) {
+            log.debug("peer", "Gateway peer-offline hook failed: " + (error instanceof Error ? error.message : String(error)));
+        }
+    }
+
+    private notifyGatewayPeerChanged(nodeId: string): void {
+        try {
+            const gateway = this.runtime.gateway;
+            if (gateway && typeof gateway.handlePeerChanged === "function") {
+                gateway.handlePeerChanged(nodeId);
+            }
+        } catch (error) {
+            log.debug("peer", "Gateway peer-changed hook failed: " + (error instanceof Error ? error.message : String(error)));
         }
     }
 

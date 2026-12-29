@@ -635,4 +635,14 @@ describe("renderGatewayConfig", () => {
             load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [5] } },
         });
     });
+
+    it("renders a static 503 for local routes with no upstreams", () => {
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ hostnames: ["empty.example.com"] }, [])],
+        });
+        expect(findHandler(config, "http-80")).toEqual({ handler: "static_response", status_code: 503 });
+        expect(config.apps.impila).toBeUndefined();
+    });
 });

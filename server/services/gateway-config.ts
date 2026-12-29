@@ -204,8 +204,11 @@ function buildHealthChecks(route: GatewayRoute): CaddyHealthChecks {
     };
 }
 
-function reverseProxyHandler(route: GatewayRoute, upstreams: string[]): CaddyReverseProxyHandler {
+function reverseProxyHandler(route: GatewayRoute, upstreams: string[]): CaddyHandler {
     const uniqueUpstreams = Array.from(new Set(upstreams.filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    if (uniqueUpstreams.length === 0) {
+        return { handler: "static_response", status_code: 503 };
+    }
     const handler: CaddyReverseProxyHandler = {
         handler: "reverse_proxy",
         upstreams: uniqueUpstreams.map((dial) => ({ dial })),

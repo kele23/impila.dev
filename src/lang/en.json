@@ -1538,6 +1538,137 @@
         "state": {
             "enabled": "Enabled"
         },
+        "routes": {
+            "title": "Stack routes",
+            "description": "Routes that send traffic to stack services on this node or paired nodes.",
+            "empty": "No stack routes",
+            "emptyHint": "Create a balancing route from a stack's Balancing tab to route traffic to its services.",
+            "facts": {
+                "stack": "Stack",
+                "service": "Service"
+            }
+        },
+        "warnings": {
+            "title": "Gateway warnings",
+            "codes": {
+                "peerMissingCapability": "Peer capability missing",
+                "peerMissingDescriptor": "Peer descriptor missing",
+                "peerInvalidDescriptor": "Peer descriptor invalid",
+                "routeIdConflict": "Route id conflict",
+                "routeIngressConflict": "Route ingress conflict",
+                "generic": "Gateway warning"
+            }
+        },
+        "participants": {
+            "title": "Participants",
+            "local": "Local",
+            "online": "Online",
+            "offline": "Offline",
+            "healthyTargetsValue": "{count} healthy targets",
+            "weightValue": "Weight {weight}",
+            "weightNone": "Not participating",
+            "entry": "Entry",
+            "entryShared": "Shared",
+            "entryLocal": "Local only",
+            "capabilityWarning": "{name} does not advertise the gateway capabilities; shared routes exclude it."
+        },
+        "shared": {
+            "title": "Shared routes",
+            "description": "Routes announced by paired nodes. Join a compatible announcement to serve its shared ingress from this node.",
+            "empty": "No shared routes",
+            "emptyHint": "Paired nodes do not announce any routes yet.",
+            "join": "Join",
+            "peer": "Peer",
+            "ingress": "Ingress",
+            "service": "Stack / service",
+            "healthyTargets": "Healthy targets",
+            "flags": "Flags",
+            "action": "Action",
+            "eligible": "Eligible",
+            "notEligible": "Not eligible",
+            "conflict": "Conflict",
+            "hasLocalRow": "Local route exists",
+            "joinable": "Joinable",
+            "peerOnline": "Online",
+            "peerOffline": "Offline",
+            "availableFrom": "Shared route announced by {peer}",
+            "reasons": {
+                "conflict": "This route conflicts with another route.",
+                "localRow": "A local route with this id already exists.",
+                "portIngress": "Dedicated port routes are local-only and cannot be joined.",
+                "disabled": "The announcing route is disabled.",
+                "peerOffline": "The announcing peer is offline.",
+                "notEligible": "The announcing peer is not eligible for shared routes.",
+                "notJoinable": "This route cannot be joined."
+            }
+        },
+        "join": {
+            "title": "Join shared route",
+            "description": "Create a local stack route that adopts the ingress announced by {peer}.",
+            "saved": "Shared route joined.",
+            "fields": {
+                "stack": "Local stack name",
+                "stackHint": "Stack on this node that receives the shared traffic.",
+                "service": "Local service",
+                "serviceHint": "Compose service in the local stack.",
+                "targetPort": "Target port",
+                "targetPortHint": "Port the local service listens on.",
+                "enabled": "Enabled",
+                "enabledHint": "Disabled routes keep their settings but do not receive traffic.",
+                "ingress": "Shared ingress",
+                "peer": "Announced by",
+                "hostnames": "Hostnames",
+                "tlsMode": "TLS mode",
+                "algorithm": "Algorithm",
+                "healthChecks": "Health checks",
+                "healthChecksEnabled": "Enabled",
+                "healthChecksDisabled": "Disabled",
+                "healthPath": "Health path",
+                "healthInterval": "Health interval",
+                "healthTimeout": "Health timeout",
+                "healthIntervalValue": "{seconds} s",
+                "healthTimeoutValue": "{seconds} s"
+            },
+            "errors": {
+                "stackRequired": "Enter the local stack name.",
+                "stackReserved": "The managed gateway stack cannot be used as a local route.",
+                "serviceRequired": "Enter the local service name.",
+                "serviceTooLong": "The service name must be at most 128 characters.",
+                "targetPort": "Target port must be an integer between 1 and 65535.",
+                "fixErrors": "Fix the highlighted fields before saving.",
+                "save": "Could not join the shared route."
+            }
+        },
+        "dataPlane": {
+            "title": "Data plane",
+            "description": "Gateway module status and peer data-plane connections on this node.",
+            "version": "Gateway module version",
+            "nodeId": "Data plane node id",
+            "ready": "Ready",
+            "notReady": "Not ready",
+            "activeStreams": "Active streams",
+            "peers": "Peer connections",
+            "noPeers": "No peer data plane connections.",
+            "peer": "Peer",
+            "mode": "Mode",
+            "state": "State",
+            "streams": "Active streams",
+            "lastError": "Last error",
+            "routes": "Route streams",
+            "routesEmpty": "No shared route streams.",
+            "unavailable": "Data plane status is unavailable. The gateway container may be stopped or still starting.",
+            "modes": {
+                "quic": "QUIC",
+                "ws": "WebSocket",
+                "none": "None"
+            },
+            "states": {
+                "connected": "Connected",
+                "connecting": "Connecting",
+                "idle": "Idle",
+                "error": "Error"
+            }
+        },
         "endpoint": {
             "title": "Endpoint routes",
             "description": "Route hostnames or dedicated ports to explicit upstream addresses on this node.",

@@ -5,11 +5,23 @@ import {
     GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
     GATEWAY_DEFAULT_IMAGE,
     GATEWAY_DEFAULT_TLS_MODE,
+    GATEWAY_STACK_NAME,
     isGatewayAlgorithm,
+    isImpilaGatewayImage,
     normalizeGatewayUpstreams,
 } from "../../../common/gateway";
-import type { GatewayAlgorithm, GatewayIngressMode, GatewayRoute, GatewaySettings, GatewayTlsMode } from "../../../common/gateway";
-import type { GatewayEndpointRouteInput, GatewaySettingsPatch } from "./gateway";
+import type {
+    GatewayAlgorithm,
+    GatewayDataPlaneStatus,
+    GatewayIngressMode,
+    GatewayRemoteRoute,
+    GatewayRoute,
+    GatewayRouteParticipant,
+    GatewaySettings,
+    GatewayTlsMode,
+    GatewayWarning,
+} from "../../../common/gateway";
+import type { GatewayEndpointRouteInput, GatewayJoinRouteSaveInput, GatewaySettingsPatch } from "./gateway";
 import { formatGatewayHostnamesForEdit, msToSeconds, parseGatewayHostnameInput, secondsToMs } from "./gateway-form";
 
 /** TLS modes offered for endpoint routes (static certificates are not supported yet). */
@@ -277,4 +289,386 @@ export function buildGatewaySettingsPatch(state: GatewaySettingsFormState): Gate
         acmeDisableTlsAlpn: state.acmeDisableTlsAlpn,
         dnsServers: parseGatewayDnsServersInput(state.dnsServersInput).servers,
     };
+}
+
+/** Raw values held by the join shared-route modal. Numbers are kept as input strings. */
+export interface GatewayJoinRouteFormState {
+    stack: string;
+    service: string;
+    targetPort: string;
+    enabled: boolean;
+}
+
+/** Field errors as translation keys; the modal translates them for display. */
+export interface GatewayJoinRouteFormErrors {
+    stack?: string;
+    service?: string;
+    targetPort?: string;
+}
+
+/**
+ * Default join form state, optionally prefilled from an announcement and from the
+ * local stack/service context. Ingress fields are never editable: they follow the peer.
+ */
+export function defaultGatewayJoinRouteFormState(
+    remote?: Pick<GatewayRemoteRoute, "stack" | "service" | "targetPort"> | null,
+    prefill?: { stack?: string | null; service?: string | null } | null,
+): GatewayJoinRouteFormState {
+    return {
+        stack: (prefill?.stack ?? remote?.stack ?? "").trim(),
+        service: (prefill?.service ?? remote?.service ?? "").trim(),
+        targetPort: remote && Number.isFinite(remote.targetPort) && remote.targetPort > 0 ? String(Math.trunc(remote.targetPort)) : "",
+        enabled: true,
+    };
+}
+
+function parsedTargetPort(value: string): number {
+    const text = String(value ?? "").trim();
+    if (!/^\d+$/.test(text)) {
+        return Number.NaN;
+    }
+    return Number(text);
+}
+
+/** Validate the local fields of the join form; returns translation keys by field. */
+export function validateGatewayJoinRouteFormState(state: GatewayJoinRouteFormState): GatewayJoinRouteFormErrors {
+    const errors: GatewayJoinRouteFormErrors = {};
+    const stack = state.stack.trim();
+    if (stack === "") {
+        errors.stack = "gateway.join.errors.stackRequired";
+    } else if (stack === GATEWAY_STACK_NAME) {
+        errors.stack = "gateway.join.errors.stackReserved";
+    }
+    const service = state.service.trim();
+    if (service === "") {
+        errors.service = "gateway.join.errors.serviceRequired";
+    } else if (service.length > 128) {
+        errors.service = "gateway.join.errors.serviceTooLong";
+    }
+    const port = parsedTargetPort(state.targetPort);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+        errors.targetPort = "gateway.join.errors.targetPort";
+    }
+    return errors;
+}
+
+/** Build the saveGatewayRoute payload for a join; ingress stays with the announcement. */
+export function buildGatewayJoinRouteInput(
+    state: GatewayJoinRouteFormState,
+    remote: Pick<GatewayRemoteRoute, "id">,
+): GatewayJoinRouteSaveInput {
+    return {
+        joinRouteId: remote.id,
+        stack: state.stack.trim(),
+        service: state.service.trim(),
+        targetPort: parsedTargetPort(state.targetPort),
+        enabled: state.enabled,
+    };
+}
+
+/** One participant prepared for rendering: local first, with weight and warning labels. */
+export interface GatewayParticipantSummary {
+    nodeId: string;
+    name: string;
+    isLocal: boolean;
+    online: boolean;
+    capability: boolean;
+    healthyTargets: number;
+    weight: number;
+    hasLocalRow: boolean;
+    /** True when this node has a positive effective balancing weight. */
+    participating: boolean;
+    presenceKey: string;
+    weightLabelKey: string;
+    weightLabelParams: { weight: number };
+    /** Translation key of the capability warning, or null when the peer is capable. */
+    warningKey: string | null;
+    warningParams: { name: string };
+}
+
+function nonNegativeWeight(value: number): number {
+    return Number.isFinite(value) && value > 0 ? Math.trunc(value) : 0;
+}
+
+/** Summarize one route participant for the UI. */
+export function gatewayParticipantSummary(participant: GatewayRouteParticipant): GatewayParticipantSummary {
+    const weight = nonNegativeWeight(participant.weight);
+    const healthyTargets = nonNegativeWeight(participant.healthyTargets);
+    return {
+        nodeId: participant.nodeId,
+        name: participant.name || participant.nodeId || "—",
+        isLocal: participant.isLocal === true,
+        online: participant.online !== false,
+        capability: participant.capability !== false,
+        healthyTargets,
+        weight,
+        hasLocalRow: participant.hasLocalRow === true,
+        participating: weight > 0,
+        presenceKey: participant.online === false ? "gateway.participants.offline" : "gateway.participants.online",
+        weightLabelKey: weight > 0 ? "gateway.participants.weightValue" : "gateway.participants.weightNone",
+        weightLabelParams: { weight },
+        warningKey: participant.capability === false ? "gateway.participants.capabilityWarning" : null,
+        warningParams: { name: participant.name || participant.nodeId || "—" },
+    };
+}
+
+/** Summarize route participants in local-first order, then by name and node id. */
+export function summarizeGatewayRouteParticipants(
+    participants: readonly GatewayRouteParticipant[] | null | undefined,
+): GatewayParticipantSummary[] {
+    return (participants ?? []).map(gatewayParticipantSummary).sort((a, b) => {
+        if (a.isLocal !== b.isLocal) {
+            return a.isLocal ? -1 : 1;
+        }
+        return a.name.localeCompare(b.name) || a.nodeId.localeCompare(b.nodeId);
+    });
+}
+
+/** Translation key for a gateway warning code. */
+export function gatewayWarningTitleKey(code: string): string {
+    switch (code) {
+        case "peer-missing-capability":
+            return "gateway.warnings.codes.peerMissingCapability";
+        case "peer-missing-descriptor":
+            return "gateway.warnings.codes.peerMissingDescriptor";
+        case "peer-invalid-descriptor":
+            return "gateway.warnings.codes.peerInvalidDescriptor";
+        case "route-id-conflict":
+            return "gateway.warnings.codes.routeIdConflict";
+        case "route-ingress-conflict":
+            return "gateway.warnings.codes.routeIngressConflict";
+        default:
+            return "gateway.warnings.codes.generic";
+    }
+}
+
+/** A gateway warning prepared for rendering with a localized fallback title. */
+export interface GatewayWarningView {
+    code: string;
+    titleKey: string;
+    message: string;
+    peerNodeId: string | null;
+    routeId: string | null;
+}
+
+/** Map overview warnings to display rows; the server message wins, the title key is the fallback. */
+export function mapGatewayWarnings(warnings: readonly GatewayWarning[] | null | undefined): GatewayWarningView[] {
+    return (warnings ?? []).map((warning) => ({
+        code: String(warning.code ?? ""),
+        titleKey: gatewayWarningTitleKey(String(warning.code ?? "")),
+        message: String(warning.message ?? "").trim(),
+        peerNodeId: warning.peerNodeId ?? null,
+        routeId: warning.routeId ?? null,
+    }));
+}
+
+/** Warnings that apply to one local route: by route id or by a participant peer. */
+export function gatewayWarningsForRoute(
+    warnings: readonly GatewayWarning[] | null | undefined,
+    route: { id: string; participants?: readonly GatewayRouteParticipant[] | null },
+): GatewayWarningView[] {
+    const peerIds = new Set(
+        (route.participants ?? []).filter((participant) => !participant.isLocal).map((participant) => participant.nodeId),
+    );
+    return mapGatewayWarnings(warnings).filter(
+        (warning) =>
+            warning.routeId === route.id || (warning.routeId === null && warning.peerNodeId !== null && peerIds.has(warning.peerNodeId)),
+    );
+}
+
+/** Reason code explaining why an announced route cannot be joined from this node. */
+export type GatewaySharedRouteBlockedReason =
+    | "conflict"
+    | "local-row"
+    | "port-ingress"
+    | "disabled"
+    | "peer-offline"
+    | "not-eligible"
+    | "not-joinable";
+
+export interface GatewaySharedRouteReason {
+    code: GatewaySharedRouteBlockedReason;
+    /** Translation key describing the reason. */
+    key: string;
+    /** Backend-provided detail (for example a conflict reason), when available. */
+    detail: string | null;
+}
+
+/** Translation key for a blocked shared-route reason code. */
+export function gatewaySharedRouteReasonKey(code: GatewaySharedRouteBlockedReason): string {
+    switch (code) {
+        case "conflict":
+            return "gateway.shared.reasons.conflict";
+        case "local-row":
+            return "gateway.shared.reasons.localRow";
+        case "port-ingress":
+            return "gateway.shared.reasons.portIngress";
+        case "disabled":
+            return "gateway.shared.reasons.disabled";
+        case "peer-offline":
+            return "gateway.shared.reasons.peerOffline";
+        case "not-eligible":
+            return "gateway.shared.reasons.notEligible";
+        default:
+            return "gateway.shared.reasons.notJoinable";
+    }
+}
+
+/** Explain why an announced peer route is not joinable; null when it can be joined. */
+export function gatewaySharedRouteBlockedReason(
+    remote: Pick<
+        GatewayRemoteRoute,
+        "joinable" | "conflict" | "conflictReason" | "hasLocalRow" | "enabled" | "ingressMode" | "peerOnline" | "eligible"
+    >,
+): GatewaySharedRouteReason | null {
+    if (remote.joinable === true) {
+        return null;
+    }
+    let code: GatewaySharedRouteBlockedReason;
+    if (remote.conflict === true) {
+        code = "conflict";
+    } else if (remote.hasLocalRow === true) {
+        code = "local-row";
+    } else if (remote.ingressMode !== "hostname") {
+        code = "port-ingress";
+    } else if (remote.enabled === false) {
+        code = "disabled";
+    } else if (remote.peerOnline === false) {
+        code = "peer-offline";
+    } else if (remote.eligible === false) {
+        code = "not-eligible";
+    } else {
+        code = "not-joinable";
+    }
+    const detail = code === "conflict" ? String(remote.conflictReason ?? "").trim() || null : null;
+    return { code, key: gatewaySharedRouteReasonKey(code), detail };
+}
+
+/** Node id to display name lookup built from participants and remote announcements. */
+export function buildGatewayPeerNameMap(
+    overview:
+        | {
+              routes?: readonly { id?: string; participants?: readonly GatewayRouteParticipant[] | null }[] | null;
+              remoteRoutes?: readonly Pick<GatewayRemoteRoute, "peerNodeId" | "peerName">[] | null;
+          }
+        | null
+        | undefined,
+): Record<string, string> {
+    const names: Record<string, string> = {};
+    for (const route of overview?.routes ?? []) {
+        for (const participant of route.participants ?? []) {
+            if (participant.nodeId && participant.name && names[participant.nodeId] === undefined) {
+                names[participant.nodeId] = participant.name;
+            }
+        }
+    }
+    for (const remote of overview?.remoteRoutes ?? []) {
+        if (remote.peerNodeId && remote.peerName && names[remote.peerNodeId] === undefined) {
+            names[remote.peerNodeId] = remote.peerName;
+        }
+    }
+    return names;
+}
+
+export interface GatewayDataPlanePeerView {
+    nodeId: string;
+    name: string;
+    mode: "quic" | "ws" | "none";
+    modeKey: string;
+    state: string;
+    /** Translation key for known states; empty when the server reports an unknown state. */
+    stateKey: string;
+    stateTone: "neutral" | "ok" | "warn" | "err";
+    activeStreams: number;
+    lastError: string | null;
+}
+
+export interface GatewayDataPlaneView {
+    nodeId: string;
+    version: string;
+    ready: boolean;
+    readyKey: string;
+    activeStreams: number;
+    peers: GatewayDataPlanePeerView[];
+    routes: { id: string; activeStreams: number }[];
+}
+
+/** Format a peer data-plane mode label as a translation key. */
+export function gatewayDataPlaneModeKey(mode: "quic" | "ws" | "none"): string {
+    switch (mode) {
+        case "quic":
+            return "gateway.dataPlane.modes.quic";
+        case "ws":
+            return "gateway.dataPlane.modes.ws";
+        default:
+            return "gateway.dataPlane.modes.none";
+    }
+}
+
+/** Format a peer data-plane state for display. */
+export function gatewayDataPlaneStateView(state: string): {
+    stateKey: string;
+    stateTone: "neutral" | "ok" | "warn" | "err";
+} {
+    switch (
+        String(state ?? "")
+            .trim()
+            .toLowerCase()
+    ) {
+        case "connected":
+            return { stateKey: "gateway.dataPlane.states.connected", stateTone: "ok" };
+        case "connecting":
+            return { stateKey: "gateway.dataPlane.states.connecting", stateTone: "warn" };
+        case "idle":
+            return { stateKey: "gateway.dataPlane.states.idle", stateTone: "neutral" };
+        case "error":
+            return { stateKey: "gateway.dataPlane.states.error", stateTone: "err" };
+        default:
+            return { stateKey: "", stateTone: "neutral" };
+    }
+}
+
+/** Map the gateway data plane status for display, resolving peer names when known. */
+export function mapGatewayDataPlaneStatus(
+    dataPlane: GatewayDataPlaneStatus | null | undefined,
+    peerNames?: Readonly<Record<string, string>> | null,
+): GatewayDataPlaneView | null {
+    if (!dataPlane) {
+        return null;
+    }
+    return {
+        nodeId: dataPlane.nodeId,
+        version: dataPlane.version,
+        ready: dataPlane.ready === true,
+        readyKey: dataPlane.ready === true ? "gateway.dataPlane.ready" : "gateway.dataPlane.notReady",
+        activeStreams: Number.isFinite(dataPlane.activeStreams) ? dataPlane.activeStreams : 0,
+        peers: (dataPlane.peers ?? []).map((peer) => {
+            const mode: "quic" | "ws" | "none" = peer.mode === "quic" || peer.mode === "ws" ? peer.mode : "none";
+            const stateView = gatewayDataPlaneStateView(peer.state);
+            const resolved = peerNames?.[peer.nodeId];
+            return {
+                nodeId: peer.nodeId,
+                name: (typeof resolved === "string" && resolved.trim()) || peer.nodeId,
+                mode,
+                modeKey: gatewayDataPlaneModeKey(mode),
+                state: peer.state,
+                stateKey: stateView.stateKey,
+                stateTone: stateView.stateTone,
+                activeStreams: Number.isFinite(peer.activeStreams) ? peer.activeStreams : 0,
+                lastError: peer.lastError ? String(peer.lastError) : null,
+            };
+        }),
+        routes: (dataPlane.routes ?? []).map((route) => ({
+            id: route.id,
+            activeStreams: Number.isFinite(route.activeStreams) ? route.activeStreams : 0,
+        })),
+    };
+}
+
+/** True when the custom gateway image is in use but no data plane status was reported. */
+export function isGatewayDataPlaneUnavailable(
+    dataPlane: GatewayDataPlaneStatus | null | undefined,
+    image: string | null | undefined,
+): boolean {
+    return (dataPlane === null || dataPlane === undefined) && isImpilaGatewayImage(image);
 }

@@ -6,11 +6,13 @@ hosted on another paired node). Balancing is opt-in per stack service or endpoin
 enabling a route adds it to a per-node managed Caddy stack that Impila creates and
 reconciles.
 
-v1 balances replicas on one node. The custom Impila gateway image ships the
-multi-node data-plane module (phase 2a: peer credentials, QUIC/WebSocket data
-connections, the Caddy `impila_peer` transport and `/impila/status`); symmetric
-multi-node entry, shared TLS certificates and balancer-aware moves are the next
-phases (see `plans/gateway.md` and `plans/gateway-tls.md`).
+The custom Impila gateway image ships the multi-node data-plane module (peer
+credentials, QUIC/WebSocket data connections, the Caddy `impila_peer` transport
+and `/impila/status`). Phase 2b adds route announcements, joining a hostname route
+announced by a paired node and symmetric entry across every node that joined the
+same route id with the same hostname set. Shared TLS certificate storage and
+balancer-aware moves remain later phases (see `plans/gateway.md` and
+`plans/gateway-tls.md`).
 
 ## Enabling balancing
 
@@ -47,6 +49,52 @@ are kept when local stacks are removed; delete them explicitly or via the API/MC
 They are admin-only and can be created, edited, enabled/disabled or deleted from the
 Gateway page.
 
+## Multi-node shared hostname routes
+
+Only hostname routes can be shared between paired nodes in this phase; port routes
+stay local-only. Every enabled local stack route is announced over the existing
+encrypted peer tunnel (`gatewayAnnounceRoutes`, peer `read` scope) as an ephemeral
+snapshot carrying the route id, ingress hostnames, TLS/health/algorithm settings and
+the current discovered target count (`healthyTargets`). Snapshots are replaced
+atomically per peer and cleared when the tunnel closes. A peer only participates
+when it advertises `gateway-v1` and `gateway-data-v1` and has a valid, unexpired
+gateway descriptor signed by its node identity; older or misconfigured peers are
+listed in the overview `warnings` and excluded.
+
+A local hostname route with id `R` becomes a shared entry when at least one
+eligible online peer announces the same id and the same hostname set. The public
+handler then uses `weighted_round_robin` over one upstream per participating node:
+the local node dials its internal loopback listener with weight = local healthy
+target count, and each peer is dialed through the `impila_peer` transport with
+weight = its announced healthy target count. All participating peers are listed in
+the `apps.impila` route ACL. Routes that are not shared keep byte-identical v1
+rendering; a route with zero local targets and no peer participants renders a
+static 503, as does a shared route when every participant weight is zero.
+
+- **Image requirement.** Shared routes require the custom Impila gateway image
+  (`ghcr.io/kele23/impila-gateway`); switching the image to upstream Caddy is
+  rejected while a shared route exists, and reconcile reports a clear error if a
+  peer announcement activates a shared route under the wrong image.
+- **Joining.** `saveRoute` / `gateway_save_route` accept an optional
+  `joinRouteId` for a stack route. The id and hostname/TLS/health/algorithm
+  settings are adopted from the matching announcement (all eligible online
+  announcements for that id must agree); the request supplies the local `stack`,
+  `service`, `targetPort` and `enabled`. Local hostname conflicts and the
+  one-route-per-stack-service rule are still enforced. Endpoint routes, port
+  routes, missing announcements, own existing route ids and hostname clashes are
+  rejected. Cross-node ingress conflicts (different route ids using the same
+  hostname set, or the same route id with different ingress) are reported as
+  warnings; routes are never merged automatically.
+- **Lifecycle.** Route save/delete/disable, stack removal and replica scale changes
+  re-announce the local snapshot after a successful reconcile. A peer disconnect
+  clears that peer's announcements and re-derives entries; reconnect re-announces
+  and restores participation. The overview exposes per-route `participants`
+  (`nodeId`, `name`, `isLocal`, `online`, `capability`, `healthyTargets`,
+  `weight`, `hasLocalRow`), `remoteRoutes` (announced routes with peer,
+  `eligible`, `conflict`, `conflictReason`, `hasLocalRow`, `joinable`),
+  `warnings` and `dataPlane`; the stack gateway status includes route
+  `participants`.
+
 ## MCP automation
 
 API tokens with the right scopes can manage balancing routes through the Impila MCP
@@ -55,9 +103,12 @@ endpoint (`/mcp` on the Impila port):
 - `gateway_status` (`stack`): read the gateway state, services, routes and targets
   (needs `read` scope + stack view access).
 - `gateway_status` (no `stack`): node-wide overview with settings and all routes
+  including route `participants`, `remoteRoutes`, `warnings` and `dataPlane`
   (needs `read` scope + admin role).
 - `gateway_save_route` (`stack` + route fields, or `name` + `upstreams` for an
-  endpoint route, or `{ id, enabled }` for updates): create/update a route (stack
+  endpoint route, or `{ id, enabled }` for updates, or `joinRouteId` + local
+  `stack`/`service`/`targetPort` to join an announced hostname route):
+  create/update a route (stack
   manage access for stack routes; admin for endpoint routes; needs `write` scope).
 - `gateway_delete_route` (`id`, optional `stack`): delete a route (stack manage
   access with `stack`; admin for endpoint routes).
@@ -103,9 +154,9 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   no anonymous path returning 2xx (for example an app that answers 401 on `/`), so
   Caddy does not mark a working upstream unhealthy; such routes rely on normal
   request failures and are reported with target health `unknown`.
-- **Data plane (phase 2a).** With the custom image Impila writes an `impila` Caddy
-  app into `caddy.json` when a route is shared with peers (phase 2b activates the
-  actual entry routes). The app carries the node id, a node-identity-signed gateway
+- **Data plane.** With the custom image Impila writes an `impila` Caddy app into
+  `caddy.json` when at least one route is shared with peers. The app carries the
+  node id, a node-identity-signed gateway
   credential (Ed25519/X25519 public keys, nodeId, validity window; keys stay in the
   node identity row and the read-only config), the peer descriptors exchanged in the
   peer tunnel info frame (`gateway-data-v1` / `gateway-data-ws-v1` capabilities),
@@ -126,7 +177,8 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
 - A pool of 8 free dedicated ports from that range is published with the gateway
   stack so port-mode routes can be added or removed by reloading Caddy only. The
   pool is allocated once and stored in the `gateway` setting; v1 does not expand it
-  automatically (remove a port route to free a slot).
+  automatically (remove a port route to free a slot). Port routes are announced for
+  display only and are never joined or used as shared entry upstreams.
 - Saving a route checks hostname collisions with other gateway routes and with
   hostnames already declared through Traefik/Caddy labels, and checks port
   collisions against the local port inventory.
@@ -145,18 +197,19 @@ TLS is per route (v1, single node):
   `acmeDirectory` and `acmeTrustedRootPem` (and optionally disable TLS-ALPN) to use a
   private CA such as step-ca. The trusted root PEM is written to
   `caddy/acme-root.pem` in the gateway stack and mounted read-only into the
-  container. Multiple entry nodes and shared certificate storage (B4) are phase
-  2b/2c features.
+  container. Multiple entry nodes share hostname routes through route
+  announcements, but shared certificate storage (B4) is still phase 2c: until then
+  each entry node manages its own certificates.
 - Port-mode routes accept only `none` and `external` in v1. `static` (bring your own
   certificate) is rejected until phase 2c.
 
 ## Limits in v1
 
-- The gateway runs on one node. Stack routes balance local replicas; endpoint routes
-  proxy to explicit addresses (including endpoints hosted on paired mesh nodes)
-  over the network. The data-plane module and credentials are in place, but route
-  announcements, joining a shared route and symmetric entry are phase 2b; shared
-  certificate storage is phase 2c.
+- Stack routes balance local replicas; endpoint routes proxy to explicit addresses
+  (including endpoints hosted on paired mesh nodes) over the network. Hostname
+  routes can be joined across paired nodes and served symmetrically by every
+  participating node (phase 2b). Port routes stay local-only; shared certificate
+  storage is phase 2c.
 - No autoscaling: balancing distributes traffic across existing replicas, it does
   not spawn or remove replicas.
 - No sticky sessions or session affinity. Applications keeping sessions in memory
@@ -228,5 +281,11 @@ stays in the gateway's data directory.
 7. Create an endpoint route with an explicit upstream (for example another host on
    the LAN), enable it and confirm traffic reaches that upstream; verify health
    checks can be disabled for apps that require authentication.
+8. Pair two nodes running the custom gateway image, create a hostname route on one
+   node and join it on the other via `joinRouteId` (or the Gateway overview). Confirm
+   both hostnames serve replicas from both nodes, that the overview lists
+   participants/weights and no warnings, and that stopping one node removes it from
+   the other's entry while remaining traffic keeps working. Confirm port routes stay
+   local-only.
 
 Written by an AI agent on behalf of @kele23

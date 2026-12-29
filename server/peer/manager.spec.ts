@@ -26,6 +26,7 @@ import { terminalHandlers } from "../ws/handlers/terminals";
 import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
 import { nodePortsHandlers } from "../ws/handlers/ops-ports";
 import { nodeOpsHandlers } from "../ws/handlers/ops";
+import { gatewayAnnouncementHandlers } from "../ws/handlers/gateway-announcements";
 import { generateNodeKeys, issueGatewayCredential, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
 import { PeerSession } from "./session";
@@ -249,7 +250,14 @@ interface FakeRuntime {
     };
     getTerminalStack: ReturnType<typeof vi.fn>;
     terminalContexts: Map<string, { endpoint: string; stackName: string }>;
-    gateway?: { getLocalGatewayDescriptor: () => Promise<GatewayPeerDescriptor | null> };
+    gateway?: {
+        getLocalGatewayDescriptor: () => Promise<GatewayPeerDescriptor | null>;
+        handlePeerReady?: (nodeId: string) => void;
+        handlePeerOffline?: (nodeId: string) => void;
+        handlePeerChanged?: (nodeId: string) => void;
+        receivePeerAnnouncements?: (peerNodeId: string, input: unknown) => unknown;
+        requestReconcile?: (reason: string) => void;
+    };
 }
 
 interface TestNode {
@@ -611,12 +619,13 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("getSelfUpdateStatus")).toBe("admin");
         expect(requiredPeerScope("runSelfUpdate")).toBe("admin");
         expect(requiredPeerScope("migrationRestore")).toBe("admin");
+        expect(requiredPeerScope("gatewayAnnounceRoutes")).toBe("read");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(75);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(76);
     });
 
     it("covers every stack, file, snapshot, terminal and inventory handler with a scope", () => {
@@ -632,6 +641,7 @@ describe("peer event scopes", () => {
             ...Object.keys(nodeInventoryHandlers),
             ...Object.keys(nodePortsHandlers),
             ...Object.keys(nodeOpsHandlers),
+            ...Object.keys(gatewayAnnouncementHandlers),
         ]) {
             expect(requiredPeerScope(event), event).toBeDefined();
         }
@@ -1254,6 +1264,47 @@ describe("PeerManager", () => {
         const count = raw.frames.length;
         await b.manager.refreshLocalGatewayInfo();
         expect(raw.frames.length).toBe(count);
+    });
+
+    it("notifies gateway peer hooks and relays scoped route announcements", async () => {
+        const b = setupNode("node-b");
+        const a = setupNode("node-a");
+        b.peerService.add(rowFor(a));
+        const gateway = {
+            getLocalGatewayDescriptor: vi.fn(async () => null),
+            handlePeerReady: vi.fn(),
+            handlePeerOffline: vi.fn(),
+            handlePeerChanged: vi.fn(),
+            receivePeerAnnouncements: vi.fn(() => ({ accepted: 1, stored: true })),
+        };
+        b.runtime.gateway = gateway;
+        b.manager.start();
+        const raw = connectRawInitiator(b, a);
+        await waitFor(() => b.manager.getStatus("node-a") === "online");
+        await waitFor(() => gateway.handlePeerReady.mock.calls.length > 0);
+        expect(gateway.handlePeerReady).toHaveBeenCalledWith("node-a");
+
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: PEER_CAPABILITIES });
+        await waitFor(() => gateway.handlePeerChanged.mock.calls.length > 0);
+        expect(gateway.handlePeerChanged).toHaveBeenCalledWith("node-a");
+
+        const payload = { routes: [], endpoint: "node-a" };
+        raw.tunnel.sendFrame({ t: "call", id: 41, event: "gatewayAnnounceRoutes", args: [payload] });
+        await waitFor(() => lastAck(raw.frames, 41) !== undefined);
+        expect(gateway.receivePeerAnnouncements).toHaveBeenCalledWith("node-a", payload);
+        expect(lastAck(raw.frames, 41)?.[0]).toMatchObject({ ok: true, accepted: 1, stored: true });
+
+        // Announcements require the peer read scope.
+        b.manager.updatePeer("node-a", { scopes: [] });
+        gateway.receivePeerAnnouncements.mockClear();
+        raw.tunnel.sendFrame({ t: "call", id: 42, event: "gatewayAnnounceRoutes", args: [payload] });
+        await waitFor(() => lastAck(raw.frames, 42) !== undefined);
+        expect(lastAck(raw.frames, 42)?.[0]).toMatchObject({ ok: false, msg: "Peer lacks required scope: read" });
+        expect(gateway.receivePeerAnnouncements).not.toHaveBeenCalled();
+
+        raw.serverTunnel.close(1000, "test-close");
+        await waitFor(() => gateway.handlePeerOffline.mock.calls.length > 0);
+        expect(gateway.handlePeerOffline).toHaveBeenCalledWith("node-a");
     });
 
     it("pushes a fresh info frame to ready peers after a local rename", async () => {

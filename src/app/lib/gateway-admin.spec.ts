@@ -1,18 +1,31 @@
 import { describe, expect, it } from "vitest";
 import {
     buildGatewayEndpointRouteInput,
+    buildGatewayJoinRouteInput,
+    buildGatewayPeerNameMap,
     buildGatewaySettingsPatch,
     defaultGatewayEndpointRouteFormState,
+    defaultGatewayJoinRouteFormState,
     defaultGatewaySettingsFormState,
     formatGatewayDnsServersForEdit,
     formatGatewayUpstreamsForEdit,
     gatewayEndpointRouteFormStateFromRoute,
+    gatewaySharedRouteBlockedReason,
+    gatewaySharedRouteReasonKey,
+    gatewayWarningTitleKey,
+    gatewayWarningsForRoute,
+    isGatewayDataPlaneUnavailable,
     isGatewayDnsServer,
     isValidGatewayAcmeDirectoryUrl,
     isValidGatewayImage,
+    mapGatewayDataPlaneStatus,
+    mapGatewayWarnings,
     parseGatewayDnsServersInput,
     parseGatewayUpstreamInput,
+    summarizeGatewayRouteParticipants,
+    validateGatewayJoinRouteFormState,
 } from "./gateway-admin";
+import type { GatewayRemoteRoute, GatewayRouteParticipant, GatewayWarning } from "../../../common/gateway";
 
 describe("gateway upstream input helpers", () => {
     it("parses newline and comma separated upstreams, canonicalizes and dedupes them", () => {
@@ -274,5 +287,353 @@ describe("gateway settings helpers", () => {
             acmeDisableTlsAlpn: false,
             dnsServers: [],
         });
+    });
+});
+
+describe("gateway join route form helpers", () => {
+    it("defaults the join form from an announcement and local context", () => {
+        const remote = { stack: "web", service: "app", targetPort: 8080 };
+        expect(defaultGatewayJoinRouteFormState(remote)).toEqual({
+            stack: "web",
+            service: "app",
+            targetPort: "8080",
+            enabled: true,
+        });
+        expect(defaultGatewayJoinRouteFormState(remote, { stack: " local-web ", service: "api" })).toEqual({
+            stack: "local-web",
+            service: "api",
+            targetPort: "8080",
+            enabled: true,
+        });
+        expect(defaultGatewayJoinRouteFormState(null)).toEqual({
+            stack: "",
+            service: "",
+            targetPort: "",
+            enabled: true,
+        });
+        expect(defaultGatewayJoinRouteFormState({ stack: "web", service: "app", targetPort: Number.NaN })).toEqual({
+            stack: "web",
+            service: "app",
+            targetPort: "",
+            enabled: true,
+        });
+    });
+
+    it("validates local join fields and reports translation keys", () => {
+        expect(validateGatewayJoinRouteFormState({ stack: "web", service: "app", targetPort: "8080", enabled: true })).toEqual({});
+        expect(validateGatewayJoinRouteFormState({ stack: "  ", service: " ", targetPort: "abc", enabled: true })).toEqual({
+            stack: "gateway.join.errors.stackRequired",
+            service: "gateway.join.errors.serviceRequired",
+            targetPort: "gateway.join.errors.targetPort",
+        });
+        expect(
+            validateGatewayJoinRouteFormState({
+                stack: "impila-gateway",
+                service: "x".repeat(129),
+                targetPort: "70000",
+                enabled: false,
+            }),
+        ).toEqual({
+            stack: "gateway.join.errors.stackReserved",
+            service: "gateway.join.errors.serviceTooLong",
+            targetPort: "gateway.join.errors.targetPort",
+        });
+        for (const targetPort of ["0", "1.5", "-1", "65536", ""]) {
+            expect(validateGatewayJoinRouteFormState({ stack: "web", service: "app", targetPort, enabled: true })).toEqual({
+                targetPort: "gateway.join.errors.targetPort",
+            });
+        }
+        expect(validateGatewayJoinRouteFormState({ stack: "web", service: "app", targetPort: "65535", enabled: true })).toEqual({});
+    });
+
+    it("builds a join input with only local fields and the announcement id", () => {
+        expect(
+            buildGatewayJoinRouteInput({ stack: " local-web ", service: " api ", targetPort: " 8080 ", enabled: false }, { id: "route-1" }),
+        ).toEqual({
+            joinRouteId: "route-1",
+            stack: "local-web",
+            service: "api",
+            targetPort: 8080,
+            enabled: false,
+        });
+        expect(
+            Object.keys(buildGatewayJoinRouteInput({ stack: "s", service: "v", targetPort: "1", enabled: true }, { id: "r" })).sort(),
+        ).toEqual(["enabled", "joinRouteId", "service", "stack", "targetPort"]);
+    });
+});
+
+function participant(overrides: Partial<GatewayRouteParticipant> = {}): GatewayRouteParticipant {
+    return {
+        nodeId: "node-a",
+        name: "Alpha",
+        isLocal: false,
+        online: true,
+        capability: true,
+        healthyTargets: 2,
+        weight: 2,
+        hasLocalRow: true,
+        ...overrides,
+    };
+}
+
+function remoteRoute(overrides: Partial<GatewayRemoteRoute> = {}): GatewayRemoteRoute {
+    return {
+        id: "route-1",
+        kind: "stack",
+        stack: "web",
+        service: "app",
+        targetPort: 8080,
+        ingressMode: "hostname",
+        hostnames: ["app.example.com"],
+        listenPort: null,
+        tlsMode: "acme",
+        tlsCertRef: null,
+        algorithm: "least_conn",
+        healthChecks: true,
+        healthPath: "/health",
+        healthIntervalMs: 5000,
+        healthTimeoutMs: 2000,
+        enabled: true,
+        healthyTargets: 3,
+        peerNodeId: "peer-1",
+        peerName: "Peer One",
+        peerOnline: true,
+        eligible: true,
+        conflict: false,
+        conflictReason: null,
+        hasLocalRow: false,
+        joinable: true,
+        ...overrides,
+    };
+}
+
+describe("gateway participant summaries", () => {
+    it("sorts local participants first and prepares weight and warning labels", () => {
+        const summaries = summarizeGatewayRouteParticipants([
+            participant({ nodeId: "peer-b", name: "Zulu", weight: 3, healthyTargets: 5 }),
+            participant({ nodeId: "peer-a", name: "Alpha", weight: 0, capability: false, online: false }),
+            participant({ nodeId: "local", name: "Node One", isLocal: true, weight: 4, healthyTargets: 4 }),
+        ]);
+        expect(summaries.map((item) => item.nodeId)).toEqual(["local", "peer-a", "peer-b"]);
+        expect(summaries[0]).toMatchObject({
+            name: "Node One",
+            isLocal: true,
+            online: true,
+            capability: true,
+            participating: true,
+            presenceKey: "gateway.participants.online",
+            weightLabelKey: "gateway.participants.weightValue",
+            weightLabelParams: { weight: 4 },
+            warningKey: null,
+        });
+        expect(summaries[1]).toMatchObject({
+            name: "Alpha",
+            online: false,
+            capability: false,
+            healthyTargets: 2,
+            participating: false,
+            presenceKey: "gateway.participants.offline",
+            weightLabelKey: "gateway.participants.weightNone",
+            weightLabelParams: { weight: 0 },
+            warningKey: "gateway.participants.capabilityWarning",
+            warningParams: { name: "Alpha" },
+        });
+        expect(summaries[2]).toMatchObject({
+            name: "Zulu",
+            weight: 3,
+            healthyTargets: 5,
+            weightLabelKey: "gateway.participants.weightValue",
+        });
+    });
+
+    it("normalizes negative or non-finite weights and missing names", () => {
+        const [summary] = summarizeGatewayRouteParticipants([
+            participant({ name: "", nodeId: "node-x", weight: -2, healthyTargets: Number.NaN, capability: false }),
+        ]);
+        expect(summary).toMatchObject({
+            name: "node-x",
+            weight: 0,
+            healthyTargets: 0,
+            participating: false,
+            warningParams: { name: "node-x" },
+        });
+        expect(summarizeGatewayRouteParticipants(null)).toEqual([]);
+    });
+});
+
+describe("gateway warning mapping", () => {
+    it("maps warning codes to translation keys with a generic fallback", () => {
+        expect(gatewayWarningTitleKey("peer-missing-capability")).toBe("gateway.warnings.codes.peerMissingCapability");
+        expect(gatewayWarningTitleKey("peer-missing-descriptor")).toBe("gateway.warnings.codes.peerMissingDescriptor");
+        expect(gatewayWarningTitleKey("peer-invalid-descriptor")).toBe("gateway.warnings.codes.peerInvalidDescriptor");
+        expect(gatewayWarningTitleKey("route-id-conflict")).toBe("gateway.warnings.codes.routeIdConflict");
+        expect(gatewayWarningTitleKey("route-ingress-conflict")).toBe("gateway.warnings.codes.routeIngressConflict");
+        expect(gatewayWarningTitleKey("something-new")).toBe("gateway.warnings.codes.generic");
+        expect(
+            mapGatewayWarnings([
+                { code: "route-id-conflict", message: "  conflict detail  ", peerNodeId: "p1", routeId: "r1" },
+                { code: "route-ingress-conflict", message: "" },
+            ]),
+        ).toEqual([
+            {
+                code: "route-id-conflict",
+                titleKey: "gateway.warnings.codes.routeIdConflict",
+                message: "conflict detail",
+                peerNodeId: "p1",
+                routeId: "r1",
+            },
+            {
+                code: "route-ingress-conflict",
+                titleKey: "gateway.warnings.codes.routeIngressConflict",
+                message: "",
+                peerNodeId: null,
+                routeId: null,
+            },
+        ]);
+        expect(mapGatewayWarnings(null)).toEqual([]);
+    });
+
+    it("selects warnings relevant to a route and its participant peers", () => {
+        const warnings: GatewayWarning[] = [
+            { code: "peer-missing-descriptor", message: "no descriptor", peerNodeId: "p1" },
+            { code: "peer-invalid-descriptor", message: "bad descriptor", peerNodeId: "p2" },
+            { code: "route-id-conflict", message: "route conflict", peerNodeId: "p1", routeId: "r1" },
+            { code: "route-ingress-conflict", message: "other conflict", peerNodeId: "p1", routeId: "r2" },
+        ];
+        const route = {
+            id: "r1",
+            participants: [participant({ nodeId: "local", isLocal: true }), participant({ nodeId: "p1" })],
+        };
+        expect(gatewayWarningsForRoute(warnings, route).map((warning) => warning.message)).toEqual(["no descriptor", "route conflict"]);
+    });
+});
+
+describe("gateway shared route helpers", () => {
+    it("explains why an announced route cannot be joined", () => {
+        expect(gatewaySharedRouteBlockedReason(remoteRoute())).toBeNull();
+        expect(
+            gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false, conflict: true, conflictReason: "Ingress overlap" })),
+        ).toEqual({
+            code: "conflict",
+            key: "gateway.shared.reasons.conflict",
+            detail: "Ingress overlap",
+        });
+        expect(gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false, hasLocalRow: true }))).toEqual({
+            code: "local-row",
+            key: "gateway.shared.reasons.localRow",
+            detail: null,
+        });
+        expect(gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false, ingressMode: "port" }))).toMatchObject({
+            code: "port-ingress",
+            key: "gateway.shared.reasons.portIngress",
+        });
+        expect(gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false, enabled: false }))).toMatchObject({
+            code: "disabled",
+            key: "gateway.shared.reasons.disabled",
+        });
+        expect(gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false, peerOnline: false }))).toMatchObject({
+            code: "peer-offline",
+            key: "gateway.shared.reasons.peerOffline",
+        });
+        expect(gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false, eligible: false }))).toMatchObject({
+            code: "not-eligible",
+            key: "gateway.shared.reasons.notEligible",
+        });
+        expect(gatewaySharedRouteBlockedReason(remoteRoute({ joinable: false }))).toEqual({
+            code: "not-joinable",
+            key: "gateway.shared.reasons.notJoinable",
+            detail: null,
+        });
+        expect(gatewaySharedRouteReasonKey("not-joinable")).toBe("gateway.shared.reasons.notJoinable");
+    });
+});
+
+describe("gateway data plane helpers", () => {
+    it("maps data plane status with resolved peer names and state tones", () => {
+        const view = mapGatewayDataPlaneStatus(
+            {
+                nodeId: "local-node",
+                version: "0.1.0",
+                ready: true,
+                activeStreams: 7,
+                routes: [{ id: "r1", activeStreams: 4 }],
+                peers: [
+                    { nodeId: "p1", mode: "quic", state: "connected", activeStreams: 2, lastError: null },
+                    { nodeId: "p2", mode: null, state: "error", activeStreams: Number.NaN, lastError: "handshake failed" },
+                    { nodeId: "p3", mode: "ws", state: "custom-state", activeStreams: 1, lastError: null },
+                ],
+            },
+            { p1: "Peer One" },
+        );
+        expect(view).toMatchObject({
+            nodeId: "local-node",
+            version: "0.1.0",
+            ready: true,
+            readyKey: "gateway.dataPlane.ready",
+            activeStreams: 7,
+            routes: [{ id: "r1", activeStreams: 4 }],
+        });
+        expect(view?.peers[0]).toEqual({
+            nodeId: "p1",
+            name: "Peer One",
+            mode: "quic",
+            modeKey: "gateway.dataPlane.modes.quic",
+            state: "connected",
+            stateKey: "gateway.dataPlane.states.connected",
+            stateTone: "ok",
+            activeStreams: 2,
+            lastError: null,
+        });
+        expect(view?.peers[1]).toEqual({
+            nodeId: "p2",
+            name: "p2",
+            mode: "none",
+            modeKey: "gateway.dataPlane.modes.none",
+            state: "error",
+            stateKey: "gateway.dataPlane.states.error",
+            stateTone: "err",
+            activeStreams: 0,
+            lastError: "handshake failed",
+        });
+        expect(view?.peers[2]).toMatchObject({
+            mode: "ws",
+            modeKey: "gateway.dataPlane.modes.ws",
+            state: "custom-state",
+            stateKey: "",
+            stateTone: "neutral",
+        });
+        const notReady = mapGatewayDataPlaneStatus({ nodeId: "n", version: "1", ready: false, activeStreams: 0, peers: [], routes: [] });
+        expect(notReady?.readyKey).toBe("gateway.dataPlane.notReady");
+        expect(mapGatewayDataPlaneStatus(null)).toBeNull();
+        expect(mapGatewayDataPlaneStatus(undefined)).toBeNull();
+    });
+
+    it("detects unavailable data plane status only for the custom gateway image", () => {
+        expect(isGatewayDataPlaneUnavailable(null, "ghcr.io/kele23/impila-gateway:latest")).toBe(true);
+        expect(isGatewayDataPlaneUnavailable(undefined, "ghcr.io/kele23/impila-gateway:v1")).toBe(true);
+        expect(isGatewayDataPlaneUnavailable(null, "caddy:2.11.9-alpine")).toBe(false);
+        expect(
+            isGatewayDataPlaneUnavailable(
+                { nodeId: "n", version: "1", ready: true, activeStreams: 0, peers: [], routes: [] },
+                "ghcr.io/kele23/impila-gateway:latest",
+            ),
+        ).toBe(false);
+    });
+
+    it("builds a peer name lookup from participants and remote announcements", () => {
+        const names = buildGatewayPeerNameMap({
+            routes: [
+                {
+                    id: "r1",
+                    participants: [
+                        participant({ nodeId: "local", name: "Local Node", isLocal: true }),
+                        participant({ nodeId: "p1", name: "Peer One" }),
+                    ],
+                },
+            ],
+            remoteRoutes: [remoteRoute({ peerNodeId: "p2", peerName: "Peer Two" }), remoteRoute({ peerNodeId: "p1", peerName: "Ignored" })],
+        });
+        expect(names).toEqual({ local: "Local Node", p1: "Peer One", p2: "Peer Two" });
+        expect(buildGatewayPeerNameMap(null)).toEqual({});
     });
 });

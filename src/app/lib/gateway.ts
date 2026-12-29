@@ -80,8 +80,17 @@ export interface GatewaySettingsPatch {
 /** Partial update payload accepted by saveGatewayRoute for an existing route. */
 export type GatewayRouteUpdateInput = { id: string } & Partial<GatewayRouteInput>;
 
-/** Full create payload or a partial update carrying the route id. */
-export type GatewayRouteSaveInput = GatewayRouteInput | GatewayRouteUpdateInput;
+/** Payload used to join an announced peer route: ingress is adopted from the announcement. */
+export interface GatewayJoinRouteSaveInput {
+    joinRouteId: string;
+    stack: string;
+    service: string;
+    targetPort: number;
+    enabled?: boolean;
+}
+
+/** Full create payload, a partial update carrying the route id, or a join payload. */
+export type GatewayRouteSaveInput = GatewayRouteInput | GatewayRouteUpdateInput | GatewayJoinRouteSaveInput;
 
 export function getGatewayStatus(stack: string, endpoint = ""): Promise<GatewayStatusRes> {
     return agentAck<GatewayStatusRes>(endpoint, "getGatewayStatus", stack);

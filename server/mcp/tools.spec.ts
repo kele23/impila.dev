@@ -2001,6 +2001,7 @@ describe("gateway MCP tools", () => {
             stack: "demo",
             service: "web",
             targetPort: 3000,
+            joinRouteId: "announced-route",
             ingressMode: "hostname",
             hostnames: ["app.example.com"],
             healthPath: "/health",
@@ -2012,6 +2013,9 @@ describe("gateway MCP tools", () => {
             client.callTool({ name: "gateway_save_route", arguments: input }),
         );
         expect(gateway.saveRoute).toHaveBeenCalledWith(expect.objectContaining(input));
+        expect(gateway.saveRoute).toHaveBeenCalledWith(
+            expect.objectContaining({ stack: "demo", joinRouteId: "announced-route", targetPort: 3000 }),
+        );
         expect(sendStackList).toHaveBeenCalledTimes(1);
         expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "manage");
         expect(parseText(saved)).toMatchObject({ ok: true, route: { id: "route-1", stack: "demo" } });
