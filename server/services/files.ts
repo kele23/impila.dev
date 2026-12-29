@@ -4,6 +4,7 @@ import { log } from "../log";
 import { ValidationError } from "../util";
 import { isCanonicalComposeFile, isCanonicalRootFile, isReservedStackRootName } from "../../common/stack-file-policy";
 import type { StackService } from "./stacks";
+import { assertStackMutable, assertStackNameNotReserved } from "./managed-stack";
 
 /**
  * File APIs for the stack explorer. Everything is confined to
@@ -203,6 +204,7 @@ export class FileService {
 
     async writeStackDataChunk(stackName: string, relPath: unknown, offset: unknown, data: unknown): Promise<{ size: number }> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "modified");
         if (typeof relPath !== "string" || relPath === "" || relPath.endsWith("/") || relPath.includes("\0")) {
             throw new FileApiError("invalidName", "Invalid file path");
         }
@@ -269,6 +271,7 @@ export class FileService {
 
     async ensureStackDataDir(stackName: string, relPath: unknown): Promise<void> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "modified");
         if (typeof relPath !== "string" || relPath === "" || relPath.includes("\0")) {
             throw new FileApiError("invalidName", "Invalid folder path");
         }
@@ -320,6 +323,7 @@ export class FileService {
         actor: FileActor,
     ): Promise<{ mtimeMs: number; size: number; canonical: boolean }> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "modified");
         const rel = String(relPath ?? "");
         const file = await resolveSafe(root, rel);
         if (typeof content !== "string") {
@@ -350,6 +354,7 @@ export class FileService {
 
     async create(stackName: string, relPath: unknown, actor: FileActor): Promise<void> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "modified");
         const rel = String(relPath ?? "");
         if (rel === "" || rel.endsWith("/")) {
             throw new FileApiError("invalidName", "Missing file name");
@@ -374,6 +379,7 @@ export class FileService {
 
     async rename(stackName: string, fromRel: unknown, toRel: unknown, actor: FileActor): Promise<void> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "modified");
         const from = String(fromRel ?? "");
         const to = String(toRel ?? "");
         if (from === "" || to === "" || to.endsWith("/") || to.includes("..")) {
@@ -396,6 +402,7 @@ export class FileService {
 
     async delete(stackName: string, relPath: unknown, actor: FileActor): Promise<void> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "modified");
         const rel = String(relPath ?? "");
         if (rel === "") {
             throw new FileApiError("invalidName", "Missing path");
@@ -434,6 +441,7 @@ export class FileService {
      */
     async importStack(stackName: string, files: unknown, actor: FileActor): Promise<void> {
         const root = this.stackRoot(stackName);
+        assertStackNameNotReserved(stackName);
         if (typeof files !== "object" || files === null || Array.isArray(files)) {
             throw new FileApiError("invalidPayload", "Files must be an object");
         }
@@ -502,6 +510,7 @@ export class FileService {
     /** Remove a stack directory without running Docker (used to roll back an import). */
     async removeStackDir(stackName: string): Promise<void> {
         const root = this.stackRoot(stackName);
+        assertStackMutable(root, "deleted");
         await fsAsync.rm(root, { recursive: true, force: true });
     }
 

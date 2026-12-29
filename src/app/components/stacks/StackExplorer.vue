@@ -51,6 +51,7 @@
                 >
                     <span class="status-dot" :class="'tone-' + toneFor(stack.status)" aria-hidden="true"></span>
                     <span class="s-name">{{ stack.name }}</span>
+                    <BaseBadge v-if="stack.managedKind != null" tone="accent">{{ $t("stacks.managedBadge") }}</BaseBadge>
                     <span v-if="stack.tags?.length" class="s-tags">
                         <span v-for="tag in stack.tags" :key="tag" class="s-tag">{{ tag }}</span>
                     </span>
@@ -78,6 +79,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
+import BaseBadge from "../ui/BaseBadge.vue";
 import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 import { nodes } from "../../stores/nodes";

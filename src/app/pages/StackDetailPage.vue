@@ -12,10 +12,11 @@
                             <div class="m-detail-top">
                                 <h1>{{ stackName }}</h1>
                                 <StackStatusChip :status="stack.status" />
+                                <BaseBadge v-if="isManagedStack" tone="accent">{{ $t("stacks.managedBadge") }}</BaseBadge>
                                 <BaseBadge v-for="tag in stack.tags ?? []" :key="tag" tone="neutral">{{ tag }}</BaseBadge>
                                 <span class="m-head-spacer"></span>
                                 <StackOverflowMenu
-                                    v-if="canOperate"
+                                    v-if="canOperate && !isManagedStack"
                                     :disabled="busy"
                                     @deploy-build="onDeploy(true)"
                                     @update="onUpdate"
@@ -37,7 +38,7 @@
                                     <BackupStatusBadge :status="backupStatus" data-cy="stack-backup-status" />
                                 </template>
                                 <BaseButton
-                                    v-if="isAdmin"
+                                    v-if="isAdmin && !isManagedStack"
                                     size="sm"
                                     variant="ghost"
                                     icon="edit"
@@ -77,17 +78,18 @@
                                     :stack="stack"
                                     :services="serviceStatusMap"
                                     :docker-stats="stats"
-                                    :busy="busy || !canOperate"
+                                    :busy="busy || !canOperate || isManagedStack"
                                     :loading="loading && serviceCount === 0"
                                     @start-service="onServiceAction('start', $event)"
                                     @stop-service="onServiceAction('stop', $event)"
                                     @restart-service="onServiceAction('restart', $event)"
                                 />
                                 <div v-if="composeMounted" v-show="activeTab === 'compose'" class="compose-panel">
-                                    <StackComposeTab :stack="stack" />
+                                    <StackComposeTab :stack="stack" :read-only="isManagedStack" />
                                 </div>
                                 <StackLogsTab v-if="activeTab === 'logs'" :stack="stack" />
                                 <StackTerminalTab v-if="activeTab === 'terminal'" :stack="stack" />
+                                <StackGatewayTab v-if="activeTab === 'balancing'" :stack="stack" :endpoint="endpoint" />
                                 <StackOpsTab v-if="activeTab === 'ops' && isAdmin" :stack="stack" :endpoint="endpoint" />
                             </div>
                         </template>
@@ -110,7 +112,12 @@
                         </template>
                     </div>
                 </div>
-                <div v-if="stack && canOperate" class="m-actionbar" role="group" :aria-label="$t('stacks.header.actions')">
+                <div
+                    v-if="stack && canOperate && !isManagedStack"
+                    class="m-actionbar"
+                    role="group"
+                    :aria-label="$t('stacks.header.actions')"
+                >
                     <BaseButton
                         class="m-action"
                         variant="primary"
@@ -165,10 +172,11 @@
                             <div class="sh-title">
                                 <h1>{{ stackName }}</h1>
                                 <StackStatusChip :status="stack.status" />
+                                <BaseBadge v-if="isManagedStack" tone="accent">{{ $t("stacks.managedBadge") }}</BaseBadge>
                                 <BaseBadge v-if="endpointLabel" tone="neutral">{{ endpointLabel }}</BaseBadge>
                                 <BaseBadge v-for="tag in stack.tags ?? []" :key="tag" tone="neutral">{{ tag }}</BaseBadge>
                                 <BaseButton
-                                    v-if="isAdmin"
+                                    v-if="isAdmin && !isManagedStack"
                                     size="sm"
                                     variant="ghost"
                                     icon="edit"
@@ -194,7 +202,7 @@
                                 </template>
                             </div>
                         </div>
-                        <div v-if="canOperate" class="sh-actions">
+                        <div v-if="canOperate && !isManagedStack" class="sh-actions">
                             <BaseButton variant="primary" icon="play" :loading="deploying" :disabled="busy" @click="onDeploy(false)">
                                 {{ $t("deployStack") }}
                             </BaseButton>
@@ -270,17 +278,18 @@
                                 :stack="stack"
                                 :services="serviceStatusMap"
                                 :docker-stats="stats"
-                                :busy="busy || !canOperate"
+                                :busy="busy || !canOperate || isManagedStack"
                                 :loading="loading && serviceCount === 0"
                                 @start-service="onServiceAction('start', $event)"
                                 @stop-service="onServiceAction('stop', $event)"
                                 @restart-service="onServiceAction('restart', $event)"
                             />
                             <div v-if="composeMounted" v-show="activeTab === 'compose'" class="compose-panel">
-                                <StackComposeTab :stack="stack" />
+                                <StackComposeTab :stack="stack" :read-only="isManagedStack" />
                             </div>
                             <StackLogsTab v-if="activeTab === 'logs'" :stack="stack" />
                             <StackTerminalTab v-if="activeTab === 'terminal'" :stack="stack" />
+                            <StackGatewayTab v-if="activeTab === 'balancing'" :stack="stack" :endpoint="endpoint" />
                             <StackOpsTab v-if="activeTab === 'ops' && isAdmin" :stack="stack" :endpoint="endpoint" />
                         </div>
                         <!--
@@ -371,6 +380,7 @@ import BaseSpinner from "../components/ui/BaseSpinner.vue";
 import BaseTabs from "../components/ui/BaseTabs.vue";
 import Icon from "../components/ui/Icon.vue";
 import StackComposeTab from "../components/stacks/StackComposeTab.vue";
+import StackGatewayTab from "../components/stacks/StackGatewayTab.vue";
 import StackLogsTab from "../components/stacks/StackLogsTab.vue";
 import StackOperationPanel from "../components/stacks/StackOperationPanel.vue";
 import StackOpsTab from "../components/stacks/StackOpsTab.vue";
@@ -396,7 +406,7 @@ import {
 import type { LocalComposeInput } from "../components/stacks/stackWorkspace";
 import type { BaseRes, MyAccessRes, ServiceStatusMap, StackInfo, TabItem } from "../lib/types";
 
-type TabKey = "services" | "compose" | "logs" | "terminal" | "ops";
+type TabKey = "services" | "compose" | "logs" | "terminal" | "ops" | "balancing";
 type ServiceActionKind = "start" | "stop" | "restart";
 
 interface ReadOperationBufferRes extends BaseRes {
@@ -437,7 +447,14 @@ const backupOpen = ref(false);
 const activeTab = computed<TabKey>(() => {
     const raw = route.query.tab;
     const value = Array.isArray(raw) ? raw[0] : raw;
-    if (value === "compose" || value === "logs" || value === "terminal" || value === "services" || value === "ops") {
+    if (
+        value === "compose" ||
+        value === "logs" ||
+        value === "terminal" ||
+        value === "services" ||
+        value === "ops" ||
+        value === "balancing"
+    ) {
         return value;
     }
     return "services";
@@ -458,6 +475,7 @@ const composePath = computed(() => (stack.value ? composeFilePath(stack.value) :
 const endpointLabel = computed(() => (endpoint.value ? nodeLabel(endpoint.value) : ""));
 const isActive = computed(() => stack.value?.status === RUNNING);
 const canManage = computed(() => stack.value?.isManagedByDockge === true);
+const isManagedStack = computed(() => stack.value?.managedKind != null);
 const isAdmin = computed(() => myAccess.value?.role === "admin");
 const canOperate = computed(() => canManage.value && canManageStack(myAccess.value, stack.value?.tags));
 
@@ -480,6 +498,11 @@ const tabs = computed<TabItem[]>(() => {
             icon: "list",
         },
         {
+            key: "balancing",
+            label: t("stacks.balancing.tab"),
+            icon: "sliders",
+        },
+        {
             key: "terminal",
             label: t("terminal"),
             icon: "terminal",
@@ -492,7 +515,8 @@ const tabs = computed<TabItem[]>(() => {
             icon: "sliders",
         });
     }
-    return canOperate.value ? all : all.filter((tab) => tab.key !== "terminal");
+    const visible = all.filter((tab) => tab.key !== "balancing" || (canOperate.value && !isManagedStack.value));
+    return canOperate.value && !isManagedStack.value ? visible : visible.filter((tab) => tab.key !== "terminal");
 });
 
 const now = ref(Date.now());
@@ -536,7 +560,7 @@ let offTerminalWrite: (() => void) | undefined;
 let offTerminalExit: (() => void) | undefined;
 
 function setTab(key: string): void {
-    if (key !== "services" && key !== "compose" && key !== "logs" && key !== "terminal" && key !== "ops") {
+    if (key !== "services" && key !== "compose" && key !== "logs" && key !== "terminal" && key !== "ops" && key !== "balancing") {
         return;
     }
     const query = {

@@ -19,6 +19,7 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     readStackFile: "read",
     listStackDataDir: "read",
     readStackDataChunk: "read",
+    getGatewayStatus: "read",
 
     // write
     deployStack: "write",
@@ -39,6 +40,8 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     writeStackDataChunk: "write",
     importStackFiles: "write",
     startImportedStack: "write",
+    saveGatewayRoute: "write",
+    deleteGatewayRoute: "write",
 
     // admin
     deleteStack: "admin",

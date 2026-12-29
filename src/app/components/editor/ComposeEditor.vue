@@ -93,7 +93,7 @@
                         <BaseButton
                             size="sm"
                             icon="save"
-                            :disabled="!canSave"
+                            :disabled="readOnly || !canSave"
                             :loading="activeStatus === 'saving'"
                             :title="t('explorer.saveHint')"
                             @click="saveActive()"
@@ -104,7 +104,7 @@
                             size="sm"
                             variant="ghost"
                             icon="code"
-                            :disabled="!activeIsYaml || formatBusy"
+                            :disabled="readOnly || !activeIsYaml || formatBusy"
                             :title="t('composeDiff.format')"
                             @click="formatActive()"
                         >
@@ -260,7 +260,9 @@ interface RenamedPayload {
 type SaveOutcome = "saved" | "conflict" | "failed" | "skipped";
 type StatusKind = "none" | "saved" | "unsaved" | "saving";
 
-const props = defineProps<{ stack: StackInfo }>();
+const props = withDefaults(defineProps<{ stack: StackInfo; readOnly?: boolean }>(), {
+    readOnly: false,
+});
 const { t } = useI18n();
 
 const tabs = reactive<EditorTab[]>([]);
@@ -726,6 +728,9 @@ async function closeFile(relPath: string): Promise<void> {
 }
 
 async function saveTab(relPath: string, overwrite = false): Promise<SaveOutcome> {
+    if (props.readOnly) {
+        return "skipped";
+    }
     const tab = tabs.find((open) => open.relPath === relPath);
     if (!tab || tab.loading || tab.saving) {
         return "skipped";
@@ -766,6 +771,9 @@ async function saveTab(relPath: string, overwrite = false): Promise<SaveOutcome>
 }
 
 function saveActive(): void {
+    if (props.readOnly) {
+        return;
+    }
     const tab = activeTab.value;
     if (tab) {
         void saveTab(tab.relPath);
@@ -841,6 +849,9 @@ async function overwriteConflict(): Promise<void> {
 }
 
 async function formatActive(): Promise<void> {
+    if (props.readOnly) {
+        return;
+    }
     const tab = activeTab.value;
     if (!tab || formatBusy.value || !isYamlFile(tab.relPath) || !editor) {
         return;
@@ -879,6 +890,9 @@ function onOutlineSelect(entry: OutlineEntry): void {
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
+    if (props.readOnly) {
+        return;
+    }
     if (!(event.ctrlKey || event.metaKey) || event.altKey) {
         return;
     }
@@ -981,6 +995,13 @@ watch(
     },
 );
 
+watch(
+    () => props.readOnly,
+    (readOnly) => {
+        editor?.updateOptions({ readOnly, domReadOnly: readOnly });
+    },
+);
+
 onMounted(() => {
     applyComposeEditorTheme(theme.resolvedMode);
     const host = editorHost.value;
@@ -991,6 +1012,8 @@ onMounted(() => {
     editor = monaco.editor.create(host, {
         model: blankModel,
         ariaLabel: t("editor.editorAria", { name: stackName.value }),
+        readOnly: props.readOnly,
+        domReadOnly: props.readOnly,
         automaticLayout: true,
         minimap: { enabled: false },
         scrollBeyondLastLine: false,
@@ -1037,7 +1060,7 @@ onMounted(() => {
         contextMenuGroupId: "1_modification",
         contextMenuOrder: 1.2,
         run: (instance) => {
-            if (instance.getModel()?.getLanguageId() === "yaml") {
+            if (!props.readOnly && instance.getModel()?.getLanguageId() === "yaml") {
                 void formatActive();
             }
         },

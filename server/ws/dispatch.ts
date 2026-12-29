@@ -8,6 +8,7 @@ import { mainHandlers } from "./handlers/auth-settings";
 import { fileHandlers } from "./handlers/files";
 import { peerHandlers } from "./handlers/peers";
 import { stackHandlers } from "./handlers/stacks";
+import { gatewayHandlers } from "./handlers/gateway";
 import { terminalHandlers } from "./handlers/terminals";
 import { tokenHandlers } from "./handlers/tokens";
 import { userHandlers } from "./handlers/users";
@@ -33,6 +34,7 @@ const topHandlers: Record<string, RpcHandler> = {
     ...oauthHandlers,
     ...stackMoveHandlers,
     ...opsHandlers,
+    ...gatewayHandlers,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
@@ -42,6 +44,7 @@ const agentHandlers: Record<string, RpcHandler> = {
     ...fileHandlers,
     ...snapshotHandlers,
     ...nodeOpsHandlers,
+    ...gatewayHandlers,
 };
 
 const PUBLIC_TOP_EVENTS = new Set([
@@ -86,6 +89,10 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "listApiTokens",
     "createApiToken",
     "revokeApiToken",
+    // Gateway handlers enforce per-stack view/manage grants inside the handler.
+    "getGatewayStatus",
+    "saveGatewayRoute",
+    "deleteGatewayRoute",
 ]);
 
 type StackAccessMode = "view" | "manage";
@@ -142,6 +149,9 @@ const AGENT_RULES: Record<string, AgentRule> = {
     // Not stack-scoped: active users only, filtered per stack inside the handler.
     listSnapshotStatus: { kind: "list" },
     // Node-local Ops settings and actions: admins can target a paired node.
+    getGatewayStatus: { kind: "stack", stackArg: 0, mode: "view" },
+    saveGatewayRoute: { kind: "stack", stackArg: 0, mode: "manage" },
+    deleteGatewayRoute: { kind: "stack", stackArg: 0, mode: "manage" },
     getOpsConfig: { kind: "admin" },
     setOpsConfig: { kind: "admin" },
     listAlertEvents: { kind: "admin" },

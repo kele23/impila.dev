@@ -23,6 +23,7 @@ import {
 } from "./port-inventory";
 import { applyPortRemap, applyPortRemapToFiles, parsePortRemapInput, type PortRemapTransfer } from "./port-remap";
 import { clearStackBackupState } from "./snapshot-jobs";
+import { isReservedStackName } from "./managed-stack";
 import { MIGRATION_RESTORE_EVENT } from "./snapshot-types";
 import { createStackSnapshot, deleteStackSnapshot } from "./snapshots";
 import { importAndStartStack, importStackFiles, removeImportedStack, startImportedStack } from "./stack-import";
@@ -447,6 +448,9 @@ async function verifySource(ctx: MoveContext, runtime: Runtime): Promise<void> {
         if (!stack.isManagedByDockge) {
             throw new StackMoveError("Source stack files are not managed in the stacks directory");
         }
+        if (stack.managedKind) {
+            throw new StackMoveError("Stacks managed by Impila cannot be moved");
+        }
         if (stack.getOperation("")) {
             throw new StackMoveError("A stack operation is already running on the source node");
         }
@@ -460,9 +464,12 @@ async function verifySource(ctx: MoveContext, runtime: Runtime): Promise<void> {
     if (!stack || typeof stack !== "object" || Array.isArray(stack)) {
         throw new StackMoveError("Source node returned an invalid stack description");
     }
-    const typed = stack as { isManagedByDockge?: unknown; operation?: unknown };
+    const typed = stack as { isManagedByDockge?: unknown; operation?: unknown; managedKind?: unknown };
     if (typed.isManagedByDockge === false) {
         throw new StackMoveError("Source stack files are not managed in the stacks directory");
+    }
+    if (typed.managedKind) {
+        throw new StackMoveError("Stacks managed by Impila cannot be moved");
     }
     if (typed.operation) {
         throw new StackMoveError("A stack operation is already running on the source node");
@@ -470,6 +477,9 @@ async function verifySource(ctx: MoveContext, runtime: Runtime): Promise<void> {
 }
 
 async function verifyTargetEmpty(ctx: MoveContext, runtime: Runtime): Promise<void> {
+    if (isReservedStackName(ctx.stackName)) {
+        throw new StackMoveError("Target stack name is reserved: " + ctx.stackName);
+    }
     if (!ctx.target) {
         try {
             await runtime.stackService.getStack(ctx.stackName);

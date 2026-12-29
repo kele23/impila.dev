@@ -39,6 +39,9 @@
                     <span class="msr-body">
                         <span class="msr-name">{{ stack.name }}</span>
                         <span class="msr-path mono">{{ stackDir(stack.name) }}</span>
+                        <span v-if="stack.managedKind != null" class="msr-managed">
+                            <BaseBadge tone="accent">{{ $t("stacks.managedBadge") }}</BaseBadge>
+                        </span>
                         <BackupStatusBadge
                             v-if="backupStatusLoaded"
                             class="msr-backup"
@@ -472,6 +475,11 @@ watch(
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.msr-managed {
+    display: block;
+    margin-top: 4px;
 }
 
 .msr-backup {

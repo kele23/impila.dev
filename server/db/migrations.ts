@@ -408,4 +408,32 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 10,
+        name: "gateway-routes",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS gateway_route (
+                    id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL DEFAULT 1,
+                    stack TEXT NOT NULL,
+                    service TEXT NOT NULL,
+                    target_port INTEGER NOT NULL,
+                    ingress_mode TEXT NOT NULL,
+                    hostnames TEXT NOT NULL DEFAULT '[]',
+                    listen_port INTEGER,
+                    health_path TEXT NOT NULL DEFAULT '/',
+                    health_interval_ms INTEGER NOT NULL DEFAULT 5000,
+                    health_timeout_ms INTEGER NOT NULL DEFAULT 2000,
+                    algorithm TEXT NOT NULL DEFAULT 'least_conn',
+                    tls_mode TEXT NOT NULL DEFAULT 'none',
+                    tls_cert_ref TEXT,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE UNIQUE INDEX IF NOT EXISTS index_gateway_route_stack_service ON gateway_route(stack, service);
+            `);
+        },
+    },
 ];

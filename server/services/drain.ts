@@ -150,6 +150,9 @@ async function preflightStack(
     if (!stack.isManagedByDockge) {
         return failed("Stack files are not managed in the stacks directory");
     }
+    if (stack.managedKind) {
+        return failed("Stacks managed by Impila cannot be moved");
+    }
     if (stack.getOperation("")) {
         return failed("A stack operation is already running on the source node");
     }
@@ -214,7 +217,7 @@ async function resolveCandidates(runtime: Runtime, userId: number, stackNames: u
     const stacks = await runtime.stackService.getStackList();
     const user = runtime.authz.requireUser(userId);
     const names = Array.from(stacks.values())
-        .filter((stack) => stack.isManagedByDockge && runtime.authz.canManageStack(user, "", stack.name))
+        .filter((stack) => stack.isManagedByDockge && !stack.managedKind && runtime.authz.canManageStack(user, "", stack.name))
         .map((stack) => stack.name)
         .sort((left, right) => left.localeCompare(right));
     return names;

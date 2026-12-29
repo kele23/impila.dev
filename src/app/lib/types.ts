@@ -278,6 +278,7 @@ export interface StackInfo {
     status: number;
     tags: string[];
     isManagedByDockge: boolean;
+    managedKind?: string | null;
     composeFileName: string;
     endpoint: string;
     operation: StackOperation | null;

@@ -53,6 +53,7 @@ interface ServiceEntry {
 interface OpsStack {
     path: string;
     isManagedByDockge: boolean;
+    managedKind?: string | null;
     status?: number;
     getOperation(endpoint: string): unknown;
     getComposeOptions(command: string, ...extraOptions: string[]): string[];
@@ -660,6 +661,10 @@ async function processStackPolicy(
     }
     if (!stack.isManagedByDockge) {
         log.debug("ops", "Skipping policy for unmanaged stack " + stackName);
+        return;
+    }
+    if (stack.managedKind) {
+        log.debug("ops", "Skipping policy for managed stack " + stackName);
         return;
     }
     if (stack.getOperation("")) {

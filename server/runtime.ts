@@ -8,6 +8,7 @@ import {
     ApiTokenRepository,
     AlertEventRepository,
     ConsoleAuditRepository,
+    GatewayRouteRepository,
     McpAuditRepository,
     NodeIdentityRepository,
     OAuthAuthorizationCodeRepository,
@@ -50,6 +51,8 @@ import { CheckVersion } from "./services/version";
 import { McpAuditService } from "./services/mcp-audit";
 import { SnapshotScheduler } from "./services/snapshot-scheduler";
 import { OpsScheduler } from "./services/ops-scheduler";
+import { GatewayService } from "./services/gateway";
+import { getLocalPortInventory } from "./services/port-inventory";
 import { SelfUpdateService } from "./services/self-update";
 import { detectDockerMode, type DockerMode } from "./services/docker";
 import { ClientSession, type WsPeerLike } from "./ws/session";
@@ -129,6 +132,7 @@ export class Runtime {
     readonly snapshotRuns: SnapshotRunRepository;
     readonly alertEvents: AlertEventRepository;
     readonly opsRuns: OpsRunRepository;
+    readonly gatewayRoutes: GatewayRouteRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
     readonly authz: AuthzService;
@@ -151,6 +155,7 @@ export class Runtime {
     readonly selfUpdate: SelfUpdateService;
     readonly snapshotScheduler: SnapshotScheduler;
     readonly opsScheduler: OpsScheduler;
+    readonly gateway: GatewayService;
     readonly sessions = new Map<string, ClientSession>();
     /** terminalName -> owning endpoint/stack for cross-instance terminal authorization. */
     readonly terminalStacks = new Map<string, { endpoint: string; stackName: string }>();
@@ -194,6 +199,7 @@ export class Runtime {
         this.snapshotRuns = new SnapshotRunRepository(this.database);
         this.alertEvents = new AlertEventRepository(this.database);
         this.opsRuns = new OpsRunRepository(this.database);
+        this.gatewayRoutes = new GatewayRouteRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo, config.sessionTtlHours * 60 * 60);
@@ -233,6 +239,14 @@ export class Runtime {
         this.selfUpdate = new SelfUpdateService(this);
         this.snapshotScheduler = new SnapshotScheduler(this);
         this.opsScheduler = new OpsScheduler(this);
+        this.gateway = new GatewayService({
+            stacksDir: config.stacksDir,
+            version: this.packageVersion,
+            repo: this.gatewayRoutes,
+            settings: this.settings,
+            stackService: this.stackService,
+            inventory: (options) => getLocalPortInventory(this, options),
+        });
     }
 
     get stacksDir() {
@@ -375,6 +389,9 @@ export class Runtime {
         });
         this.snapshotScheduler.startInterval();
         this.opsScheduler.startInterval();
+        void this.gateway.start().catch((error) => {
+            log.error("gateway", error);
+        });
 
         if (isDev) {
             this.devTerminalInterval = setInterval(() => {
@@ -740,6 +757,9 @@ export class Runtime {
         this.checkVersion.stopInterval();
         this.snapshotScheduler.stopInterval();
         this.opsScheduler.stopInterval();
+        void this.gateway.stop().catch((error) => {
+            log.error("gateway", error);
+        });
         this.settings.stopCacheCleaner();
 
         // Close connected browser sessions first.

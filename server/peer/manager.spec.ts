@@ -599,7 +599,7 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(68);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(71);
     });
 
     it("covers every stack, file, snapshot, terminal and inventory handler with a scope", () => {

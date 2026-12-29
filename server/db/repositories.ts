@@ -1573,3 +1573,166 @@ export class OpsRunRepository {
         return this.db.get<OpsRunRow>("SELECT * FROM ops_run WHERE stack_name = ? ORDER BY started_at DESC, id DESC LIMIT 1", [stackName]);
     }
 }
+
+export interface GatewayRouteRow {
+    id: string;
+    enabled: number;
+    stack: string;
+    service: string;
+    target_port: number;
+    ingress_mode: string;
+    hostnames: string;
+    listen_port: number | null;
+    health_path: string;
+    health_interval_ms: number;
+    health_timeout_ms: number;
+    algorithm: string;
+    tls_mode: string;
+    tls_cert_ref: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export class GatewayRouteRepository {
+    constructor(private db: Database) {}
+
+    list(): GatewayRouteRow[] {
+        return this.db.all<GatewayRouteRow>("SELECT * FROM gateway_route ORDER BY created_at ASC, id ASC");
+    }
+
+    listByStack(stack: string): GatewayRouteRow[] {
+        return this.db.all<GatewayRouteRow>("SELECT * FROM gateway_route WHERE stack = ? ORDER BY created_at ASC, id ASC", [stack]);
+    }
+
+    findById(id: string): GatewayRouteRow | undefined {
+        return this.db.get<GatewayRouteRow>("SELECT * FROM gateway_route WHERE id = ?", [id]);
+    }
+
+    findByStackService(stack: string, service: string): GatewayRouteRow | undefined {
+        return this.db.get<GatewayRouteRow>("SELECT * FROM gateway_route WHERE stack = ? AND service = ?", [stack, service]);
+    }
+
+    insert(row: {
+        id: string;
+        enabled: boolean;
+        stack: string;
+        service: string;
+        targetPort: number;
+        ingressMode: string;
+        hostnames: string;
+        listenPort: number | null;
+        healthPath: string;
+        healthIntervalMs: number;
+        healthTimeoutMs: number;
+        algorithm: string;
+        tlsMode: string;
+        tlsCertRef: string | null;
+        createdAt: string;
+        updatedAt: string;
+    }): GatewayRouteRow {
+        this.db.run(
+            "INSERT INTO gateway_route (id, enabled, stack, service, target_port, ingress_mode, hostnames, listen_port, " +
+                "health_path, health_interval_ms, health_timeout_ms, algorithm, tls_mode, tls_cert_ref, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.id,
+                row.enabled ? 1 : 0,
+                row.stack,
+                row.service,
+                row.targetPort,
+                row.ingressMode,
+                row.hostnames,
+                row.listenPort,
+                row.healthPath,
+                row.healthIntervalMs,
+                row.healthTimeoutMs,
+                row.algorithm,
+                row.tlsMode,
+                row.tlsCertRef,
+                row.createdAt,
+                row.updatedAt,
+            ],
+        );
+        return this.findById(row.id) as GatewayRouteRow;
+    }
+
+    update(
+        id: string,
+        patch: {
+            enabled?: boolean;
+            targetPort?: number;
+            ingressMode?: string;
+            hostnames?: string;
+            listenPort?: number | null;
+            healthPath?: string;
+            healthIntervalMs?: number;
+            healthTimeoutMs?: number;
+            algorithm?: string;
+            tlsMode?: string;
+            tlsCertRef?: string | null;
+            updatedAt: string;
+        },
+    ): GatewayRouteRow | undefined {
+        const sets = ["updated_at = ?"];
+        const params: DbParams = [patch.updatedAt];
+        if (patch.enabled !== undefined) {
+            sets.push("enabled = ?");
+            params.push(patch.enabled ? 1 : 0);
+        }
+        if (patch.targetPort !== undefined) {
+            sets.push("target_port = ?");
+            params.push(patch.targetPort);
+        }
+        if (patch.ingressMode !== undefined) {
+            sets.push("ingress_mode = ?");
+            params.push(patch.ingressMode);
+        }
+        if (patch.hostnames !== undefined) {
+            sets.push("hostnames = ?");
+            params.push(patch.hostnames);
+        }
+        if (patch.listenPort !== undefined) {
+            sets.push("listen_port = ?");
+            params.push(patch.listenPort);
+        }
+        if (patch.healthPath !== undefined) {
+            sets.push("health_path = ?");
+            params.push(patch.healthPath);
+        }
+        if (patch.healthIntervalMs !== undefined) {
+            sets.push("health_interval_ms = ?");
+            params.push(patch.healthIntervalMs);
+        }
+        if (patch.healthTimeoutMs !== undefined) {
+            sets.push("health_timeout_ms = ?");
+            params.push(patch.healthTimeoutMs);
+        }
+        if (patch.algorithm !== undefined) {
+            sets.push("algorithm = ?");
+            params.push(patch.algorithm);
+        }
+        if (patch.tlsMode !== undefined) {
+            sets.push("tls_mode = ?");
+            params.push(patch.tlsMode);
+        }
+        if (patch.tlsCertRef !== undefined) {
+            sets.push("tls_cert_ref = ?");
+            params.push(patch.tlsCertRef);
+        }
+        params.push(id);
+        this.db.run(`UPDATE gateway_route SET ${sets.join(", ")} WHERE id = ?`, params);
+        return this.findById(id);
+    }
+
+    delete(id: string): boolean {
+        return this.db.run("DELETE FROM gateway_route WHERE id = ?", [id]).changes > 0;
+    }
+
+    deleteByStack(stack: string): number {
+        return this.db.run("DELETE FROM gateway_route WHERE stack = ?", [stack]).changes;
+    }
+
+    deleteByStackService(stack: string, service: string): boolean {
+        return this.db.run("DELETE FROM gateway_route WHERE stack = ? AND service = ?", [stack, service]).changes > 0;
+    }
+}

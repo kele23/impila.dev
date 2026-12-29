@@ -477,6 +477,7 @@
         "containerCount": "{count} container | {count} containers",
         "stackCount": "{count} stack | {count} stacks",
         "loading": "Loading stack…",
+        "managedBadge": "Managed by Impila",
         "status": {
             "running": "running",
             "unknown": "unknown",
@@ -497,6 +498,121 @@
             "ops": "Ops",
             "liveUpdated": "Live updated {seconds}s ago",
             "liveUpdatedNow": "Live updated just now"
+        },
+        "balancing": {
+            "tab": "Balancing",
+            "title": "Load balancing",
+            "description": "Route traffic to this stack's services through the Impila managed gateway.",
+            "loading": "Loading gateway status…",
+            "refresh": "Refresh",
+            "gateway": {
+                "title": "Gateway",
+                "running": "Running",
+                "stopped": "Stopped",
+                "notCreated": "Not created yet",
+                "disabled": "Gateway disabled",
+                "image": "Image",
+                "httpPort": "HTTP port",
+                "httpsPort": "HTTPS port",
+                "portPool": "Dedicated port pool",
+                "portPoolEmpty": "None",
+                "version": "Version"
+            },
+            "services": {
+                "title": "Services",
+                "empty": "No services",
+                "emptyHint": "This stack does not define any services yet.",
+                "containerPorts": "Container ports",
+                "notBalanced": "Not balanced",
+                "disabled": "Disabled",
+                "active": "Active",
+                "ingress": "Ingress",
+                "port": "Port {port}",
+                "healthPath": "Health path",
+                "algorithm": "Algorithm",
+                "tlsMode": "TLS mode",
+                "targetPort": "Target port",
+                "targets": "Targets",
+                "noTargets": "No targets detected yet.",
+                "requests": "Requests",
+                "fails": "Fails",
+                "applied": "Applied",
+                "notApplied": "Not applied"
+            },
+            "actions": {
+                "balance": "Balance",
+                "edit": "Edit",
+                "delete": "Delete",
+                "save": "Save route",
+                "cancel": "Cancel",
+                "enabled": "Enabled",
+                "toggle": "Enable balancing for {service}"
+            },
+            "fields": {
+                "ingressMode": "Ingress mode",
+                "ingressHostname": "Hostname (shared 80/443)",
+                "ingressPort": "Dedicated port",
+                "hostnames": "Hostnames",
+                "hostnamesHint": "Separate multiple hostnames with commas or new lines.",
+                "listenPort": "Dedicated port",
+                "listenPortAutomatic": "Automatic",
+                "targetPort": "Target port",
+                "healthPath": "Health path",
+                "healthInterval": "Health interval (seconds)",
+                "healthTimeout": "Health timeout (seconds)",
+                "algorithm": "Load balancing algorithm",
+                "tlsMode": "TLS mode",
+                "tlsAcmeHint": "Managed ACME requires the gateway to listen on ports 80 and 443.",
+                "tlsPortHint": "Dedicated port routes support only None or External TLS.",
+                "enabled": "Enabled",
+                "enabledHint": "Disabled routes keep their settings but do not receive traffic."
+            },
+            "options": {
+                "algorithmLeastConn": "Least connections",
+                "algorithmRoundRobin": "Round robin",
+                "tlsNone": "None",
+                "tlsExternal": "External",
+                "tlsAcme": "Managed ACME"
+            },
+            "health": {
+                "healthy": "Healthy",
+                "unhealthy": "Unhealthy",
+                "unknown": "Unknown"
+            },
+            "modal": {
+                "createTitle": "Balance {service}",
+                "editTitle": "Edit route for {service}",
+                "description": "Send traffic for this service through the managed gateway."
+            },
+            "errors": {
+                "load": "Could not load the gateway status.",
+                "save": "Could not save the balancing route.",
+                "delete": "Could not delete the balancing route.",
+                "toggle": "Could not update the balancing route.",
+                "hostnamesRequired": "Enter at least one hostname.",
+                "hostnamesInvalid": "Invalid hostname: {host}",
+                "hostnamesTooMany": "At most {max} hostnames are allowed.",
+                "targetPort": "Target port must be an integer between 1 and 65535.",
+                "healthPath": "Health path must start with / and contain no spaces.",
+                "healthInterval": "Health interval must be between {min} and {max} seconds.",
+                "healthTimeout": "Health timeout must be between {min} and {max} seconds.",
+                "healthTimeoutTooLong": "Health timeout must not exceed the health interval.",
+                "listenPortInvalid": "Dedicated port must be an integer between 1 and 65535.",
+                "listenPortNotInPool": "Choose a port from the gateway port pool.",
+                "listenPortUsed": "That port is already used by another route.",
+                "acmeUnavailable": "Managed ACME requires hostname ingress and gateway ports 80 and 443.",
+                "tlsPortUnsupported": "Dedicated port routes support only None or External TLS."
+            },
+            "confirm": {
+                "deleteTitle": "Delete balancing route",
+                "deleteBody": "Delete the balancing route for {service}? Traffic will stop being routed to it."
+            },
+            "toasts": {
+                "saved": "Balancing route saved.",
+                "deleted": "Balancing route deleted.",
+                "enabled": "Balancing route enabled.",
+                "disabled": "Balancing route disabled."
+            }
         },
         "services": {
             "tableLabel": "Services",

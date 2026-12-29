@@ -22,6 +22,7 @@ import {
 } from "./port-inventory";
 import { applyPortRemap, parsePortRemapCarriedEnvironment, parsePortRemapInput, resolvePortRemapEnvironment } from "./port-remap";
 import { ownContainerIdCandidates } from "./self-stack";
+import { isReservedStackName, readManagedStackMarker } from "./managed-stack";
 import { withStackLocks } from "./stack-locks";
 import {
     SNAPSHOT_CHUNK_BYTES,
@@ -1557,6 +1558,9 @@ export async function createStackSnapshot(
         if (!stack.isManagedByDockge) {
             throw new SnapshotError("Stack is not managed by Impila: " + stackName);
         }
+        if (readManagedStackMarker(stack.path)) {
+            throw new SnapshotError("Stacks managed by Impila cannot be snapshotted or restored: " + stackName);
+        }
         if (stack.getOperation("")) {
             throw new SnapshotError("Another compose operation is already running for stack " + stackName);
         }
@@ -1741,7 +1745,12 @@ interface RestoreSnapshotIntoStackInput {
 }
 
 function assertRestorableTargetName(targetStackName: string): void {
-    if (RESERVED_STACK_ROOT_NAMES.has(targetStackName) || targetStackName === "global.env" || targetStackName === "dockge") {
+    if (
+        isReservedStackName(targetStackName) ||
+        RESERVED_STACK_ROOT_NAMES.has(targetStackName) ||
+        targetStackName === "global.env" ||
+        targetStackName === "dockge"
+    ) {
         throw new SnapshotError("Target stack name is reserved: " + targetStackName);
     }
 }
@@ -2053,6 +2062,9 @@ export async function restoreSnapshotInPlace(
         throw new SnapshotError("start must be a boolean");
     }
     const start = input.start !== false;
+    if (readManagedStackMarker(path.join(runtime.config.stacksDir, stackName))) {
+        throw new SnapshotError("Stacks managed by Impila cannot be restored in place: " + stackName);
+    }
     const nodeId = localNodeId(runtime);
     const store = createLocalStoreClient(runtime.config.backupDir, nodeId);
     const run = async (): Promise<{ stackName: string }> => {
@@ -2071,6 +2083,9 @@ export async function restoreSnapshotInPlace(
         }
         if (!stack.isManagedByDockge) {
             throw new SnapshotError("Stack is not managed by Impila: " + stackName);
+        }
+        if (readManagedStackMarker(stack.path)) {
+            throw new SnapshotError("Stacks managed by Impila cannot be snapshotted or restored: " + stackName);
         }
         if (stack.getOperation("")) {
             throw new SnapshotError("Another compose operation is already running for stack " + stackName);

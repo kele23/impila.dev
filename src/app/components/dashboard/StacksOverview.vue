@@ -46,6 +46,7 @@
                 <span class="ds-dot" :class="'tone-' + dotTone(stack.status)" aria-hidden="true"></span>
                 <span class="ds-name">{{ stack.name }}</span>
                 <span v-if="stack.composeFileName" class="ds-file mono">{{ stack.composeFileName }}</span>
+                <BaseBadge v-if="stack.managedKind != null" tone="accent">{{ $t("stacks.managedBadge") }}</BaseBadge>
                 <BaseBadge :tone="chipTone(stack.status)" dot>{{ statusLabel(stack.status) }}</BaseBadge>
                 <Icon name="chevron-right" :size="14" class="ds-chev" />
             </RouterLink>

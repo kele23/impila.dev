@@ -130,6 +130,9 @@ export async function runStackExec(
     options: { service: string; command: string; timeoutMs?: number },
     runner: CommandRunner = runCommand,
 ): Promise<OperationResult> {
+    if (stack.managedKind) {
+        throw new McpToolError("validation", "Stacks managed by Impila cannot be modified.");
+    }
     const args = stack.getComposeOptions("exec", "-T", options.service, "sh", "-lc", options.command);
     const result = await runner("docker", args, {
         cwd: stack.path,

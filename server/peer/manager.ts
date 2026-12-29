@@ -18,6 +18,7 @@ import { log } from "../log";
 import type { ClientSession } from "../ws/session";
 import type { RpcContext, RpcHandler } from "../ws/context";
 import { stackHandlers } from "../ws/handlers/stacks";
+import { gatewayHandlers } from "../ws/handlers/gateway";
 import { fileHandlers } from "../ws/handlers/files";
 import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
@@ -716,6 +717,7 @@ export class PeerManager {
         }
         const handler: RpcHandler | undefined =
             stackHandlers[event] ??
+            gatewayHandlers[event] ??
             fileHandlers[event] ??
             stackDataHandlers[event] ??
             stackImportHandlers[event] ??

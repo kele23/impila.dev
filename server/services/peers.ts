@@ -10,8 +10,15 @@ export type PeerStatus = "online" | "connecting" | "offline";
 export const PEER_CAPABILITY_MOVE_V2 = "move-v2";
 /** Capability advertised by peers that expose a host port inventory. */
 export const PEER_CAPABILITY_PORT_INVENTORY = "port-inventory-v1";
+/** Capability advertised by peers that run the managed gateway RPC surface. */
+export const PEER_CAPABILITY_GATEWAY = "gateway-v1";
 /** Local capabilities advertised in the tunnel info frame. */
-export const PEER_CAPABILITIES: string[] = ["snapshot-store", PEER_CAPABILITY_MOVE_V2, PEER_CAPABILITY_PORT_INVENTORY];
+export const PEER_CAPABILITIES: string[] = [
+    "snapshot-store",
+    PEER_CAPABILITY_MOVE_V2,
+    PEER_CAPABILITY_PORT_INVENTORY,
+    PEER_CAPABILITY_GATEWAY,
+];
 
 export interface PeerInfo {
     nodeId: string;

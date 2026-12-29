@@ -1,0 +1,895 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import * as path from "node:path";
+import {
+    GATEWAY_DEFAULT_ALGORITHM,
+    GATEWAY_DEFAULT_HEALTH_INTERVAL_MS,
+    GATEWAY_DEFAULT_HEALTH_PATH,
+    GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
+    GATEWAY_DEFAULT_TLS_MODE,
+    GATEWAY_MAX_HEALTH_INTERVAL_MS,
+    GATEWAY_MAX_HEALTH_TIMEOUT_MS,
+    GATEWAY_MAX_HOSTNAMES,
+    GATEWAY_MIN_HEALTH_INTERVAL_MS,
+    GATEWAY_MIN_HEALTH_TIMEOUT_MS,
+    GATEWAY_STACK_NAME,
+    gatewayUpstreamKey,
+    isGatewayAlgorithm,
+    isGatewayPort,
+    isGatewayTlsMode,
+    normalizeGatewayHealthPath,
+    normalizeGatewayHostnames,
+    type GatewayAlgorithm,
+    type GatewayIngressMode,
+    type GatewayRoute,
+    type GatewayRouteStatus,
+    type GatewayServicePorts,
+    type GatewaySettings,
+    type GatewayStackStatus,
+    type GatewayStatus,
+    type GatewayTarget,
+    type GatewayTargetHealth,
+    type GatewayTlsMode,
+} from "../../common/gateway";
+import { normalizeIngressHost } from "../../common/ports";
+import type { GatewayRouteRepository, GatewayRouteRow } from "../db/repositories";
+import { log } from "../log";
+import { ValidationError } from "../util";
+import { runCommand } from "./commands";
+import { DockerEventsWatcher } from "./gateway-events";
+import { renderGatewayConfig } from "./gateway-config";
+import { getGatewaySettings, saveGatewaySettings } from "./gateway-settings";
+import {
+    allocateGatewayPorts,
+    GATEWAY_DEFAULT_NETWORK,
+    GatewayStack,
+    type GatewayContainerInfo,
+    type GatewayRuntime,
+    type GatewayUpstreamCounters,
+} from "./gateway-stack";
+import {
+    composeServiceExists,
+    detectComposeServicePorts,
+    discoverRouteTargets,
+    type DiscoverRouteTargetsInput,
+    type RouteTargetSelection,
+} from "./gateway-targets";
+import { readManagedStackMarker } from "./managed-stack";
+import type { PortInventorySnapshot } from "./port-inventory";
+import type { SettingsService } from "./settings";
+import type { StackService } from "./stacks";
+
+export interface GatewayServiceOptions {
+    stacksDir: string;
+    version: string;
+    repo: GatewayRouteRepository;
+    settings: SettingsService;
+    stackService: StackService;
+    inventory: (options?: { fresh?: boolean }) => Promise<PortInventorySnapshot>;
+    runtime?: GatewayRuntime;
+    discover?: (input: DiscoverRouteTargetsInput) => Promise<RouteTargetSelection>;
+    /** Disable the docker events watcher (tests, hosts without docker events). */
+    watchEvents?: boolean;
+    eventDebounceMs?: number;
+    resyncIntervalMs?: number;
+    probeCacheTtlMs?: number;
+    now?: () => number;
+}
+
+function messageOf(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
+}
+
+function tail(text: string, max: number): string {
+    const trimmed = text.trim();
+    return trimmed.length <= max ? trimmed : trimmed.slice(trimmed.length - max);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireRecord(value: unknown, label: string): Record<string, unknown> {
+    if (!isRecord(value)) {
+        throw new ValidationError(label + " must be an object");
+    }
+    return value;
+}
+
+function requireNonEmptyString(value: unknown, name: string): string {
+    if (typeof value !== "string" || value.trim().length === 0) {
+        throw new ValidationError(`${name} must be a non-empty string`);
+    }
+    return value.trim();
+}
+
+function optionalString(value: unknown): string | undefined {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+    if (typeof value !== "string") {
+        throw new ValidationError("Route id must be a string");
+    }
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+}
+
+function requireInteger(value: unknown, name: string, min: number, max: number): number {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+        throw new ValidationError(`${name} must be an integer between ${min} and ${max}`);
+    }
+    return value;
+}
+
+function requireBoolean(value: unknown, name: string): boolean {
+    if (typeof value !== "boolean") {
+        throw new ValidationError(`${name} must be a boolean`);
+    }
+    return value;
+}
+
+function parseHostnamesJson(raw: string): string[] {
+    try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            return parsed.filter((value): value is string => typeof value === "string");
+        }
+    } catch {
+        // Fall through to an empty list; the route will be reported as invalid ingress when applied.
+    }
+    return [];
+}
+
+export function gatewayRouteFromRow(row: GatewayRouteRow): GatewayRoute {
+    const ingressMode: GatewayIngressMode = row.ingress_mode === "port" ? "port" : "hostname";
+    const algorithm: GatewayAlgorithm = isGatewayAlgorithm(row.algorithm) ? row.algorithm : GATEWAY_DEFAULT_ALGORITHM;
+    const tlsMode: GatewayTlsMode = isGatewayTlsMode(row.tls_mode) ? row.tls_mode : "none";
+    return {
+        id: row.id,
+        enabled: row.enabled === 1,
+        stack: row.stack,
+        service: row.service,
+        targetPort: row.target_port,
+        ingressMode,
+        hostnames: parseHostnamesJson(row.hostnames),
+        listenPort: row.listen_port,
+        healthPath: row.health_path,
+        healthIntervalMs: row.health_interval_ms,
+        healthTimeoutMs: row.health_timeout_ms,
+        algorithm,
+        tlsMode,
+        tlsCertRef: row.tls_cert_ref,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+    };
+}
+
+/** Collect every host TCP port in use by stacks other than the managed gateway. */
+export function hostPortsFromInventory(snapshot: PortInventorySnapshot, excludeStack?: string): Set<number> {
+    const ports = new Set<number>();
+    for (const entry of snapshot.entries) {
+        if (excludeStack && entry.stackName === excludeStack) {
+            continue;
+        }
+        for (let port = entry.hostStart; port <= entry.hostEnd; port++) {
+            ports.add(port);
+        }
+    }
+    return ports;
+}
+
+function hostPortOwner(snapshot: PortInventorySnapshot, port: number): string | null {
+    for (const entry of snapshot.entries) {
+        if (entry.stackName === GATEWAY_STACK_NAME || entry.protocol !== "tcp") {
+            continue;
+        }
+        if (entry.hostStart <= port && port <= entry.hostEnd) {
+            return `${entry.stackName}/${entry.service}`;
+        }
+    }
+    return null;
+}
+
+/** Orchestrates gateway route persistence, target discovery, Caddy config and reloads. */
+export class GatewayService {
+    private readonly stacksDir: string;
+    private readonly version: string;
+    private readonly repo: GatewayRouteRepository;
+    private readonly settingsService: SettingsService;
+    private readonly stackService: StackService;
+    private readonly inventory: (options?: { fresh?: boolean }) => Promise<PortInventorySnapshot>;
+    private readonly runtime: GatewayRuntime;
+    private readonly discover: (input: DiscoverRouteTargetsInput) => Promise<RouteTargetSelection>;
+    private readonly eventDebounceMs: number;
+    private readonly resyncIntervalMs: number;
+    private readonly probeCacheTtlMs: number;
+    private readonly now: () => number;
+    private readonly watcher: DockerEventsWatcher | null = null;
+    private started = false;
+    private stopped = false;
+    private queue: Promise<void> = Promise.resolve();
+    private eventTimer: ReturnType<typeof setTimeout> | null = null;
+    private resyncTimer: ReturnType<typeof setInterval> | null = null;
+    private appliedRouteIds = new Set<string>();
+    private gatewayError: string | null = null;
+    private needsReload = false;
+    private probeCache = new Map<string, { at: number; health: GatewayTargetHealth }>();
+
+    constructor(options: GatewayServiceOptions) {
+        this.stacksDir = options.stacksDir;
+        this.version = options.version;
+        this.repo = options.repo;
+        this.settingsService = options.settings;
+        this.stackService = options.stackService;
+        this.inventory = options.inventory;
+        this.runtime = options.runtime ?? new GatewayStack(options.stacksDir);
+        this.discover = options.discover ?? ((input) => discoverRouteTargets(runCommand, input));
+        this.eventDebounceMs = options.eventDebounceMs ?? 500;
+        this.resyncIntervalMs = options.resyncIntervalMs ?? 60_000;
+        this.probeCacheTtlMs = options.probeCacheTtlMs ?? 10_000;
+        this.now = options.now ?? (() => Date.now());
+        if (options.watchEvents !== false) {
+            this.watcher = new DockerEventsWatcher((event) => this.handleDockerEvent(event), {
+                onReconnected: () => this.requestReconcile("events-reconnected"),
+            });
+        }
+    }
+
+    async start(): Promise<void> {
+        if (this.started) {
+            return;
+        }
+        this.started = true;
+        this.stopped = false;
+        this.resyncTimer = setInterval(() => {
+            if (this.watcher?.running) {
+                this.requestReconcile("resync");
+            }
+        }, this.resyncIntervalMs);
+        this.resyncTimer.unref?.();
+        try {
+            await this.enqueue(() => this.reconcileInternal("startup"));
+        } catch (error) {
+            log.error("gateway", "Startup reconcile failed: " + messageOf(error));
+        }
+    }
+
+    async stop(): Promise<void> {
+        this.stopped = true;
+        if (this.eventTimer) {
+            clearTimeout(this.eventTimer);
+            this.eventTimer = null;
+        }
+        if (this.resyncTimer) {
+            clearInterval(this.resyncTimer);
+            this.resyncTimer = null;
+        }
+        this.watcher?.stop();
+        await this.enqueue(async () => undefined).catch(() => undefined);
+    }
+
+    /** Serialize mutations and reconciles; errors never poison the queue. */
+    private enqueue<T>(task: () => Promise<T>): Promise<T> {
+        const result = this.queue.then(task, task);
+        this.queue = result.then(
+            () => undefined,
+            () => undefined,
+        );
+        return result;
+    }
+
+    private handleDockerEvent(event: { project: string; action: string }): void {
+        if (this.stopped || !event.project || event.project === GATEWAY_STACK_NAME) {
+            return;
+        }
+        this.requestReconcile(`docker-${event.action}-${event.project}`);
+    }
+
+    private requestReconcile(reason: string): void {
+        if (this.stopped || this.eventTimer) {
+            return;
+        }
+        const timer = setTimeout(() => {
+            this.eventTimer = null;
+            void this.enqueue(() => this.reconcileInternal(reason)).catch((error) => {
+                log.error("gateway", `Reconcile after ${reason} failed: ${messageOf(error)}`);
+            });
+        }, this.eventDebounceMs);
+        timer.unref?.();
+        this.eventTimer = timer;
+    }
+
+    private ensureWatcher(hasRoutes: boolean): void {
+        if (!this.watcher) {
+            return;
+        }
+        if (hasRoutes && !this.watcher.running) {
+            this.watcher.start();
+        } else if (!hasRoutes && this.watcher.running) {
+            this.watcher.stop();
+        }
+    }
+
+    /** Force a full reconcile of routes, targets, networks and config. */
+    async reconcile(): Promise<void> {
+        await this.enqueue(() => this.reconcileInternal("manual"));
+    }
+
+    private loadRoutes(): GatewayRoute[] {
+        return this.repo.list().map(gatewayRouteFromRow);
+    }
+
+    private pruneStaleRoutes(routes: GatewayRoute[]): GatewayRoute[] {
+        const kept: GatewayRoute[] = [];
+        for (const route of routes) {
+            if (existsSync(path.join(this.stacksDir, route.stack))) {
+                kept.push(route);
+                continue;
+            }
+            this.repo.delete(route.id);
+            this.appliedRouteIds.delete(route.id);
+            log.info("gateway", `Removed gateway route ${route.id}: stack ${route.stack} no longer exists`);
+        }
+        return kept;
+    }
+
+    private async reconcileInternal(reason: string): Promise<void> {
+        if (this.stopped) {
+            return;
+        }
+        const routes = this.pruneStaleRoutes(this.loadRoutes());
+        try {
+            await this.applyRoutes(routes, { reason });
+        } catch (error) {
+            log.error("gateway", `Reconcile failed (${reason}): ${messageOf(error)}`);
+            throw error;
+        }
+    }
+
+    private async planGatewaySettings(
+        current: GatewaySettings,
+        routes: readonly GatewayRoute[],
+        snapshot?: PortInventorySnapshot,
+    ): Promise<GatewaySettings> {
+        if (current.httpPort !== null && current.httpsPort !== null && current.portPool.length > 0) {
+            return current;
+        }
+        const inv = snapshot ?? (await this.inventory({ fresh: true }));
+        const occupied = hostPortsFromInventory(inv, GATEWAY_STACK_NAME);
+        const requiredPoolPorts = routes
+            .filter((route) => route.ingressMode === "port" && route.listenPort !== null)
+            .map((route) => route.listenPort as number);
+        const ports = allocateGatewayPorts({
+            occupied,
+            httpPort: current.httpPort,
+            httpsPort: current.httpsPort,
+            portPool: current.portPool,
+            requiredPoolPorts,
+        });
+        return { ...current, httpPort: ports.httpPort, httpsPort: ports.httpsPort, portPool: ports.portPool };
+    }
+
+    /**
+     * Apply the complete desired route set. Persists planned gateway ports, writes
+     * compose/config, validates before reload, and reconciles network attachments.
+     * Throws (leaving the running gateway untouched where possible) on failure.
+     */
+    private async applyRoutes(routes: GatewayRoute[], options: { plannedSettings?: GatewaySettings; reason?: string } = {}): Promise<void> {
+        const currentSettings = await getGatewaySettings(this.settingsService);
+        const enabledRoutes = routes.filter((route) => route.enabled);
+        const gatewayPresent = this.runtime.hasStack();
+        if (!currentSettings.enabled) {
+            this.appliedRouteIds = new Set();
+            this.gatewayError = null;
+            this.ensureWatcher(false);
+            return;
+        }
+        if (enabledRoutes.length === 0 && !gatewayPresent) {
+            this.appliedRouteIds = new Set();
+            this.gatewayError = null;
+            this.ensureWatcher(false);
+            return;
+        }
+        try {
+            const planned = options.plannedSettings ?? (await this.planGatewaySettings(currentSettings, routes));
+            if (planned.httpPort === null || planned.httpsPort === null) {
+                throw new Error("Gateway ports could not be allocated");
+            }
+            if (JSON.stringify(planned) !== JSON.stringify(currentSettings)) {
+                await saveGatewaySettings(this.settingsService, planned);
+            }
+
+            const targetsByRoute = new Map<string, GatewayTarget[]>();
+            const desiredNetworks = new Set<string>();
+            for (const route of enabledRoutes) {
+                const stackDir = path.join(this.stacksDir, route.stack);
+                if (!existsSync(stackDir)) {
+                    throw new Error(`Stack directory not found for ${route.stack}/${route.service}`);
+                }
+                const stack = await this.stackService.getStack(route.stack).catch((error) => {
+                    throw new Error(`Stack ${route.stack} not found: ${messageOf(error)}`);
+                });
+                const selection = await this.discover({
+                    stackPath: path.resolve(stack.fullPath),
+                    service: route.service,
+                    targetPort: route.targetPort,
+                });
+                targetsByRoute.set(route.id, selection.targets);
+                for (const network of selection.networks) {
+                    desiredNetworks.add(network);
+                }
+            }
+
+            const config = renderGatewayConfig({
+                httpPort: planned.httpPort,
+                httpsPort: planned.httpsPort,
+                routes: enabledRoutes.map((route) => ({
+                    route,
+                    upstreams: (targetsByRoute.get(route.id) ?? []).map((target) => target.address),
+                })),
+            });
+            const configJson = JSON.stringify(config, null, 2) + "\n";
+            const previousConfig = this.runtime.readConfig();
+            const configChanged = this.runtime.writeConfig(configJson);
+            const container = await this.runtime.getContainer();
+            const rejectConfig = (output: string): never => {
+                if (previousConfig !== null) {
+                    this.runtime.writeConfig(previousConfig);
+                }
+                throw new Error("Caddy rejected the generated gateway configuration: " + tail(output, 400));
+            };
+            if (container?.running) {
+                if (configChanged) {
+                    const validation = await this.runtime.validateConfig(true, planned.image);
+                    if (!validation.ok) {
+                        rejectConfig(validation.output);
+                    }
+                }
+            } else {
+                const validation = await this.runtime.validateConfig(false, planned.image);
+                if (!validation.ok) {
+                    rejectConfig(validation.output);
+                }
+            }
+            const composeChanged = this.runtime.writeCompose(planned, this.version);
+            if (container?.running) {
+                if (composeChanged) {
+                    await this.runtime.composeUp();
+                    this.needsReload = false;
+                } else if (configChanged || this.needsReload) {
+                    try {
+                        await this.runtime.reload();
+                        this.needsReload = false;
+                    } catch (error) {
+                        this.needsReload = true;
+                        throw error;
+                    }
+                }
+            } else {
+                await this.runtime.composeUp();
+                this.needsReload = false;
+            }
+
+            const running = await this.runtime.getContainer();
+            if (!running?.running) {
+                throw new Error("The managed gateway container is not running after compose up");
+            }
+            const currentNetworks = await this.runtime.getContainerNetworks(running.id);
+            const currentSet = new Set(currentNetworks);
+            for (const network of currentNetworks) {
+                if (network === GATEWAY_DEFAULT_NETWORK || network.startsWith(`${GATEWAY_STACK_NAME}_`)) {
+                    continue;
+                }
+                if (!desiredNetworks.has(network)) {
+                    const res = await this.runtime.disconnectNetwork(running.id, network);
+                    if (res.error || res.code !== 0) {
+                        log.debug(
+                            "gateway",
+                            `Could not detach gateway from ${network}: ${(res.stderr || res.error?.message || "").trim()}`,
+                        );
+                    }
+                }
+            }
+            for (const network of desiredNetworks) {
+                if (!currentSet.has(network)) {
+                    await this.runtime.connectNetwork(running.id, network);
+                }
+            }
+
+            this.appliedRouteIds = new Set(enabledRoutes.map((route) => route.id));
+            this.gatewayError = null;
+            this.probeCache.clear();
+            this.ensureWatcher(enabledRoutes.length > 0);
+        } catch (error) {
+            this.gatewayError = messageOf(error);
+            throw error;
+        }
+    }
+
+    private async saveRouteInternal(input: unknown): Promise<GatewayRoute> {
+        const record = requireRecord(input, "Gateway route");
+        const settings = await getGatewaySettings(this.settingsService);
+        if (!settings.enabled) {
+            throw new ValidationError("The Impila gateway is disabled");
+        }
+        const allRoutes = this.pruneStaleRoutes(this.loadRoutes());
+        const id = optionalString(record.id);
+        const existing = id ? (allRoutes.find((route) => route.id === id) ?? null) : null;
+        if (id && !existing) {
+            throw new ValidationError("Gateway route not found");
+        }
+        const stack = record.stack === undefined && existing ? existing.stack : requireNonEmptyString(record.stack, "stack");
+        const service = record.service === undefined && existing ? existing.service : requireNonEmptyString(record.service, "service");
+        if (existing && (existing.stack !== stack || existing.service !== service)) {
+            throw new ValidationError("The stack and service of a gateway route cannot be changed");
+        }
+        if (!id && this.repo.findByStackService(stack, service)) {
+            throw new ValidationError("A balancing route already exists for this service");
+        }
+        if (stack === GATEWAY_STACK_NAME) {
+            throw new ValidationError("The managed gateway stack cannot be balanced");
+        }
+        if (!existsSync(path.join(this.stacksDir, stack))) {
+            throw new ValidationError("Stack not found");
+        }
+        const stackResult = await this.stackService.getStack(stack).catch((error) => {
+            throw new ValidationError(messageOf(error) || "Stack not found");
+        });
+        if (stackResult.managedKind) {
+            throw new ValidationError("Managed stacks cannot be balanced");
+        }
+        if (!composeServiceExists(stackResult.composeYAML, service)) {
+            throw new ValidationError(`Service "${service}" not found in stack "${stack}"`);
+        }
+
+        const targetPort =
+            record.targetPort === undefined && existing ? existing.targetPort : requireInteger(record.targetPort, "targetPort", 1, 65535);
+        const ingressRaw = record.ingressMode === undefined && existing ? existing.ingressMode : record.ingressMode;
+        if (ingressRaw !== "hostname" && ingressRaw !== "port") {
+            throw new ValidationError("ingressMode must be hostname or port");
+        }
+        const ingressMode: GatewayIngressMode = ingressRaw;
+        const enabled = record.enabled === undefined ? (existing?.enabled ?? true) : requireBoolean(record.enabled, "enabled");
+        const defaultTls: GatewayTlsMode = ingressMode === "port" ? "none" : GATEWAY_DEFAULT_TLS_MODE;
+        const tlsRaw = record.tlsMode === undefined ? (existing?.tlsMode ?? defaultTls) : record.tlsMode;
+        if (!isGatewayTlsMode(tlsRaw)) {
+            throw new ValidationError("Invalid TLS mode");
+        }
+        if (tlsRaw === "static") {
+            throw new ValidationError("Static TLS certificates are not supported yet");
+        }
+        if (ingressMode === "port" && tlsRaw !== "none" && tlsRaw !== "external") {
+            throw new ValidationError("Port ingress supports only none or external TLS modes");
+        }
+        const tlsCertRef = record.tlsCertRef;
+        if (tlsCertRef !== undefined && tlsCertRef !== null && tlsCertRef !== "") {
+            throw new ValidationError("TLS certificate references are not supported yet");
+        }
+        const algorithmRaw = record.algorithm === undefined ? (existing?.algorithm ?? GATEWAY_DEFAULT_ALGORITHM) : record.algorithm;
+        if (!isGatewayAlgorithm(algorithmRaw)) {
+            throw new ValidationError("Invalid load balancing algorithm");
+        }
+        const healthPathRaw = record.healthPath === undefined ? (existing?.healthPath ?? GATEWAY_DEFAULT_HEALTH_PATH) : record.healthPath;
+        const healthPath = normalizeGatewayHealthPath(healthPathRaw);
+        if (!healthPath) {
+            throw new ValidationError("healthPath must be an absolute path without whitespace");
+        }
+        const healthIntervalMs =
+            record.healthIntervalMs === undefined
+                ? (existing?.healthIntervalMs ?? GATEWAY_DEFAULT_HEALTH_INTERVAL_MS)
+                : requireInteger(
+                      record.healthIntervalMs,
+                      "healthIntervalMs",
+                      GATEWAY_MIN_HEALTH_INTERVAL_MS,
+                      GATEWAY_MAX_HEALTH_INTERVAL_MS,
+                  );
+        const healthTimeoutMs =
+            record.healthTimeoutMs === undefined
+                ? (existing?.healthTimeoutMs ?? GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS)
+                : requireInteger(record.healthTimeoutMs, "healthTimeoutMs", GATEWAY_MIN_HEALTH_TIMEOUT_MS, GATEWAY_MAX_HEALTH_TIMEOUT_MS);
+        if (healthTimeoutMs > healthIntervalMs) {
+            throw new ValidationError("healthTimeoutMs must not exceed healthIntervalMs");
+        }
+
+        const snapshot = await this.inventory({ fresh: true });
+        const plannedSettings = await this.planGatewaySettings(settings, allRoutes, snapshot);
+
+        let hostnames: string[] = [];
+        if (ingressMode === "hostname") {
+            const rawHostnames = record.hostnames === undefined && existing ? existing.hostnames : record.hostnames;
+            const normalized = normalizeGatewayHostnames(rawHostnames);
+            if (normalized.invalid.length > 0) {
+                throw new ValidationError(`Invalid hostname: ${normalized.invalid[0]}`);
+            }
+            if (normalized.hostnames.length === 0) {
+                throw new ValidationError("At least one hostname is required");
+            }
+            if (normalized.hostnames.length > GATEWAY_MAX_HOSTNAMES) {
+                throw new ValidationError(`At most ${GATEWAY_MAX_HOSTNAMES} hostnames are allowed per route`);
+            }
+            const otherHostnames = new Map<string, string>();
+            for (const other of allRoutes) {
+                if (existing && other.id === existing.id) {
+                    continue;
+                }
+                for (const host of other.hostnames) {
+                    otherHostnames.set(host, `${other.stack}/${other.service}`);
+                }
+            }
+            const ingressOwners = new Map<string, string>();
+            for (const entry of snapshot.ingress) {
+                const host = normalizeIngressHost(entry.host);
+                if (host && !ingressOwners.has(host)) {
+                    ingressOwners.set(host, `${entry.stackName}/${entry.service} (${entry.source})`);
+                }
+            }
+            for (const host of normalized.hostnames) {
+                const owner = otherHostnames.get(host) ?? ingressOwners.get(host);
+                if (owner) {
+                    throw new ValidationError(`Hostname "${host}" is already used by ${owner}`);
+                }
+            }
+            hostnames = normalized.hostnames;
+            if (tlsRaw === "acme" && (plannedSettings.httpPort !== 80 || plannedSettings.httpsPort !== 443)) {
+                throw new ValidationError("Managed ACME requires the gateway to listen on ports 80 and 443");
+            }
+        }
+
+        let listenPort: number | null = null;
+        if (ingressMode === "port") {
+            const usedPorts = new Set<number>();
+            for (const other of allRoutes) {
+                if (existing && other.id === existing.id) {
+                    continue;
+                }
+                if (other.listenPort !== null) {
+                    usedPorts.add(other.listenPort);
+                }
+            }
+            const rawListen = record.listenPort;
+            if (rawListen !== undefined && rawListen !== null) {
+                if (!isGatewayPort(rawListen)) {
+                    throw new ValidationError("listenPort must be an integer between 1 and 65535");
+                }
+                if (!plannedSettings.portPool.includes(rawListen)) {
+                    throw new ValidationError(`Port ${rawListen} is not part of the managed gateway port pool`);
+                }
+                if (usedPorts.has(rawListen)) {
+                    throw new ValidationError(`Port ${rawListen} is already used by another gateway route`);
+                }
+                listenPort = rawListen;
+            } else if (
+                existing &&
+                existing.ingressMode === "port" &&
+                existing.listenPort !== null &&
+                !usedPorts.has(existing.listenPort) &&
+                plannedSettings.portPool.includes(existing.listenPort)
+            ) {
+                listenPort = existing.listenPort;
+            } else {
+                const free = plannedSettings.portPool.find((port) => !usedPorts.has(port) && hostPortOwner(snapshot, port) === null);
+                if (free === undefined) {
+                    throw new ValidationError(
+                        "No free dedicated gateway port is available; remove another port route or free a conflicting host port first",
+                    );
+                }
+                listenPort = free;
+            }
+            const owner = hostPortOwner(snapshot, listenPort);
+            if (owner) {
+                throw new ValidationError(`Port ${listenPort} is already used by ${owner}`);
+            }
+        }
+
+        const nowIso = new Date(this.now()).toISOString();
+        const route: GatewayRoute = {
+            id: existing?.id ?? randomUUID(),
+            enabled,
+            stack,
+            service,
+            targetPort,
+            ingressMode,
+            hostnames,
+            listenPort,
+            healthPath,
+            healthIntervalMs,
+            healthTimeoutMs,
+            algorithm: algorithmRaw,
+            tlsMode: tlsRaw,
+            tlsCertRef: null,
+            createdAt: existing?.createdAt ?? nowIso,
+            updatedAt: nowIso,
+        };
+        const candidateRoutes = existing
+            ? allRoutes.map((candidate) => (candidate.id === existing.id ? route : candidate))
+            : [...allRoutes, route];
+        await this.applyRoutes(candidateRoutes, { plannedSettings, reason: "save-route" });
+
+        if (existing) {
+            this.repo.update(route.id, {
+                enabled: route.enabled,
+                targetPort: route.targetPort,
+                ingressMode: route.ingressMode,
+                hostnames: JSON.stringify(route.hostnames),
+                listenPort: route.listenPort,
+                healthPath: route.healthPath,
+                healthIntervalMs: route.healthIntervalMs,
+                healthTimeoutMs: route.healthTimeoutMs,
+                algorithm: route.algorithm,
+                tlsMode: route.tlsMode,
+                tlsCertRef: null,
+                updatedAt: route.updatedAt,
+            });
+        } else {
+            this.repo.insert({
+                id: route.id,
+                enabled: route.enabled,
+                stack: route.stack,
+                service: route.service,
+                targetPort: route.targetPort,
+                ingressMode: route.ingressMode,
+                hostnames: JSON.stringify(route.hostnames),
+                listenPort: route.listenPort,
+                healthPath: route.healthPath,
+                healthIntervalMs: route.healthIntervalMs,
+                healthTimeoutMs: route.healthTimeoutMs,
+                algorithm: route.algorithm,
+                tlsMode: route.tlsMode,
+                tlsCertRef: null,
+                createdAt: route.createdAt,
+                updatedAt: route.updatedAt,
+            });
+        }
+        return route;
+    }
+
+    async saveRoute(input: unknown): Promise<GatewayRoute> {
+        return this.enqueue(() => this.saveRouteInternal(input));
+    }
+
+    private async deleteRouteInternal(rawId: unknown, rawStack?: unknown): Promise<GatewayRoute> {
+        if (typeof rawId !== "string" || rawId.trim().length === 0) {
+            throw new ValidationError("Route id must be a non-empty string");
+        }
+        const id = rawId.trim();
+        const routes = this.pruneStaleRoutes(this.loadRoutes());
+        const existing = routes.find((route) => route.id === id);
+        if (!existing || (typeof rawStack === "string" && existing.stack !== rawStack)) {
+            throw new ValidationError("Gateway route not found");
+        }
+        const settings = await getGatewaySettings(this.settingsService);
+        if (settings.enabled) {
+            await this.applyRoutes(
+                routes.filter((route) => route.id !== id),
+                { reason: "delete-route" },
+            );
+        } else {
+            this.appliedRouteIds.delete(id);
+        }
+        this.repo.delete(id);
+        this.probeCache.clear();
+        return existing;
+    }
+
+    async deleteRoute(id: unknown, stack?: unknown): Promise<GatewayRoute> {
+        return this.enqueue(() => this.deleteRouteInternal(id, stack));
+    }
+
+    /** Live status for one stack: services, routes, targets, health and gateway state. */
+    async getStatus(stackName: unknown): Promise<GatewayStatus> {
+        if (typeof stackName !== "string" || stackName.trim().length === 0) {
+            throw new ValidationError("Stack name must be a non-empty string");
+        }
+        const stack = stackName.trim();
+        const settings = await getGatewaySettings(this.settingsService);
+        const stackDir = path.join(this.stacksDir, stack);
+        let statusError: string | null = null;
+        let services: GatewayServicePorts[] = [];
+        let stackObject: Awaited<ReturnType<StackService["getStack"]>> | null = null;
+        if (!existsSync(stackDir)) {
+            statusError = "Stack not found";
+        } else {
+            try {
+                stackObject = await this.stackService.getStack(stack);
+                services = detectComposeServicePorts(stackObject.composeYAML);
+            } catch (error) {
+                statusError = messageOf(error);
+            }
+        }
+        const routes = this.loadRoutes().filter((route) => route.stack === stack);
+        const stackPath = path.resolve(stackObject?.fullPath ?? stackDir);
+
+        let container: GatewayContainerInfo | null = null;
+        let counters = new Map<string, GatewayUpstreamCounters>();
+        let containerError: string | null = null;
+        try {
+            container = await this.runtime.getContainer();
+            if (container?.running) {
+                counters = await this.runtime.queryUpstreams();
+            }
+        } catch (error) {
+            containerError = messageOf(error);
+        }
+        const gateway: GatewayStackStatus = {
+            name: GATEWAY_STACK_NAME,
+            present: this.runtime.hasStack(),
+            running: container?.running ?? false,
+            runningContainers: container?.running ? 1 : 0,
+            image: settings.image,
+            httpPort: settings.httpPort,
+            httpsPort: settings.httpsPort,
+            portPool: settings.portPool,
+            version: readManagedStackMarker(this.runtime.stackDir)?.version ?? null,
+        };
+
+        const counterByKey = new Map<string, GatewayUpstreamCounters>();
+        for (const [address, value] of counters) {
+            counterByKey.set(gatewayUpstreamKey(address), value);
+        }
+        const statusRoutes: GatewayRouteStatus[] = [];
+        for (const route of routes) {
+            let targets: GatewayTarget[] = [];
+            let discoveryError: string | null = null;
+            try {
+                const selection = await this.discover({
+                    stackPath,
+                    service: route.service,
+                    targetPort: route.targetPort,
+                });
+                targets = selection.targets;
+            } catch (error) {
+                discoveryError = messageOf(error);
+            }
+            const applied = route.enabled && settings.enabled && container?.running === true && this.appliedRouteIds.has(route.id);
+            for (const target of targets) {
+                const counter = counterByKey.get(gatewayUpstreamKey(target.address));
+                if (counter) {
+                    target.requests = counter.requests;
+                    target.fails = counter.fails;
+                }
+            }
+            if (applied) {
+                await Promise.all(
+                    targets.map(async (target) => {
+                        const key = `${target.address}|${route.healthPath}`;
+                        const cached = this.probeCache.get(key);
+                        let health: GatewayTargetHealth;
+                        if (cached && this.now() - cached.at < this.probeCacheTtlMs) {
+                            health = cached.health;
+                        } else {
+                            health = await this.runtime.probe(
+                                target.ip,
+                                target.port,
+                                route.healthPath,
+                                route.healthTimeoutMs,
+                                route.hostnames[0],
+                            );
+                            this.probeCache.set(key, { at: this.now(), health });
+                        }
+                        if (health !== "unknown") {
+                            target.health = health;
+                        }
+                    }),
+                );
+            }
+            const serviceMissing =
+                stackObject !== null && !services.some((entry) => entry.service === route.service)
+                    ? `Service "${route.service}" not found in stack`
+                    : null;
+            statusRoutes.push({
+                ...route,
+                targets,
+                applied,
+                error: discoveryError ?? serviceMissing ?? null,
+            });
+        }
+        return {
+            stack,
+            enabled: settings.enabled,
+            gateway,
+            routes: statusRoutes,
+            services,
+            error: this.gatewayError ?? statusError ?? containerError,
+        };
+    }
+}

@@ -23,6 +23,7 @@ import { runCommand } from "./commands";
 import { getComposeCommandArgs } from "../../common/compose-command";
 import { isCanonicalComposeFile, isCanonicalRootFile, isStackEnvFile } from "../../common/stack-file-policy";
 import { detectOwnComposeProject } from "./self-stack";
+import { assertStackMutable, assertStackNameNotReserved, readManagedStackMarker } from "./managed-stack";
 
 async function fileExists(file: string): Promise<boolean> {
     try {
@@ -95,6 +96,7 @@ export class Stack {
             status: this._status,
             tags: [],
             isManagedByDockge: this.isManagedByDockge,
+            managedKind: this.managedKind,
             composeFileName: this._composeFileName,
             endpoint,
             // Running compose operation, if any. Lets the UI show (and stop)
@@ -124,6 +126,11 @@ export class Stack {
         } catch {
             return false;
         }
+    }
+
+    /** Managed kind marker (e.g. "gateway"), or null for normal stacks. */
+    get managedKind(): string | null {
+        return readManagedStackMarker(this.path)?.kind ?? null;
     }
 
     get status(): number {
@@ -190,6 +197,11 @@ export class Stack {
         return fullPathDir;
     }
 
+    /** Managed stacks are reconciled by Impila and reject user mutations. */
+    private assertMutable(action: string) {
+        assertStackMutable(this.path, action);
+    }
+
     /** Save the stack to the disk. */
     async save(isAdd: boolean) {
         this.validate();
@@ -198,6 +210,7 @@ export class Stack {
 
         // Check if the name is used if isAdd
         if (isAdd) {
+            assertStackNameNotReserved(this.name);
             if (await fileExists(dir)) {
                 throw new ValidationError("Stack name already exists");
             }
@@ -208,6 +221,7 @@ export class Stack {
             if (!(await fileExists(dir))) {
                 throw new ValidationError("Stack not found");
             }
+            this.assertMutable("modified");
         }
 
         // Write or overwrite the compose.yaml
@@ -221,6 +235,7 @@ export class Stack {
     }
 
     async deploy(sink: TerminalSink, build = false): Promise<number> {
+        this.assertMutable("started");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const upOptions = ["-d"];
         if (build) {
@@ -243,6 +258,7 @@ export class Stack {
     }
 
     async delete(sink: TerminalSink): Promise<number> {
+        this.assertMutable("deleted");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(
             sink,
@@ -297,6 +313,7 @@ export class Stack {
     }
 
     async start(sink: TerminalSink) {
+        this.assertMutable("started");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(
             sink,
@@ -312,6 +329,7 @@ export class Stack {
     }
 
     async stop(sink: TerminalSink): Promise<number> {
+        this.assertMutable("stopped");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", this.getComposeOptions("stop"), this.path);
         if (exitCode !== 0) {
@@ -321,6 +339,7 @@ export class Stack {
     }
 
     async restart(sink: TerminalSink): Promise<number> {
+        this.assertMutable("restarted");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(
             sink,
@@ -336,6 +355,7 @@ export class Stack {
     }
 
     async down(sink: TerminalSink): Promise<number> {
+        this.assertMutable("stopped");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", this.getComposeOptions("down"), this.path);
         if (exitCode !== 0) {
@@ -345,6 +365,7 @@ export class Stack {
     }
 
     async update(sink: TerminalSink) {
+        this.assertMutable("updated");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         let exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", this.getComposeOptions("pull"), this.path);
         if (exitCode !== 0) {
@@ -428,6 +449,7 @@ export class Stack {
     }
 
     async joinContainerTerminal(sink: TerminalSink, serviceName: string, shell: string = "sh", index: number = 0) {
+        this.assertMutable("accessed");
         const terminalName = getContainerExecTerminalName(sink.endpoint, this.name, serviceName, index);
         let terminal = this.service.terminalService.getTerminal(terminalName);
 
@@ -492,6 +514,7 @@ export class Stack {
     }
 
     async startService(sink: TerminalSink, serviceName: string) {
+        this.assertMutable("changed");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(
             sink,
@@ -508,6 +531,7 @@ export class Stack {
     }
 
     async stopService(sink: TerminalSink, serviceName: string): Promise<number> {
+        this.assertMutable("changed");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", ["compose", "stop", serviceName], this.path);
         if (exitCode !== 0) {
@@ -518,6 +542,7 @@ export class Stack {
     }
 
     async restartService(sink: TerminalSink, serviceName: string): Promise<number> {
+        this.assertMutable("changed");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
         const exitCode = await this.service.terminalService.exec(
             sink,
