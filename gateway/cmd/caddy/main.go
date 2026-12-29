@@ -1,5 +1,6 @@
 // Command caddy is the Impila gateway binary: stock Caddy plus the Impila
-// modules (impila app, admin status endpoint and the impila_peer transport).
+// modules (impila app, admin status endpoint, impila_peer transport and the
+// impila_certstore storage module).
 package main
 
 import (

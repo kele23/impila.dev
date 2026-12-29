@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import yaml from "yaml";
 import {
@@ -14,8 +14,10 @@ import {
     GATEWAY_PORT_POOL_MAX,
     GATEWAY_PORT_POOL_MIN,
     GATEWAY_STACK_NAME,
+    GATEWAY_STATIC_CERT_DIR,
     GATEWAY_VERSION_LABEL,
     isGatewayPort,
+    isSafeGatewayStaticRouteId,
     type GatewayDataPlaneStatus,
     type GatewaySettings,
     type GatewayTargetHealth,
@@ -158,6 +160,18 @@ export interface GatewayComposeInput {
     dnsServers?: readonly string[];
     dataUdpPort?: number | null;
     dataWsPort?: number | null;
+    /** Extra /etc/hosts entries (host.docker.internal:host-gateway for the Impila gateway). */
+    extraHosts?: readonly string[];
+}
+
+export interface GatewayComposeOptions {
+    extraHosts?: readonly string[];
+}
+
+export interface GatewayStaticCertificateFile {
+    routeId: string;
+    certificatePem: string;
+    privateKeyPem: string;
 }
 
 /** Build the compose document for the managed gateway stack. */
@@ -188,6 +202,7 @@ export function renderGatewayComposeDocument(input: GatewayComposeInput): Record
                 command: ["caddy", "run", "--config", GATEWAY_CONTAINER_CONFIG_PATH],
                 ports,
                 ...(input.dnsServers && input.dnsServers.length > 0 ? { dns: [...input.dnsServers] } : {}),
+                ...(input.extraHosts && input.extraHosts.length > 0 ? { extra_hosts: [...input.extraHosts] } : {}),
                 volumes: [
                     { type: "bind", source: "./caddy", target: "/etc/caddy", read_only: true },
                     { type: "bind", source: "./data", target: "/data" },
@@ -301,7 +316,11 @@ export interface GatewayRuntime {
     readConfig(): string | null;
     writeConfig(content: string): boolean;
     writeAcmeRoot(content: string | null): boolean;
-    writeCompose(settings: GatewaySettings, version: string): boolean;
+    writeCompose(settings: GatewaySettings, version: string, options?: GatewayComposeOptions): boolean;
+    /** Write desired static certificate/key files (mode 0600) without deleting stale ones. */
+    writeStaticCertificates?(files: readonly GatewayStaticCertificateFile[]): boolean;
+    /** Remove static certificate/key files that no longer belong to an active route. */
+    pruneStaticCertificates?(activeRouteIds: readonly string[]): void;
     readCompose(): string | null;
     getContainer(): Promise<GatewayContainerInfo | null>;
     getContainerNetworks(id: string): Promise<string[]>;
@@ -326,6 +345,21 @@ function writeIfChanged(file: string, content: string): boolean {
     }
     const tmp = `${file}.impila-tmp-${process.pid}-${Date.now()}`;
     writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, file);
+    return true;
+}
+
+function writeIfChanged0600(file: string, content: string): boolean {
+    try {
+        if (readFileSync(file, "utf8") === content && (statSync(file).mode & 0o777) === 0o600) {
+            return false;
+        }
+    } catch {
+        // Missing file: write it below.
+    }
+    const tmp = file + ".impila-tmp-" + process.pid + "-" + Date.now();
+    writeFileSync(tmp, content, { encoding: "utf8", mode: 0o600 });
+    chmodSync(tmp, 0o600);
     renameSync(tmp, file);
     return true;
 }
@@ -392,7 +426,7 @@ export class GatewayStack implements GatewayRuntime {
         }
     }
 
-    writeCompose(settings: GatewaySettings, version: string): boolean {
+    writeCompose(settings: GatewaySettings, version: string, options?: GatewayComposeOptions): boolean {
         if (settings.httpPort === null || settings.httpsPort === null) {
             throw new Error("Gateway ports must be allocated before writing its compose file");
         }
@@ -418,8 +452,56 @@ export class GatewayStack implements GatewayRuntime {
             dnsServers: settings.dnsServers,
             dataUdpPort: settings.dataUdpPort,
             dataWsPort: settings.dataWsPort,
+            ...(options?.extraHosts ? { extraHosts: options.extraHosts } : {}),
         });
         return writeIfChanged(this.composePath, compose);
+    }
+
+    private get staticCertDir(): string {
+        return path.join(this.caddyDir, GATEWAY_STATIC_CERT_DIR);
+    }
+
+    writeStaticCertificates(files: readonly GatewayStaticCertificateFile[]): boolean {
+        mkdirSync(this.staticCertDir, { recursive: true });
+        let changed = false;
+        for (const file of files) {
+            if (!isSafeGatewayStaticRouteId(file.routeId)) {
+                throw new Error("Invalid static certificate route id: " + file.routeId);
+            }
+            const certificate = file.certificatePem.trimEnd() + "\n";
+            const privateKey = file.privateKeyPem.trimEnd() + "\n";
+            if (writeIfChanged0600(path.join(this.staticCertDir, file.routeId + ".crt"), certificate)) {
+                changed = true;
+            }
+            if (writeIfChanged0600(path.join(this.staticCertDir, file.routeId + ".key"), privateKey)) {
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    pruneStaticCertificates(activeRouteIds: readonly string[]): void {
+        const active = new Set<string>();
+        for (const routeId of activeRouteIds) {
+            active.add(routeId + ".crt");
+            active.add(routeId + ".key");
+        }
+        let entries: string[];
+        try {
+            entries = readdirSync(this.staticCertDir);
+        } catch {
+            return;
+        }
+        for (const entry of entries) {
+            if (active.has(entry)) {
+                continue;
+            }
+            try {
+                unlinkSync(path.join(this.staticCertDir, entry));
+            } catch {
+                // Best effort cleanup of stale static certificate files.
+            }
+        }
     }
 
     private composeArgs(...rest: string[]): string[] {

@@ -454,4 +454,33 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 12,
+        name: "gateway-certificate-store",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS cert_store (
+                    key TEXT PRIMARY KEY,
+                    value BLOB NOT NULL,
+                    version INTEGER NOT NULL,
+                    writer TEXT NOT NULL,
+                    updated_at INTEGER NOT NULL,
+                    tombstone INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE INDEX IF NOT EXISTS index_cert_store_updated_at ON cert_store(updated_at);
+
+                CREATE TABLE IF NOT EXISTS cert_lock (
+                    name TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                );
+
+                CREATE INDEX IF NOT EXISTS index_cert_lock_expires_at ON cert_lock(expires_at);
+
+                ALTER TABLE node_identity ADD COLUMN gateway_internal_token TEXT;
+            `);
+        },
+    },
 ];

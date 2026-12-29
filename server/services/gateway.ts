@@ -3,12 +3,12 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import {
     GATEWAY_ACME_ROOT_PATH,
+    GATEWAY_CERTSTORE_PATH,
     GATEWAY_CUSTOM_IMAGE_REPO,
     GATEWAY_DEFAULT_ALGORITHM,
     GATEWAY_DEFAULT_HEALTH_INTERVAL_MS,
     GATEWAY_DEFAULT_HEALTH_PATH,
     GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
-    GATEWAY_DEFAULT_TLS_MODE,
     GATEWAY_MAX_HEALTH_INTERVAL_MS,
     GATEWAY_MAX_UPSTREAMS,
     GATEWAY_MAX_HEALTH_TIMEOUT_MS,
@@ -18,7 +18,9 @@ import {
     GATEWAY_STACK_NAME,
     gatewayIngressCompatible,
     gatewayUpstreamKey,
+    defaultGatewayTlsMode,
     isImpilaGatewayImage,
+    isSafeGatewayStaticRouteId,
     isGatewayAlgorithm,
     isGatewayPort,
     isGatewayTlsMode,
@@ -44,6 +46,7 @@ import {
     type GatewayTarget,
     type GatewayTargetHealth,
     type GatewayTlsMode,
+    type GatewayWarning,
 } from "../../common/gateway";
 import { normalizeIngressHost } from "../../common/ports";
 import type { GatewayRouteRepository, GatewayRouteRow } from "../db/repositories";
@@ -56,6 +59,9 @@ import { ValidationError } from "../util";
 import { runCommand } from "./commands";
 import { DockerEventsWatcher } from "./gateway-events";
 import { renderGatewayConfig, type GatewayConfigEntry, type GatewayConfigImpila } from "./gateway-config";
+import type { CertStoreService } from "./cert-store";
+import { certificateExpiryWarnings } from "./cert-store";
+import { validateStaticCertificate } from "./cert-crypto";
 import {
     buildLocalRouteAnnouncement,
     GATEWAY_ANNOUNCE_EVENT,
@@ -69,6 +75,7 @@ import {
     GatewayStack,
     type GatewayContainerInfo,
     type GatewayRuntime,
+    type GatewayStaticCertificateFile,
     type GatewayUpstreamCounters,
 } from "./gateway-stack";
 import {
@@ -117,6 +124,10 @@ export interface GatewayServiceOptions {
     entryInfo?: (route: GatewayRoute) => GatewayConfigEntry | undefined;
     /** Called when the local gateway descriptor changed and peers must be refreshed. */
     onLocalGatewayInfoChange?: () => void;
+    /** Shared replicated certificate store (static TLS uploads and overview inventory). */
+    certStore?: CertStoreService;
+    /** Local Impila HTTP port reachable by the gateway as host.docker.internal. */
+    apiPort?: number;
 }
 
 function messageOf(error: unknown): string {
@@ -353,6 +364,8 @@ export class GatewayService {
     private announcementsService: GatewayAnnouncements | undefined;
     private readonly entryInfo: ((route: GatewayRoute) => GatewayConfigEntry | undefined) | undefined;
     private readonly onLocalGatewayInfoChange: (() => void) | undefined;
+    private readonly certStore: CertStoreService | undefined;
+    private readonly apiPort: number;
     private readonly watcher: DockerEventsWatcher | null = null;
     private started = false;
     private stopped = false;
@@ -384,6 +397,8 @@ export class GatewayService {
         this.announcementsOverride = options.announcements;
         this.entryInfo = options.entryInfo;
         this.onLocalGatewayInfoChange = options.onLocalGatewayInfoChange;
+        this.certStore = options.certStore;
+        this.apiPort = options.apiPort ?? 5001;
         if (options.watchEvents !== false) {
             this.watcher = new DockerEventsWatcher((event) => this.handleDockerEvent(event), {
                 onReconnected: () => this.requestReconcile("events-reconnected"),
@@ -566,6 +581,7 @@ export class GatewayService {
             const status = announcements.getPeerGatewayStatus(row.node_id);
             const snapshot = announcements.getPeerSnapshot(row.node_id);
             const announced = snapshot?.routes.find((candidate) => candidate.id === route.id);
+            const requiresCertStore = route.tlsMode === "acme" || route.tlsMode === "static";
             const compatible =
                 announced !== undefined &&
                 announced.enabled &&
@@ -573,6 +589,8 @@ export class GatewayService {
                 route.enabled &&
                 route.ingressMode === "hostname" &&
                 announced.ingressMode === "hostname" &&
+                status.eligible &&
+                (!requiresCertStore || status.certstoreCapable) &&
                 gatewayIngressCompatible(route, announced);
             participants.push({
                 nodeId: row.node_id,
@@ -755,6 +773,13 @@ export class GatewayService {
         } catch (error) {
             log.debug("gateway", "Failed to notify peers about the gateway descriptor: " + messageOf(error));
         }
+        try {
+            // Peers may have stored our announcement before seeing this descriptor;
+            // re-broadcast the current snapshot (unchanged or not) so it is accepted now.
+            this.getAnnouncements()?.broadcastLocal();
+        } catch (error) {
+            log.debug("gateway", "Failed to re-broadcast the local route announcement: " + messageOf(error));
+        }
         if (this.started) {
             this.requestReconcile("gateway-descriptor");
         }
@@ -870,7 +895,38 @@ export class GatewayService {
                 upstreams: (targetsByRoute.get(route.id) ?? []).map((target) => target.address),
                 entry: this.entryForRoute(route, targetsByRoute.get(route.id)?.length ?? 0),
             }));
+            const staticCertFiles: GatewayStaticCertificateFile[] = [];
+            for (const route of enabledRoutes) {
+                if (route.ingressMode !== "hostname" || route.tlsMode !== "static") {
+                    continue;
+                }
+                if (!this.certStore) {
+                    throw new Error(`Static TLS certificate store is not available for gateway route ${route.id}`);
+                }
+                const certificate = await this.certStore.loadStaticCertificate(route.id);
+                if (!certificate) {
+                    throw new Error(`Static TLS certificate is missing for gateway route ${route.id}`);
+                }
+                staticCertFiles.push({
+                    routeId: route.id,
+                    certificatePem: certificate.certificatePem,
+                    privateKeyPem: certificate.privateKeyPem,
+                });
+            }
             const impila = this.buildImpilaContext(planned);
+            const usesCertStore =
+                isImpilaGatewayImage(planned.image) &&
+                (enabledRoutes.some(
+                    (route) => route.ingressMode === "hostname" && (route.tlsMode === "acme" || route.tlsMode === "static"),
+                ) ||
+                    (impila !== undefined && enabledRoutes.some((route) => this.routeHasEntry(route))));
+            const storage =
+                usesCertStore && this.identity
+                    ? {
+                          apiUrl: `http://host.docker.internal:${this.apiPort}${GATEWAY_CERTSTORE_PATH}`,
+                          token: this.identity.getOrCreateGatewayInternalToken(),
+                      }
+                    : undefined;
             const config = renderGatewayConfig({
                 httpPort: planned.httpPort,
                 httpsPort: planned.httpsPort,
@@ -881,12 +937,20 @@ export class GatewayService {
                     disableTlsAlpn: planned.acmeDisableTlsAlpn,
                 },
                 ...(impila ? { impila } : {}),
+                ...(storage ? { storage } : {}),
             });
             const configJson = JSON.stringify(config, null, 2) + "\n";
             const previousConfig = this.runtime.readConfig();
             const rootChanged = this.runtime.writeAcmeRoot(
                 planned.acmeDirectory && planned.acmeTrustedRootPem ? planned.acmeTrustedRootPem : null,
             );
+            let staticFilesChanged = false;
+            if (staticCertFiles.length > 0) {
+                if (!this.runtime.writeStaticCertificates) {
+                    throw new Error("Gateway runtime does not support static TLS certificates");
+                }
+                staticFilesChanged = this.runtime.writeStaticCertificates(staticCertFiles);
+            }
             const configChanged = this.runtime.writeConfig(configJson);
             const container = await this.runtime.getContainer();
             const rejectConfig = (output: string): never => {
@@ -896,7 +960,7 @@ export class GatewayService {
                 throw new Error("Caddy rejected the generated gateway configuration: " + tail(output, 400));
             };
             if (container?.running) {
-                if (configChanged || rootChanged) {
+                if (configChanged || rootChanged || staticFilesChanged) {
                     const validation = await this.runtime.validateConfig(true, planned.image);
                     if (!validation.ok) {
                         rejectConfig(validation.output);
@@ -908,12 +972,17 @@ export class GatewayService {
                     rejectConfig(validation.output);
                 }
             }
-            const composeChanged = this.runtime.writeCompose(planned, this.version);
+            const composeChanged = this.runtime.writeCompose(planned, this.version, {
+                extraHosts: isImpilaGatewayImage(planned.image) ? ["host.docker.internal:host-gateway"] : [],
+            });
+            const activeStaticRouteIds = enabledRoutes
+                .filter((route) => route.ingressMode === "hostname" && route.tlsMode === "static")
+                .map((route) => route.id);
             if (container?.running) {
                 if (composeChanged) {
                     await this.runtime.composeUp();
                     this.needsReload = false;
-                } else if (configChanged || rootChanged || this.needsReload) {
+                } else if (configChanged || rootChanged || staticFilesChanged || this.needsReload) {
                     try {
                         await this.runtime.reload();
                         this.needsReload = false;
@@ -926,6 +995,7 @@ export class GatewayService {
                 await this.runtime.composeUp();
                 this.needsReload = false;
             }
+            this.runtime.pruneStaticCertificates?.(activeStaticRouteIds);
 
             const running = await this.runtime.getContainer();
             if (!running?.running) {
@@ -1129,7 +1199,7 @@ export class GatewayService {
         }
         const ingressMode: GatewayIngressMode = ingressRaw;
         const enabled = record.enabled === undefined ? (existing?.enabled ?? true) : requireBoolean(record.enabled, "enabled");
-        const defaultTls: GatewayTlsMode = ingressMode === "port" ? "none" : GATEWAY_DEFAULT_TLS_MODE;
+        const defaultTls: GatewayTlsMode = defaultGatewayTlsMode(ingressMode);
         const tlsRaw = joinAnnouncement
             ? joinAnnouncement.tlsMode
             : record.tlsMode === undefined
@@ -1138,15 +1208,20 @@ export class GatewayService {
         if (!isGatewayTlsMode(tlsRaw)) {
             throw new ValidationError("Invalid TLS mode");
         }
-        if (tlsRaw === "static") {
-            throw new ValidationError("Static TLS certificates are not supported yet");
-        }
         if (ingressMode === "port" && tlsRaw !== "none" && tlsRaw !== "external") {
             throw new ValidationError("Port ingress supports only none or external TLS modes");
         }
-        const tlsCertRef = record.tlsCertRef;
-        if (tlsCertRef !== undefined && tlsCertRef !== null && tlsCertRef !== "") {
-            throw new ValidationError("TLS certificate references are not supported yet");
+        const rawTlsCertRef = record.tlsCertRef;
+        if (rawTlsCertRef !== undefined && rawTlsCertRef !== null && rawTlsCertRef !== "" && tlsRaw !== "static") {
+            throw new ValidationError("TLS certificate references are only derived for static TLS routes");
+        }
+        if (record.staticCertificate !== undefined && record.staticCertificate !== null) {
+            if (tlsRaw !== "static") {
+                throw new ValidationError("staticCertificate requires tlsMode static");
+            }
+            if (!isRecord(record.staticCertificate)) {
+                throw new ValidationError("staticCertificate must be an object with certificatePem and privateKeyPem");
+            }
         }
         const algorithmRaw = joinAnnouncement
             ? joinAnnouncement.algorithm
@@ -1278,9 +1353,54 @@ export class GatewayService {
             }
         }
 
+        const routeId = joinAnnouncement ? (joinRouteId as string) : (existing?.id ?? randomUUID());
+        if (
+            rawTlsCertRef !== undefined &&
+            rawTlsCertRef !== null &&
+            rawTlsCertRef !== "" &&
+            (typeof rawTlsCertRef !== "string" || rawTlsCertRef !== routeId)
+        ) {
+            throw new ValidationError("tlsCertRef must match the route id for static TLS");
+        }
+        let staticTlsCertRef: string | null = null;
+        let staticUpload: { certificatePem: string; privateKeyPem: string } | null = null;
+        if (tlsRaw === "static") {
+            if (!isSafeGatewayStaticRouteId(routeId)) {
+                throw new ValidationError("Static TLS routes require a file-safe route id");
+            }
+            if (!this.certStore) {
+                throw new ValidationError("The certificate store is not available");
+            }
+            if (record.staticCertificate !== undefined && record.staticCertificate !== null) {
+                const certificateInput = record.staticCertificate as Record<string, unknown>;
+                const validated = validateStaticCertificate(
+                    { certificatePem: certificateInput.certificatePem, privateKeyPem: certificateInput.privateKeyPem },
+                    hostnames,
+                    this.now(),
+                );
+                staticUpload = { certificatePem: validated.certificatePem, privateKeyPem: validated.privateKeyPem };
+            } else {
+                const stored = await this.certStore.loadStaticCertificate(routeId);
+                if (!stored) {
+                    throw new ValidationError("staticCertificate is required for a static TLS route");
+                }
+                validateStaticCertificate(stored, hostnames, this.now());
+            }
+            staticTlsCertRef = routeId;
+        }
+        const previousStaticCertificate =
+            staticTlsCertRef !== null && existing?.tlsMode === "static" && this.certStore
+                ? await this.certStore.loadStaticCertificate(routeId)
+                : null;
+        let storedStaticUpload = false;
+        if (staticUpload && this.certStore) {
+            await this.certStore.saveStaticCertificate(routeId, staticUpload.certificatePem, staticUpload.privateKeyPem);
+            storedStaticUpload = true;
+        }
+
         const nowIso = new Date(this.now()).toISOString();
         const route: GatewayRoute = {
-            id: joinAnnouncement ? (joinRouteId as string) : (existing?.id ?? randomUUID()),
+            id: routeId,
             enabled,
             kind,
             stack,
@@ -1296,14 +1416,40 @@ export class GatewayService {
             healthTimeoutMs,
             algorithm: algorithmRaw,
             tlsMode: tlsRaw,
-            tlsCertRef: null,
+            tlsCertRef: staticTlsCertRef,
             createdAt: existing?.createdAt ?? nowIso,
             updatedAt: nowIso,
         };
         const candidateRoutes = existing
             ? allRoutes.map((candidate) => (candidate.id === existing.id ? route : candidate))
             : [...allRoutes, route];
-        await this.applyRoutes(candidateRoutes, { plannedSettings, reason: "save-route" });
+        try {
+            await this.applyRoutes(candidateRoutes, { plannedSettings, reason: "save-route" });
+        } catch (error) {
+            if (storedStaticUpload && this.certStore) {
+                try {
+                    if (previousStaticCertificate) {
+                        await this.certStore.saveStaticCertificate(
+                            routeId,
+                            previousStaticCertificate.certificatePem,
+                            previousStaticCertificate.privateKeyPem,
+                        );
+                    } else {
+                        await this.certStore.deleteStaticCertificates(routeId);
+                    }
+                } catch (rollbackError) {
+                    log.error("gateway", "Failed to roll back static TLS certificate: " + messageOf(rollbackError));
+                }
+            }
+            throw error;
+        }
+        if (existing && existing.tlsMode === "static" && tlsRaw !== "static" && this.certStore) {
+            try {
+                await this.certStore.deleteStaticCertificates(routeId);
+            } catch (cleanupError) {
+                log.error("gateway", "Failed to remove obsolete static TLS certificate: " + messageOf(cleanupError));
+            }
+        }
 
         if (existing) {
             this.repo.update(route.id, {
@@ -1319,7 +1465,7 @@ export class GatewayService {
                 healthTimeoutMs: route.healthTimeoutMs,
                 algorithm: route.algorithm,
                 tlsMode: route.tlsMode,
-                tlsCertRef: null,
+                tlsCertRef: route.tlsCertRef,
                 updatedAt: route.updatedAt,
             });
         } else {
@@ -1340,7 +1486,7 @@ export class GatewayService {
                 healthTimeoutMs: route.healthTimeoutMs,
                 algorithm: route.algorithm,
                 tlsMode: route.tlsMode,
-                tlsCertRef: null,
+                tlsCertRef: route.tlsCertRef,
                 createdAt: route.createdAt,
                 updatedAt: route.updatedAt,
             });
@@ -1382,6 +1528,20 @@ export class GatewayService {
         }
         this.repo.delete(id);
         this.probeCache.clear();
+        this.runtime.pruneStaticCertificates?.(
+            settings.enabled
+                ? this.loadRoutes()
+                      .filter((route) => route.enabled && route.ingressMode === "hostname" && route.tlsMode === "static")
+                      .map((route) => route.id)
+                : [],
+        );
+        if (existing.tlsMode === "static" && this.certStore) {
+            try {
+                await this.certStore.deleteStaticCertificates(existing.id);
+            } catch (cleanupError) {
+                log.error("gateway", "Failed to remove static TLS certificate for deleted route: " + messageOf(cleanupError));
+            }
+        }
         return existing;
     }
 
@@ -1714,6 +1874,11 @@ export class GatewayService {
                 }),
             );
         }
+        const certificates = this.certStore ? this.certStore.getInventory() : [];
+        const warnings: GatewayWarning[] = [
+            ...(this.getAnnouncements()?.getWarnings(routes) ?? []),
+            ...(this.certStore ? certificateExpiryWarnings(certificates, this.now()) : []),
+        ];
         return {
             settings,
             gateway: base.gateway,
@@ -1721,7 +1886,8 @@ export class GatewayService {
             error: this.gatewayError ?? base.containerError,
             dataPlane: base.dataPlane,
             remoteRoutes: this.getAnnouncements()?.getRemoteRoutes(routes) ?? [],
-            warnings: this.getAnnouncements()?.getWarnings(routes) ?? [],
+            warnings,
+            certificates,
         };
     }
 }

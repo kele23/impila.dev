@@ -1,12 +1,13 @@
 # Impila gateway
 
-Custom Caddy build for Impila gateway phase 2a. It adds:
+Custom Caddy build for the Impila gateway (phase 2). It adds:
 
 | Module ID | Kind | Purpose |
 | --- | --- | --- |
 | `impila` | Caddy app (`apps.impila`) | Owns the peer data plane configuration. |
 | `admin.api.impila` | Admin router | Serves `GET /impila/status` on the Caddy admin API (default `localhost:2019`). |
 | `http.reverse_proxy.transport.impila_peer` | Reverse proxy transport | Opens peer data streams and routes to local routes. |
+| `caddy.storage.impila_certstore` | Caddy storage (`storage`) | Shares certificates and ACME state through Impila, with a local disk cache and distributed locks. |
 
 The module is `impila.local/gateway` (Go 1.26+). The binary is built from
 `cmd/caddy`, which is stock Caddy 2.11.9 plus the modules in this tree.
@@ -19,6 +20,16 @@ go build -o /tmp/caddy ./cmd/caddy
 go test ./...
 go vet ./...
 gofmt -l .
+```
+
+The real ACME issuance test (`internal/certstore/TestPebbleRealIssuance`) is
+skipped unless a Pebble binary is available at `PEBBLE_BIN` or
+`/tmp/gateway-spike-certs/pebble`; it is also skipped with `-short`. To run it
+on this machine:
+
+```sh
+cd gateway
+PEBBLE_BIN=/tmp/gateway-spike-certs/pebble go test ./internal/certstore -run TestPebbleRealIssuance -v
 ```
 
 Dependency versions are pinned to the Caddy v2.11.9 set (quic-go v0.63.0,
@@ -121,6 +132,82 @@ route's local listener, connections reused) and `impila/<peerNodeId>:<replica>`
 the original request is preserved. Streaming bodies, chunked encoding and
 `101 Switching Protocols` upgrades are supported without whole-body buffering.
 
+## Shared certificate store (`impila_certstore`)
+
+`caddy.storage.impila_certstore` implements `caddy.StorageConverter` with a
+`certmagic.Storage` that talks to the local Impila internal API at
+`POST /api/internal/gateway/certstore` using `Authorization: Bearer <token>`.
+Configuration is strict JSON (unknown fields are rejected by Caddy's module
+decoder):
+
+```json
+{"module":"impila_certstore","api_url":"http://host.docker.internal:5001/api/internal/gateway/certstore","token":"<base64url>","cache_dir":"/data/certmagic","request_timeout_ms":10000,"lock_ttl_ms":60000}
+```
+
+* `api_url` (required) must be an absolute `http` or `https` URL with a host.
+* `token` (required) is the gateway bearer token; it must be printable ASCII
+  without whitespace and is never logged.
+* `cache_dir` (required) is created if missing. Cache files are written with
+  `0600` and directories with `0700`.
+* `request_timeout_ms` (optional, default `10000`) and `lock_ttl_ms`
+  (optional, default `60000`) must be positive when present.
+* CertMagic's top-level housekeeping keys are kept in the local cache and
+  never sent to the API, because the Impila ACL only allows `acme/...` and
+  `certificates/<issuer>/<domain>/...`: the storage self-check
+  (`rw_test_<n>`) and the cleanup timestamp (`last_clean.json`,
+  `instance.uuid`) are handled locally. All real certificate, account and
+  challenge keys still go through the API and the ACL is unchanged. Note
+  that Caddy v2.11.9 does not propagate `apps.tls.disable_storage_check` to
+  per-automation-policy CertMagic configs, so relying on that flag alone
+  fails with `failed storage check: certstore: forbidden`.
+* Set `apps.tls.disable_storage_clean: true` in the generated Caddy
+  configuration. CertMagic storage cleaning also probes the top-level
+  `ocsp/...` namespace (outside the Impila ACL), and disabling it avoids
+  pointless cleanup work; the module's local `last_clean.json` handling is
+  only a fallback if cleaning is left enabled.
+
+Storage behavior:
+
+* `Load` is cache-first: a cache hit returns without touching the network; a
+  cache miss loads from the API and caches the value.
+* `Store` writes the API first (it fails when Impila is unreachable) and then
+  updates the cache best effort. `Delete` deletes through the API and then
+  removes the cached key or prefix (empty cache directories are pruned).
+* `Exists`, `List` and `Stat` query the API first and fall back to the cache
+  only when the API is unreachable (transport error, timeout or HTTP 5xx).
+  Cached reads keep working while Impila is down; writes and locks fail.
+* Cache keys use a per-segment safe encoding under an `os.Root`; traversal
+  keys (`..`, absolute, backslash, control characters) are rejected before
+  any I/O, symlinks inside the cache are never followed, and writes use a
+  temporary file plus rename.
+* Because `Load` is cache-first, a peer that already cached a certificate
+  or account does not observe a newer value stored by another peer until its
+  local cache entry is removed or the process cache is refreshed (restart or
+  clear `cache_dir`). Account for this when planning renewals.
+
+Locking behavior:
+
+* `Lock` retries `409 locked` responses with exponential backoff (200 ms base,
+  2 s cap by default) until the context is done; transport errors are
+  returned. `TryLock` attempts the lock once and returns `false` on `409`.
+* While a lock is held, a background heartbeat renews it every
+  `lock_ttl_ms / 3`. `RenewLockLease` maps to the `renew` operation with the
+  requested lease and returns an error if the lease is lost (`409 lost`),
+  releasing local lock state.
+* `Unlock` stops the heartbeat and only sends `unlock` when this process
+  holds the lock locally, so it can never release another owner's lease.
+  Contention for the same name inside one process waits locally instead of
+  hammering the API. `Cleanup` stops heartbeats and releases held locks (best
+  effort) before closing the cache.
+
+Tests cover the HTTP client and fake Impila server (every operation, auth
+header, error mapping, timeouts), cache-first/offline behavior, prefix
+deletion, key/symlink safety, lock acquire/busy/retry/unlock/renew/try-lock
+heartbeats, two shared-storage instances exchanging a challenge and
+certificate material, and a CertMagic key-builder contract test. The
+optional Pebble test runs a real HTTP-01 issuance against a local Pebble
+server with the fake API and two storage instances.
+
 ## Status endpoint
 
 `GET http://localhost:2019/impila/status` (inside the container) returns
@@ -161,6 +248,8 @@ top-level value is the sum over peers. `routes` only lists local routes.
   `credential.gatewayEdPublicKey`, the node id and the time window (chain
   verification is replaced, so `InsecureSkipVerify` is set and
   `ClientAuth=RequireAnyClientCert`). QUIC keepalive is enabled.
+  A listener with an empty host (`:port`) binds the IPv4 wildcard
+  `0.0.0.0:port` on `udp4`, so IPv4 peers are always reachable.
 * **WebSocket fallback** (`data.ws_listen`, path `/peer-data`): WebSocket
   binary messages carry a TLS 1.3 connection with the same certificates and
   verification, then an smux session (`smux.Client` for the dialer,
@@ -178,7 +267,13 @@ top-level value is the sum over peers. `routes` only lists local routes.
   timeout, then WebSocket; the successful mode is remembered. While connected
   over WebSocket and idle, QUIC is retried every 60 s. Duplicate connections
   keep the one dialled by the lexicographically smaller node id (for two
-  connections from the same dialer, QUIC wins over WebSocket). Idle connections
+  connections from the same dialer, QUIC wins over WebSocket when the modes
+  differ; with the same dialer and mode the newest connection replaces the
+  old one so a restarted peer re-dialling recovers instead of being rejected).
+  When a peer stream fails after opening (for example a response-header
+  timeout or a stale connection after the peer restarted), the cached peer
+  connection is invalidated and closed, and the next request dials a fresh
+  one. Idle connections
   close after `connection_idle_ms`; the next request reconnects. Reloads keep
   the manager as a process-wide singleton: routes/peers/limits are updated in
   place, listeners are rebound only when `data.udp_listen`/`data.ws_listen`
@@ -209,7 +304,9 @@ top-level value is the sum over peers. `routes` only lists local routes.
   ownership. Harden with a read-only root filesystem or a non-root user if your
   deployment owns those directories.
 
-## Phase 2a scope
+## Phase 2c scope
 
-The `caddy.storage.impila_certstore` storage module is not part of this phase;
-its future module id is reserved and the module layout keeps room for it.
+The `caddy.storage.impila_certstore` storage module is implemented in this
+phase. Impila-side configuration generation (including
+`apps.tls.disable_storage_check` and `disable_storage_clean`), compose
+networking and peer replication of the certificate store live outside this tree.

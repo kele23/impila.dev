@@ -9,6 +9,10 @@ import {
     defaultGatewaySettingsFormState,
     formatGatewayDnsServersForEdit,
     formatGatewayUpstreamsForEdit,
+    formatGatewayCertificateDate,
+    gatewayCertificateExpiryTone,
+    gatewayCertificateHolderName,
+    gatewayCertificateSourceKey,
     gatewayEndpointRouteFormStateFromRoute,
     gatewaySharedRouteBlockedReason,
     gatewaySharedRouteReasonKey,
@@ -19,6 +23,7 @@ import {
     isValidGatewayAcmeDirectoryUrl,
     isValidGatewayImage,
     mapGatewayDataPlaneStatus,
+    mapGatewayCertificates,
     mapGatewayWarnings,
     parseGatewayDnsServersInput,
     parseGatewayUpstreamInput,
@@ -60,7 +65,9 @@ describe("gateway endpoint route form helpers", () => {
             healthIntervalSeconds: "5",
             healthTimeoutSeconds: "2",
             algorithm: "least_conn",
-            tlsMode: "none",
+            tlsMode: "acme",
+            certificatePem: "",
+            privateKeyPem: "",
         });
     });
 
@@ -91,7 +98,9 @@ describe("gateway endpoint route form helpers", () => {
             healthIntervalSeconds: "10",
             healthTimeoutSeconds: "2.5",
             algorithm: "round_robin",
-            tlsMode: "none",
+            tlsMode: "static",
+            certificatePem: "",
+            privateKeyPem: "",
         });
     });
 
@@ -130,6 +139,8 @@ describe("gateway endpoint route form helpers", () => {
                 healthTimeoutSeconds: "2.5",
                 algorithm: "round_robin",
                 tlsMode: "acme",
+                certificatePem: "",
+                privateKeyPem: "",
             },
             { id: "route-1" },
         );
@@ -164,6 +175,8 @@ describe("gateway endpoint route form helpers", () => {
             healthTimeoutSeconds: "2",
             algorithm: "least_conn",
             tlsMode: "external",
+            certificatePem: "",
+            privateKeyPem: "",
         });
         expect(input.hostnames).toEqual([]);
         expect(input.listenPort).toBe(8005);
@@ -185,8 +198,54 @@ describe("gateway endpoint route form helpers", () => {
             healthTimeoutSeconds: "2",
             algorithm: "least_conn",
             tlsMode: "none",
+            certificatePem: "",
+            privateKeyPem: "",
         });
         expect(input.listenPort).toBeNull();
+    });
+
+    it("includes staticCertificate for a hostname static endpoint route", () => {
+        const input = buildGatewayEndpointRouteInput({
+            name: "dsh",
+            enabled: true,
+            ingressMode: "hostname",
+            hostnamesInput: "dsh.home",
+            listenPort: "",
+            upstreamsInput: "10.0.0.5:8080",
+            healthChecks: true,
+            healthPath: "/",
+            healthIntervalSeconds: "5",
+            healthTimeoutSeconds: "2",
+            algorithm: "least_conn",
+            tlsMode: "static",
+            certificatePem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+            privateKeyPem: "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----",
+        });
+        expect(input.staticCertificate).toEqual({
+            certificatePem: "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----",
+            privateKeyPem: "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----",
+        });
+    });
+
+    it("omits staticCertificate for an existing static route edit with empty PEM fields", () => {
+        const input = buildGatewayEndpointRouteInput({
+            name: "dsh",
+            enabled: true,
+            ingressMode: "hostname",
+            hostnamesInput: "dsh.home",
+            listenPort: "",
+            upstreamsInput: "10.0.0.5:8080",
+            healthChecks: true,
+            healthPath: "/",
+            healthIntervalSeconds: "5",
+            healthTimeoutSeconds: "2",
+            algorithm: "least_conn",
+            tlsMode: "static",
+            certificatePem: "",
+            privateKeyPem: "",
+        });
+        expect(input).not.toHaveProperty("staticCertificate");
+        expect(input.tlsMode).toBe("static");
     });
 });
 
@@ -468,6 +527,9 @@ describe("gateway warning mapping", () => {
         expect(gatewayWarningTitleKey("peer-invalid-descriptor")).toBe("gateway.warnings.codes.peerInvalidDescriptor");
         expect(gatewayWarningTitleKey("route-id-conflict")).toBe("gateway.warnings.codes.routeIdConflict");
         expect(gatewayWarningTitleKey("route-ingress-conflict")).toBe("gateway.warnings.codes.routeIngressConflict");
+        expect(gatewayWarningTitleKey("peer-missing-certstore-capability")).toBe("gateway.warnings.codes.peerMissingCertstoreCapability");
+        expect(gatewayWarningTitleKey("certificate-expiring")).toBe("gateway.warnings.codes.certificateExpiring");
+        expect(gatewayWarningTitleKey("certificate-expired")).toBe("gateway.warnings.codes.certificateExpired");
         expect(gatewayWarningTitleKey("something-new")).toBe("gateway.warnings.codes.generic");
         expect(
             mapGatewayWarnings([
@@ -635,5 +697,95 @@ describe("gateway data plane helpers", () => {
         });
         expect(names).toEqual({ local: "Local Node", p1: "Peer One", p2: "Peer Two" });
         expect(buildGatewayPeerNameMap(null)).toEqual({});
+    });
+});
+
+describe("gateway certificate display helpers", () => {
+    const now = Date.parse("2026-06-01T00:00:00.000Z");
+
+    it("maps expiry timestamps to tones and translation keys", () => {
+        expect(gatewayCertificateExpiryTone("2026-05-31T23:59:59.000Z", now)).toBe("err");
+        expect(gatewayCertificateExpiryTone("2026-06-01T00:00:00.000Z", now)).toBe("err");
+        expect(gatewayCertificateExpiryTone("2026-06-07T00:00:00.000Z", now)).toBe("warn");
+        expect(gatewayCertificateExpiryTone("2026-06-09T00:00:00.000Z", now)).toBe("ok");
+        expect(gatewayCertificateExpiryTone("not-a-date", now)).toBe("neutral");
+    });
+
+    it("formats certificate dates and falls back to an empty string for invalid values", () => {
+        expect(formatGatewayCertificateDate("2027-01-15T12:00:00.000Z", "en-US")).toContain("2027");
+        expect(formatGatewayCertificateDate("not-a-date", "en-US")).toBe("");
+        expect(gatewayCertificateSourceKey("acme")).toBe("gateway.certificates.sources.acme");
+        expect(gatewayCertificateSourceKey("static")).toBe("gateway.certificates.sources.static");
+    });
+
+    it("maps holder node ids to participant names with a short-id fallback", () => {
+        expect(gatewayCertificateHolderName("node-1", { "node-1": "Peer One" })).toBe("Peer One");
+        expect(gatewayCertificateHolderName("abcdefghijklmnop", {})).toBe("abcdefghijkl");
+        expect(gatewayCertificateHolderName("", {})).toBe("—");
+    });
+
+    it("maps overview certificates with hostnames, source, expiry and holders", () => {
+        const views = mapGatewayCertificates(
+            [
+                {
+                    hostnames: ["app.example.com", "api.example.com"],
+                    issuer: "Internal CA",
+                    notBefore: "2026-01-01T00:00:00.000Z",
+                    notAfter: "2026-06-05T00:00:00.000Z",
+                    source: "acme",
+                    holders: ["local-node", "peer-1", "peer-1"],
+                    shared: true,
+                },
+                {
+                    hostnames: ["static.example.com"],
+                    issuer: "",
+                    notBefore: "2026-01-01T00:00:00.000Z",
+                    notAfter: "2026-01-02T00:00:00.000Z",
+                    source: "static",
+                    holders: ["peer-2"],
+                    shared: false,
+                },
+            ],
+            { "peer-1": "Peer One", "peer-2": "Peer Two" },
+            { locale: "en-US", now },
+        );
+        expect(views).toHaveLength(2);
+        expect(views[0]).toMatchObject({
+            hostnames: ["app.example.com", "api.example.com"],
+            hostnamesLabel: "app.example.com, api.example.com",
+            issuer: "Internal CA",
+            source: "acme",
+            sourceLabelKey: "gateway.certificates.sources.acme",
+            expiryTone: "warn",
+            expiryStatusKey: "gateway.certificates.status.expiring",
+            holderCount: 2,
+            holderNamesLabel: "local-node, Peer One",
+            shared: true,
+        });
+        expect(views[0].holders).toEqual([
+            { nodeId: "local-node", name: "local-node" },
+            { nodeId: "peer-1", name: "Peer One" },
+        ]);
+        expect(views[1]).toMatchObject({
+            hostnamesLabel: "static.example.com",
+            issuer: "—",
+            source: "static",
+            sourceLabelKey: "gateway.certificates.sources.static",
+            expiryTone: "err",
+            expiryStatusKey: "gateway.certificates.status.expired",
+            holderCount: 1,
+            holderNamesLabel: "Peer Two",
+            shared: false,
+        });
+        expect(views[0].expiryLabel).not.toBe("");
+        expect(mapGatewayCertificates(null)).toEqual([]);
+        expect(mapGatewayCertificates(undefined)).toEqual([]);
+    });
+
+    it("resolves data plane peer names when provided", () => {
+        const names = buildGatewayPeerNameMap({
+            dataPlane: { peers: [{ nodeId: "p3", name: "Peer Three" }, { nodeId: "p4" }] },
+        });
+        expect(names).toEqual({ p3: "Peer Three" });
     });
 });

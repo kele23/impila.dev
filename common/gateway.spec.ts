@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
     defaultGatewaySettings,
+    defaultGatewayTlsMode,
     formatGatewayUpstreamAddress,
     GATEWAY_CUSTOM_IMAGE_REPO,
     GATEWAY_DEFAULT_IMAGE,
@@ -23,6 +24,10 @@ import {
 } from "./gateway";
 
 describe("gateway shared helpers", () => {
+    it("defaults hostname routes to acme and port routes to none", () => {
+        expect(defaultGatewayTlsMode("hostname")).toBe("acme");
+        expect(defaultGatewayTlsMode("port")).toBe("none");
+    });
     it("normalizes and validates hostnames", () => {
         expect(normalizeGatewayHostname(" App.Example.COM. ")).toBe("app.example.com");
         expect(normalizeGatewayHostname("localhost")).toBe("localhost");

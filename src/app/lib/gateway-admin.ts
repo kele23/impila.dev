@@ -4,7 +4,6 @@ import {
     GATEWAY_DEFAULT_HEALTH_PATH,
     GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
     GATEWAY_DEFAULT_IMAGE,
-    GATEWAY_DEFAULT_TLS_MODE,
     GATEWAY_STACK_NAME,
     isGatewayAlgorithm,
     isImpilaGatewayImage,
@@ -12,6 +11,8 @@ import {
 } from "../../../common/gateway";
 import type {
     GatewayAlgorithm,
+    GatewayCertificate,
+    GatewayCertificateSource,
     GatewayDataPlaneStatus,
     GatewayIngressMode,
     GatewayRemoteRoute,
@@ -22,10 +23,17 @@ import type {
     GatewayWarning,
 } from "../../../common/gateway";
 import type { GatewayEndpointRouteInput, GatewayJoinRouteSaveInput, GatewaySettingsPatch } from "./gateway";
-import { formatGatewayHostnamesForEdit, msToSeconds, parseGatewayHostnameInput, secondsToMs } from "./gateway-form";
+import {
+    buildGatewayStaticCertificateInput,
+    defaultGatewayRouteTlsMode,
+    formatGatewayHostnamesForEdit,
+    msToSeconds,
+    parseGatewayHostnameInput,
+    secondsToMs,
+} from "./gateway-form";
 
-/** TLS modes offered for endpoint routes (static certificates are not supported yet). */
-export type GatewayEndpointTlsMode = "none" | "external" | "acme";
+/** TLS modes offered for endpoint routes. */
+export type GatewayEndpointTlsMode = "none" | "external" | "acme" | "static";
 
 /** Raw values held by the endpoint route create/edit form. Numbers are kept as input strings. */
 export interface GatewayEndpointRouteFormState {
@@ -41,6 +49,8 @@ export interface GatewayEndpointRouteFormState {
     healthTimeoutSeconds: string;
     algorithm: GatewayAlgorithm;
     tlsMode: GatewayEndpointTlsMode;
+    certificatePem: string;
+    privateKeyPem: string;
 }
 
 export interface GatewayEndpointRouteFormContext {
@@ -66,8 +76,6 @@ export interface GatewayUpstreamParseResult {
     invalid: string[];
 }
 
-const DEFAULT_ENDPOINT_TLS_MODE: GatewayEndpointTlsMode = GATEWAY_DEFAULT_TLS_MODE === "static" ? "none" : GATEWAY_DEFAULT_TLS_MODE;
-
 function finitePositive(value: number, fallback: number): number {
     return Number.isFinite(value) && value > 0 ? value : fallback;
 }
@@ -86,13 +94,15 @@ export function defaultGatewayEndpointRouteFormState(): GatewayEndpointRouteForm
         healthIntervalSeconds: String(msToSeconds(GATEWAY_DEFAULT_HEALTH_INTERVAL_MS)),
         healthTimeoutSeconds: String(msToSeconds(GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS)),
         algorithm: GATEWAY_DEFAULT_ALGORITHM,
-        tlsMode: DEFAULT_ENDPOINT_TLS_MODE,
+        tlsMode: defaultGatewayRouteTlsMode("hostname"),
+        certificatePem: "",
+        privateKeyPem: "",
     };
 }
 
-/** Map a stored TLS mode to one offered by the endpoint form (static is not supported). */
+/** Map a stored TLS mode to one offered by the endpoint form. */
 export function endpointTlsModeFromRoute(mode: GatewayTlsMode): GatewayEndpointTlsMode {
-    return mode === "static" ? "none" : mode;
+    return mode;
 }
 
 /** Build the endpoint form state from an existing route. */
@@ -132,6 +142,8 @@ export function gatewayEndpointRouteFormStateFromRoute(
         healthTimeoutSeconds: String(msToSeconds(finitePositive(route.healthTimeoutMs, GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS))),
         algorithm: isGatewayAlgorithm(route.algorithm) ? route.algorithm : GATEWAY_DEFAULT_ALGORITHM,
         tlsMode,
+        certificatePem: "",
+        privateKeyPem: "",
     };
 }
 
@@ -181,6 +193,12 @@ export function buildGatewayEndpointRouteInput(
         tlsMode: state.tlsMode,
         listenPort: null,
     };
+    if (state.tlsMode === "static") {
+        const staticCertificate = buildGatewayStaticCertificateInput(state);
+        if (staticCertificate) {
+            input.staticCertificate = staticCertificate;
+        }
+    }
     if (context.id) {
         input.id = context.id;
     }
@@ -437,6 +455,12 @@ export function gatewayWarningTitleKey(code: string): string {
             return "gateway.warnings.codes.routeIdConflict";
         case "route-ingress-conflict":
             return "gateway.warnings.codes.routeIngressConflict";
+        case "peer-missing-certstore-capability":
+            return "gateway.warnings.codes.peerMissingCertstoreCapability";
+        case "certificate-expiring":
+            return "gateway.warnings.codes.certificateExpiring";
+        case "certificate-expired":
+            return "gateway.warnings.codes.certificateExpired";
         default:
             return "gateway.warnings.codes.generic";
     }
@@ -550,6 +574,7 @@ export function buildGatewayPeerNameMap(
         | {
               routes?: readonly { id?: string; participants?: readonly GatewayRouteParticipant[] | null }[] | null;
               remoteRoutes?: readonly Pick<GatewayRemoteRoute, "peerNodeId" | "peerName">[] | null;
+              dataPlane?: { peers?: readonly { nodeId?: string; name?: string }[] | null } | null;
           }
         | null
         | undefined,
@@ -567,7 +592,142 @@ export function buildGatewayPeerNameMap(
             names[remote.peerNodeId] = remote.peerName;
         }
     }
+    for (const peer of overview?.dataPlane?.peers ?? []) {
+        if (peer.nodeId && peer.name && names[peer.nodeId] === undefined) {
+            names[peer.nodeId] = peer.name;
+        }
+    }
     return names;
+}
+
+/** Short node id shown when no display name is known. */
+export function shortGatewayNodeId(nodeId: string): string {
+    const text = String(nodeId ?? "").trim();
+    return text.slice(0, 12);
+}
+
+/** Translate a certificate holder node id to its display name, falling back to a short id. */
+export function gatewayCertificateHolderName(nodeId: string, peerNames?: Readonly<Record<string, string>> | null): string {
+    const id = String(nodeId ?? "").trim();
+    const resolved = peerNames?.[id];
+    if (typeof resolved === "string" && resolved.trim() !== "") {
+        return resolved.trim();
+    }
+    return shortGatewayNodeId(id) || "—";
+}
+
+export type GatewayCertificateTone = "ok" | "warn" | "err" | "neutral";
+
+/** Certificates expiring inside this window are highlighted as expiring soon. */
+export const GATEWAY_CERTIFICATE_EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Visual tone for a certificate expiry timestamp. */
+export function gatewayCertificateExpiryTone(notAfter: string, nowMs: number = Date.now()): GatewayCertificateTone {
+    const expiryMs = Date.parse(String(notAfter ?? ""));
+    if (!Number.isFinite(expiryMs)) {
+        return "neutral";
+    }
+    if (expiryMs <= nowMs) {
+        return "err";
+    }
+    if (expiryMs - nowMs <= GATEWAY_CERTIFICATE_EXPIRY_WARNING_MS) {
+        return "warn";
+    }
+    return "ok";
+}
+
+/** Locale-aware display date for a certificate timestamp. */
+export function formatGatewayCertificateDate(value: string, locale?: string): string {
+    const date = new Date(String(value ?? ""));
+    if (Number.isNaN(date.getTime())) {
+        return "";
+    }
+    return new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(date);
+}
+
+/** Translation key for a certificate expiry tone. */
+export function gatewayCertificateExpiryStatusKey(tone: GatewayCertificateTone): string {
+    if (tone === "err") {
+        return "gateway.certificates.status.expired";
+    }
+    if (tone === "warn") {
+        return "gateway.certificates.status.expiring";
+    }
+    return "gateway.certificates.status.valid";
+}
+
+/** Translation key for a certificate source. */
+export function gatewayCertificateSourceKey(source: GatewayCertificateSource): string {
+    return source === "static" ? "gateway.certificates.sources.static" : "gateway.certificates.sources.acme";
+}
+
+export interface GatewayCertificateHolderView {
+    nodeId: string;
+    name: string;
+}
+
+/** One certificate prepared for rendering. */
+export interface GatewayCertificateView {
+    key: string;
+    hostnames: string[];
+    hostnamesLabel: string;
+    issuer: string;
+    source: GatewayCertificateSource;
+    sourceLabelKey: string;
+    notBefore: string;
+    notAfter: string;
+    expiryLabel: string;
+    expiryTone: GatewayCertificateTone;
+    expiryStatusKey: string;
+    holders: GatewayCertificateHolderView[];
+    holderCount: number;
+    holderNamesLabel: string;
+    shared: boolean;
+}
+
+/** Map overview certificates to display rows with formatted expiry and holder names. */
+export function mapGatewayCertificates(
+    certificates: readonly GatewayCertificate[] | null | undefined,
+    peerNames?: Readonly<Record<string, string>> | null,
+    options: { locale?: string; now?: number } = {},
+): GatewayCertificateView[] {
+    const nowMs = options.now ?? Date.now();
+    return (certificates ?? []).map((certificate) => {
+        const hostnames = (certificate.hostnames ?? [])
+            .map((hostname) => String(hostname).trim())
+            .filter((hostname) => hostname.length > 0);
+        const seen = new Set<string>();
+        const holders: GatewayCertificateHolderView[] = [];
+        for (const rawNodeId of certificate.holders ?? []) {
+            const nodeId = String(rawNodeId ?? "").trim();
+            if (nodeId === "" || seen.has(nodeId)) {
+                continue;
+            }
+            seen.add(nodeId);
+            holders.push({ nodeId, name: gatewayCertificateHolderName(nodeId, peerNames) });
+        }
+        holders.sort((a, b) => a.name.localeCompare(b.name) || a.nodeId.localeCompare(b.nodeId));
+        const expiryTone = gatewayCertificateExpiryTone(certificate.notAfter, nowMs);
+        const source: GatewayCertificateSource = certificate.source === "static" ? "static" : "acme";
+        const issuer = String(certificate.issuer ?? "").trim();
+        return {
+            key: hostnames.join(",") + "|" + source + "|" + String(certificate.notAfter ?? ""),
+            hostnames,
+            hostnamesLabel: hostnames.join(", ") || "—",
+            issuer: issuer || "—",
+            source,
+            sourceLabelKey: gatewayCertificateSourceKey(source),
+            notBefore: String(certificate.notBefore ?? ""),
+            notAfter: String(certificate.notAfter ?? ""),
+            expiryLabel: formatGatewayCertificateDate(certificate.notAfter, options.locale) || "—",
+            expiryTone,
+            expiryStatusKey: gatewayCertificateExpiryStatusKey(expiryTone),
+            holders,
+            holderCount: holders.length,
+            holderNamesLabel: holders.map((holder) => holder.name).join(", ") || "—",
+            shared: certificate.shared === true || holders.length > 1,
+        };
+    });
 }
 
 export interface GatewayDataPlanePeerView {

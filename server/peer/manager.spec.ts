@@ -27,6 +27,7 @@ import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
 import { nodePortsHandlers } from "../ws/handlers/ops-ports";
 import { nodeOpsHandlers } from "../ws/handlers/ops";
 import { gatewayAnnouncementHandlers } from "../ws/handlers/gateway-announcements";
+import { certStoreHandlers } from "../ws/handlers/cert-store";
 import { generateNodeKeys, issueGatewayCredential, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
 import { PeerSession } from "./session";
@@ -620,12 +621,17 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("runSelfUpdate")).toBe("admin");
         expect(requiredPeerScope("migrationRestore")).toBe("admin");
         expect(requiredPeerScope("gatewayAnnounceRoutes")).toBe("read");
+        expect(requiredPeerScope("gatewayCertStorePut")).toBe("admin");
+        expect(requiredPeerScope("gatewayCertStoreGet")).toBe("admin");
+        expect(requiredPeerScope("gatewayCertStoreList")).toBe("admin");
+        expect(requiredPeerScope("gatewayCertStoreSync")).toBe("admin");
+        expect(requiredPeerScope("gatewayCertLock")).toBe("admin");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(76);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(81);
     });
 
     it("covers every stack, file, snapshot, terminal and inventory handler with a scope", () => {
@@ -642,6 +648,7 @@ describe("peer event scopes", () => {
             ...Object.keys(nodePortsHandlers),
             ...Object.keys(nodeOpsHandlers),
             ...Object.keys(gatewayAnnouncementHandlers),
+            ...Object.keys(certStoreHandlers),
         ]) {
             expect(requiredPeerScope(event), event).toBeDefined();
         }

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import yaml from "yaml";
@@ -172,6 +172,24 @@ describe("renderGatewayCompose", () => {
         ) as Record<string, any>;
         expect(doc.services[GATEWAY_COMPOSE_SERVICE].ports).toEqual(["80:80", "443:443", "8080:8080", "8081:8081/udp", "8082:8082/tcp"]);
     });
+
+    it("adds host-gateway extra_hosts when requested", () => {
+        const doc = yaml.parse(
+            renderGatewayCompose({
+                image: "ghcr.io/kele23/impila-gateway:latest",
+                version: "1.2.3",
+                httpPort: 80,
+                httpsPort: 443,
+                portPool: [8080],
+                extraHosts: ["host.docker.internal:host-gateway"],
+            }),
+        ) as Record<string, any>;
+        expect(doc.services[GATEWAY_COMPOSE_SERVICE].extra_hosts).toEqual(["host.docker.internal:host-gateway"]);
+        const plain = yaml.parse(
+            renderGatewayCompose({ image: "caddy:2.11.9-alpine", version: "1.0.0", httpPort: 80, httpsPort: 443, portPool: [8080] }),
+        ) as Record<string, any>;
+        expect(plain.services[GATEWAY_COMPOSE_SERVICE].extra_hosts).toBeUndefined();
+    });
 });
 
 describe("parseGatewayDataPlaneStatus", () => {
@@ -328,5 +346,52 @@ describe("GatewayStack", () => {
         const failing = new GatewayStack(stacksDir, async () => result({ code: 1, stderr: "boom" }));
         failing.writeCompose(settingsWith(), "1");
         await expect(failing.composeUp()).rejects.toThrow(/boom/);
+    });
+});
+
+describe("GatewayStack static certificates and compose options", () => {
+    it("writes static certificate files with mode 0600 and prunes inactive ones", () => {
+        const stacksDir = mkdtempSync(path.join(tmpdir(), "impila-gateway-static-"));
+        tempDirs.push(stacksDir);
+        const stack = new GatewayStack(stacksDir, async () => result());
+        const files = [{ routeId: "route-1", certificatePem: "CERT\n", privateKeyPem: "KEY\n" }];
+        expect(stack.writeStaticCertificates(files)).toBe(true);
+        const staticDir = path.join(stacksDir, GATEWAY_STACK_NAME, "caddy", "static");
+        const certPath = path.join(staticDir, "route-1.crt");
+        const keyPath = path.join(staticDir, "route-1.key");
+        expect(readFileSync(certPath, "utf8")).toBe("CERT\n");
+        expect(readFileSync(keyPath, "utf8")).toBe("KEY\n");
+        expect(statSync(certPath).mode & 0o777).toBe(0o600);
+        expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+        expect(stack.writeStaticCertificates([{ routeId: "route-1", certificatePem: "CERT", privateKeyPem: "KEY" }])).toBe(false);
+
+        expect(stack.writeStaticCertificates([...files, { routeId: "route-2", certificatePem: "CERT2", privateKeyPem: "KEY2" }])).toBe(
+            true,
+        );
+        expect(existsSync(path.join(staticDir, "route-2.crt"))).toBe(true);
+        stack.pruneStaticCertificates(["route-1"]);
+        expect(existsSync(path.join(staticDir, "route-1.crt"))).toBe(true);
+        expect(existsSync(path.join(staticDir, "route-2.crt"))).toBe(false);
+        expect(existsSync(path.join(staticDir, "route-2.key"))).toBe(false);
+        expect(() => stack.writeStaticCertificates([{ routeId: "bad/id", certificatePem: "C", privateKeyPem: "K" }])).toThrow(
+            /Invalid static certificate route id/,
+        );
+        stack.pruneStaticCertificates([]);
+        expect(existsSync(certPath)).toBe(false);
+    });
+
+    it("passes extra_hosts into the rendered compose file", () => {
+        const stacksDir = mkdtempSync(path.join(tmpdir(), "impila-gateway-compose-"));
+        tempDirs.push(stacksDir);
+        const stack = new GatewayStack(stacksDir, async () => result());
+        const settings = defaultGatewaySettings();
+        settings.httpPort = 80;
+        settings.httpsPort = 443;
+        settings.portPool = [8080];
+        expect(stack.writeCompose(settings, "2.0.0", { extraHosts: ["host.docker.internal:host-gateway"] })).toBe(true);
+        const compose = stack.readCompose() ?? "";
+        expect(compose).toContain("extra_hosts:");
+        expect(compose).toContain("host.docker.internal:host-gateway");
+        expect(stack.writeCompose(settings, "2.0.0", { extraHosts: ["host.docker.internal:host-gateway"] })).toBe(false);
     });
 });

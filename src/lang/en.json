@@ -564,6 +564,12 @@
                 "tlsMode": "TLS mode",
                 "tlsAcmeHint": "Managed ACME requires the gateway to listen on ports 80 and 443.",
                 "tlsPortHint": "Dedicated port routes support only None or External TLS.",
+                "tlsStaticHint": "The uploaded static certificate must cover every route hostname.",
+                "certificatePem": "Certificate PEM",
+                "certificatePemHint": "Paste the PEM certificate or load a file.",
+                "privateKeyPem": "Private key PEM",
+                "privateKeyPemHint": "Paste the PEM private key or load a file.",
+                "staticCertificateKeepHint": "Leave both fields empty to keep the current certificate.",
                 "enabled": "Enabled",
                 "enabledHint": "Disabled routes keep their settings but do not receive traffic."
             },
@@ -572,7 +578,8 @@
                 "algorithmRoundRobin": "Round robin",
                 "tlsNone": "None",
                 "tlsExternal": "External",
-                "tlsAcme": "Managed ACME"
+                "tlsAcme": "Managed ACME",
+                "tlsStatic": "Static certificate"
             },
             "health": {
                 "healthy": "Healthy",
@@ -1556,8 +1563,43 @@
                 "peerInvalidDescriptor": "Peer descriptor invalid",
                 "routeIdConflict": "Route id conflict",
                 "routeIngressConflict": "Route ingress conflict",
+                "peerMissingCertstoreCapability": "Peer certificate store capability missing",
+                "certificateExpiring": "Certificate expiring soon",
+                "certificateExpired": "Certificate expired",
                 "generic": "Gateway warning"
             }
+        },
+        "tls": {
+            "errors": {
+                "certificateRequired": "Paste or load the certificate PEM.",
+                "privateKeyRequired": "Paste or load the private key PEM.",
+                "certificateInvalid": "The certificate must be a PEM certificate.",
+                "privateKeyInvalid": "The private key must be a PEM private key.",
+                "fileRead": "Could not read the selected file."
+            }
+        },
+        "certificates": {
+            "title": "Certificates",
+            "description": "Certificates held by the shared certificate store, from managed ACME and static TLS routes.",
+            "empty": "No certificates",
+            "emptyHint": "Certificates appear here after ACME issues one or a static TLS route uploads one.",
+            "facts": {
+                "hostnames": "Hostnames",
+                "issuer": "Issuer",
+                "expiry": "Expires",
+                "holders": "Holders"
+            },
+            "sources": {
+                "acme": "ACME",
+                "static": "Static"
+            },
+            "status": {
+                "valid": "Valid",
+                "expiring": "Expires soon",
+                "expired": "Expired"
+            },
+            "holdersCount": "{count} holder | {count} holders",
+            "shared": "Shared"
         },
         "participants": {
             "title": "Participants",

@@ -96,6 +96,67 @@
                         @update:model-value="onTlsChange"
                     />
                 </BaseField>
+                <template v-if="form.tlsMode === 'static'">
+                    <p v-if="keepStaticCertificate" class="gw-desc gw-field-wide">
+                        {{ t("stacks.balancing.fields.staticCertificateKeepHint") }}
+                    </p>
+                    <BaseField
+                        id="gateway-certificate-pem"
+                        class="gw-field-wide"
+                        :label="t('stacks.balancing.fields.certificatePem')"
+                        :hint="t('stacks.balancing.fields.certificatePemHint')"
+                        :error="errorFor('certificatePem')"
+                        :required="staticUploadRequired"
+                    >
+                        <textarea
+                            id="gateway-certificate-pem"
+                            v-model="form.certificatePem"
+                            class="field-input gw-textarea gw-cert-textarea"
+                            rows="6"
+                            spellcheck="false"
+                            placeholder="-----BEGIN CERTIFICATE-----"
+                            :disabled="saving"
+                            :aria-invalid="errorFor('certificatePem') ? 'true' : undefined"
+                            data-cy="gateway-certificate-pem"
+                        ></textarea>
+                        <input
+                            type="file"
+                            class="gw-cert-file"
+                            accept=".pem,.crt,.cer,.txt"
+                            :disabled="saving"
+                            data-cy="gateway-certificate-file"
+                            @change="onStaticCertificateFile('certificatePem', $event)"
+                        />
+                    </BaseField>
+                    <BaseField
+                        id="gateway-private-key-pem"
+                        class="gw-field-wide"
+                        :label="t('stacks.balancing.fields.privateKeyPem')"
+                        :hint="t('stacks.balancing.fields.privateKeyPemHint')"
+                        :error="errorFor('privateKeyPem')"
+                        :required="staticUploadRequired"
+                    >
+                        <textarea
+                            id="gateway-private-key-pem"
+                            v-model="form.privateKeyPem"
+                            class="field-input gw-textarea gw-cert-textarea"
+                            rows="6"
+                            spellcheck="false"
+                            placeholder="-----BEGIN PRIVATE KEY-----"
+                            :disabled="saving"
+                            :aria-invalid="errorFor('privateKeyPem') ? 'true' : undefined"
+                            data-cy="gateway-private-key-pem"
+                        ></textarea>
+                        <input
+                            type="file"
+                            class="gw-cert-file"
+                            accept=".pem,.key,.txt"
+                            :disabled="saving"
+                            data-cy="gateway-private-key-file"
+                            @change="onStaticCertificateFile('privateKeyPem', $event)"
+                        />
+                    </BaseField>
+                </template>
             </div>
             <label class="gw-check">
                 <input v-model="form.enabled" type="checkbox" :disabled="saving" data-cy="gateway-enabled" />
@@ -139,9 +200,12 @@ import {
     buildGatewayRouteInput,
     defaultGatewayRouteFormState,
     formatGatewayHostnamesForEdit,
+    isStaticCertificateUploadRequired,
     msToSeconds,
+    nextGatewayTlsModeAfterIngressChange,
     parseGatewayHostnameInput,
     secondsToMs,
+    validateGatewayStaticCertificateInput,
 } from "../../lib/gateway-form";
 import type { GatewayRouteFormState } from "../../lib/gateway-form";
 import { translateMessage, useI18n } from "../../lib/i18n";
@@ -193,7 +257,7 @@ function buildInitialState(): GatewayRouteFormState {
     if (!route) {
         return defaultGatewayRouteFormState(props.service.containerPorts);
     }
-    let tlsMode: GatewayTlsMode = route.tlsMode === "static" ? "none" : route.tlsMode;
+    let tlsMode: GatewayTlsMode = route.tlsMode;
     if (route.ingressMode === "port" && tlsMode === "acme") {
         tlsMode = "none";
     }
@@ -211,6 +275,8 @@ function buildInitialState(): GatewayRouteFormState {
         healthTimeoutSeconds: String(msToSeconds(route.healthTimeoutMs)),
         algorithm: route.algorithm,
         tlsMode,
+        certificatePem: "",
+        privateKeyPem: "",
         enabled: route.enabled,
     };
 }
@@ -240,6 +306,11 @@ const tlsOptions = computed<SelectOption[]>(() => [
         label: t("stacks.balancing.options.tlsAcme"),
         disabled: form.ingressMode !== "hostname" || !acmeAllowed.value,
     },
+    {
+        value: "static",
+        label: t("stacks.balancing.options.tlsStatic"),
+        disabled: form.ingressMode !== "hostname",
+    },
 ]);
 
 const portOptions = computed<SelectOption[]>(() => [
@@ -251,8 +322,14 @@ const tlsHint = computed(() => {
     if (form.ingressMode === "port") {
         return t("stacks.balancing.fields.tlsPortHint");
     }
+    if (form.tlsMode === "static") {
+        return t("stacks.balancing.fields.tlsStaticHint");
+    }
     return gatewayPortsKnown.value && acmeAllowed.value ? "" : t("stacks.balancing.fields.tlsAcmeHint");
 });
+
+const staticUploadRequired = computed(() => isStaticCertificateUploadRequired(form.tlsMode, props.existingRoute?.tlsMode ?? null));
+const keepStaticCertificate = computed(() => form.tlsMode === "static" && props.existingRoute?.tlsMode === "static");
 
 function integerValue(value: string): number {
     const text = String(value ?? "").trim();
@@ -327,6 +404,18 @@ const errors = computed<Record<string, string>>(() => {
         } else if (!acmeAllowed.value) {
             out.tlsMode = t("stacks.balancing.errors.acmeUnavailable");
         }
+    } else if (form.tlsMode === "static") {
+        if (form.ingressMode === "port") {
+            out.tlsMode = t("stacks.balancing.errors.tlsPortUnsupported");
+        } else {
+            const staticErrors = validateGatewayStaticCertificateInput(form, { required: staticUploadRequired.value });
+            if (staticErrors.certificatePem) {
+                out.certificatePem = t(staticErrors.certificatePem);
+            }
+            if (staticErrors.privateKeyPem) {
+                out.privateKeyPem = t(staticErrors.privateKeyPem);
+            }
+        }
     } else if (form.ingressMode === "port" && form.tlsMode !== "none" && form.tlsMode !== "external") {
         out.tlsMode = t("stacks.balancing.errors.tlsPortUnsupported");
     }
@@ -347,10 +436,9 @@ function onIngressModeChange(value: string): void {
     if (value !== "hostname" && value !== "port") {
         return;
     }
+    const previousIngressMode = form.ingressMode;
     form.ingressMode = value;
-    if (value === "port" && form.tlsMode === "acme") {
-        form.tlsMode = "none";
-    }
+    form.tlsMode = nextGatewayTlsModeAfterIngressChange(form.tlsMode, previousIngressMode, value);
     formError.value = "";
 }
 
@@ -361,14 +449,41 @@ function onAlgorithmChange(value: string): void {
 }
 
 function onTlsChange(value: string): void {
-    if (value !== "none" && value !== "external" && value !== "acme") {
+    if (value !== "none" && value !== "external" && value !== "acme" && value !== "static") {
         return;
     }
     if (value === "acme" && (form.ingressMode !== "hostname" || !acmeAllowed.value)) {
         return;
     }
+    if (value === "static" && form.ingressMode !== "hostname") {
+        return;
+    }
     form.tlsMode = value;
     formError.value = "";
+}
+
+async function onStaticCertificateFile(field: "certificatePem" | "privateKeyPem", event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) {
+        return;
+    }
+    try {
+        form[field] = await readFileAsText(file);
+    } catch {
+        formError.value = t("gateway.tls.errors.fileRead");
+    } finally {
+        input.value = "";
+    }
+}
+
+function readFileAsText(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.addEventListener("load", () => resolve(typeof reader.result === "string" ? reader.result : ""));
+        reader.addEventListener("error", () => reject(reader.error ?? new Error("file read failed")));
+        reader.readAsText(file);
+    });
 }
 
 function requestClose(): void {
@@ -451,6 +566,23 @@ onBeforeUnmount(() => {
 
 .gw-field-wide {
     grid-column: 1 / -1;
+}
+
+.gw-textarea {
+    min-height: 84px;
+    font-family: var(--font-mono);
+    font-variant-ligatures: none;
+}
+
+.gw-cert-textarea {
+    min-height: 110px;
+    resize: vertical;
+}
+
+.gw-cert-file {
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 11.5px;
 }
 
 .gw-check {

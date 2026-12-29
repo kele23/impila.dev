@@ -1,4 +1,5 @@
 import type { ApiScope } from "../services/api-tokens";
+import { GATEWAY_CERTSTORE_EVENTS } from "../../common/gateway";
 import { MIGRATION_RESTORE_EVENT, SNAPSHOT_STORE_EVENTS } from "../services/snapshot-types";
 
 /**
@@ -72,6 +73,12 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     saveGatewayEndpointRoute: "admin",
     deleteGatewayEndpointRoute: "admin",
     saveGatewaySettings: "admin",
+    // Shared certificate store replication (peer-only, admin scope).
+    [GATEWAY_CERTSTORE_EVENTS.put]: "admin",
+    [GATEWAY_CERTSTORE_EVENTS.get]: "admin",
+    [GATEWAY_CERTSTORE_EVENTS.list]: "admin",
+    [GATEWAY_CERTSTORE_EVENTS.sync]: "admin",
+    [GATEWAY_CERTSTORE_EVENTS.lock]: "admin",
 
     // snapshots (agent events)
     snapshotTargets: "read",

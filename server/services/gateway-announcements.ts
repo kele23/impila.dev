@@ -19,6 +19,7 @@ import type { GatewayConfigEntry } from "./gateway-config";
 import {
     parseStoredGatewayDescriptor,
     parseStoredPeerCapabilities,
+    PEER_CAPABILITY_GATEWAY_CERTSTORE,
     PEER_CAPABILITY_GATEWAY,
     PEER_CAPABILITY_GATEWAY_DATA,
     type PeerService,
@@ -30,6 +31,11 @@ export { GATEWAY_ANNOUNCE_EVENT };
 
 /** Capabilities a peer must advertise to take part in shared gateway routes. */
 export const GATEWAY_PEER_CAPABILITIES = [PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA] as const;
+
+/** ACME and static TLS routes need the peer's shared certificate store to be joined. */
+function routeRequiresCertStore(tlsMode: unknown): boolean {
+    return tlsMode === "acme" || tlsMode === "static";
+}
 
 export interface GatewayAnnouncementsOptions {
     nodeId: string;
@@ -52,6 +58,7 @@ export interface GatewayPeerGatewayStatus {
     descriptorValid: boolean;
     eligible: boolean;
     missingCapabilities: string[];
+    certstoreCapable: boolean;
 }
 
 export interface GatewayAnnouncementUpdateResult {
@@ -168,6 +175,7 @@ export class GatewayAnnouncements {
                 descriptorValid: false,
                 eligible: false,
                 missingCapabilities: [...GATEWAY_PEER_CAPABILITIES],
+                certstoreCapable: false,
             };
         }
         return this.statusForRow(row);
@@ -178,6 +186,7 @@ export class GatewayAnnouncements {
         const capabilities = parseStoredPeerCapabilities(row.capabilities);
         const missingCapabilities = GATEWAY_PEER_CAPABILITIES.filter((capability) => !capabilities.includes(capability));
         const capable = missingCapabilities.length === 0;
+        const certstoreCapable = capabilities.includes(PEER_CAPABILITY_GATEWAY_CERTSTORE);
         const raw = typeof row.gateway_data === "string" && row.gateway_data.trim().length > 0;
         let descriptorValid = false;
         if (raw) {
@@ -198,6 +207,7 @@ export class GatewayAnnouncements {
             descriptorValid,
             eligible: online && capable && descriptorValid,
             missingCapabilities,
+            certstoreCapable,
         };
     }
 
@@ -207,12 +217,16 @@ export class GatewayAnnouncements {
     }
 
     /**
-     * Validate and atomically store one peer's announcement snapshot. Ineligible
-     * peers, invalid payloads and mismatched endpoints are ignored without
-     * changing the previously stored snapshot.
+     * Validate and atomically store one peer's announcement snapshot. Online peers
+     * that advertise gateway-v1 + gateway-data-v1 are accepted even before their
+     * gateway descriptor arrives: entry derivation and join still require a valid
+     * descriptor (checked on every derivation), so a later descriptor refresh
+     * activates the stored snapshot. Offline/incapable peers, invalid payloads
+     * and mismatched endpoints are ignored without changing the stored snapshot.
      */
     handlePeerSnapshot(peerNodeId: string, input: unknown): GatewayAnnouncementUpdateResult {
-        if (!this.isPeerEligible(peerNodeId)) {
+        const status = this.getPeerGatewayStatus(peerNodeId);
+        if (!status.online || !status.capable) {
             return { accepted: 0, stored: false, reason: "peer-not-eligible" };
         }
         const snapshot = parseGatewayAnnouncementSnapshot(input);
@@ -256,6 +270,9 @@ export class GatewayAnnouncements {
         const matches: { peerNodeId: string; route: GatewayRouteAnnouncement }[] = [];
         for (const peerNodeId of Array.from(this.peerSnapshots.keys()).sort((a, b) => a.localeCompare(b))) {
             if (!this.isPeerEligible(peerNodeId)) {
+                continue;
+            }
+            if (routeRequiresCertStore(route.tlsMode) && !this.getPeerGatewayStatus(peerNodeId).certstoreCapable) {
                 continue;
             }
             const snapshot = this.peerSnapshots.get(peerNodeId);
@@ -370,7 +387,7 @@ export class GatewayAnnouncements {
                 }
             }
             const hasLocalRow = localSameId !== undefined;
-            const eligible = status.eligible;
+            const eligible = status.eligible && (!routeRequiresCertStore(route.tlsMode) || status.certstoreCapable);
             const joinable = eligible && route.enabled && route.ingressMode === "hostname" && !conflict && !hasLocalRow;
             const conflictReason = reasons.length > 0 ? Array.from(new Set(reasons)).join("; ") : null;
             remoteRoutes.push({
@@ -432,6 +449,26 @@ export class GatewayAnnouncements {
                     peerNodeId: row.node_id,
                 });
             }
+            if (!status.certstoreCapable) {
+                const needsCertStore =
+                    localRoutes.some(
+                        (route) =>
+                            route.enabled &&
+                            route.kind === "stack" &&
+                            route.ingressMode === "hostname" &&
+                            routeRequiresCertStore(route.tlsMode),
+                    ) ||
+                    Array.from(this.peerSnapshots.values()).some((snapshot) =>
+                        snapshot.routes.some((route) => routeRequiresCertStore(route.tlsMode)),
+                    );
+                if (needsCertStore) {
+                    warnings.push({
+                        code: "peer-missing-certstore-capability",
+                        message: `Peer "${row.name}" does not advertise gateway-certstore-v1; ACME/static shared routes will not include it`,
+                        peerNodeId: row.node_id,
+                    });
+                }
+            }
         }
         warnings.push(...this.analyzeRemoteRoutes(localRoutes).warnings);
         return warnings;
@@ -449,6 +486,9 @@ export class GatewayAnnouncements {
             }
             const announcement = this.peerSnapshots.get(peerNodeId)?.routes.find((route) => route.id === joinRouteId);
             if (!announcement || !announcement.enabled) {
+                continue;
+            }
+            if (routeRequiresCertStore(announcement.tlsMode) && !this.getPeerGatewayStatus(peerNodeId).certstoreCapable) {
                 continue;
             }
             candidates.push(announcement);

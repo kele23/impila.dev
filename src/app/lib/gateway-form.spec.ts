@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vitest";
 import {
     availableGatewayPortOptions,
+    buildGatewayStaticCertificateInput,
     buildGatewayRouteInput,
+    defaultGatewayRouteTlsMode,
     defaultGatewayRouteFormState,
     formatGatewayHostnamesForEdit,
+    isStaticCertificateUploadRequired,
+    isValidGatewayCertificatePem,
+    isValidGatewayPrivateKeyPem,
     msToSeconds,
+    nextGatewayTlsModeAfterIngressChange,
     parseGatewayHostnameInput,
     secondsToMs,
+    validateGatewayStaticCertificateInput,
 } from "./gateway-form";
+
+const VALID_CERTIFICATE_PEM = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+const VALID_PRIVATE_KEY_PEM = "-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n";
 
 describe("gateway hostname helpers", () => {
     it("parses comma and newline separated hostnames, lower-cases and dedupes them", () => {
@@ -77,7 +87,9 @@ describe("gateway route payload builder", () => {
             healthIntervalSeconds: "5",
             healthTimeoutSeconds: "2",
             algorithm: "least_conn",
-            tlsMode: "none",
+            tlsMode: "acme",
+            certificatePem: "",
+            privateKeyPem: "",
             enabled: true,
         });
         expect(defaultGatewayRouteFormState().targetPort).toBe("");
@@ -95,6 +107,8 @@ describe("gateway route payload builder", () => {
                 healthTimeoutSeconds: "2.5",
                 algorithm: "round_robin",
                 tlsMode: "acme",
+                certificatePem: "",
+                privateKeyPem: "",
                 enabled: false,
             },
             { stack: "demo", service: "web" },
@@ -129,6 +143,8 @@ describe("gateway route payload builder", () => {
                 healthTimeoutSeconds: "2",
                 algorithm: "least_conn",
                 tlsMode: "none",
+                certificatePem: "",
+                privateKeyPem: "",
                 enabled: true,
             },
             { stack: "demo", service: "api" },
@@ -151,6 +167,8 @@ describe("gateway route payload builder", () => {
                 healthTimeoutSeconds: "2",
                 algorithm: "least_conn",
                 tlsMode: "external",
+                certificatePem: "",
+                privateKeyPem: "",
                 enabled: true,
             },
             { stack: "demo", service: "api" },
@@ -171,11 +189,130 @@ describe("gateway route payload builder", () => {
                 healthTimeoutSeconds: "2",
                 algorithm: "least_conn",
                 tlsMode: "none",
+                certificatePem: "",
+                privateKeyPem: "",
                 enabled: true,
             },
             { stack: "demo", service: "web", id: "route-1" },
         );
         expect(input.id).toBe("route-1");
         expect(input.hostnames).toEqual(["app.example.com"]);
+    });
+
+    it("includes staticCertificate when a static TLS route provides both PEM values", () => {
+        const input = buildGatewayRouteInput(
+            {
+                ingressMode: "hostname",
+                hostnamesInput: "app.example.com",
+                listenPort: "",
+                targetPort: "8080",
+                healthPath: "/",
+                healthIntervalSeconds: "5",
+                healthTimeoutSeconds: "2",
+                algorithm: "least_conn",
+                tlsMode: "static",
+                certificatePem: "  " + VALID_CERTIFICATE_PEM + "  ",
+                privateKeyPem: "  " + VALID_PRIVATE_KEY_PEM + "  ",
+                enabled: true,
+            },
+            { stack: "demo", service: "web" },
+        );
+        expect(input.tlsCertRef).toBeNull();
+        expect(input.staticCertificate).toEqual({
+            certificatePem: VALID_CERTIFICATE_PEM.trim(),
+            privateKeyPem: VALID_PRIVATE_KEY_PEM.trim(),
+        });
+    });
+
+    it("omits staticCertificate when either PEM field is empty or the TLS mode is not static", () => {
+        const base = {
+            ingressMode: "hostname" as const,
+            hostnamesInput: "app.example.com",
+            listenPort: "",
+            targetPort: "8080",
+            healthPath: "/",
+            healthIntervalSeconds: "5",
+            healthTimeoutSeconds: "2",
+            algorithm: "least_conn" as const,
+            enabled: true,
+        };
+        expect(
+            buildGatewayRouteInput(
+                { ...base, tlsMode: "static", certificatePem: VALID_CERTIFICATE_PEM, privateKeyPem: "" },
+                { stack: "demo", service: "web" },
+            ),
+        ).not.toHaveProperty("staticCertificate");
+        expect(
+            buildGatewayRouteInput(
+                { ...base, tlsMode: "acme", certificatePem: VALID_CERTIFICATE_PEM, privateKeyPem: VALID_PRIVATE_KEY_PEM },
+                { stack: "demo", service: "web" },
+            ),
+        ).not.toHaveProperty("staticCertificate");
+    });
+});
+
+describe("gateway TLS mode defaults", () => {
+    it("defaults new hostname routes to ACME and port routes to none", () => {
+        expect(defaultGatewayRouteFormState().tlsMode).toBe("acme");
+        expect(defaultGatewayRouteTlsMode("hostname")).toBe("acme");
+        expect(defaultGatewayRouteTlsMode("port")).toBe("none");
+    });
+
+    it("follows the per-ingress default only while the current mode is still the previous default", () => {
+        expect(nextGatewayTlsModeAfterIngressChange("acme", "hostname", "port")).toBe("none");
+        expect(nextGatewayTlsModeAfterIngressChange("none", "port", "hostname")).toBe("acme");
+        expect(nextGatewayTlsModeAfterIngressChange("external", "port", "hostname")).toBe("external");
+        expect(nextGatewayTlsModeAfterIngressChange("none", "hostname", "port")).toBe("none");
+    });
+
+    it("falls back to none when a hostname route with static or ACME TLS switches to a dedicated port", () => {
+        expect(nextGatewayTlsModeAfterIngressChange("static", "hostname", "port")).toBe("none");
+        expect(nextGatewayTlsModeAfterIngressChange("acme", "hostname", "port")).toBe("none");
+    });
+});
+
+describe("gateway static certificate helpers", () => {
+    it("validates basic PEM shapes", () => {
+        expect(isValidGatewayCertificatePem(VALID_CERTIFICATE_PEM)).toBe(true);
+        expect(isValidGatewayCertificatePem("not a certificate")).toBe(false);
+        expect(isValidGatewayCertificatePem("-----BEGIN CERTIFICATE-----\nMIIB")).toBe(false);
+        expect(isValidGatewayPrivateKeyPem(VALID_PRIVATE_KEY_PEM)).toBe(true);
+        expect(isValidGatewayPrivateKeyPem("-----BEGIN RSA PRIVATE KEY-----\nMIIB\n-----END RSA PRIVATE KEY-----")).toBe(true);
+        expect(isValidGatewayPrivateKeyPem("not a key")).toBe(false);
+    });
+
+    it("requires both values for new or switched static routes and allows keeping an existing one", () => {
+        expect(isStaticCertificateUploadRequired("static", null)).toBe(true);
+        expect(isStaticCertificateUploadRequired("static", "acme")).toBe(true);
+        expect(isStaticCertificateUploadRequired("static", "static")).toBe(false);
+        expect(isStaticCertificateUploadRequired("acme", null)).toBe(false);
+        expect(validateGatewayStaticCertificateInput({ certificatePem: "", privateKeyPem: "" }, { required: true })).toEqual({
+            certificatePem: "gateway.tls.errors.certificateRequired",
+            privateKeyPem: "gateway.tls.errors.privateKeyRequired",
+        });
+        expect(validateGatewayStaticCertificateInput({ certificatePem: "", privateKeyPem: "" }, { required: false })).toEqual({});
+        expect(
+            validateGatewayStaticCertificateInput({ certificatePem: VALID_CERTIFICATE_PEM, privateKeyPem: "" }, { required: false }),
+        ).toEqual({ privateKeyPem: "gateway.tls.errors.privateKeyRequired" });
+        expect(validateGatewayStaticCertificateInput({ certificatePem: "bad", privateKeyPem: "bad" }, { required: true })).toEqual({
+            certificatePem: "gateway.tls.errors.certificateInvalid",
+            privateKeyPem: "gateway.tls.errors.privateKeyInvalid",
+        });
+        expect(
+            validateGatewayStaticCertificateInput(
+                { certificatePem: VALID_CERTIFICATE_PEM, privateKeyPem: VALID_PRIVATE_KEY_PEM },
+                { required: true },
+            ),
+        ).toEqual({});
+    });
+
+    it("builds a static upload only when both values are provided", () => {
+        expect(
+            buildGatewayStaticCertificateInput({
+                certificatePem: " " + VALID_CERTIFICATE_PEM + " ",
+                privateKeyPem: VALID_PRIVATE_KEY_PEM,
+            }),
+        ).toEqual({ certificatePem: VALID_CERTIFICATE_PEM.trim(), privateKeyPem: VALID_PRIVATE_KEY_PEM.trim() });
+        expect(buildGatewayStaticCertificateInput({ certificatePem: VALID_CERTIFICATE_PEM, privateKeyPem: "" })).toBeUndefined();
     });
 });

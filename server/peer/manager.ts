@@ -21,6 +21,7 @@ import type { RpcContext, RpcHandler } from "../ws/context";
 import { stackHandlers } from "../ws/handlers/stacks";
 import { gatewayHandlers } from "../ws/handlers/gateway";
 import { gatewayAnnouncementHandlers } from "../ws/handlers/gateway-announcements";
+import { certStoreHandlers } from "../ws/handlers/cert-store";
 import { fileHandlers } from "../ws/handlers/files";
 import { stackDataHandlers } from "../ws/handlers/stack-data";
 import { stackImportHandlers } from "../ws/handlers/stack-import";
@@ -604,6 +605,11 @@ export class PeerManager {
         this.pushList();
         this.requestStackRefresh();
         this.notifyGatewayPeerReady(nodeId);
+        try {
+            this.runtime.certStore?.handlePeerReady(nodeId);
+        } catch (error) {
+            log.debug("peer", "Certificate store peer-ready hook failed: " + (error instanceof Error ? error.message : String(error)));
+        }
     }
 
     private handleTunnelClose(tunnel: PeerTunnel, peerNodeId: string | null): void {
@@ -728,6 +734,7 @@ export class PeerManager {
             stackHandlers[event] ??
             gatewayHandlers[event] ??
             gatewayAnnouncementHandlers[event] ??
+            certStoreHandlers[event] ??
             fileHandlers[event] ??
             stackDataHandlers[event] ??
             stackImportHandlers[event] ??

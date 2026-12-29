@@ -298,6 +298,68 @@
                     </div>
                 </BaseCard>
 
+                <BaseCard padding="md" data-cy="gateway-certificates">
+                    <div class="gw-card-head">
+                        <div class="gw-card-heading">
+                            <h2 class="section-label gw-card-title">{{ t("gateway.certificates.title") }}</h2>
+                        </div>
+                    </div>
+                    <p class="gw-desc">{{ t("gateway.certificates.description") }}</p>
+                    <BaseEmptyState
+                        v-if="certificateViews.length === 0"
+                        icon="shield"
+                        :title="t('gateway.certificates.empty')"
+                        :description="t('gateway.certificates.emptyHint')"
+                    />
+                    <div v-else class="gw-routes">
+                        <article
+                            v-for="(certificate, index) in certificateViews"
+                            :key="certificate.key + '|' + index"
+                            class="gw-route"
+                            data-cy="gateway-certificate"
+                        >
+                            <header class="gw-route-head">
+                                <div class="gw-route-title">
+                                    <span class="svc-ico"><Icon name="shield" :size="15" /></span>
+                                    <span class="gw-route-name">{{ certificate.hostnamesLabel }}</span>
+                                    <BaseBadge tone="neutral">{{ t(certificate.sourceLabelKey) }}</BaseBadge>
+                                    <BaseBadge :tone="certificate.expiryTone" dot>
+                                        {{ t(certificate.expiryStatusKey) }}
+                                    </BaseBadge>
+                                </div>
+                            </header>
+                            <dl class="gw-route-facts">
+                                <div class="gw-route-fact gw-route-fact-wide">
+                                    <dt class="label">{{ t("gateway.certificates.facts.hostnames") }}</dt>
+                                    <dd class="mono">{{ certificate.hostnamesLabel }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.certificates.facts.issuer") }}</dt>
+                                    <dd>{{ certificate.issuer }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.certificates.facts.expiry") }}</dt>
+                                    <dd :class="'gw-cert-expiry-' + certificate.expiryTone">{{ certificate.expiryLabel }}</dd>
+                                </div>
+                                <div class="gw-route-fact gw-route-fact-wide">
+                                    <dt class="label">{{ t("gateway.certificates.facts.holders") }}</dt>
+                                    <dd class="gw-cert-holders">
+                                        <span class="gw-badges">
+                                            <BaseBadge tone="neutral">
+                                                {{ t("gateway.certificates.holdersCount", { count: certificate.holderCount }) }}
+                                            </BaseBadge>
+                                            <BaseBadge v-if="certificate.shared" tone="accent">
+                                                {{ t("gateway.certificates.shared") }}
+                                            </BaseBadge>
+                                        </span>
+                                        <span class="mono">{{ certificate.holderNamesLabel }}</span>
+                                    </dd>
+                                </div>
+                            </dl>
+                        </article>
+                    </div>
+                </BaseCard>
+
                 <BaseCard v-if="dataPlaneView || dataPlaneUnavailable" padding="md" data-cy="gateway-data-plane">
                     <div class="gw-card-head">
                         <div class="gw-card-heading">
@@ -712,6 +774,7 @@ import {
     isGatewayDataPlaneUnavailable,
     isValidGatewayAcmeDirectoryUrl,
     isValidGatewayImage,
+    mapGatewayCertificates,
     mapGatewayDataPlaneStatus,
     mapGatewayWarnings,
     parseGatewayDnsServersInput,
@@ -732,7 +795,7 @@ interface GatewayFact {
     value: string;
 }
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const overview = ref<GatewayOverview | null>(null);
 const loading = ref(false);
@@ -764,6 +827,7 @@ const remoteRouteRows = computed<{ remote: GatewayRemoteRoute; reason: GatewaySh
     })),
 );
 const peerNames = computed(() => buildGatewayPeerNameMap(overview.value));
+const certificateViews = computed(() => mapGatewayCertificates(overview.value?.certificates, peerNames.value, { locale: locale.value }));
 const dataPlaneView = computed(() => mapGatewayDataPlaneStatus(overview.value?.dataPlane, peerNames.value));
 const dataPlaneUnavailable = computed(() => isGatewayDataPlaneUnavailable(overview.value?.dataPlane, overview.value?.settings?.image));
 
@@ -977,6 +1041,8 @@ function tlsLabel(mode: GatewayTlsMode): string {
             return t("stacks.balancing.options.tlsExternal");
         case "acme":
             return t("stacks.balancing.options.tlsAcme");
+        case "static":
+            return t("stacks.balancing.options.tlsStatic");
         case "none":
             return t("stacks.balancing.options.tlsNone");
         default:
@@ -1380,6 +1446,23 @@ onBeforeUnmount(() => {
     color: var(--ink);
     font-size: 12px;
     overflow-wrap: anywhere;
+}
+
+.gw-cert-expiry-warn {
+    color: var(--warn) !important;
+    font-weight: 600;
+}
+
+.gw-cert-expiry-err {
+    color: var(--err) !important;
+    font-weight: 600;
+}
+
+.gw-cert-holders {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 8px;
 }
 
 .gw-route-error {

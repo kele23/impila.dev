@@ -149,6 +149,11 @@ func (t *peerTransport) roundTripPeer(req *http.Request, m *dataplane.Manager, p
 		mu.Unlock()
 		if c != nil {
 			_ = c.Close()
+			// The stream was opened and then failed (for example a
+			// response-header timeout or a stale connection after the peer
+			// restarted): drop the cached connection so the next request
+			// dials a fresh one.
+			m.InvalidatePeerConnection(peerID)
 		}
 		return nil, fmt.Errorf("impila_peer: peer %s route %q: %w", peerID, t.Route, err)
 	}

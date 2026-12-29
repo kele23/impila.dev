@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
 import type { GatewayCredential, GatewayPeerDescriptor, GatewaySettings } from "../../common/gateway";
 import type { NodeIdentityRepository, NodeIdentityRow } from "../db/repositories";
@@ -9,6 +9,8 @@ export const MAX_NODE_NAME_LENGTH = 64;
 export const GATEWAY_CREDENTIAL_VALIDITY_MS = 30 * 24 * 60 * 60 * 1000;
 export const GATEWAY_CREDENTIAL_ROTATE_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
 export const GATEWAY_CREDENTIAL_NOT_BEFORE_SKEW_MS = 5 * 60 * 1000;
+/** Bytes of randomness in the gateway internal API bearer token (base64url encoded). */
+export const GATEWAY_INTERNAL_TOKEN_BYTES = 32;
 
 /** Server-internal view of the local gateway data plane identity (includes private keys). */
 export interface GatewayIdentity {
@@ -236,5 +238,21 @@ export class NodeIdentityService {
     /** Internal callers: current gateway data plane identity (creates/rotates as needed). */
     getGatewayIdentity(now: number = Date.now()): GatewayIdentity {
         return this.getOrCreateGatewayIdentity(now);
+    }
+
+    /**
+     * Internal bearer token authorizing the local gateway container against the
+     * certificate store API. Generated lazily and kept stable across restarts.
+     * Server-internal only: never sent to browsers, logs or peer descriptors.
+     */
+    getOrCreateGatewayInternalToken(): string {
+        const row = this.getIdentity();
+        const existing = row.gateway_internal_token;
+        if (typeof existing === "string" && existing.length >= 32) {
+            return existing;
+        }
+        const token = randomBytes(GATEWAY_INTERNAL_TOKEN_BYTES).toString("base64url");
+        this.repo.updateGatewayInternalToken(row.id, token, new Date().toISOString());
+        return token;
     }
 }

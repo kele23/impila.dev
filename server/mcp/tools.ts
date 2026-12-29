@@ -787,7 +787,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "write",
         description:
-            "Create or update a gateway route. Stack route (stack+service): balances a local stack service (targetPort). Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). Both support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. To join a hostname route announced by an online peer, pass `joinRouteId` with the local stack, service and targetPort; the route id and ingress/health settings are adopted from the announcement. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
+            "Create or update a gateway route. Stack route (stack+service): balances a local stack service (targetPort). Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). Both support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme/static), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). Hostname routes default to acme, port routes to none. Static TLS (hostname routes only) requires staticCertificate {certificatePem, privateKeyPem} on create or when rotating; the certificate must match the private key, cover every route hostname and not be expired. One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. To join a hostname route announced by an online peer, pass `joinRouteId` with the local stack, service and targetPort; the route id and ingress/health settings are adopted from the announcement. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
         inputSchema: {
             stack: stackSchema.optional().describe("Stack name for a stack route; omit or use an empty string for an endpoint route."),
             kind: z.enum(["stack", "endpoint"]).optional().describe("Route kind; inferred from stack/name/upstreams when omitted."),
@@ -845,9 +845,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 .describe("Enable active/passive Caddy health checks (default true; set false for apps without an anonymous health path)."),
             algorithm: z.enum(["least_conn", "round_robin"]).optional().describe("Load balancing algorithm (default least_conn)."),
             tlsMode: z
-                .enum(["none", "external", "acme"])
+                .enum(["none", "external", "acme", "static"])
                 .optional()
-                .describe("TLS mode; acme is only for hostname ingress with gateway ports 80/443."),
+                .describe(
+                    "TLS mode; acme requires hostname ingress with gateway ports 80/443, static requires hostname ingress and staticCertificate.",
+                ),
+            staticCertificate: z
+                .object({
+                    certificatePem: z.string().min(1).max(131072),
+                    privateKeyPem: z.string().min(1).max(131072),
+                })
+                .optional()
+                .describe("BYO PEM certificate and private key for tlsMode static; must cover all route hostnames and not be expired."),
             enabled: z.boolean().optional().describe("Whether the route is active (default true)."),
         },
         annotations: WRITE,

@@ -280,7 +280,7 @@ describe("renderGatewayConfig", () => {
             routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme" })],
             acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: false },
         });
-        expect(minimal.apps.tls?.automation.policies[0].issuers).toEqual([{ module: "acme", ca: "https://ca.internal/acme" }]);
+        expect(minimal.apps.tls?.automation?.policies[0].issuers).toEqual([{ module: "acme", ca: "https://ca.internal/acme" }]);
         expect(findHandler(minimal, "https-443")).toHaveProperty("health_checks");
     });
 
@@ -332,7 +332,10 @@ describe("renderGatewayConfig", () => {
         expect(() => renderGatewayConfig({ ...base, routes: [item({ ingressMode: "port", hostnames: [], listenPort: null })] })).toThrow(
             /no listen port/,
         );
-        expect(() => renderGatewayConfig({ ...base, routes: [item({ tlsMode: "static" })] })).toThrow(/not supported/);
+        expect(() => renderGatewayConfig({ ...base, routes: [item({ tlsMode: "static" })] })).not.toThrow();
+        expect(() =>
+            renderGatewayConfig({ ...base, routes: [item({ ingressMode: "port", hostnames: [], listenPort: 8080, tlsMode: "static" })] }),
+        ).toThrow(/not supported for port routes/);
         expect(() =>
             renderGatewayConfig({
                 httpPort: 8080,
@@ -644,5 +647,119 @@ describe("renderGatewayConfig", () => {
         });
         expect(findHandler(config, "http-80")).toEqual({ handler: "static_response", status_code: 503 });
         expect(config.apps.impila).toBeUndefined();
+    });
+});
+
+describe("renderGatewayConfig certificate store and static TLS", () => {
+    const storage = {
+        apiUrl: "http://host.docker.internal:5001/api/internal/gateway/certstore",
+        token: "token-123",
+    };
+
+    it("emits the impila_certstore global storage and disables the rw_test self check", () => {
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [],
+            storage,
+        });
+        expect(config.storage).toEqual({
+            module: "impila_certstore",
+            api_url: storage.apiUrl,
+            token: "token-123",
+            cache_dir: "/data/certmagic",
+            request_timeout_ms: 10000,
+            lock_ttl_ms: 60000,
+        });
+        expect(config.apps.tls).toEqual({ disable_storage_check: true, disable_storage_clean: true });
+
+        const without = renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [] });
+        expect(without.storage).toBeUndefined();
+        expect(without.apps.tls).toBeUndefined();
+
+        const custom = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [],
+            storage: { ...storage, cacheDir: "/cache", requestTimeoutMs: 1234, lockTtlMs: 4321 },
+        });
+        expect(custom.storage).toMatchObject({ cache_dir: "/cache", request_timeout_ms: 1234, lock_ttl_ms: 4321 });
+        expect(() => renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [], storage: { apiUrl: "", token: "x" } })).toThrow(
+            /API URL and token/,
+        );
+        expect(() => renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [], storage: { apiUrl: "http://x", token: "" } })).toThrow(
+            /API URL and token/,
+        );
+    });
+
+    it("renders static certificate load_files next to ACME automation", () => {
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [
+                item({ id: "static-1", hostnames: ["static.example.com"], tlsMode: "static", tlsCertRef: "static-1" }),
+                item({ id: "acme-1", hostnames: ["acme.example.com"], tlsMode: "acme" }),
+            ],
+            storage,
+        });
+        expect(config.apps.tls?.certificates?.load_files).toEqual([
+            { certificate: "/etc/caddy/static/static-1.crt", key: "/etc/caddy/static/static-1.key" },
+        ]);
+        expect(config.apps.tls?.automation?.policies[0].subjects).toEqual(["acme.example.com"]);
+        expect(config.apps.tls?.disable_storage_check).toBe(true);
+        expect(config.apps.tls?.disable_storage_clean).toBe(true);
+        expect(config.apps.http.servers["https-443"].routes.map((entry) => entry.match?.[0]?.host?.[0]).sort()).toEqual([
+            "acme.example.com",
+            "static.example.com",
+        ]);
+        const redirect = config.apps.http.servers["http-80"].routes.find((entry) => entry.handle[0].handler === "static_response");
+        expect(redirect?.handle[0]).toMatchObject({
+            status_code: 308,
+            headers: { Location: ["https://{http.request.host}{http.request.uri}"] },
+        });
+
+        const onlyStatic = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ id: "static-2", hostnames: ["only.example.com"], tlsMode: "static" })],
+        });
+        expect(onlyStatic.apps.tls?.automation).toBeUndefined();
+        expect(onlyStatic.apps.tls?.certificates?.load_files).toEqual([
+            { certificate: "/etc/caddy/static/static-2.crt", key: "/etc/caddy/static/static-2.key" },
+        ]);
+    });
+
+    it("rejects invalid static certificate references and file ids", () => {
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [item({ id: "static-1", tlsMode: "static", tlsCertRef: "other" })],
+            }),
+        ).toThrow(/must match the route id/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [item({ id: "bad/id", tlsMode: "static" })],
+            }),
+        ).toThrow(/valid static certificate file name/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [
+                    item({ id: "static-1", tlsMode: "static" }),
+                    item({ id: "static-2", tlsMode: "static", hostnames: ["b.example.com"], tlsCertRef: "x" }),
+                ],
+            }),
+        ).toThrow(/must match the route id/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [item({ ingressMode: "port", hostnames: [], listenPort: 8080, tlsMode: "static" })],
+            }),
+        ).toThrow(/not supported for port routes/);
     });
 });
