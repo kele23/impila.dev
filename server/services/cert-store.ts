@@ -325,12 +325,18 @@ export function certificateExpiryWarnings(certificates: readonly GatewayCertific
             continue;
         }
         const label = certificate.hostnames.join(", ");
+        const notBeforeMs = Date.parse(certificate.notBefore);
+        const lifetimeMs =
+            Number.isFinite(notBeforeMs) && notAfterMs > notBeforeMs ? notAfterMs - notBeforeMs : CERT_STORE_CERTIFICATE_EXPIRY_WARNING_MS;
+        // Short-lived certificates (for example a 24h private CA) would otherwise
+        // warn permanently; scale the window down to 20% of the certificate lifetime.
+        const warningWindowMs = Math.min(CERT_STORE_CERTIFICATE_EXPIRY_WARNING_MS, Math.max(0, lifetimeMs * 0.2));
         if (notAfterMs <= nowMs) {
             warnings.push({
                 code: "certificate-expired",
                 message: "Certificate for " + label + " expired on " + certificate.notAfter,
             });
-        } else if (notAfterMs - nowMs < CERT_STORE_CERTIFICATE_EXPIRY_WARNING_MS) {
+        } else if (notAfterMs - nowMs < warningWindowMs) {
             warnings.push({
                 code: "certificate-expiring",
                 message: "Certificate for " + label + " expires on " + certificate.notAfter,

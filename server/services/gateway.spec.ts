@@ -1596,6 +1596,7 @@ describe("GatewayService announcements and join flow", () => {
         await h.certStore.store("certificates/issuer/short.example.com/short.example.com.crt", Buffer.from(short.certificatePem));
         const withShort = await h.service.getOverview();
         expect(withShort.certificates).toHaveLength(3);
-        expect(withShort.warnings).toEqual([expect.objectContaining({ code: "certificate-expiring" })]);
+        // A 1-day certificate only enters the expiring window (20% of lifetime) near its end.
+        expect(withShort.warnings).toEqual([]);
     });
 });

@@ -1423,9 +1423,81 @@ export class GatewayService {
         const candidateRoutes = existing
             ? allRoutes.map((candidate) => (candidate.id === existing.id ? route : candidate))
             : [...allRoutes, route];
+        const persistRoute = () => {
+            if (existing) {
+                this.repo.update(route.id, {
+                    enabled: route.enabled,
+                    targetPort: route.targetPort,
+                    upstreams: JSON.stringify(route.upstreams),
+                    healthChecks: route.healthChecks,
+                    ingressMode: route.ingressMode,
+                    hostnames: JSON.stringify(route.hostnames),
+                    listenPort: route.listenPort,
+                    healthPath: route.healthPath,
+                    healthIntervalMs: route.healthIntervalMs,
+                    healthTimeoutMs: route.healthTimeoutMs,
+                    algorithm: route.algorithm,
+                    tlsMode: route.tlsMode,
+                    tlsCertRef: route.tlsCertRef,
+                    updatedAt: route.updatedAt,
+                });
+            } else {
+                this.repo.insert({
+                    id: route.id,
+                    enabled: route.enabled,
+                    kind: route.kind,
+                    stack: route.stack,
+                    service: route.service,
+                    targetPort: route.targetPort,
+                    upstreams: JSON.stringify(route.upstreams),
+                    healthChecks: route.healthChecks,
+                    ingressMode: route.ingressMode,
+                    hostnames: JSON.stringify(route.hostnames),
+                    listenPort: route.listenPort,
+                    healthPath: route.healthPath,
+                    healthIntervalMs: route.healthIntervalMs,
+                    healthTimeoutMs: route.healthTimeoutMs,
+                    algorithm: route.algorithm,
+                    tlsMode: route.tlsMode,
+                    tlsCertRef: route.tlsCertRef,
+                    createdAt: route.createdAt,
+                    updatedAt: route.updatedAt,
+                });
+            }
+        };
+        const restoreRoute = () => {
+            if (existing) {
+                this.repo.update(existing.id, {
+                    enabled: existing.enabled,
+                    targetPort: existing.targetPort,
+                    upstreams: JSON.stringify(existing.upstreams),
+                    healthChecks: existing.healthChecks,
+                    ingressMode: existing.ingressMode,
+                    hostnames: JSON.stringify(existing.hostnames),
+                    listenPort: existing.listenPort,
+                    healthPath: existing.healthPath,
+                    healthIntervalMs: existing.healthIntervalMs,
+                    healthTimeoutMs: existing.healthTimeoutMs,
+                    algorithm: existing.algorithm,
+                    tlsMode: existing.tlsMode,
+                    tlsCertRef: existing.tlsCertRef,
+                    updatedAt: existing.updatedAt,
+                });
+            } else {
+                this.repo.delete(route.id);
+            }
+        };
+        // Persist before applying: the certificate-store ACL and route lookups
+        // read routes from the database while Caddy starts managing new hosts.
+        persistRoute();
         try {
             await this.applyRoutes(candidateRoutes, { plannedSettings, reason: "save-route" });
         } catch (error) {
+            try {
+                restoreRoute();
+            } catch (rollbackError) {
+                log.error("gateway", "Failed to roll back gateway route after apply failure: " + messageOf(rollbackError));
+            }
             if (storedStaticUpload && this.certStore) {
                 try {
                     if (previousStaticCertificate) {
@@ -1451,46 +1523,6 @@ export class GatewayService {
             }
         }
 
-        if (existing) {
-            this.repo.update(route.id, {
-                enabled: route.enabled,
-                targetPort: route.targetPort,
-                upstreams: JSON.stringify(route.upstreams),
-                healthChecks: route.healthChecks,
-                ingressMode: route.ingressMode,
-                hostnames: JSON.stringify(route.hostnames),
-                listenPort: route.listenPort,
-                healthPath: route.healthPath,
-                healthIntervalMs: route.healthIntervalMs,
-                healthTimeoutMs: route.healthTimeoutMs,
-                algorithm: route.algorithm,
-                tlsMode: route.tlsMode,
-                tlsCertRef: route.tlsCertRef,
-                updatedAt: route.updatedAt,
-            });
-        } else {
-            this.repo.insert({
-                id: route.id,
-                enabled: route.enabled,
-                kind: route.kind,
-                stack: route.stack,
-                service: route.service,
-                targetPort: route.targetPort,
-                upstreams: JSON.stringify(route.upstreams),
-                healthChecks: route.healthChecks,
-                ingressMode: route.ingressMode,
-                hostnames: JSON.stringify(route.hostnames),
-                listenPort: route.listenPort,
-                healthPath: route.healthPath,
-                healthIntervalMs: route.healthIntervalMs,
-                healthTimeoutMs: route.healthTimeoutMs,
-                algorithm: route.algorithm,
-                tlsMode: route.tlsMode,
-                tlsCertRef: route.tlsCertRef,
-                createdAt: route.createdAt,
-                updatedAt: route.updatedAt,
-            });
-        }
         return route;
     }
 

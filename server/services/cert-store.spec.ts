@@ -807,9 +807,10 @@ describe("certificate inventory", () => {
             const shortInventory = buildCertificateInventory(shortRows, ["node-a"]);
             expect(shortInventory).toHaveLength(1);
             const notAfterMs = Date.parse(shortInventory[0].notAfter);
-            expect(certificateExpiryWarnings(shortInventory, notAfterMs - 2 * 86400000)).toEqual([
+            expect(certificateExpiryWarnings(shortInventory, notAfterMs - 2 * 3600000)).toEqual([
                 expect.objectContaining({ code: "certificate-expiring" }),
             ]);
+            expect(certificateExpiryWarnings(shortInventory, notAfterMs - 2 * 86400000)).toEqual([]);
             expect(certificateExpiryWarnings(shortInventory, notAfterMs + 1)).toEqual([
                 expect.objectContaining({ code: "certificate-expired" }),
             ]);
