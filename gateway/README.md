@@ -213,5 +213,3 @@ top-level value is the sum over peers. `routes` only lists local routes.
 
 The `caddy.storage.impila_certstore` storage module is not part of this phase;
 its future module id is reserved and the module layout keeps room for it.
-
-Written by an AI agent on behalf of @kele23

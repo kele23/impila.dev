@@ -190,7 +190,6 @@ ${sheetCss}
 <footer class='footer'>
   <div class='wrap'>
     <div>impila · impila.dev · final identity kit · Direction A Console · 26 Dec 2026 · <span class='accent'>design assets only</span></div>
-    <div>Written by an AI agent on behalf of @kele23</div>
   </div>
 </footer>
 </body>

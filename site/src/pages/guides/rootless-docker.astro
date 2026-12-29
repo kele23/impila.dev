@@ -1,0 +1,318 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import GuideCode from "../../components/GuideCode.astro";
+import Icon from "../../components/Icon.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import "../../styles/landing.css";
+import "../../styles/content.css";
+
+const path = "/guides/rootless-docker/";
+const title = "Run impila with rootless Docker (recommended home lab setup)";
+const description =
+  "Run impila and its Compose stacks under your unprivileged Linux user with the repository's rootless profile and setup script, then migrate from a rootful daemon with a rollback path.";
+const updated = "2026-12-29";
+
+const articleLd = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: title,
+  description,
+  inLanguage: "en",
+  datePublished: updated,
+  dateModified: updated,
+  mainEntityOfPage: { "@type": "WebPage", "@id": `https://impila.dev${path}` },
+  image: "https://impila.dev/og.png",
+  author: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+  publisher: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+};
+
+const breadcrumbLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "impila", item: "https://impila.dev/" },
+    { "@type": "ListItem", position: 2, name: "Guides", item: "https://impila.dev/guides/" },
+    { "@type": "ListItem", position: 3, name: "Run impila with rootless Docker", item: `https://impila.dev${path}` },
+  ],
+};
+
+const jsonLd = [articleLd, breadcrumbLd];
+
+const packageCommands = `# Debian / Ubuntu (Docker apt repository)
+sudo apt-get update
+sudo apt-get install -y docker-ce-rootless-extras docker-ce-cli uidmap
+# Fedora / RHEL (Docker dnf repository):
+# sudo dnf install -y docker-ce-rootless-extras docker-ce-cli shadow-utils`;
+
+const installCommands = `git clone https://github.com/kele23/impila.dev.git
+cd impila.dev
+
+# Preflight, install/start rootless Docker, enable linger, validate it and write .env.rootless
+./scripts/setup-rootless.sh
+
+# Use the rootless daemon for this shell and start impila
+export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+docker compose --env-file .env.rootless -f compose.rootless.yaml up -d`;
+
+const profileExcerpt = `services:
+  impila:
+    image: ghcr.io/kele23/impila.dev:latest
+    restart: unless-stopped
+    user: "0:0"
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "5001:5001"`;
+
+const migrationSetup = `export OLD_STACKS=/opt/stacks
+export NEW_ROOT="$HOME/impila-rootless"
+export NEW_STACKS="$NEW_ROOT/stacks"
+export ROOTLESS_DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
+export OLD_DOCKER_HOST="unix:///var/run/docker.sock"
+STACK=example`;
+
+const rootlessNode = `./scripts/setup-rootless.sh \\
+  --data-dir "$NEW_ROOT/data" \\
+  --stacks-dir "$NEW_STACKS" \\
+  --env-file "$NEW_ROOT/rootless.env"
+
+mkdir -p "$NEW_ROOT" "$NEW_STACKS"
+cp compose.rootless.yaml "$NEW_ROOT/compose.yaml"
+sed -i 's/"5001:5001"/"5002:5001"/' "$NEW_ROOT/compose.yaml"
+export DOCKER_HOST="$ROOTLESS_DOCKER_HOST"
+docker compose --env-file "$NEW_ROOT/rootless.env" -f "$NEW_ROOT/compose.yaml" up -d`;
+
+const volumeCopy = `VOL=example_data
+BACKUP="$HOME/impila-migration/volumes/$VOL"
+mkdir -p "$BACKUP"
+
+# Export from the rootful daemon (read-only mount of the old volume)
+DOCKER_HOST="$OLD_DOCKER_HOST" docker run --rm \\
+  -v "$VOL":/from:ro \\
+  -v "$BACKUP":/backup \\
+  alpine:3.20 tar czf /backup/volume.tgz -C /from .
+
+# Import into the new rootless volume
+DOCKER_HOST="$ROOTLESS_DOCKER_HOST" docker run --rm \\
+  -v "$VOL":/to \\
+  -v "$BACKUP":/backup:ro \\
+  alpine:3.20 tar xzf /backup/volume.tgz -C /to`;
+
+const rollback = `DOCKER_HOST="$ROOTLESS_DOCKER_HOST" docker compose -f "$NEW_STACKS/$STACK/compose.yaml" down
+docker compose -f "$OLD_STACKS/$STACK/compose.yaml" up -d`;
+
+const verifyCommands = `docker info --format '{{json .SecurityOptions}}'
+loginctl show-user "$USER" -p Linger
+docker run --rm hello-world`;
+---
+<BaseLayout
+  title={`${title} — impila`}
+  description={description}
+  path={path}
+  type="article"
+  jsonLd={jsonLd}
+>
+  <SiteHeader />
+  <main id="main">
+    <section class="hero page-hero guide-hero">
+      <div class="hero__bg" aria-hidden="true">
+        <div class="hero__grid"></div>
+        <div class="hero__glow"></div>
+      </div>
+      <div class="container hero__inner">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/guides/">Guides</a></li>
+            <li aria-current="page">Rootless Docker</li>
+          </ol>
+        </nav>
+        <p class="eyebrow hero__eyebrow">Home lab guide · Docker runtime</p>
+        <h1 class="hero__title">{title}</h1>
+        <p class="hero__lede">Rootless Docker keeps the daemon, impila and its stacks under your unprivileged user. The repository ships a setup script and a dedicated compose profile; this guide walks through the requirements, what the profile assumes, and how to move an existing rootful install safely.</p>
+        <p class="hero__meta">
+          <span><Icon name="clock" /> Updated {updated}</span>
+          <span><Icon name="shield-check" /> Recommended profile</span>
+          <span><Icon name="terminal" /> Bootstrap script included</span>
+        </p>
+      </div>
+    </section>
+
+    <div class="guide">
+      <div class="container guide__inner">
+        <article class="guide-body">
+          <aside class="tldr" aria-labelledby="tldr-title">
+            <p class="tldr__label">TL;DR</p>
+            <h2 id="tldr-title">Use the rootless profile for new Linux installs.</h2>
+            <p>Install the rootless Docker packages for your distribution, clone the repository and run <code>./scripts/setup-rootless.sh</code>, then start impila with <code>compose.rootless.yaml</code> against the rootless daemon. The dashboard reports the detected mode and warns when Docker is running as root.</p>
+            <ul class="tldr__list">
+              <li><Icon name="check" /> <span>Requirements: Linux with cgroup v2, unprivileged user namespaces, an <code>/etc/subuid</code> and <code>/etc/subgid</code> range, <code>newuidmap</code>/<code>newgidmap</code>, the Docker CLI and a systemd user session.</span></li>
+              <li><Icon name="check" /> <span>Ports below 1024 need extra configuration under rootless Docker; prefer publishing higher ports. Install <code>slirp4netns</code> or <code>pasta</code> if networking or port publishing fails.</span></li>
+              <li><Icon name="check" /> <span>Already on rootful Docker? Run a second impila node on the rootless daemon, pair the nodes and migrate one stack at a time with the rootful copy kept for rollback.</span></li>
+            </ul>
+            <div class="tldr__links">
+              <a class="text-link" href="#install">Run the setup <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#limits">Rootless limits <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#migrate">Migrate from rootful <Icon name="arrow-right" /></a>
+            </div>
+          </aside>
+
+          <section class="guide-section" id="why">
+            <h2>Why rootless Docker</h2>
+            <p>With rootless Docker the daemon runs as your unprivileged user, and so do the containers it starts. That removes the root daemon and the root-owned stack files from the default setup. impila's dashboard detects the daemon mode and warns when Docker is running as root, but rootful installations remain supported.</p>
+            <p>The repository includes a bootstrap script and <code>compose.rootless.yaml</code>. The script never calls <code>sudo</code>; it prints the exact root commands when required packages are missing.</p>
+          </section>
+
+          <section class="guide-section" id="requirements">
+            <h2>Requirements</h2>
+            <ul>
+              <li>Linux with cgroup v2</li>
+              <li>Enabled unprivileged user namespaces</li>
+              <li>An <code>/etc/subuid</code> and <code>/etc/subgid</code> range for your user</li>
+              <li><code>newuidmap</code> and <code>newgidmap</code> — the <code>uidmap</code> package on Debian/Ubuntu, <code>shadow-utils</code> on Fedora/RHEL</li>
+              <li>The Docker CLI and a systemd user session</li>
+              <li>Linger enabled so the rootless daemon starts at boot without an active login</li>
+            </ul>
+            <p>Docker Desktop and Podman are not supported by the rootless profile. Docker Desktop still works for the impila web UI with Docker socket access, but it is not a rootless daemon.</p>
+            <p>You can check the package and user setup before running the script:</p>
+            <GuideCode label="shell" code={`command -v newuidmap newgidmap
+grep "$USER" /etc/subuid /etc/subgid
+loginctl show-user "$USER" -p Linger`} />
+            <p>The script also checks these prerequisites and fails with a clear message or the exact root install commands when something is missing.</p>
+          </section>
+
+          <section class="guide-section" id="install">
+            <h2>Install and start</h2>
+            <p>Install the one-time root packages for your distribution first. Debian/Ubuntu downloads from the Docker apt repository; Fedora/RHEL equivalents are listed in the comment:</p>
+            <GuideCode label="shell" code={packageCommands} />
+            <p>Then clone the repository and run the bootstrap script followed by the rootless compose command:</p>
+            <GuideCode label="shell" code={installCommands} />
+            <p>Open <code>http://localhost:5001</code> and create the admin account on the first run.</p>
+            <p>The script is idempotent: it checks the host prerequisites, installs or reuses rootless Docker, enables linger, verifies that the daemon reports <code>rootless</code>, runs <code>hello-world</code> and confirms that a container process runs under an unprivileged host UID. It writes <code>.env.rootless</code> with the socket path and user-owned data and stacks directories.</p>
+            <p>Useful options:</p>
+            <ul>
+              <li><code>--data-dir</code>, <code>--stacks-dir</code> and <code>--env-file</code> to place the data, stacks and environment file elsewhere.</li>
+              <li><code>--dry-run</code> to preview the steps without changing the host.</li>
+              <li><code>--skip-smoke</code> to skip container and network checks, for example when offline.</li>
+              <li><code>--upstream</code> to install the static rootless binaries from <code>https://get.docker.com/rootless</code> when no distribution package is available.</li>
+              <li><code>./scripts/setup-rootless.sh --help</code> for the full option list.</li>
+            </ul>
+          </section>
+
+          <section class="guide-section" id="profile">
+            <h2>Why the profile uses <code>user: "0:0"</code></h2>
+            <p>Rootless Docker maps container UID 0 to your unprivileged host user. Your socket, data directory and stack files therefore look root-owned inside the container. Keeping namespace root lets impila use the user-owned Docker socket and write stack files, while the processes on the host remain your normal account — never host root.</p>
+            <p>An excerpt from <a href="https://github.com/kele23/impila.dev/blob/main/compose.rootless.yaml" target="_blank" rel="noreferrer">compose.rootless.yaml</a>:</p>
+            <GuideCode label="compose.rootless.yaml (excerpt)" code={profileExcerpt} />
+            <ul>
+              <li>The profile mounts only the rootless daemon socket (<code>${'{'}DOCKER_SOCKET{'}'}</code>). Never mount <code>/var/run/docker.sock</code> in this profile.</li>
+              <li>The host console stays off by default: a root shell in the container would also have the Docker socket and stack files. The console is controlled by <code>IMPILA_ENABLE_CONSOLE</code> and the <strong>Console</strong> setting.</li>
+              <li>The container runs with <code>no-new-privileges</code>.</li>
+              <li>Do not set <code>PUID</code> or <code>PGID</code> in rootless mode. Stack files already belong to your host user; changing ownership would move them to a subordinate UID.</li>
+              <li>The stacks directory host path and container path must match. <code>compose.rootless.yaml</code> mounts <code>IMPILA_STACKS_DIR</code> at the same path.</li>
+            </ul>
+          </section>
+
+          <section class="guide-section" id="limits">
+            <h2>Rootless limits</h2>
+            <ul>
+              <li><strong>Ports below 1024:</strong> publishing them requires extra configuration; publish higher ports instead. A stack such as the <a href="/guides/home-dns-server-caddy/">AdGuard Home and Caddy DNS setup</a>, which needs 53/80/443, should either run with rootful Docker or be configured for low-port binding or higher ports.</li>
+              <li><strong>Networking:</strong> if container networking or port publishing fails, install <code>slirp4netns</code> or <code>pasta</code>.</li>
+              <li><strong>Boot:</strong> linger must stay enabled for the daemon to start at boot without an active login.</li>
+              <li><strong>Passkeys:</strong> WebAuthn still requires a secure context (HTTPS or <code>localhost</code>).</li>
+              <li><strong>Desktop and Podman:</strong> Docker Desktop and Podman are not supported by this profile.</li>
+            </ul>
+            <p>See the <a href="https://github.com/kele23/impila.dev#rootless-docker-recommended" target="_blank" rel="noreferrer">README rootless section</a> for the authoritative list.</p>
+          </section>
+
+          <section class="guide-section" id="migrate">
+            <h2>Migrate from a rootful install</h2>
+            <p>The migration does not convert a node in place. It runs a second impila node on the rootless daemon, pairs it with the old rootful node over the peer mesh, and moves stacks one at a time so the old copy stays available for rollback. The impila data directory (users, sessions, tags, API tokens, settings and node identity) is not copied; the rootless node has its own accounts, tags and tokens.</p>
+            <p>The full walkthrough lives in <a href="https://github.com/kele23/impila.dev/blob/main/docs/ROOTLESS-MIGRATION.md" target="_blank" rel="noreferrer">docs/ROOTLESS-MIGRATION.md</a>. The shape of it:</p>
+            <ol class="guide-steps">
+              <li>
+                <h3>Back up and prepare</h3>
+                <p>Back up the old data directory, stacks directory and named volumes. Keep the old rootful stack files and volumes until every migrated stack has been verified. Run compatible impila versions on both nodes.</p>
+                <p>Set the paths and daemon addresses used below:</p>
+                <GuideCode label="shell" code={migrationSetup} />
+              </li>
+              <li>
+                <h3>Start the rootless node on a separate port</h3>
+                <p>The old node still uses 5001, so publish the rootless node on 5002. The script writes its own env file with separate data and stacks directories:</p>
+                <GuideCode label="shell" code={rootlessNode} />
+                <p>Open <code>http://&lt;host-address&gt;:5002</code> and create its admin account. Use a host name or IP address that both impila containers can reach when opening the UIs for pairing — never <code>localhost</code>.</p>
+              </li>
+              <li>
+                <h3>Pair the old and rootless nodes</h3>
+                <p>From the rootless node create an invite, grant only the scopes the old node needs, and consume it on the old node. Compare the SAS code on both sides, then review the permissions on each node. The <a href="/guides/manage-multiple-docker-hosts/">multiple Docker hosts guide</a> covers the same pairing flow.</p>
+              </li>
+              <li>
+                <h3>Migrate one stack</h3>
+                <p>Inventory the stack's named volumes and confirm the Compose project name matches on both daemons. Stop the old copy with <code>docker compose stop</code> (not <code>down -v</code>, which deletes volumes), copy the files to the new stacks directory, and create the new stack's resources with <code>docker compose create</code>. Copy each named volume with a temporary container:</p>
+                <GuideCode label="shell" code={volumeCopy} />
+                <p>Keep the backup directory until the stack has run successfully on the rootless node and the new volume's data is confirmed. Bind mounts are not copied; their host data stays in place, and the rootless daemon's user needs read/write access to it.</p>
+              </li>
+              <li>
+                <h3>Start, verify and retire</h3>
+                <p>Start the stack on the rootless daemon, check its health, ports and data, and leave the old copy stopped. Only after verification run <code>docker compose down</code> on the old copy, which keeps its named volumes for rollback. Never run both copies at the same time on the same host: published ports collide and the volumes diverge.</p>
+              </li>
+              <li>
+                <h3>Roll back a stack if needed</h3>
+                <p>Stop the rootless copy and restart the old rootful copy:</p>
+                <GuideCode label="shell" code={rollback} />
+                <p>If the rootless copy wrote data, decide explicitly how to reconcile it; do not blindly copy the new volume over the old one. Take a fresh backup first. The peer pairing can stay in place during a per-stack rollback.</p>
+              </li>
+            </ol>
+            <p>When every stack is migrated, move bookmarks and API/MCP clients to the primary node, recreate local accounts, passkeys and API tokens on the rootless node if it becomes the primary UI, and stop the old node. Revoke the peer on both nodes and remove obsolete user grants. Keep the rootful compose files as the documented fallback.</p>
+          </section>
+
+          <section class="guide-section" id="verify">
+            <h2>Verify</h2>
+            <p>The setup script runs most of these checks. You can repeat them at any time:</p>
+            <GuideCode label="shell" code={verifyCommands} />
+            <ul>
+              <li><code>docker info</code> should list <code>rootless</code> in its security options. Use the rootless daemon for the shell with <code>export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"</code>.</li>
+              <li><code>loginctl</code> should show <code>Linger=yes</code> for your user.</li>
+              <li><code>hello-world</code> should run, and the container process should run under your unprivileged host UID.</li>
+              <li>Open the impila dashboard and confirm it reports the rootless mode. If it still reports rootful, check which daemon the container is using and the <code>DOCKER_SOCKET</code> value in <code>.env.rootless</code>.</li>
+            </ul>
+          </section>
+
+          <section class="guide-section" id="reference">
+            <h2>Reference</h2>
+            <ul class="guide-refs">
+              <li><a href="https://github.com/kele23/impila.dev#rootless-docker-recommended" target="_blank" rel="noreferrer">README: rootless Docker (recommended) <Icon name="external" /></a></li>
+              <li><a href="https://github.com/kele23/impila.dev/blob/main/docs/ROOTLESS-MIGRATION.md" target="_blank" rel="noreferrer">Migrating from rootful to rootless Docker <Icon name="external" /></a></li>
+              <li><a href="https://github.com/kele23/impila.dev/blob/main/compose.rootless.yaml" target="_blank" rel="noreferrer">compose.rootless.yaml <Icon name="external" /></a></li>
+              <li><a href="https://docs.docker.com/engine/security/rootless/" target="_blank" rel="noreferrer">Docker rootless mode docs <Icon name="external" /></a></li>
+              <li><a href="/guides/manage-multiple-docker-hosts/">Manage multiple Docker hosts <Icon name="arrow-right" /></a></li>
+              <li><a href="/guides/home-dns-server-caddy/">Home DNS server with AdGuard Home and Caddy <Icon name="arrow-right" /></a></li>
+            </ul>
+          </section>
+        </article>
+      </div>
+    </div>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="content-cta">
+          <div class="content-cta__copy">
+            <h2>Start with the rootless quick start</h2>
+            <p>Clone the repository, run the bootstrap script and open impila on port 5001. The rootless compose profile and the migration guide are in the same repository.</p>
+          </div>
+          <div class="content-cta__actions">
+            <a class="btn btn--primary" href="/#install">Install impila <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/demo/">Open the live demo</a>
+          </div>
+        </div>
+        <div class="content-links">
+          <a class="text-link" href="/guides/">All home lab guides <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/guides/manage-multiple-docker-hosts/">Multiple Docker hosts guide <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/faq/">Read the FAQ <Icon name="arrow-right" /></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</BaseLayout>

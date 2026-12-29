@@ -1,0 +1,234 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import GuideCode from "../../components/GuideCode.astro";
+import Icon from "../../components/Icon.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import "../../styles/landing.css";
+import "../../styles/content.css";
+
+const path = "/guides/docker-compose-mcp/";
+const title = "Give AI assistants MCP access to your Docker Compose stacks";
+const description =
+  "Connect an MCP client to impila's /mcp endpoint over Streamable HTTP: create a read-only personal access token, verify the tool list, then widen the scope only when you need write or admin access.";
+const updated = "2026-12-29";
+
+const articleLd = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: title,
+  description,
+  inLanguage: "en",
+  datePublished: updated,
+  dateModified: updated,
+  mainEntityOfPage: { "@type": "WebPage", "@id": `https://impila.dev${path}` },
+  image: "https://impila.dev/og.png",
+  author: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+  publisher: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+};
+
+const breadcrumbLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "impila", item: "https://impila.dev/" },
+    { "@type": "ListItem", position: 2, name: "Guides", item: "https://impila.dev/guides/" },
+    { "@type": "ListItem", position: 3, name: "MCP access for AI assistants", item: `https://impila.dev${path}` },
+  ],
+};
+
+const jsonLd = [articleLd, breadcrumbLd];
+
+const mcpConfig = `{
+  "mcpServers": {
+    "impila": {
+      "type": "http",
+      "url": "https://<your-impila>:5001/mcp",
+      "headers": {
+        "Authorization": "Bearer imp_..."
+      }
+    }
+  }
+}`;
+
+const unauthCurl = `curl -i -X POST "https://<your-impila>:5001/mcp"`;
+---
+<BaseLayout
+  title={`${title} — impila`}
+  description={description}
+  path={path}
+  type="article"
+  jsonLd={jsonLd}
+>
+  <SiteHeader />
+  <main id="main">
+    <section class="hero page-hero guide-hero">
+      <div class="hero__bg" aria-hidden="true">
+        <div class="hero__grid"></div>
+        <div class="hero__glow"></div>
+      </div>
+      <div class="container hero__inner">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/guides/">Guides</a></li>
+            <li aria-current="page">MCP access</li>
+          </ol>
+        </nav>
+        <p class="eyebrow hero__eyebrow">Home lab guide · AI &amp; MCP</p>
+        <h1 class="hero__title">{title}</h1>
+        <p class="hero__lede">impila ships a Model Context Protocol server over Streamable HTTP. Point an MCP client at <code>/mcp</code> with a scoped personal access token, confirm it can only see what you intended, and grant more only when the workflow needs it.</p>
+        <p class="hero__meta">
+          <span><Icon name="clock" /> Updated {updated}</span>
+          <span><Icon name="terminal" /> Streamable HTTP</span>
+          <span><Icon name="key" /> Scoped tokens</span>
+        </p>
+      </div>
+    </section>
+
+    <div class="guide">
+      <div class="container guide__inner">
+        <article class="guide-body">
+          <aside class="tldr" aria-labelledby="tldr-title">
+            <p class="tldr__label">TL;DR</p>
+            <h2 id="tldr-title">Read-only first, then widen.</h2>
+            <p>impila's MCP server is built in at <code>/mcp</code> over Streamable HTTP. Create a read-only personal access token, connect your MCP client with <code>Authorization: Bearer</code>, check that the client sees only read tools, and create a wider token only if you need write or admin access.</p>
+            <ul class="tldr__list">
+              <li><Icon name="check" /> <span>Tokens start with <code>imp_</code>, are shown once and are stored as SHA-256 hashes. They can only narrow your own permissions.</span></li>
+              <li><Icon name="check" /> <span>The server exposes 26 tools. Destructive actions such as <code>docker compose down</code>, stack deletion and <code>stack_exec</code> need the <code>admin</code> scope.</span></li>
+              <li><Icon name="check" /> <span>Use HTTPS when the endpoint is reachable from other machines, and forward <code>/mcp</code> through a reverse proxy with the <code>Authorization</code> header intact.</span></li>
+            </ul>
+            <div class="tldr__links">
+              <a class="text-link" href="#token">Create a token <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#connect">Connect a client <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#verify">Verify <Icon name="arrow-right" /></a>
+            </div>
+          </aside>
+
+          <section class="guide-section" id="overview">
+            <h2>What the MCP server offers</h2>
+            <p>impila's MCP server runs inside the impila container and speaks MCP over Streamable HTTP at <code>/mcp</code>. It is stateless and returns JSON responses; only <code>POST</code> (and <code>OPTIONS</code>) are supported, and <code>GET</code> or <code>DELETE</code> return <code>405</code>. Clients that speak MCP over HTTP should use JSON responses — no SSE stream is kept open.</p>
+            <p>Tools cover stacks, files, containers and nodes. Tokens use three hierarchical scopes:</p>
+            <div class="guide-table-wrap">
+              <table class="guide-table">
+                <caption>Scopes are hierarchical: admin includes write, and write includes read.</caption>
+                <thead>
+                  <tr><th scope="col">Scope</th><th scope="col">What it allows</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row"><code>read</code></th><td>List and inspect stacks, services, logs, stats and files; query operation status.</td></tr>
+                  <tr><th scope="row"><code>write</code></th><td>Everything in read, plus stack deploy/save/start/stop/restart/update, stopping an operation, service actions, and file create/write/rename/delete.</td></tr>
+                  <tr><th scope="row"><code>admin</code></th><td>Everything in write, plus <code>docker compose down</code>, stack deletion and <code>stack_exec</code>.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>Tokens are per user and listed only to their owner. A token's scopes can only narrow the owner's access; they never grant more than the user can already do. Tools the token does not allow are not listed in <code>tools/list</code> and are rejected if called directly.</p>
+            <p>Every tool except <code>nodes_list</code> accepts an optional <code>node</code> argument: omit it to run on this instance, or pass a paired peer's node ID to run the tool through the encrypted peer tunnel.</p>
+          </section>
+
+          <section class="guide-section" id="token">
+            <h2>Create a read-only token</h2>
+            <ol class="guide-steps">
+              <li>
+                <h3>Open the account menu</h3>
+                <p>Sign in to impila and open the account menu at the top right, then choose <strong>API tokens</strong>.</p>
+              </li>
+              <li>
+                <h3>Create a read-only token</h3>
+                <p>Choose <strong>Create a token</strong>. Give it a label such as <code>mcp-readonly</code>, set <strong>Permissions</strong> to <strong>Read only</strong>, and choose an expiry. The default is 90 days; 30, 90, 365 days and never are available.</p>
+              </li>
+              <li>
+                <h3>Copy it immediately</h3>
+                <p>The token starts with <code>imp_</code> and is shown only once. Copy it now; if you lose it, revoke the token and create a new one. impila stores only a SHA-256 hash and a short display prefix.</p>
+              </li>
+            </ol>
+            <div class="guide-callout guide-callout--note">
+              <Icon name="key" />
+              <div class="guide-callout__body">
+                <p class="guide-callout__title">Treat the token like a password</p>
+                <p>Keep it out of shell history, screenshots and repositories. Use an environment variable or your client's secret store, and revoke tokens you no longer use from the same <strong>API tokens</strong> dialog.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="guide-section" id="connect">
+            <h2>Connect an MCP client</h2>
+            <p>Use a client that supports Streamable HTTP and add a server entry with the URL and the <code>Authorization</code> header. The <code>mcpServers</code> JSON shape below is the one documented in <code>docs/MCP.md</code>; adapt it to your client's configuration file if the client uses a different format.</p>
+            <GuideCode label="mcp client config (mcpServers shape)" code={mcpConfig} />
+            <p>Replace <code>&lt;your-impila&gt;</code> with the hostname or IP and port where impila listens, and replace <code>imp_...</code> with the token from the previous step. The header must be exactly <code>Authorization: Bearer &lt;token&gt;</code>; tokens are never accepted as a query parameter.</p>
+            <p>Clients that support OAuth 2.1 can skip the static token. Start the client's OAuth flow against <code>https://&lt;your-impila&gt;:5001/mcp</code>; the client discovers the metadata endpoints, registers dynamically and opens the browser consent page where a signed-in impila user approves the requested scopes. Set <code>IMPILA_PUBLIC_URL</code> when impila sits behind a reverse proxy or has a non-default external origin, so OAuth metadata and token audiences stay stable.</p>
+            <p>If your client is on another machine, put HTTPS in front of impila. The token travels in the <code>Authorization</code> header, and TLS protects it in transit.</p>
+          </section>
+
+          <section class="guide-section" id="verify">
+            <h2>Verify the connection</h2>
+            <p>First confirm that <code>/mcp</code> is reachable and that unauthenticated requests are rejected. A request without a token should return <code>401</code>:</p>
+            <GuideCode label="shell" code={unauthCurl} />
+            <p>The response includes a <code>WWW-Authenticate</code> header pointing at the protected-resource metadata. Then connect with the MCP client and check the tool list. The read-only token should expose read tools such as <code>stacks_list</code>, <code>stack_get</code>, <code>stack_logs</code>, <code>file_read</code> and <code>nodes_list</code>, and should not list tools that need <code>write</code> or <code>admin</code>.</p>
+            <ul>
+              <li>Call <code>nodes_list</code> first. It returns this node and any paired peers your user can access, with status and version information.</li>
+              <li>Call <code>stacks_list</code> and <code>stack_get</code> to confirm the client sees your stacks.</li>
+              <li>If the client returns <code>401</code>, check that the token has not expired or been revoked and that the header is <code>Authorization: Bearer &lt;token&gt;</code>.</li>
+              <li>If the client returns <code>429</code>, it hit a rate limit. The limit is 120 requests per minute per token, with a <code>Retry-After</code> header. Authentication failures are limited to 20 per minute per client IP.</li>
+              <li>If expected tools are missing, the token's scope is too narrow. Create a new token with the needed scope rather than reusing an admin token for everything.</li>
+            </ul>
+          </section>
+
+          <section class="guide-section" id="widen">
+            <h2>Widen the scope only when needed</h2>
+            <p>Token scopes are fixed at creation. When a workflow needs write operations, create a new token with <strong>Read + write</strong>; when it needs destructive actions, create one with <strong>Admin</strong>. Update the client configuration, verify the new tool list, and revoke the old token from <strong>API tokens</strong> once the client works. Revocation takes effect immediately.</p>
+            <p><code>admin</code> can run arbitrary commands inside containers and delete stacks; the MCP documentation describes it as root-like. Prefer a read-only token for inspection and dashboards, and use admin only for tightly scoped automation you control.</p>
+            <p>Tokens do not override the rest of impila's access control: the tool still enforces your live user, instance and tag grants. If you use peer nodes, the remote node also enforces the peer scope you granted to the calling node.</p>
+          </section>
+
+          <section class="guide-section" id="nodes">
+            <h2>Use paired nodes from one MCP client</h2>
+            <p>Call <code>nodes_list</code> to get the local node and paired peers. Pass a peer's node ID as the <code>node</code> argument on any other tool to run it there through the encrypted peer tunnel. Omitting <code>node</code> or passing the local node ID keeps local behavior. <code>nodes_list</code> itself is not relayable.</p>
+            <p>Before relaying, the calling node checks the token scope, your instance grant for that peer and the local stack-tag grants; the remote node checks the scope it granted to the calling node. Offline nodes return <code>unavailable</code>, and a denied peer scope returns <code>forbidden</code>. Settings and user management are never exposed through MCP or the peer tunnel.</p>
+            <p>The <a href="/guides/manage-multiple-docker-hosts/">multiple Docker hosts guide</a> covers pairing nodes, granting scopes and verifying the SAS code.</p>
+          </section>
+
+          <section class="guide-section" id="security">
+            <h2>Transport, reverse proxy and audit trail</h2>
+            <p>Put HTTPS in front of impila whenever the MCP endpoint is reachable beyond the local host. When impila sits behind a reverse proxy, forward <code>/mcp</code> to impila with the <code>Authorization</code> header preserved and <code>POST</code> allowed. For OAuth clients, also forward <code>/.well-known/oauth-*</code>, <code>/oauth/*</code> and <code>/oauth/consent</code>. Keep the original <code>Host</code> header intact: requests that include an <code>Origin</code> header must match it, and no CORS headers are sent for browser clients. Server-side MCP clients that do not send <code>Origin</code> are allowed.</p>
+            <p>Every executed tool call is written to the <code>mcp_audit</code> table with the token, user, tool, required scope, outcome, error code, duration and timestamp. Arguments, commands and secrets are not stored. There is no separate MCP audit viewer in the UI yet; token metadata can be managed from the <strong>API tokens</strong> dialog. Audit failures never break a tool response.</p>
+            <p>Other limits worth knowing: stack operations time out after 120 seconds and cap output at 256 KiB; files are confined to the stack directory, with reads up to 256 KiB and writes up to 768 KiB; <code>stack_save</code> requires an expected modification time when overwriting a compose file; and only one stack operation runs at a time, so concurrent operations return <code>busy</code>.</p>
+            <p>Enabling <code>IMPILA_DISABLE_AUTH</code> does not bypass MCP authentication; a personal access token or OAuth access token is still required. See <a href="https://github.com/kele23/impila.dev/blob/main/docs/MCP.md" target="_blank" rel="noreferrer">docs/MCP.md</a> for the complete tool list, OAuth flow and limits, and <a href="https://github.com/kele23/impila.dev/blob/main/docs/HARDENING.md" target="_blank" rel="noreferrer">docs/HARDENING.md</a> for deployment hardening.</p>
+          </section>
+
+          <section class="guide-section" id="reference">
+            <h2>Reference</h2>
+            <ul class="guide-refs">
+              <li><a href="https://github.com/kele23/impila.dev/blob/main/docs/MCP.md" target="_blank" rel="noreferrer">MCP server reference <Icon name="external" /></a></li>
+              <li><a href="/#mcp">MCP overview <Icon name="arrow-right" /></a></li>
+              <li><a href="/guides/manage-multiple-docker-hosts/">Manage multiple Docker hosts <Icon name="arrow-right" /></a></li>
+              <li><a href="https://github.com/kele23/impila.dev/blob/main/docs/HARDENING.md" target="_blank" rel="noreferrer">Security hardening guide <Icon name="external" /></a></li>
+              <li><a href="/faq/#ai-mcp-access">FAQ: AI and MCP access <Icon name="arrow-right" /></a></li>
+            </ul>
+          </section>
+        </article>
+      </div>
+    </div>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="content-cta">
+          <div class="content-cta__copy">
+            <h2>Try MCP without installing</h2>
+            <p>The live demo includes an admin token and a read-only token, so you can compare what each scope can see before creating a token on your own instance.</p>
+          </div>
+          <div class="content-cta__actions">
+            <a class="btn btn--primary" href="/demo/?tab=mcp">Try MCP tools in the demo <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/#install">Install impila</a>
+          </div>
+        </div>
+        <div class="content-links">
+          <a class="text-link" href="/guides/">All home lab guides <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/guides/manage-multiple-docker-hosts/">Multiple Docker hosts guide <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/faq/">Read the FAQ <Icon name="arrow-right" /></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</BaseLayout>

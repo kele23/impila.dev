@@ -1,5 +1,6 @@
 ---
 import "../styles/global.css";
+import { markdownAssetPathForRoute } from "../../shared/markdown";
 
 interface Props {
   title: string;
@@ -27,6 +28,7 @@ const canonical = new URL(path, origin).href;
 const imageUrl = new URL(image, origin).href;
 const jsonLdItems = jsonLd ? (Array.isArray(jsonLd) ? jsonLd : [jsonLd]) : [];
 const jsonLdStrings = jsonLdItems.map((item) => JSON.stringify(item).replace(/</g, "\\u003c"));
+const markdownHref = noindex ? null : markdownAssetPathForRoute(path);
 ---
 <!doctype html>
 <html lang="en">
@@ -45,6 +47,8 @@ const jsonLdStrings = jsonLdItems.map((item) => JSON.stringify(item).replace(/</
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="alternate" type="text/markdown" href="/llms.txt" title="LLM-friendly impila summary" />
+    <link rel="alternate" type="text/plain" href="/llms-full.txt" title="Full impila documentation" />
+    {markdownHref && <link rel="alternate" type="text/markdown" href={markdownHref} title="Markdown version of this page" />}
     <link rel="preload" href="/fonts/jetbrains-mono-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin />
     <meta property="og:type" content={type} />
     <meta property="og:site_name" content="impila" />

@@ -1,4 +1,5 @@
 import { SESSION_ID_PATTERN } from "./demo-engine";
+import { acceptsMarkdown, appendVary, markdownAssetPathForRoute } from "../shared/markdown";
 
 export { DemoSession } from "./demo-session";
 
@@ -59,10 +60,41 @@ function apiResponse(response: Response): Response {
 }
 
 function assetResponse(response: Response): Response {
+  const headers = withSecurityHeaders(response.headers);
+  const contentType = (headers.get("Content-Type") ?? "").toLowerCase();
+  if (contentType.includes("text/html")) appendVary(headers, "Accept");
   return new Response(response.body, {
     status: response.status,
     statusText: response.statusText,
-    headers: withSecurityHeaders(response.headers),
+    headers,
+  });
+}
+
+async function markdownResponseFor(request: Request, env: Env, url: URL): Promise<Response | null> {
+  if (request.method !== "GET" && request.method !== "HEAD") return null;
+  if (!acceptsMarkdown(request.headers.get("accept"))) return null;
+  const markdownPath = markdownAssetPathForRoute(url.pathname);
+  if (!markdownPath) return null;
+  const markdownUrl = new URL(url);
+  markdownUrl.pathname = markdownPath;
+  markdownUrl.search = "";
+  markdownUrl.hash = "";
+  let markdownAsset: Response;
+  try {
+    markdownAsset = await env.ASSETS.fetch(new Request(markdownUrl.toString(), { method: request.method }));
+  } catch {
+    return null;
+  }
+  if (markdownAsset.status !== 200) return null;
+  const contentType = (markdownAsset.headers.get("Content-Type") ?? "").toLowerCase();
+  if (contentType.includes("text/html")) return null;
+  const headers = withSecurityHeaders(markdownAsset.headers);
+  headers.set("Content-Type", "text/markdown; charset=utf-8");
+  appendVary(headers, "Accept");
+  return new Response(request.method === "HEAD" ? null : markdownAsset.body, {
+    status: 200,
+    statusText: markdownAsset.statusText,
+    headers,
   });
 }
 
@@ -130,6 +162,8 @@ export default {
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       return handleApi(request, env);
     }
+    const markdown = await markdownResponseFor(request, env, url);
+    if (markdown) return markdown;
     const response = await env.ASSETS.fetch(request);
     return assetResponse(response);
   },

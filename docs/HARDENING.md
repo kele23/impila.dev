@@ -97,5 +97,3 @@ revocation (`server/services/session-security.spec.ts`), console kill-switch inp
 (`server/ws/handlers/terminals-console.spec.ts`), password login rate limiting and MCP IP
 resolution behavior, plus the existing auth/passkey/MCP suites. The built server was also
 checked with `curl -I` for the new security headers.
-
-Written by an AI agent on behalf of @kele23

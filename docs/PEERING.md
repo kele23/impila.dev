@@ -736,5 +736,3 @@ Relevant code: `server/peer/` (`crypto.ts`, `discovery.ts`, `tunnel.ts`, `manage
 `server/peer/*.spec.ts`, `server/services/*.spec.ts`, `server/ws/ws.spec.ts`,
 `server/ws/handlers/peers.spec.ts`, `server/routes/api/peer/pair.spec.ts` and
 `src/app/lib/peers.spec.ts`.
-
-Written by an AI agent on behalf of @kele23

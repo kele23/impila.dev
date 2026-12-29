@@ -87,5 +87,3 @@ How the SVG colour variants work:
 - The earlier naming comparison sheets remain in `/tmp/rebranding/` for background only (`naming-offset-panes.png`, `naming-offset-panes-all.png`); the owner has locked `impila`.
 
 ---
-
-Written by an AI agent on behalf of @kele23

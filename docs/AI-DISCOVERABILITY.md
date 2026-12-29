@@ -8,24 +8,28 @@ Keep every statement factual and consistent with the repository documentation. N
 
 | Asset | Location | What it provides |
 | --- | --- | --- |
-| Site LLM summary | `site/public/llms.txt` -> https://impila.dev/llms.txt | H1 `impila`, blockquote summary, key facts, best fit / not a fit, features, install, links to the content pages and repository docs. |
+| Site LLM summary | `site/public/llms.txt` -> https://impila.dev/llms.txt | H1 `impila`, blockquote summary, key facts, best fit / not a fit, features, install, links to the guides, content pages, `llms-full.txt`, content-negotiation usage and repository docs. |
+| Full docs for LLMs | `site/src/pages/llms-full.txt.ts` + `site/src/lib/llms-full.ts` -> https://impila.dev/llms-full.txt | Generated at build time from the root README and the MCP, peering, backup, hardening and rootless migration docs, with per-document source URLs. |
+| Guides | `site/src/pages/guides/*.astro` -> https://impila.dev/guides/ | Hub plus five practical guides: home DNS with AdGuard Home and Caddy (automatic HTTPS), MCP access to Compose stacks, multiple Docker hosts, rootless Docker and stack backups. |
 | Repository LLM summary | `llms.txt` (repo root) | The same concise, factual overview for agents that read the repository directly, with canonical links to the site, comparison, FAQ, demo and docs. |
 | Comparison page | `site/src/pages/compare.astro` -> https://impila.dev/compare/ | impila / Dockge / Portainer CE comparison table, "choose this when" guidance, six Q&As and links to the FAQ, demo, README and project docs. |
 | FAQ page | `site/src/pages/faq.astro` -> https://impila.dev/faq/ | 14 question-form answers covering open source, install, existing stacks, nodes, MCP, passkeys, rootless, backups, single containers and Portainer. |
-| Structured data (JSON-LD) | `site/src/pages/index.astro`, `compare.astro`, `faq.astro` via `site/src/layouts/BaseLayout.astro` | `SoftwareApplication` on `/`; `FAQPage` plus `BreadcrumbList` on `/compare/` and `/faq/`. The FAQ JSON-LD mirrors the visible Q&As. |
+| Structured data (JSON-LD) | `site/src/pages/index.astro`, `compare.astro`, `faq.astro`, `guides/*.astro` via `site/src/layouts/BaseLayout.astro` | `SoftwareApplication` plus visible `FAQPage` on `/`; `FAQPage` plus `BreadcrumbList` on `/compare/` and `/faq/`; `TechArticle` plus `BreadcrumbList` on each guide. JSON-LD always mirrors visible content. |
 | AI crawler policy | `site/public/robots.txt` | `Allow: /` for `*` and explicit allow rules for GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-User, Claude-SearchBot, PerplexityBot, Perplexity-User, Google-Extended, Applebot-Extended, CCBot, meta-externalagent and Amazonbot; links the sitemap and mentions the LLM summary. |
-| Sitemap | `site/public/sitemap.xml` | Lists `/`, `/demo/`, `/compare/` and `/faq/`. |
-| Discovery hints | `site/src/layouts/BaseLayout.astro` | Canonical URL, Open Graph and Twitter metadata, and `<link rel="alternate" type="text/markdown" href="/llms.txt">` on every page. |
-| README | `README.md` | Compare section, expanded FAQ and links to `/compare/`, `/faq/`, `/llms.txt` and `/demo/`. |
-| Site tests | `site/tests/ai-discovery.test.ts` | Asserts the `llms.txt` structure and links, the robots.txt crawler rules and the sitemap entries. |
+| Sitemap | `site/public/sitemap.xml` | Lists all 10 pages (`/`, `/demo/`, `/compare/`, `/faq/`, `/guides/` and the five guides), each with `<lastmod>`. |
+| Markdown for Agents | `site/worker/index.ts`, `site/shared/markdown.ts`, `site/scripts/build-markdown.mjs` | Build-time Markdown for every HTML page under `dist/__markdown/`; requests with an explicit `Accept: text/markdown` get the Markdown version of the same URL with `Content-Type: text/markdown; charset=utf-8` and `Vary: Accept`. No paid Cloudflare plan or add-on is needed. |
+| Discovery hints | `site/src/layouts/BaseLayout.astro` | Canonical URL, Open Graph and Twitter metadata, and per-page `<link rel="alternate" type="text/markdown">` hints. |
+| README | `README.md` | Compare section, expanded FAQ and links to `/guides/`, `/compare/`, `/faq/`, `/llms.txt`, `/llms-full.txt` and `/demo/`. |
+| Site tests | `site/tests/ai-discovery.test.ts`, `llms-full.test.ts`, `markdown.test.ts` | Assert the `llms.txt` structure and links, robots.txt crawler rules, sitemap entries, absence of attribution/dsh branding, `llms-full.txt` generation and Markdown content negotiation. |
 
-Keep the root `llms.txt`, site `llms.txt`, README, `/compare/` and `/faq/` aligned whenever a feature, requirement or competitor fact changes. Before relying on a deployed asset, verify it from the repository root:
+Keep the root `llms.txt`, site `llms.txt`, README, `/compare/`, `/faq/` and the guides aligned whenever a feature, requirement or competitor fact changes. Before relying on a deployed asset, verify it from the repository root:
 
 ```bash
 curl -sS https://impila.dev/llms.txt | head -20
 curl -sS https://impila.dev/robots.txt
 curl -sS https://impila.dev/sitemap.xml
-for path in / /compare/ /faq/ /demo/ /llms.txt; do
+curl -sS -H "Accept: text/markdown" https://impila.dev/guides/ | head -20
+for path in / /compare/ /faq/ /guides/ /demo/ /llms.txt /llms-full.txt; do
   curl -s -o /dev/null -w "%{http_code} $path\n" "https://impila.dev$path"
 done
 pnpm --dir site check
@@ -73,5 +77,3 @@ Run these prompts in fresh sessions with web search enabled, on at least two ass
 - On each release: update the feature and requirement facts in the README, root `llms.txt`, site `llms.txt`, `/compare/` and `/faq/` as needed; run the site checks; then re-run the prompts.
 - Monthly: spot-check the external listings and comparison pages, and confirm the site URLs still respond.
 - When AI crawler policies or structured-data formats change, update `robots.txt`, the JSON-LD and the discovery hints together.
-
-Written by an AI agent on behalf of @kele23.
