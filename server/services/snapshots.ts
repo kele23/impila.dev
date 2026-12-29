@@ -418,15 +418,27 @@ function parseComposeVolumes(rawConfig: Record<string, unknown>, stackPath: stri
     return { projectName, volumes, declared };
 }
 
-function warningForBindMount(serviceName: string, source: string, stackPath: string, warnings: WarningCollector): void {
+function isReadOnlyMode(mode: string): boolean {
+    return mode.split(",").some((token) => token.trim() === "ro");
+}
+
+function warningForBindMount(serviceName: string, source: string, stackPath: string, warnings: WarningCollector, readOnly: boolean): void {
     if (source.startsWith("~")) {
-        warnings.add("Bind mount '" + source + "' in service '" + serviceName + "' is outside the stack directory and was not included");
+        if (!readOnly) {
+            warnings.add(
+                "Bind mount '" + source + "' in service '" + serviceName + "' is outside the stack directory and was not included",
+            );
+        }
         return;
     }
     const root = path.resolve(stackPath);
     const resolved = path.resolve(root, source);
     if (resolved === root || resolved.startsWith(root + path.sep)) {
         // Inside the stack directory, the bind mount source is already captured with the stack files.
+        return;
+    }
+    if (readOnly) {
+        // Read-only mounts such as /lib/modules hold no stack data, so they are skipped silently.
         return;
     }
     warnings.add("Bind mount '" + source + "' in service '" + serviceName + "' is outside the stack directory and was not included");
@@ -448,9 +460,11 @@ function inspectServiceMount(
             warnings.add("Service '" + serviceName + "' uses an anonymous volume at '" + value + "' which was not included");
             return;
         }
-        const source = value.split(":")[0];
+        const parts = value.split(":");
+        const source = parts[0];
+        const mode = parts.length > 2 ? parts.slice(2).join(":") : "";
         if (source.startsWith("/") || source.startsWith(".") || source.startsWith("~")) {
-            warningForBindMount(serviceName, source, stackPath, warnings);
+            warningForBindMount(serviceName, source, stackPath, warnings, isReadOnlyMode(mode));
             return;
         }
         if (source.length === 0) {
@@ -475,12 +489,17 @@ function inspectServiceMount(
     const obj = mount as Record<string, unknown>;
     const type = typeof obj.type === "string" ? obj.type : "";
     const source = typeof obj.source === "string" ? obj.source : "";
+    const readOnly = obj.read_only === true || obj.readonly === true;
+    if (type === "tmpfs") {
+        // tmpfs is ephemeral by definition and has no persistent stack data to back up.
+        return;
+    }
     if (type === "bind" || (type === "" && (source.startsWith("/") || source.startsWith(".") || source.startsWith("~")))) {
         if (source.length === 0) {
             warnings.add("Service '" + serviceName + "' uses a bind mount without a source which was not included");
             return;
         }
-        warningForBindMount(serviceName, source, stackPath, warnings);
+        warningForBindMount(serviceName, source, stackPath, warnings, readOnly);
         return;
     }
     if (type === "volume" || type === "") {
@@ -489,7 +508,7 @@ function inspectServiceMount(
             return;
         }
         if (source.startsWith("/") || source.startsWith(".") || source.startsWith("~")) {
-            warningForBindMount(serviceName, source, stackPath, warnings);
+            warningForBindMount(serviceName, source, stackPath, warnings, readOnly);
             return;
         }
         if (declared.has(source)) {

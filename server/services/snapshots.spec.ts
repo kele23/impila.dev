@@ -557,6 +557,41 @@ describe("createStackSnapshot", () => {
         expect(summary.warnings).toEqual([]);
     });
 
+    it("skips warnings for read-only bind mounts and still warns for writable ones", async () => {
+        const harness = makeHarness();
+        const stackDir = path.join(stacksDir, "wireguard");
+        await fsAsync.mkdir(stackDir, { recursive: true });
+        await fsAsync.writeFile(path.join(stackDir, "compose.yaml"), "services:\n  wireguard:\n    image: wg\n");
+        harness.stacks.set("wireguard", makeFakeStack("wireguard", stackDir));
+        installDocker({
+            configs: [
+                {
+                    cwd: stackDir,
+                    config: {
+                        name: "wireguard",
+                        services: {
+                            wireguard: {
+                                volumes: [
+                                    "/lib/modules:/lib/modules:ro",
+                                    { type: "bind", source: "/etc/localtime", target: "/etc/localtime", read_only: true },
+                                    { type: "tmpfs", target: "/tmp" },
+                                    "/var/lib/wireguard:/data",
+                                ],
+                            },
+                        },
+                    },
+                },
+            ],
+        });
+        spawnMock.mockImplementation((() => {
+            throw new Error("helper must not be spawned without captured volumes");
+        }) as never);
+
+        const summary = await createStackSnapshot(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "wireguard" });
+        expect(summary.warnings).toHaveLength(1);
+        expect(summary.warnings[0]).toContain("/var/lib/wireguard");
+    });
+
     it("stops a running stack, aborts the partial snapshot and restarts on upload failure", async () => {
         const harness = makeHarness();
         const stackDir = path.join(stacksDir, "web");
