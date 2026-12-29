@@ -26,6 +26,11 @@ const policyMocks = vi.hoisted(() => ({
 const hygieneMocks = vi.hoisted(() => ({
     runOpsHygiene: vi.fn(),
 }));
+const selfUpdateMocks = {
+    getStatus: vi.fn(),
+    check: vi.fn(),
+    apply: vi.fn(),
+};
 
 vi.mock("../../services/ops-config", () => configMocks);
 vi.mock("../../services/ops-alerts", () => alertMocks);
@@ -37,7 +42,7 @@ vi.mock("../../services/ops-hygiene", () => hygieneMocks);
 
 function makeContext() {
     const ctx = {
-        runtime: { authz: {} },
+        runtime: { authz: {}, selfUpdate: selfUpdateMocks },
         session: { userID: 7, endpoint: "" },
     } as unknown as RpcContext;
     return ctx;
@@ -72,21 +77,27 @@ const publicConfig = {
         intervalHours: 24,
     },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
+    selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
 };
 
 beforeEach(() => {
     vi.clearAllMocks();
+    selfUpdateMocks.getStatus.mockReset();
+    selfUpdateMocks.check.mockReset();
+    selfUpdateMocks.apply.mockReset();
 });
 
 describe("ops WS handlers", () => {
-    it("exposes the eight top-level admin events", () => {
+    it("exposes the ten top-level admin events", () => {
         expect(Object.keys(opsHandlers).sort()).toEqual([
             "getOpsConfig",
             "getOpsInventory",
             "getOpsPorts",
+            "getSelfUpdateStatus",
             "listAlertEvents",
             "listOpsRuns",
             "runOpsTask",
+            "runSelfUpdate",
             "setOpsConfig",
             "testAlertChannel",
         ]);
@@ -214,5 +225,45 @@ describe("ops WS handlers", () => {
 
         portsMocks.getOpsPorts.mockRejectedValue(new Error("ports boom"));
         expect(await call(opsHandlers.getOpsPorts, ctx, [])).toEqual([{ ok: false, msg: "ports boom" }]);
+    });
+
+    it("returns the self-update status and maps errors", async () => {
+        const ctx = makeContext();
+        const status = { supported: true, containerId: "abc", updateAvailable: false };
+        selfUpdateMocks.getStatus.mockResolvedValue(status);
+        expect(await call(opsHandlers.getSelfUpdateStatus, ctx, [])).toEqual([{ ok: true, status }]);
+        expect(selfUpdateMocks.getStatus).toHaveBeenCalledWith();
+
+        selfUpdateMocks.getStatus.mockRejectedValueOnce(new Error("inspect failed"));
+        expect(await call(opsHandlers.getSelfUpdateStatus, ctx, [])).toEqual([{ ok: false, msg: "inspect failed" }]);
+    });
+
+    it("checks and applies self-updates through the admin action", async () => {
+        const ctx = makeContext();
+        const checked = { supported: true, updateAvailable: true };
+        const applied = { ...checked, applying: true };
+        selfUpdateMocks.check.mockResolvedValue(checked);
+        selfUpdateMocks.apply.mockResolvedValue(applied);
+
+        expect(await call(opsHandlers.runSelfUpdate, ctx, [{ action: "check" }])).toEqual([{ ok: true, action: "check", status: checked }]);
+        expect(selfUpdateMocks.apply).not.toHaveBeenCalled();
+
+        expect(await call(opsHandlers.runSelfUpdate, ctx, [{ action: "apply" }])).toEqual([{ ok: true, action: "apply", status: applied }]);
+        expect(selfUpdateMocks.check).toHaveBeenCalledTimes(2);
+        expect(selfUpdateMocks.apply).toHaveBeenCalledTimes(1);
+    });
+
+    it("validates self-update actions and skips apply when no update is available", async () => {
+        const ctx = makeContext();
+        selfUpdateMocks.check.mockResolvedValue({ supported: true, updateAvailable: false });
+        expect(await call(opsHandlers.runSelfUpdate, ctx, [{ action: "apply" }])).toEqual([
+            { ok: true, action: "apply", status: { supported: true, updateAvailable: false } },
+        ]);
+        expect(selfUpdateMocks.apply).not.toHaveBeenCalled();
+
+        expect(await call(opsHandlers.runSelfUpdate, ctx, [{ action: "destroy" }])).toEqual([
+            { ok: false, msg: "Self-update action must be check or apply" },
+        ]);
+        expect(await call(opsHandlers.runSelfUpdate, ctx, [null])).toEqual([{ ok: false, msg: "Self-update options must be an object" }]);
     });
 });

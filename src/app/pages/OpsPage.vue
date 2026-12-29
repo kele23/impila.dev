@@ -109,6 +109,12 @@
                         @saved="onConfigSaved"
                         @ran="onTaskRan"
                     />
+                    <OpsSelfUpdateSection
+                        v-else-if="activeTab === 'selfUpdate'"
+                        :config="config"
+                        :disabled="offline"
+                        @saved="onConfigSaved"
+                    />
                     <OpsInventorySection
                         v-else-if="activeTab === 'inventory'"
                         :inventory="selectedInventory"
@@ -164,6 +170,7 @@ import OpsInventorySection from "../components/ops/OpsInventorySection.vue";
 import OpsMachineStrip from "../components/ops/OpsMachineStrip.vue";
 import OpsPoliciesSection from "../components/ops/OpsPoliciesSection.vue";
 import OpsPortsSection from "../components/ops/OpsPortsSection.vue";
+import OpsSelfUpdateSection from "../components/ops/OpsSelfUpdateSection.vue";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { OPS_LIST_DEFAULT_LIMIT, getOpsConfig, getOpsInventory, listAlertEvents, listOpsRuns } from "../lib/ops";
 import { getOpsPorts } from "../lib/ports";
@@ -177,10 +184,10 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 
-type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity";
+type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity" | "selfUpdate";
 
 /** Tabs whose settings and history belong to the local machine only. */
-const LOCAL_ONLY_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "activity"]);
+const LOCAL_ONLY_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "activity", "selfUpdate"]);
 
 function isOpsTabValue(value: unknown): value is OpsTab {
     return (
@@ -189,7 +196,8 @@ function isOpsTabValue(value: unknown): value is OpsTab {
         value === "hygiene" ||
         value === "inventory" ||
         value === "ports" ||
-        value === "activity"
+        value === "activity" ||
+        value === "selfUpdate"
     );
 }
 
@@ -258,6 +266,7 @@ const tabs = computed<TabItem[]>(() => [
     { key: "alerts", label: t("ops.tabs.alerts"), icon: "alert" },
     { key: "policies", label: t("ops.tabs.policies"), icon: "sliders" },
     { key: "hygiene", label: t("ops.tabs.hygiene"), icon: "boxes" },
+    { key: "selfUpdate", label: t("ops.tabs.selfUpdate"), icon: "download" },
     { key: "activity", label: t("ops.tabs.activity"), icon: "activity" },
 ]);
 

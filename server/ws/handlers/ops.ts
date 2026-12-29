@@ -118,6 +118,35 @@ const getOpsPortsHandler: RpcHandler = async (ctx, _args, reply) => {
     }
 };
 
+const getSelfUpdateStatus: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        const status = await ctx.runtime.selfUpdate.getStatus();
+        reply({ ok: true, status });
+    } catch (error) {
+        fail(reply, "getSelfUpdateStatus", error);
+    }
+};
+
+const runSelfUpdate: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const [options] = args;
+        if (options === null || typeof options !== "object" || Array.isArray(options)) {
+            throw new ValidationError("Self-update options must be an object");
+        }
+        const action = (options as Record<string, unknown>).action;
+        if (action !== "check" && action !== "apply") {
+            throw new ValidationError("Self-update action must be check or apply");
+        }
+        let status = await ctx.runtime.selfUpdate.check();
+        if (action === "apply" && status.updateAvailable) {
+            status = await ctx.runtime.selfUpdate.apply();
+        }
+        reply({ ok: true, action, status });
+    } catch (error) {
+        fail(reply, "runSelfUpdate", error);
+    }
+};
+
 /** Top-level ops events; the dispatcher keeps every one of them admin-only. */
 export const opsHandlers: Record<string, RpcHandler> = {
     getOpsConfig,
@@ -128,4 +157,6 @@ export const opsHandlers: Record<string, RpcHandler> = {
     runOpsTask,
     getOpsInventory: getOpsInventoryHandler,
     getOpsPorts: getOpsPortsHandler,
+    getSelfUpdateStatus,
+    runSelfUpdate,
 };

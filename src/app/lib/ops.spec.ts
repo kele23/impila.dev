@@ -14,6 +14,7 @@ import {
     defaultStackOpsPolicy,
     getOpsConfig,
     getOpsInventory,
+    getSelfUpdateStatus,
     listAlertEvents,
     listOpsRuns,
     normalizeInventory,
@@ -21,6 +22,7 @@ import {
     normalizeOpsResult,
     opsConfigToInput,
     runOpsTask,
+    runSelfUpdate,
     setOpsConfig,
     testAlertChannel,
     withOpsTimeout,
@@ -55,6 +57,11 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
             checkIntervalMinutes: 60,
             verifyDelaySeconds: 30,
             healCooldownMinutes: 10,
+        },
+        selfUpdate: {
+            enabled: false,
+            autoApply: false,
+            checkIntervalMinutes: 1440,
         },
         ...overrides,
     };
@@ -243,6 +250,27 @@ describe("ops RPC wrappers", () => {
 
         emitTopAck.mockResolvedValueOnce({ ok: true });
         await expect(runOpsTask({ task: "update-check" })).resolves.toEqual({ ok: true, task: "update-check", run: null });
+    });
+
+    it("loads self-update status and normalizes check/apply actions", async () => {
+        const status = { supported: true, updateAvailable: true };
+        emitTopAck.mockResolvedValueOnce({ ok: true, status });
+        await expect(getSelfUpdateStatus()).resolves.toEqual({ ok: true, status });
+        expect(emitTopAck).toHaveBeenCalledWith("getSelfUpdateStatus");
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, action: "check", status });
+        await expect(runSelfUpdate("check")).resolves.toEqual({ ok: true, action: "check", status });
+        expect(emitTopAck).toHaveBeenLastCalledWith("runSelfUpdate", { action: "check" });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, status });
+        await expect(runSelfUpdate("apply")).resolves.toEqual({ ok: true, action: "apply", status });
+        expect(emitTopAck).toHaveBeenLastCalledWith("runSelfUpdate", { action: "apply" });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, action: "bogus", status });
+        await expect(runSelfUpdate("check")).resolves.toEqual({ ok: true, action: "check", status });
+
+        emitTopAck.mockResolvedValueOnce({ ok: false, msg: "ops.errors.failed", msgi18n: true });
+        await expect(runSelfUpdate("apply")).resolves.toEqual({ ok: false, msg: "ops.errors.failed", msgi18n: true });
     });
 
     it("loads inventory with normalized nodes and drops malformed entries", async () => {

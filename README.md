@@ -60,6 +60,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - Restore always creates a new stack (never overwrites the original) and verifies every part while extracting.
 - Move stacks between nodes with their named volumes (when both nodes support migration v2), optionally keeping the source as a clone, or drain the local node stack by stack. Host-port conflicts on the target are checked first: moves that would collide with a running stack are blocked until the published port is remapped (literal ports in compose or single-variable host ports through the target stack `.env`, validated on the target with source-resolved values), and drain can apply per-stack remaps from its dry-run. Duplicate Traefik/Caddy hostnames are reported as non-blocking warnings, and a failed move-v2 restarts a source it stopped only when the target definitively did not start (if the target state is uncertain the source is left stopped and the error says so).
 - Ops page: choose the local or a paired machine to inspect its capacity, host-port map with live-observed container ports, ingress hostnames and duplicate-host warnings, and to manage webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes), the update policy overview and opt-in prune hygiene. Stack-scoped update policies, published ports and ops activity live in the stack workspace's Ops tab; local-only settings are clearly gated when a peer is selected.
+- Self-update for the Impila container from the Ops page: check the container's own image for a newer build on its schedule (off by default), optionally apply it automatically, or update on demand. Impila launches a short-lived helper container that pulls the image and recreates the Impila container with its environment, ports, mounts, networks and labels unchanged, restoring the previous container if the new one fails to start; the outcome is shown after the restart.
 
 ## Screenshots
 
@@ -292,6 +293,37 @@ See [docs/PEERING.md](./docs/PEERING.md) for details on identity, scopes and rev
 cd /opt/impila
 docker compose pull && docker compose up -d
 ```
+
+### Automatic self-update (Docker image)
+
+When Impila runs from its published image with the Docker socket mounted (the provided
+Compose files already do this), administrators can enable self-update in **Ops →
+Self-update**:
+
+- **Automatic checks** pulls the container's own image (for example
+  `ghcr.io/kele23/impila.dev:latest`) on the configured interval and compares its image ID
+  with the running one. **Apply updates automatically** recreates the container as soon as a
+  newer image is found; leave it off to only see the update notice in the Ops page.
+- **Check for updates** and **Update now** run the same flow manually. The update is
+  admin-only and uses the same access controls as the other Ops actions.
+- The update runs in a detached helper container launched from the current Impila image, so
+  it survives the restart of Impila. The helper renames and stops the old container, creates
+  and starts the replacement with the inspected configuration (image replaced, container
+  hostname/MAC refreshed, Docker Compose labels kept in sync), verifies it stays running and
+  only then removes the old container. If creation or startup fails, the old container is
+  restored and restarted, and the failure is recorded for the Ops page. The previous image
+  stays on disk so you can roll back by pinning it in your Compose file.
+
+Requirements and limits: Impila must run in a Docker container whose image is a tagged
+reference pulled from a registry (not a digest-pinned image, bare image ID or local build
+without a registry digest), the container must include the
+`/app/scripts/self-update-helper.mjs` helper (all published images do), the Docker socket
+must be bind-mounted, and the container must not use `AutoRemove`. Mounting the data
+directory lets the helper report the update outcome after the restart; without it the Ops
+page still shows the new running state but not the last result. Self-update is unavailable
+when running from source. Images are pulled with the Docker daemon's registry credentials,
+so mounting `~/.docker` works for private registries. The first upgrade to a version that
+includes this feature still has to be done manually.
 
 For a source build: `git pull && docker compose -f compose.build.yaml up -d --build`.
 

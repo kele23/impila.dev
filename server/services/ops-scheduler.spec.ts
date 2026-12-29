@@ -15,7 +15,15 @@ vi.mock("./ops-hygiene", () => hygieneMocks);
 
 const runtime = {} as unknown as Runtime;
 
-function makeConfig(overrides: { checkIntervalMinutes?: number; intervalHours?: number } = {}): OpsConfig {
+function makeConfig(
+    overrides: {
+        checkIntervalMinutes?: number;
+        intervalHours?: number;
+        selfUpdateEnabled?: boolean;
+        selfUpdateAutoApply?: boolean;
+        selfUpdateIntervalMinutes?: number;
+    } = {},
+): OpsConfig {
     return {
         alerts: {
             webhook: { enabled: false, url: "", secret: "" },
@@ -41,6 +49,11 @@ function makeConfig(overrides: { checkIntervalMinutes?: number; intervalHours?: 
             checkIntervalMinutes: overrides.checkIntervalMinutes ?? 360,
             verifyDelaySeconds: 10,
             healCooldownMinutes: 30,
+        },
+        selfUpdate: {
+            enabled: overrides.selfUpdateEnabled ?? false,
+            autoApply: overrides.selfUpdateAutoApply ?? false,
+            checkIntervalMinutes: overrides.selfUpdateIntervalMinutes ?? 1440,
         },
     };
 }
@@ -229,6 +242,37 @@ describe("ops scheduler", () => {
         await expect(scheduler.tick(at(60 * MINUTE))).resolves.toBeUndefined();
         expect(policyMocks.runOpsPolicyTick).toHaveBeenCalledTimes(4);
         expect(hygieneMocks.runOpsHygiene).toHaveBeenCalledTimes(2);
+    });
+
+    it("checks for self-updates on the configured interval when enabled", async () => {
+        const selfUpdate = { check: vi.fn().mockResolvedValue(undefined) };
+        const selfRuntime = { selfUpdate } as unknown as Runtime;
+        configMocks.getOpsConfig.mockResolvedValue(
+            makeConfig({ selfUpdateEnabled: true, selfUpdateAutoApply: true, selfUpdateIntervalMinutes: 30 }),
+        );
+        const scheduler = new OpsScheduler(selfRuntime);
+        await scheduler.tick(T0);
+        expect(selfUpdate.check).toHaveBeenCalledTimes(1);
+        expect(selfUpdate.check).toHaveBeenCalledWith({ autoApply: true });
+
+        await scheduler.tick(at(29 * MINUTE));
+        expect(selfUpdate.check).toHaveBeenCalledTimes(1);
+        await scheduler.tick(at(30 * MINUTE));
+        expect(selfUpdate.check).toHaveBeenCalledTimes(2);
+
+        // Disabled: no checks at all.
+        configMocks.getOpsConfig.mockResolvedValue(makeConfig({ selfUpdateEnabled: false }));
+        selfUpdate.check.mockClear();
+        await scheduler.tick(at(120 * MINUTE));
+        expect(selfUpdate.check).not.toHaveBeenCalled();
+
+        // Failures are logged and swallowed, and the in-flight guard is released.
+        configMocks.getOpsConfig.mockResolvedValue(makeConfig({ selfUpdateEnabled: true, selfUpdateIntervalMinutes: 5 }));
+        selfUpdate.check.mockRejectedValueOnce(new Error("registry down"));
+        await expect(scheduler.tick(at(300 * MINUTE))).resolves.toBeUndefined();
+        expect(selfUpdate.check).toHaveBeenCalledTimes(1);
+        await scheduler.tick(at(305 * MINUTE));
+        expect(selfUpdate.check).toHaveBeenCalledTimes(2);
     });
 
     it("starts a 60s unref interval, runs the first tick immediately and stops cleanly", async () => {

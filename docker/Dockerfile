@@ -68,6 +68,7 @@ WORKDIR /app
 COPY --chown=node:node --from=build_healthcheck /app/scripts/healthcheck /app/scripts/healthcheck
 COPY --from=build /app/.output /app/.output
 COPY --chown=node:node package.json ./package.json
+COPY --chown=node:node scripts/self-update-helper.mjs ./scripts/self-update-helper.mjs
 COPY --chown=node:node docker/console.bashrc /etc/dockge-console.bashrc
 RUN mkdir ./data
 

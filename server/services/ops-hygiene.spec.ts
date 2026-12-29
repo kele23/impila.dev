@@ -38,6 +38,7 @@ function makeConfig(hygiene: Partial<OpsHygieneConfig> = {}): OpsConfig {
             ...hygiene,
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 30 },
+        selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
     };
 }
 

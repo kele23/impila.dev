@@ -63,6 +63,7 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
             intervalHours: 12,
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 45 },
+        selfUpdate: { enabled: true, autoApply: true, checkIntervalMinutes: 180 },
     };
 }
 
@@ -77,6 +78,7 @@ function inputWithoutSecret() {
         policies: full.policies,
         hygiene: full.hygiene,
         updates: full.updates,
+        selfUpdate: full.selfUpdate,
     };
 }
 
@@ -105,6 +107,7 @@ describe("ops config", () => {
                 intervalHours: 24,
             },
             updates: { checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 },
+            selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
         });
         expect(await getOpsConfig(runtime)).toEqual(defaultOpsConfig());
 
@@ -115,6 +118,7 @@ describe("ops config", () => {
                 policies: { demo: { mode: "notify", preBackup: false, rollback: true, heal: true } },
                 hygiene: { enabled: true, minFreePercent: 30 },
                 updates: { verifyDelaySeconds: 3 },
+                selfUpdate: { enabled: true, checkIntervalMinutes: 30 },
             },
             "ops",
         );
@@ -138,6 +142,7 @@ describe("ops config", () => {
             intervalHours: 24,
         });
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 3, healCooldownMinutes: 30 });
+        expect(config.selfUpdate).toEqual({ enabled: true, autoApply: false, checkIntervalMinutes: 30 });
     });
 
     it("falls back to defaults for corrupt stored values", async () => {
@@ -155,6 +160,7 @@ describe("ops config", () => {
                 policies: { "bad name": { mode: "off" }, demo: { mode: "bogus", preBackup: true, rollback: true, heal: false } },
                 hygiene: { minFreePercent: 200 },
                 updates: { checkIntervalMinutes: 0, verifyDelaySeconds: -1, healCooldownMinutes: "x" },
+                selfUpdate: { enabled: "yes", autoApply: 1, checkIntervalMinutes: 0 },
             },
             "ops",
         );
@@ -164,6 +170,7 @@ describe("ops config", () => {
         expect(config.policies.demo).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
         expect(config.hygiene.minFreePercent).toBe(15);
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 });
+        expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, checkIntervalMinutes: 1440 });
     });
 
     it("saves validated config, masks the secret and preserves or clears it explicitly", async () => {
@@ -175,6 +182,7 @@ describe("ops config", () => {
         expect(saved.policies).toEqual(input.policies);
         expect(saved.hygiene).toEqual(input.hygiene);
         expect(saved.updates).toEqual(input.updates);
+        expect(saved.selfUpdate).toEqual(input.selfUpdate);
         expect("secret" in saved.alerts.webhook).toBe(false);
         expect(JSON.stringify(saved)).not.toContain("super-secret");
 
@@ -252,6 +260,10 @@ describe("ops config", () => {
             { input: { updates: { verifyDelaySeconds: -1 } }, error: /at least 0/ },
             { input: { updates: { healCooldownMinutes: "5" } }, error: /must be a number/ },
             { input: { updates: { other: 1 } }, error: /Unknown updates field/ },
+            { input: { selfUpdate: { enabled: "yes" } }, error: /enabled must be a boolean/ },
+            { input: { selfUpdate: { checkIntervalMinutes: 4 } }, error: /at least 5/ },
+            { input: { selfUpdate: { checkIntervalMinutes: "60" } }, error: /must be a number/ },
+            { input: { selfUpdate: { other: true } }, error: /Unknown selfUpdate field/ },
         ];
         for (const testCase of invalidInputs) {
             await expect(setOpsConfig(runtime, testCase.input), JSON.stringify(testCase.input)).rejects.toThrow(testCase.error);
