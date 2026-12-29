@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import * as path from "node:path";
 import yaml from "yaml";
 import {
+    GATEWAY_ACME_ROOT_FILE,
     GATEWAY_COMPOSE_FILE,
     GATEWAY_COMPOSE_SERVICE,
     GATEWAY_CONFIG_DIR,
@@ -31,6 +32,7 @@ export const GATEWAY_CONTAINER_CONFIG_PATH = "/etc/caddy/caddy.json";
 export const GATEWAY_ADMIN_URL = "http://127.0.0.1:2019";
 export const GATEWAY_DEFAULT_NETWORK = `${GATEWAY_STACK_NAME}_default`;
 export const GATEWAY_COMPOSE_TIMEOUT_MS = 180_000;
+export const GATEWAY_STOP_TIMEOUT_MS = 60_000;
 export const GATEWAY_EXEC_TIMEOUT_MS = 15_000;
 
 export interface GatewayPorts {
@@ -129,6 +131,7 @@ export interface GatewayComposeInput {
     httpPort: number;
     httpsPort: number;
     portPool: readonly number[];
+    dnsServers?: readonly string[];
 }
 
 /** Build the compose document for the managed gateway stack. */
@@ -142,6 +145,7 @@ export function renderGatewayComposeDocument(input: GatewayComposeInput): Record
                 restart: "unless-stopped",
                 command: ["caddy", "run", "--config", GATEWAY_CONTAINER_CONFIG_PATH],
                 ports: ports.map((port) => `${port}:${port}`),
+                ...(input.dnsServers && input.dnsServers.length > 0 ? { dns: [...input.dnsServers] } : {}),
                 volumes: [
                     { type: "bind", source: "./caddy", target: "/etc/caddy", read_only: true },
                     { type: "bind", source: "./data", target: "/data" },
@@ -183,11 +187,13 @@ export interface GatewayRuntime {
     hasStack(): boolean;
     readConfig(): string | null;
     writeConfig(content: string): boolean;
+    writeAcmeRoot(content: string | null): boolean;
     writeCompose(settings: GatewaySettings, version: string): boolean;
     readCompose(): string | null;
     getContainer(): Promise<GatewayContainerInfo | null>;
     getContainerNetworks(id: string): Promise<string[]>;
     composeUp(): Promise<void>;
+    composeStop(): Promise<void>;
     validateConfig(running: boolean, image: string): Promise<GatewayConfigValidation>;
     reload(): Promise<void>;
     connectNetwork(id: string, network: string): Promise<void>;
@@ -249,6 +255,21 @@ export class GatewayStack implements GatewayRuntime {
         return writeIfChanged(this.configPath, content);
     }
 
+    writeAcmeRoot(content: string | null): boolean {
+        mkdirSync(this.caddyDir, { recursive: true });
+        const rootPath = path.join(this.caddyDir, GATEWAY_ACME_ROOT_FILE);
+        const normalized = content && content.trim().length > 0 ? content.trimEnd() + "\n" : null;
+        if (normalized === null) {
+            try {
+                unlinkSync(rootPath);
+                return true;
+            } catch {
+                return false;
+            }
+        }
+        return writeIfChanged(rootPath, normalized);
+    }
+
     readCompose(): string | null {
         try {
             return readFileSync(this.composePath, "utf8");
@@ -280,6 +301,7 @@ export class GatewayStack implements GatewayRuntime {
             httpPort: settings.httpPort,
             httpsPort: settings.httpsPort,
             portPool: settings.portPool,
+            dnsServers: settings.dnsServers,
         });
         return writeIfChanged(this.composePath, compose);
     }
@@ -297,6 +319,14 @@ export class GatewayStack implements GatewayRuntime {
         if (res.error || res.code !== 0) {
             const detail = (res.stderr || res.stdout || res.error?.message || "unknown error").trim();
             throw new Error("Failed to start the managed gateway stack: " + detail);
+        }
+    }
+
+    async composeStop(): Promise<void> {
+        const res = await this.run(this.composeArgs("stop"), GATEWAY_STOP_TIMEOUT_MS);
+        if (res.error || res.code !== 0) {
+            const detail = (res.stderr || res.stdout || res.error?.message || "unknown error").trim();
+            throw new Error("Failed to stop the managed gateway stack: " + detail);
         }
     }
 

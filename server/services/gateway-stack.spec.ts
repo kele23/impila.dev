@@ -4,6 +4,7 @@ import * as path from "node:path";
 import yaml from "yaml";
 import { afterEach, describe, expect, it } from "vitest";
 import {
+    GATEWAY_ACME_ROOT_FILE,
     GATEWAY_COMPOSE_SERVICE,
     GATEWAY_DEFAULT_PORT_POOL_SIZE,
     GATEWAY_KIND,
@@ -107,6 +108,20 @@ describe("renderGatewayCompose", () => {
         ]);
         expect(renderGatewayComposeDocument({ image: "x", version: "1", httpPort: 80, httpsPort: 443, portPool: [80] })).toBeTruthy();
     });
+
+    it("adds DNS resolvers when configured", () => {
+        const doc = yaml.parse(
+            renderGatewayCompose({
+                image: "caddy:2.11.9-alpine",
+                version: "1.2.3",
+                httpPort: 80,
+                httpsPort: 443,
+                portPool: [8080],
+                dnsServers: ["192.168.68.127", "fd00::53"],
+            }),
+        ) as Record<string, any>;
+        expect(doc.services[GATEWAY_COMPOSE_SERVICE].dns).toEqual(["192.168.68.127", "fd00::53"]);
+    });
 });
 
 describe("GatewayStack", () => {
@@ -125,6 +140,12 @@ describe("GatewayStack", () => {
         expect(stack.writeConfig("{}\n")).toBe(false);
         expect(stack.readConfig()).toBe("{}\n");
         expect(readFileSync(path.join(stack.stackDir, "caddy", "caddy.json"), "utf8")).toBe("{}\n");
+        const root = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+        expect(stack.writeAcmeRoot(root)).toBe(true);
+        expect(stack.writeAcmeRoot(root)).toBe(false);
+        expect(readFileSync(path.join(stack.stackDir, "caddy", GATEWAY_ACME_ROOT_FILE), "utf8")).toBe(root);
+        expect(stack.writeAcmeRoot(null)).toBe(true);
+        expect(stack.writeAcmeRoot(null)).toBe(false);
     });
 
     it("runs compose, validates, reloads and inspects the container", async () => {

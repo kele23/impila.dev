@@ -30,9 +30,12 @@ function insertRow(repo: GatewayRouteRepository, id: string, service: string) {
     return repo.insert({
         id,
         enabled: true,
+        kind: "stack",
         stack: "app",
         service,
         targetPort: 3000,
+        upstreams: "[]",
+        healthChecks: true,
         ingressMode: "hostname",
         hostnames: JSON.stringify([`${service}.example.com`]),
         listenPort: null,

@@ -8,6 +8,8 @@ import {
     normalizeGatewayHealthPath,
     normalizeGatewayHostname,
     normalizeGatewayHostnames,
+    normalizeGatewayUpstreams,
+    parseGatewayUpstream,
 } from "./gateway";
 
 describe("gateway shared helpers", () => {
@@ -55,5 +57,34 @@ describe("gateway shared helpers", () => {
         expect(formatGatewayUpstreamAddress("[fd00::5]", 3000)).toBe("[fd00::5]:3000");
         expect(gatewayUpstreamKey("http://10.0.0.5:3000/")).toBe("10.0.0.5:3000");
         expect(gatewayUpstreamKey("https://[fd00::5]:3000")).toBe("[fd00::5]:3000");
+    });
+
+    it("parses and normalizes explicit endpoint upstreams", () => {
+        expect(parseGatewayUpstream("192.168.68.121:6324")).toEqual({
+            host: "192.168.68.121",
+            port: 6324,
+            address: "192.168.68.121:6324",
+        });
+        expect(parseGatewayUpstream(" App.Home.:8080 ")).toEqual({ host: "app.home", port: 8080, address: "app.home:8080" });
+        expect(parseGatewayUpstream("[fd00::5]:3000")).toEqual({ host: "fd00::5", port: 3000, address: "[fd00::5]:3000" });
+        for (const invalid of [
+            "http://10.0.0.5:3000",
+            "10.0.0.5",
+            "10.0.0.5:0",
+            "10.0.0.5:65536",
+            "256.1.1.1:80",
+            "fd00::5:3000",
+            "bad host:80",
+            "user@host:80",
+            "host:80/path",
+            42,
+        ]) {
+            expect(parseGatewayUpstream(invalid)).toBeNull();
+        }
+        expect(normalizeGatewayUpstreams(["10.0.0.5:3000", "10.0.0.5:3000", "bad", "[fd00::5]:443", "APP.home:8080"])).toEqual({
+            upstreams: ["10.0.0.5:3000", "[fd00::5]:443", "app.home:8080"],
+            invalid: ["bad"],
+        });
+        expect(normalizeGatewayUpstreams("nope")).toEqual({ upstreams: [], invalid: [] });
     });
 });

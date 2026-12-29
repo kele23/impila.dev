@@ -1,13 +1,90 @@
+import { isIP } from "node:net";
 import { defaultGatewaySettings, isGatewayPort, type GatewaySettings } from "../../common/gateway";
 import type { SettingsService } from "./settings";
+import { ValidationError } from "../util";
 
 export const GATEWAY_SETTING_KEY = "gateway";
 export const GATEWAY_SETTING_TYPE = "gateway";
 
 const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._:@/-]{0,255}$/;
+const MAX_ACME_DIRECTORY_LENGTH = 2048;
+const MAX_ACME_ROOT_PEM_LENGTH = 65_536;
+const MAX_DNS_SERVERS = 8;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function normalizeAcmeDirectoryValue(value: unknown): string | null | undefined {
+    if (value === null) {
+        return null;
+    }
+    if (typeof value !== "string") {
+        return undefined;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+        return null;
+    }
+    if (trimmed.length > MAX_ACME_DIRECTORY_LENGTH) {
+        return undefined;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== "https:") {
+            return undefined;
+        }
+    } catch {
+        return undefined;
+    }
+    return trimmed;
+}
+
+function normalizeAcmeRootPemValue(value: unknown): string | null | undefined {
+    if (value === null) {
+        return null;
+    }
+    if (typeof value !== "string") {
+        return undefined;
+    }
+    const trimmed = value.trim();
+    if (!trimmed) {
+        return null;
+    }
+    if (
+        trimmed.length > MAX_ACME_ROOT_PEM_LENGTH ||
+        !trimmed.includes("-----BEGIN CERTIFICATE-----") ||
+        !trimmed.includes("-----END CERTIFICATE-----")
+    ) {
+        return undefined;
+    }
+    return trimmed + "\n";
+}
+
+function normalizeDnsServersValue(value: unknown): string[] | undefined {
+    if (!Array.isArray(value)) {
+        return undefined;
+    }
+    const servers: string[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "string") {
+            return undefined;
+        }
+        const trimmed = entry.trim();
+        if (!trimmed) {
+            continue;
+        }
+        if (isIP(trimmed) === 0) {
+            return undefined;
+        }
+        if (!servers.includes(trimmed)) {
+            servers.push(trimmed);
+        }
+    }
+    if (servers.length > MAX_DNS_SERVERS) {
+        return undefined;
+    }
+    return servers;
 }
 
 /**
@@ -46,7 +123,93 @@ export function normalizeGatewaySettings(raw: unknown): GatewaySettings {
         result.httpsPort = defaults.httpsPort;
     }
     result.portPool = result.portPool.filter((port) => port !== result.httpPort && port !== result.httpsPort);
+    const acmeDirectory = normalizeAcmeDirectoryValue(raw.acmeDirectory);
+    if (acmeDirectory !== undefined) {
+        result.acmeDirectory = acmeDirectory;
+    }
+    const acmeTrustedRootPem = normalizeAcmeRootPemValue(raw.acmeTrustedRootPem);
+    if (acmeTrustedRootPem !== undefined) {
+        result.acmeTrustedRootPem = acmeTrustedRootPem;
+    }
+    if (typeof raw.acmeDisableTlsAlpn === "boolean") {
+        result.acmeDisableTlsAlpn = raw.acmeDisableTlsAlpn;
+    }
+    if (Array.isArray(raw.dnsServers)) {
+        const servers: string[] = [];
+        for (const entry of raw.dnsServers) {
+            if (typeof entry !== "string") {
+                continue;
+            }
+            const trimmed = entry.trim();
+            if (!trimmed || isIP(trimmed) === 0 || servers.includes(trimmed)) {
+                continue;
+            }
+            servers.push(trimmed);
+        }
+        result.dnsServers = servers.slice(0, MAX_DNS_SERVERS);
+    }
     return result;
+}
+
+const SETTINGS_PATCH_KEYS = new Set(["enabled", "image", "acmeDirectory", "acmeTrustedRootPem", "acmeDisableTlsAlpn", "dnsServers"]);
+
+/** Parse and validate an admin-supplied settings patch; throws ValidationError on bad input. */
+export function parseGatewaySettingsPatch(raw: unknown): Partial<GatewaySettings> {
+    if (!isPlainObject(raw)) {
+        throw new ValidationError("Gateway settings must be an object");
+    }
+    for (const key of Object.keys(raw)) {
+        if (!SETTINGS_PATCH_KEYS.has(key)) {
+            if (key === "httpPort" || key === "httpsPort" || key === "portPool") {
+                throw new ValidationError("Gateway ports are allocated automatically and cannot be changed");
+            }
+            throw new ValidationError("Unknown gateway setting: " + key);
+        }
+    }
+    const patch: Partial<GatewaySettings> = {};
+    if (raw.enabled !== undefined) {
+        if (typeof raw.enabled !== "boolean") {
+            throw new ValidationError("enabled must be a boolean");
+        }
+        patch.enabled = raw.enabled;
+    }
+    if (raw.image !== undefined) {
+        if (typeof raw.image !== "string" || !IMAGE_RE.test(raw.image.trim())) {
+            throw new ValidationError("image must be a valid container image reference");
+        }
+        patch.image = raw.image.trim();
+    }
+    if (raw.acmeDirectory !== undefined) {
+        const directory = normalizeAcmeDirectoryValue(raw.acmeDirectory);
+        if (directory === undefined) {
+            throw new ValidationError("acmeDirectory must be an https URL or null");
+        }
+        patch.acmeDirectory = directory;
+    }
+    if (raw.acmeTrustedRootPem !== undefined) {
+        const pem = normalizeAcmeRootPemValue(raw.acmeTrustedRootPem);
+        if (pem === undefined) {
+            throw new ValidationError("acmeTrustedRootPem must be a PEM certificate or null");
+        }
+        patch.acmeTrustedRootPem = pem;
+    }
+    if (raw.acmeDisableTlsAlpn !== undefined) {
+        if (typeof raw.acmeDisableTlsAlpn !== "boolean") {
+            throw new ValidationError("acmeDisableTlsAlpn must be a boolean");
+        }
+        patch.acmeDisableTlsAlpn = raw.acmeDisableTlsAlpn;
+    }
+    if (raw.dnsServers !== undefined) {
+        if (!Array.isArray(raw.dnsServers) || raw.dnsServers.some((entry) => typeof entry !== "string")) {
+            throw new ValidationError("dnsServers must be an array of IP addresses");
+        }
+        const servers = normalizeDnsServersValue(raw.dnsServers);
+        if (servers === undefined) {
+            throw new ValidationError("dnsServers must contain at most " + MAX_DNS_SERVERS + " valid IP addresses");
+        }
+        patch.dnsServers = servers;
+    }
+    return patch;
 }
 
 export async function getGatewaySettings(settings: SettingsService): Promise<GatewaySettings> {

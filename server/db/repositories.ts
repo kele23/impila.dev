@@ -1577,9 +1577,12 @@ export class OpsRunRepository {
 export interface GatewayRouteRow {
     id: string;
     enabled: number;
+    kind: string;
     stack: string;
     service: string;
     target_port: number;
+    upstreams: string;
+    health_checks: number;
     ingress_mode: string;
     hostnames: string;
     listen_port: number | null;
@@ -1615,9 +1618,12 @@ export class GatewayRouteRepository {
     insert(row: {
         id: string;
         enabled: boolean;
+        kind: string;
         stack: string;
         service: string;
         targetPort: number;
+        upstreams: string;
+        healthChecks: boolean;
         ingressMode: string;
         hostnames: string;
         listenPort: number | null;
@@ -1631,15 +1637,18 @@ export class GatewayRouteRepository {
         updatedAt: string;
     }): GatewayRouteRow {
         this.db.run(
-            "INSERT INTO gateway_route (id, enabled, stack, service, target_port, ingress_mode, hostnames, listen_port, " +
+            "INSERT INTO gateway_route (id, enabled, kind, stack, service, target_port, upstreams, health_checks, ingress_mode, hostnames, listen_port, " +
                 "health_path, health_interval_ms, health_timeout_ms, algorithm, tls_mode, tls_cert_ref, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 row.id,
                 row.enabled ? 1 : 0,
+                row.kind,
                 row.stack,
                 row.service,
                 row.targetPort,
+                row.upstreams,
+                row.healthChecks ? 1 : 0,
                 row.ingressMode,
                 row.hostnames,
                 row.listenPort,
@@ -1661,6 +1670,8 @@ export class GatewayRouteRepository {
         patch: {
             enabled?: boolean;
             targetPort?: number;
+            upstreams?: string;
+            healthChecks?: boolean;
             ingressMode?: string;
             hostnames?: string;
             listenPort?: number | null;
@@ -1682,6 +1693,14 @@ export class GatewayRouteRepository {
         if (patch.targetPort !== undefined) {
             sets.push("target_port = ?");
             params.push(patch.targetPort);
+        }
+        if (patch.upstreams !== undefined) {
+            sets.push("upstreams = ?");
+            params.push(patch.upstreams);
+        }
+        if (patch.healthChecks !== undefined) {
+            sets.push("health_checks = ?");
+            params.push(patch.healthChecks ? 1 : 0);
         }
         if (patch.ingressMode !== undefined) {
             sets.push("ingress_mode = ?");

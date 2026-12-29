@@ -512,12 +512,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "read",
         description:
-            "Show the managed Impila gateway status for a stack: gateway stack presence/ports, compose services, balancing routes, target addresses and health, and last errors. Requires stack view access.",
-        inputSchema: { stack: stackSchema },
+            "Show the managed Impila gateway status. With a stack argument: gateway stack presence/ports, compose services, balancing routes, target addresses and health, and last errors (requires stack view access). Without a stack argument: node-wide overview including settings and all stack and endpoint routes (requires admin).",
+        inputSchema: {
+            stack: stackSchema.optional().describe("Stack name to inspect; omit for the node-wide overview (admin)."),
+        },
         annotations: READ,
         run: async (runtime, _principal, args) => {
-            const status = await runtime.gateway.getStatus(args.stack);
-            return { ok: true, status };
+            if (args.stack) {
+                const status = await runtime.gateway.getStatus(args.stack);
+                return { ok: true, status };
+            }
+            const overview = await runtime.gateway.getOverview();
+            return { ok: true, overview };
         },
     },
     {
@@ -781,11 +787,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "write",
         description:
-            "Create or update the balancing route of a stack service: ingress hostnames or a dedicated gateway port, target port, health check path/interval/timeout, algorithm (least_conn/round_robin), TLS mode (none/external/acme) and enabled flag. One route per stack+service. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443. Requires stack manage access.",
+            "Create or update a gateway route. Stack route (stack+service): balances a local stack service (targetPort). Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). Both support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
         inputSchema: {
-            stack: stackSchema,
+            stack: stackSchema.optional().describe("Stack name for a stack route; omit or use an empty string for an endpoint route."),
+            kind: z.enum(["stack", "endpoint"]).optional().describe("Route kind; inferred from stack/name/upstreams when omitted."),
             id: z.string().min(1).max(80).optional().describe("Route id for an update; omit to create a new route."),
             service: z.string().min(1).max(128).optional().describe("Compose service name (required when creating)."),
+            name: z.string().min(1).max(128).optional().describe("Endpoint route name (required when creating an endpoint route)."),
+            upstreams: z
+                .array(z.string().min(1).max(255))
+                .max(32)
+                .optional()
+                .describe('Endpoint upstream dial addresses as host:port (IPv6 as [addr]:port), for example ["192.168.68.121:6324"].'),
             targetPort: z
                 .number()
                 .int()
@@ -818,6 +831,10 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 .max(60000)
                 .optional()
                 .describe("Active health check timeout in milliseconds (default 2000)."),
+            healthChecks: z
+                .boolean()
+                .optional()
+                .describe("Enable active/passive Caddy health checks (default true; set false for apps without an anonymous health path)."),
             algorithm: z.enum(["least_conn", "round_robin"]).optional().describe("Load balancing algorithm (default least_conn)."),
             tlsMode: z
                 .enum(["none", "external", "acme"])
@@ -828,8 +845,12 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         annotations: WRITE,
         run: async (runtime, _principal, args) => {
             const route = await runtime.gateway.saveRoute(args);
-            const status = await runtime.gateway.getStatus(args.stack);
             notifyStackList(runtime);
+            if (route.kind === "endpoint") {
+                const overview = await runtime.gateway.getOverview();
+                return { ok: true, route, overview };
+            }
+            const status = await runtime.gateway.getStatus(args.stack ?? route.stack);
             return { ok: true, route, status };
         },
     },
@@ -837,15 +858,23 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "gateway_delete_route",
         nodeAware: true,
         scope: "write",
-        description: "Delete a balancing route from a stack, releasing its hostnames or dedicated port. Requires stack manage access.",
+        description:
+            "Delete a gateway route, releasing its hostnames or dedicated port. With stack: deletes a stack route (requires stack manage access). Without stack: deletes an endpoint route (requires admin).",
         inputSchema: {
-            stack: stackSchema,
+            stack: stackSchema.optional().describe("Stack name for a stack route; omit for an endpoint route."),
             id: z.string().min(1).max(80).describe("Route id to delete (from gateway_status)."),
         },
         annotations: OVERWRITE,
         run: async (runtime, _principal, args) => {
-            const route = await runtime.gateway.deleteRoute(args.id, args.stack);
-            const status = await runtime.gateway.getStatus(args.stack);
+            const route = args.stack
+                ? await runtime.gateway.deleteRoute(args.id, args.stack)
+                : await runtime.gateway.deleteRoute(args.id, undefined, "endpoint");
+            if (route.kind === "endpoint") {
+                const overview = await runtime.gateway.getOverview();
+                notifyStackList(runtime);
+                return { ok: true, route, overview };
+            }
+            const status = await runtime.gateway.getStatus(args.stack as string);
             return { ok: true, route, status };
         },
     },
@@ -1034,6 +1063,42 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 target: args.target,
             });
             return { ok: true, deleted: true };
+        },
+    },
+    {
+        name: "gateway_save_settings",
+        nodeAware: true,
+        scope: "admin",
+        description:
+            "Update node-wide gateway settings (admin): enabled flag, container image, custom ACME directory and trusted root PEM, TLS-ALPN toggle, DNS servers. Omitted fields keep their value; null/empty clears ACME fields. Gateway ports are allocated automatically and are not accepted.",
+        inputSchema: {
+            enabled: z.boolean().optional().describe("Enable or disable the managed gateway."),
+            image: z.string().min(1).max(256).optional().describe("Gateway container image reference."),
+            acmeDirectory: z
+                .string()
+                .max(2048)
+                .nullable()
+                .optional()
+                .describe("Custom ACME directory URL (https), e.g. a step-ca directory; null clears it and uses public ACME."),
+            acmeTrustedRootPem: z
+                .string()
+                .max(65536)
+                .nullable()
+                .optional()
+                .describe("PEM root certificate trusted for the custom ACME directory TLS; null/empty clears it."),
+            acmeDisableTlsAlpn: z.boolean().optional().describe("Disable TLS-ALPN-01 challenges for HTTP-01-only CAs."),
+            dnsServers: z
+                .array(z.string().min(1).max(64))
+                .max(8)
+                .optional()
+                .describe("DNS resolver IP addresses configured for the gateway container."),
+        },
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            const settings = await runtime.gateway.saveSettings(args);
+            const overview = await runtime.gateway.getOverview();
+            notifyStackList(runtime);
+            return { ok: true, settings, overview };
         },
     },
     {
@@ -1474,7 +1539,7 @@ async function executeTool(
                 createdStack = stackName;
                 createdTags = toolArgs.tags;
             }
-        } else if (tool.name === "docker_stats") {
+        } else if (tool.name === "docker_stats" || tool.name === "gateway_save_settings") {
             requireMcpAdmin(runtime, principal.userId);
         } else if (OPS_TOOL_NAMES.has(tool.name)) {
             requireMcpAdmin(runtime, principal.userId);
@@ -1489,6 +1554,16 @@ async function executeTool(
             }
             requireMcpStack(runtime, principal.userId, endpoint, stackName, "manage");
             requireMcpCreate(runtime, principal.userId, endpoint, runtime.authz.getStackTags(endpoint, stackName));
+        } else if (tool.name === "gateway_status" || tool.name === "gateway_save_route" || tool.name === "gateway_delete_route") {
+            const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
+            if (stackName.length > 0) {
+                if (!STACK_NAME_RE.test(stackName)) {
+                    throw new McpToolError("validation", "Invalid stack name");
+                }
+                requireMcpStack(runtime, principal.userId, endpoint, stackName, MCP_STACK_ACCESS[tool.name]);
+            } else {
+                requireMcpAdmin(runtime, principal.userId);
+            }
         } else if (tool.name in MCP_STACK_ACCESS) {
             const stackName = typeof toolArgs.stack === "string" ? toolArgs.stack : "";
             if (!STACK_NAME_RE.test(stackName)) {

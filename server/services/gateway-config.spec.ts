@@ -24,9 +24,12 @@ function route(overrides: Partial<GatewayRoute> = {}): GatewayRoute {
     return {
         id: "route-1",
         enabled: true,
+        kind: "stack",
         stack: "app",
         service: "web",
         targetPort: 3000,
+        upstreams: [],
+        healthChecks: true,
         ingressMode: "hostname",
         hostnames: ["app.example.com"],
         listenPort: null,
@@ -173,13 +176,55 @@ describe("renderGatewayConfig", () => {
         });
         const httpsServer = config.apps.http.servers["https-443"];
         expect(httpsServer.listen).toEqual([":443"]);
-        expect(httpsServer.tls_connection_policies).toEqual([{}]);
-        expect(httpsServer.automatic_https).toEqual({ disable: true });
+        // Automatic HTTPS stays enabled on the TLS listener so Caddy manages
+        // certificates and serves ACME HTTP-01 challenges.
+        expect(httpsServer.tls_connection_policies).toBeUndefined();
+        expect(httpsServer.automatic_https).toBeUndefined();
         expect(httpsServer.routes).toHaveLength(1);
         expect(findHandler(config, "https-443")).toMatchObject({ handler: "reverse_proxy" });
         expect(config.apps.tls).toEqual({
             automation: { policies: [{ subjects: ["app.example.com"], issuers: [{ module: "acme" }] }] },
         });
+    });
+
+    it("renders a custom ACME issuer and can disable route health checks", () => {
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme", healthChecks: false })],
+            acme: {
+                directory: "https://ca.home:9000/acme/acme/directory",
+                trustedRootFile: "/etc/caddy/acme-root.pem",
+                disableTlsAlpn: true,
+            },
+        });
+        expect(config.apps.tls).toEqual({
+            automation: {
+                policies: [
+                    {
+                        subjects: ["app.example.com"],
+                        issuers: [
+                            {
+                                module: "acme",
+                                ca: "https://ca.home:9000/acme/acme/directory",
+                                trusted_roots_pem_files: ["/etc/caddy/acme-root.pem"],
+                                challenges: { "tls-alpn": { disabled: true } },
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        expect(findHandler(config, "https-443")).not.toHaveProperty("health_checks");
+
+        const minimal = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme" })],
+            acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: false },
+        });
+        expect(minimal.apps.tls?.automation.policies[0].issuers).toEqual([{ module: "acme", ca: "https://ca.internal/acme" }]);
+        expect(findHandler(minimal, "https-443")).toHaveProperty("health_checks");
     });
 
     it("renders one HTTP server per dedicated port route", () => {

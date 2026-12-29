@@ -48,6 +48,7 @@ class FakeRuntime implements GatewayRuntime {
     readonly stackDir: string;
     stackPresent = false;
     config: string | null = null;
+    acmeRoot: string | null = null;
     compose: string | null = null;
     container: GatewayContainerInfo | null = null;
     networks = new Set<string>(["impila-gateway_default"]);
@@ -77,11 +78,20 @@ class FakeRuntime implements GatewayRuntime {
         this.config = content;
         return true;
     }
+    writeAcmeRoot(content: string | null): boolean {
+        const normalized = content && content.trim().length > 0 ? content.trimEnd() + "\n" : null;
+        if (this.acmeRoot === normalized) {
+            return false;
+        }
+        this.calls.push("writeAcmeRoot");
+        this.acmeRoot = normalized;
+        return true;
+    }
     readCompose(): string | null {
         return this.compose;
     }
     writeCompose(
-        settings: { image: string; httpPort: number | null; httpsPort: number | null; portPool: number[] },
+        settings: { image: string; httpPort: number | null; httpsPort: number | null; portPool: number[]; dnsServers?: string[] },
         version: string,
     ): boolean {
         this.calls.push("writeCompose");
@@ -94,6 +104,7 @@ class FakeRuntime implements GatewayRuntime {
             httpPort: settings.httpPort,
             httpsPort: settings.httpsPort,
             portPool: settings.portPool,
+            dnsServers: settings.dnsServers,
         });
         const changed = this.compose !== content;
         this.compose = content;
@@ -113,6 +124,12 @@ class FakeRuntime implements GatewayRuntime {
         }
         this.container = { id: "gw", state: "running", running: true, image: "caddy:2.11.9-alpine" };
         this.networks = new Set(["impila-gateway_default"]);
+    }
+    async composeStop(): Promise<void> {
+        this.calls.push("composeStop");
+        if (this.container) {
+            this.container = { ...this.container, state: "exited", running: false };
+        }
     }
     async validateConfig(running: boolean): Promise<GatewayConfigValidation> {
         this.calls.push(`validate:${running}`);
@@ -504,5 +521,159 @@ describe("GatewayService", () => {
         await h.service.deleteRoute(route.id);
         expect(h.repo.list()).toEqual([]);
         expect(h.runtime.calls).toEqual([]);
+    });
+
+    it("creates endpoint routes with explicit upstreams and reports them in the node-wide overview", async () => {
+        const h = createHarness();
+        const route = await h.service.saveRoute({
+            kind: "endpoint",
+            name: "dsh",
+            ingressMode: "hostname",
+            hostnames: ["dsh.home", "dsh.home.arpa"],
+            upstreams: ["192.168.68.121:6324", "192.168.68.121:6325"],
+            tlsMode: "none",
+            healthChecks: false,
+        });
+        expect(route).toMatchObject({
+            kind: "endpoint",
+            stack: "",
+            service: "dsh",
+            targetPort: 0,
+            upstreams: ["192.168.68.121:6324", "192.168.68.121:6325"],
+            healthChecks: false,
+            enabled: true,
+        });
+        expect(h.state.discoverCalls).toHaveLength(0);
+        expect(h.runtime.stackPresent).toBe(true);
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(Object.keys(config.apps.http.servers)).toEqual(["http-80"]);
+        const handler = config.apps.http.servers["http-80"].routes[0].handle[0];
+        expect(handler.upstreams).toEqual([{ dial: "192.168.68.121:6324" }, { dial: "192.168.68.121:6325" }]);
+        expect(handler.health_checks).toBeUndefined();
+
+        expect((await h.service.getStatus("app")).routes).toEqual([]);
+        let overview = await h.service.getOverview();
+        expect(overview.routes).toHaveLength(1);
+        expect(overview.routes[0]).toMatchObject({ kind: "endpoint", applied: true });
+        expect(overview.routes[0].targets.map((entry) => entry.address)).toEqual(["192.168.68.121:6324", "192.168.68.121:6325"]);
+        expect(overview.routes[0].targets.every((entry) => entry.health === "unknown")).toBe(true);
+        expect(h.runtime.probes).toEqual([]);
+
+        await h.service.saveRoute({ id: route.id, healthChecks: true, healthPath: "/health" });
+        overview = await h.service.getOverview();
+        expect(overview.routes[0].targets.every((entry) => entry.health === "healthy")).toBe(true);
+        expect(h.runtime.probes).toEqual(["192.168.68.121:6324/health", "192.168.68.121:6325/health"]);
+
+        // Endpoint routes do not depend on a stack directory and are not pruned with it.
+        rmSync(h.appDir, { recursive: true, force: true });
+        await h.service.reconcile();
+        expect(h.repo.list()).toHaveLength(1);
+    });
+
+    it("validates endpoint routes, supports partial updates and kind-scoped deletion", async () => {
+        const h = createHarness();
+        const base = {
+            kind: "endpoint" as const,
+            name: "dsh",
+            ingressMode: "hostname" as const,
+            hostnames: ["dsh.home"],
+            upstreams: ["192.168.68.121:6324"],
+            tlsMode: "none" as const,
+        };
+        await expect(h.service.saveRoute({ ...base, upstreams: ["bad"] })).rejects.toThrow(/Invalid upstream address/);
+        await expect(h.service.saveRoute({ ...base, upstreams: [] })).rejects.toThrow(/At least one upstream/);
+        await expect(h.service.saveRoute({ ...base, upstreams: "192.168.68.121:6324" })).rejects.toThrow(/must be an array/);
+        await expect(h.service.saveRoute({ ...base, targetPort: 80 })).rejects.toThrow(/targetPort is not used/);
+        await expect(h.service.saveRoute({ ...base, stack: "app" })).rejects.toThrow(/do not belong to a stack/);
+        await expect(
+            h.service.saveRoute({ ...base, upstreams: Array.from({ length: 33 }, (_v, i) => "10.0.0.1:" + (9000 + i)) }),
+        ).rejects.toThrow(/At most 32 upstreams/);
+        expect(h.runtime.stackPresent).toBe(false);
+
+        const created = await h.service.saveRoute(base);
+        await expect(h.service.saveRoute({ ...base })).rejects.toThrow(/already exists/);
+        await expect(h.service.saveRoute({ id: created.id, name: "other" })).rejects.toThrow(/name of an endpoint route cannot be changed/);
+        await expect(h.service.saveRoute({ id: created.id, kind: "stack" })).rejects.toThrow(/kind of a gateway route cannot be changed/);
+
+        const updated = await h.service.saveRoute({ id: created.id, enabled: false });
+        expect(updated).toMatchObject({ enabled: false, upstreams: ["192.168.68.121:6324"], service: "dsh" });
+        expect(await h.service.saveRoute({ id: created.id, upstreams: ["[fd00::5]:8080"] })).toMatchObject({
+            upstreams: ["[fd00::5]:8080"],
+        });
+
+        await expect(h.service.deleteRoute(created.id, undefined, "stack")).rejects.toThrow(ValidationError);
+        await h.service.deleteRoute(created.id, undefined, "endpoint");
+        expect(h.repo.list()).toEqual([]);
+    });
+
+    it("applies custom ACME and DNS settings, renders the issuer and rolls back rejected settings", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+        const saved = await h.service.saveSettings({
+            acmeDirectory: "https://ca.home:9000/acme/acme/directory",
+            acmeTrustedRootPem: pem,
+            acmeDisableTlsAlpn: true,
+            dnsServers: ["192.168.68.127"],
+        });
+        expect(saved).toMatchObject({
+            acmeDirectory: "https://ca.home:9000/acme/acme/directory",
+            acmeDisableTlsAlpn: true,
+            dnsServers: ["192.168.68.127"],
+        });
+        expect(h.runtime.stackPresent).toBe(false);
+
+        await h.service.saveRoute({ ...ROUTE_DEFAULTS, tlsMode: "acme" });
+        expect(h.runtime.acmeRoot).toBe(pem + "\n");
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.tls).toEqual({
+            automation: {
+                policies: [
+                    {
+                        subjects: ["app.example.com"],
+                        issuers: [
+                            {
+                                module: "acme",
+                                ca: "https://ca.home:9000/acme/acme/directory",
+                                trusted_roots_pem_files: ["/etc/caddy/acme-root.pem"],
+                                challenges: { "tls-alpn": { disabled: true } },
+                            },
+                        ],
+                    },
+                ],
+            },
+        });
+        expect(config.apps.http.servers["https-443"].automatic_https).toBeUndefined();
+        expect(h.runtime.compose).toContain("dns:");
+        expect(h.runtime.compose).toContain("192.168.68.127");
+
+        await expect(h.service.saveSettings({ acmeDirectory: null })).rejects.toThrow(/requires acmeDirectory/);
+        await expect(h.service.saveSettings({ dnsServers: ["not-an-ip"] })).rejects.toThrow(/valid IP addresses/);
+        await expect(h.service.saveSettings({ unknown: true })).rejects.toThrow(/Unknown gateway setting/);
+
+        h.runtime.validation = { ok: false, output: "rejected by caddy" };
+        await expect(h.service.saveSettings({ acmeDirectory: "https://other.example/acme", dnsServers: ["10.0.0.53"] })).rejects.toThrow(
+            /Caddy rejected/,
+        );
+        const persisted = await getGatewaySettings(h.settingsFake as unknown as SettingsService);
+        expect(persisted.acmeDirectory).toBe("https://ca.home:9000/acme/acme/directory");
+        expect(persisted.dnsServers).toEqual(["192.168.68.127"]);
+    });
+
+    it("stops and restarts the gateway when the enabled setting changes", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        await h.service.saveRoute(ROUTE_DEFAULTS);
+        expect(h.runtime.container?.running).toBe(true);
+
+        await h.service.saveSettings({ enabled: false });
+        expect(h.runtime.calls).toContain("composeStop");
+        expect(h.runtime.container?.running).toBe(false);
+        expect((await h.service.getOverview()).settings.enabled).toBe(false);
+
+        h.runtime.calls.length = 0;
+        await h.service.saveSettings({ enabled: true });
+        expect(h.runtime.calls).toContain("composeUp");
+        expect(h.runtime.container?.running).toBe(true);
     });
 });

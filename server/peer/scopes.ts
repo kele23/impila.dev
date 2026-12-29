@@ -66,6 +66,11 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     runOpsTask: "admin",
     getSelfUpdateStatus: "admin",
     runSelfUpdate: "admin",
+    // Node-wide gateway routes and settings are admin-only.
+    getGatewayOverview: "admin",
+    saveGatewayEndpointRoute: "admin",
+    deleteGatewayEndpointRoute: "admin",
+    saveGatewaySettings: "admin",
 
     // snapshots (agent events)
     snapshotTargets: "read",

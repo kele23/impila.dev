@@ -14,6 +14,8 @@ export const GATEWAY_KIND = "gateway";
 /** Directory (inside the stack dir) mounted at /etc/caddy and holding the generated config. */
 export const GATEWAY_CONFIG_DIR = "caddy";
 export const GATEWAY_CONFIG_FILE = "caddy.json";
+export const GATEWAY_ACME_ROOT_FILE = "acme-root.pem";
+export const GATEWAY_ACME_ROOT_PATH = "/etc/caddy/acme-root.pem";
 export const GATEWAY_DEFAULT_IMAGE = "caddy:2.11.9-alpine";
 
 /** Host ports tried first for the shared hostname listeners. */
@@ -53,12 +55,23 @@ export type GatewayTlsMode = (typeof GATEWAY_TLS_MODES)[number];
 export const GATEWAY_DEFAULT_ALGORITHM: GatewayAlgorithm = "least_conn";
 export const GATEWAY_DEFAULT_TLS_MODE: GatewayTlsMode = "none";
 
+export const GATEWAY_ROUTE_KINDS = ["stack", "endpoint"] as const;
+export type GatewayRouteKind = (typeof GATEWAY_ROUTE_KINDS)[number];
+
+export const GATEWAY_MAX_UPSTREAMS = 32;
+export const GATEWAY_MAX_UPSTREAM_ADDRESS_LENGTH = 255;
+
 export interface GatewayRoute {
     id: string;
     enabled: boolean;
+    kind: GatewayRouteKind;
     stack: string;
     service: string;
     targetPort: number;
+    /** Explicit dial addresses (host:port) for endpoint routes; empty for stack routes. */
+    upstreams: string[];
+    /** Enabled active/passive checks for stack routes; optional for endpoint routes. */
+    healthChecks: boolean;
     ingressMode: GatewayIngressMode;
     hostnames: string[];
     listenPort: number | null;
@@ -75,10 +88,15 @@ export interface GatewayRoute {
 /** Payload accepted when creating or updating a route. */
 export interface GatewayRouteInput {
     id?: string;
-    stack: string;
-    service: string;
+    kind?: GatewayRouteKind;
+    stack?: string;
+    service?: string;
+    /** Endpoint route name; stored as the route service name. */
+    name?: string;
     enabled?: boolean;
-    targetPort: number;
+    targetPort?: number;
+    upstreams?: string[];
+    healthChecks?: boolean;
     ingressMode: GatewayIngressMode;
     hostnames?: string[];
     listenPort?: number | null;
@@ -138,6 +156,14 @@ export interface GatewayStatus {
     error: string | null;
 }
 
+/** Node-wide gateway state used by the gateway admin page and MCP overview. */
+export interface GatewayOverview {
+    settings: GatewaySettings;
+    gateway: GatewayStackStatus;
+    routes: GatewayRouteStatus[];
+    error: string | null;
+}
+
 export interface GatewaySettings {
     enabled: boolean;
     image: string;
@@ -146,6 +172,14 @@ export interface GatewaySettings {
     httpsPort: number | null;
     /** Empty means auto-allocate a pool when the gateway stack is first created. */
     portPool: number[];
+    /** Custom ACME directory URL; null uses Caddy's default public ACME directory. */
+    acmeDirectory: string | null;
+    /** PEM of the root certificate trusted for the ACME directory server. */
+    acmeTrustedRootPem: string | null;
+    /** Disable TLS-ALPN-01 for CAs that only support HTTP-01. */
+    acmeDisableTlsAlpn: boolean;
+    /** Resolvers configured for the gateway container (IP addresses only). */
+    dnsServers: string[];
 }
 
 /** Marker written in the managed gateway stack directory. */
@@ -163,6 +197,10 @@ export function defaultGatewaySettings(): GatewaySettings {
         httpPort: null,
         httpsPort: null,
         portPool: [],
+        acmeDirectory: null,
+        acmeTrustedRootPem: null,
+        acmeDisableTlsAlpn: false,
+        dnsServers: [],
     };
 }
 
@@ -246,6 +284,95 @@ export function gatewayUpstreamKey(address: string): string {
         .replace(/^https?:\/\//i, "")
         .replace(/\/$/, "")
         .toLowerCase();
+}
+
+export interface ParsedGatewayUpstream {
+    host: string;
+    port: number;
+    address: string;
+}
+
+const GATEWAY_HOSTNAME_RE = /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/;
+
+function isGatewayIpv4(host: string): boolean {
+    const parts = host.split(".");
+    if (parts.length !== 4) {
+        return false;
+    }
+    return parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+function isGatewayIpv6(host: string): boolean {
+    return host.includes(":") && /^[0-9a-f:]+$/i.test(host) && host.length <= 45;
+}
+
+/**
+ * Parse and canonicalize one explicit upstream address. Accepts IP literals and
+ * DNS hostnames with a numeric port; schemes, paths and whitespace are rejected.
+ */
+export function parseGatewayUpstream(value: unknown): ParsedGatewayUpstream | null {
+    if (typeof value !== "string") {
+        return null;
+    }
+    const raw = value.trim();
+    if (!raw || raw.length > GATEWAY_MAX_UPSTREAM_ADDRESS_LENGTH || /[\s/@?#]/.test(raw)) {
+        return null;
+    }
+    let host: string;
+    let portText: string;
+    if (raw.startsWith("[")) {
+        const end = raw.indexOf("]");
+        if (end <= 1 || raw[end + 1] !== ":") {
+            return null;
+        }
+        host = raw.slice(1, end);
+        portText = raw.slice(end + 2);
+        if (!isGatewayIpv6(host)) {
+            return null;
+        }
+    } else {
+        const colon = raw.lastIndexOf(":");
+        if (colon <= 0) {
+            return null;
+        }
+        host = raw.slice(0, colon);
+        portText = raw.slice(colon + 1);
+        if (host.includes(":") || host.includes("[")) {
+            return null;
+        }
+        host = host.toLowerCase().replace(/\.$/, "");
+        const looksLikeIpv4 = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host);
+        if (looksLikeIpv4 ? !isGatewayIpv4(host) : !GATEWAY_HOSTNAME_RE.test(host)) {
+            return null;
+        }
+    }
+    if (!/^\d{1,5}$/.test(portText)) {
+        return null;
+    }
+    const port = Number(portText);
+    if (!isGatewayPort(port)) {
+        return null;
+    }
+    return { host, port, address: formatGatewayUpstreamAddress(host, port) };
+}
+
+export function normalizeGatewayUpstreams(values: unknown): { upstreams: string[]; invalid: string[] } {
+    const upstreams: string[] = [];
+    const invalid: string[] = [];
+    if (!Array.isArray(values)) {
+        return { upstreams, invalid };
+    }
+    for (const value of values) {
+        const parsed = parseGatewayUpstream(value);
+        if (!parsed) {
+            invalid.push(String(value));
+            continue;
+        }
+        if (!upstreams.includes(parsed.address)) {
+            upstreams.push(parsed.address);
+        }
+    }
+    return { upstreams, invalid };
 }
 
 /** Configuration files generated by Impila inside the gateway stack directory. */

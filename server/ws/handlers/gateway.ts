@@ -61,8 +61,72 @@ const deleteGatewayRoute: RpcHandler = async (ctx, args, reply) => {
     }
 };
 
+function requireGatewayAdmin(ctx: RpcContext) {
+    if (!("peerAuthorized" in ctx.session && ctx.session.peerAuthorized)) {
+        ctx.runtime.authz.requireAdmin(ctx.session.userID);
+    }
+}
+
+const getGatewayOverview: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        requireGatewayAdmin(ctx);
+        const overview = await ctx.runtime.gateway.getOverview();
+        reply({ ok: true, overview });
+    } catch (error) {
+        callbackError(error, reply);
+    }
+};
+
+const saveGatewayEndpointRoute: RpcHandler = async (ctx, args, reply) => {
+    try {
+        requireGatewayAdmin(ctx);
+        const raw = args[0];
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+            throw new ValidationError("Gateway route must be an object");
+        }
+        const input = raw as Record<string, unknown>;
+        if (input.stack !== undefined && input.stack !== null && input.stack !== "") {
+            throw new ValidationError("Endpoint routes do not belong to a stack");
+        }
+        const route = await ctx.runtime.gateway.saveRoute({ ...input, kind: "endpoint" });
+        const overview = await ctx.runtime.gateway.getOverview();
+        notifyStackList(ctx.runtime);
+        reply({ ok: true, route, overview });
+    } catch (error) {
+        callbackError(error, reply);
+    }
+};
+
+const deleteGatewayEndpointRoute: RpcHandler = async (ctx, args, reply) => {
+    try {
+        requireGatewayAdmin(ctx);
+        const route = await ctx.runtime.gateway.deleteRoute(args[0], undefined, "endpoint");
+        const overview = await ctx.runtime.gateway.getOverview();
+        notifyStackList(ctx.runtime);
+        reply({ ok: true, route, overview });
+    } catch (error) {
+        callbackError(error, reply);
+    }
+};
+
+const saveGatewaySettings: RpcHandler = async (ctx, args, reply) => {
+    try {
+        requireGatewayAdmin(ctx);
+        const settings = await ctx.runtime.gateway.saveSettings(args[0]);
+        const overview = await ctx.runtime.gateway.getOverview();
+        notifyStackList(ctx.runtime);
+        reply({ ok: true, settings, overview });
+    } catch (error) {
+        callbackError(error, reply);
+    }
+};
+
 export const gatewayHandlers: Record<string, RpcHandler> = {
     getGatewayStatus,
     saveGatewayRoute,
     deleteGatewayRoute,
+    getGatewayOverview,
+    saveGatewayEndpointRoute,
+    deleteGatewayEndpointRoute,
+    saveGatewaySettings,
 };

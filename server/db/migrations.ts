@@ -416,9 +416,12 @@ export const migrations: Migration[] = [
                 CREATE TABLE IF NOT EXISTS gateway_route (
                     id TEXT PRIMARY KEY,
                     enabled INTEGER NOT NULL DEFAULT 1,
+                    kind TEXT NOT NULL DEFAULT 'stack',
                     stack TEXT NOT NULL,
                     service TEXT NOT NULL,
                     target_port INTEGER NOT NULL,
+                    upstreams TEXT NOT NULL DEFAULT '[]',
+                    health_checks INTEGER NOT NULL DEFAULT 1,
                     ingress_mode TEXT NOT NULL,
                     hostnames TEXT NOT NULL DEFAULT '[]',
                     listen_port INTEGER,

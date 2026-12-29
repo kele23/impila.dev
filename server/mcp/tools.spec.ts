@@ -134,7 +134,7 @@ function makeRuntime(overrides: Record<string, unknown> = {}) {
             delete: vi.fn(),
         },
         terminalService: { getTerminal: vi.fn() },
-        gateway: { getStatus: vi.fn(), saveRoute: vi.fn(), deleteRoute: vi.fn() },
+        gateway: { getStatus: vi.fn(), getOverview: vi.fn(), saveRoute: vi.fn(), deleteRoute: vi.fn(), saveSettings: vi.fn() },
         authz,
         accessControl,
         ...overrides,
@@ -310,6 +310,7 @@ describe("MCP tool registration", () => {
             "node_drain",
             "stack_snapshot_restore",
             "stack_snapshot_delete",
+            "gateway_save_settings",
             "ops_config_get",
             "ops_config_set",
             "ops_events_list",
@@ -1979,11 +1980,13 @@ describe("ops MCP tools", () => {
 });
 
 describe("gateway MCP tools", () => {
-    it("exposes gateway tools with stack access checks and executes status/save/delete", async () => {
+    it("exposes gateway tools with stack access checks and executes stack routes", async () => {
         const gateway = {
             getStatus: vi.fn(async () => ({ stack: "demo", routes: [] })),
+            getOverview: vi.fn(async () => ({ settings: {}, gateway: {}, routes: [] })),
             saveRoute: vi.fn(async (args: Record<string, unknown>) => ({ id: "route-1", ...args })),
-            deleteRoute: vi.fn(async () => ({ id: "route-1", stack: "demo" })),
+            deleteRoute: vi.fn(async () => ({ id: "route-1", kind: "stack", stack: "demo" })),
+            saveSettings: vi.fn(async () => ({ enabled: true })),
         };
         const { runtime, sendStackList, authz } = makeRuntime({ gateway });
 
@@ -2020,7 +2023,7 @@ describe("gateway MCP tools", () => {
         expect(parseText(deleted)).toMatchObject({ ok: true, route: { id: "route-1", stack: "demo" } });
 
         const invalid = await withClient(runtime, principal(["read", "write"]), (client) =>
-            client.callTool({ name: "gateway_save_route", arguments: {} }),
+            client.callTool({ name: "gateway_save_route", arguments: { targetPort: 0 } }),
         );
         expect(invalid.isError).toBe(true);
         expect(mcpToolScopeForPeer("gateway_status")).toBe("read");
@@ -2029,5 +2032,60 @@ describe("gateway MCP tools", () => {
             ok: true,
             status: { stack: "demo" },
         });
+    });
+
+    it("supports endpoint routes, node-wide status and admin settings", async () => {
+        const gateway = {
+            getStatus: vi.fn(async () => ({ stack: "demo", routes: [] })),
+            getOverview: vi.fn(async () => ({ settings: { enabled: true }, gateway: {}, routes: [] })),
+            saveRoute: vi.fn(async (args: Record<string, unknown>) => ({
+                id: "endpoint-1",
+                kind: "endpoint",
+                name: "dsh",
+                stack: "",
+                service: "dsh",
+                ...args,
+            })),
+            deleteRoute: vi.fn(async () => ({ id: "endpoint-1", kind: "endpoint", stack: "", service: "dsh" })),
+            saveSettings: vi.fn(async (args: Record<string, unknown>) => ({ enabled: true, ...args })),
+        };
+        const { runtime, authz } = makeRuntime({ gateway });
+
+        const overview = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "gateway_status", arguments: {} }),
+        );
+        expect(parseText(overview)).toMatchObject({ ok: true, overview: { routes: [] } });
+        expect(gateway.getOverview).toHaveBeenCalledTimes(1);
+        expect(authz.requireAdmin).toHaveBeenCalledWith(7);
+        expect(authz.requireStackAccess).not.toHaveBeenCalled();
+
+        const input = {
+            name: "dsh",
+            ingressMode: "hostname",
+            hostnames: ["dsh.home", "dsh.home.arpa"],
+            upstreams: ["192.168.68.121:6324"],
+            tlsMode: "acme",
+            healthChecks: false,
+        };
+        const saved = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "gateway_save_route", arguments: input }),
+        );
+        expect(gateway.saveRoute).toHaveBeenCalledWith(expect.objectContaining(input));
+        expect(parseText(saved)).toMatchObject({ ok: true, route: { kind: "endpoint" }, overview: { routes: [] } });
+        expect(gateway.getStatus).not.toHaveBeenCalled();
+
+        const deleted = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "gateway_delete_route", arguments: { id: "endpoint-1" } }),
+        );
+        expect(gateway.deleteRoute).toHaveBeenCalledWith("endpoint-1", undefined, "endpoint");
+        expect(parseText(deleted)).toMatchObject({ ok: true, route: { kind: "endpoint" }, overview: { routes: [] } });
+
+        const settings = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "gateway_save_settings", arguments: { dnsServers: ["192.168.68.127"], acmeDisableTlsAlpn: true } }),
+        );
+        expect(gateway.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ dnsServers: ["192.168.68.127"] }));
+        expect(parseText(settings)).toMatchObject({ ok: true, settings: { enabled: true } });
+        expect(mcpToolScopeForPeer("gateway_save_settings")).toBe("admin");
+        expect(await executeMcpToolForPeer(runtime, "gateway_save_settings", { enabled: true })).toMatchObject({ ok: true });
     });
 });

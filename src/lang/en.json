@@ -1523,6 +1523,99 @@
             "generic": "The request failed. Try again."
         }
     },
+    "gateway": {
+        "menu": "Gateway",
+        "title": "Managed gateway",
+        "subtitle": "Node-wide routes, TLS and ACME settings for the managed Caddy gateway.",
+        "offline": "Connection lost. Gateway controls are unavailable until the connection is restored.",
+        "adminOnly": {
+            "title": "Administrator access required",
+            "description": "Gateway routes and settings are limited to administrators."
+        },
+        "errors": {
+            "load": "Could not load the gateway overview."
+        },
+        "state": {
+            "enabled": "Enabled"
+        },
+        "endpoint": {
+            "title": "Endpoint routes",
+            "description": "Route hostnames or dedicated ports to explicit upstream addresses on this node.",
+            "new": "New endpoint",
+            "empty": "No endpoint routes",
+            "emptyHint": "Create an endpoint route to send a hostname or dedicated port to an explicit upstream.",
+            "actions": {
+                "toggle": "Enable endpoint route {name}"
+            },
+            "fields": {
+                "name": "Name",
+                "nameLockedHint": "The name of an existing endpoint route cannot be changed.",
+                "upstreams": "Upstreams",
+                "upstreamsHint": "One address per line as host:port, for example 192.168.68.121:6324.",
+                "healthChecks": "Active health checks",
+                "healthChecksHint": "Send periodic health checks to every upstream.",
+                "listenPortHint": "Choose a port from the gateway port pool."
+            },
+            "facts": {
+                "upstreams": "Upstreams",
+                "healthChecks": "Health checks"
+            },
+            "modal": {
+                "createTitle": "New endpoint route",
+                "editTitle": "Edit endpoint route {name}",
+                "description": "Send traffic from the managed gateway to explicit upstreams on this node."
+            },
+            "confirm": {
+                "deleteTitle": "Delete endpoint route",
+                "deleteBody": "Delete endpoint route {name}? Traffic will stop being routed to its upstreams."
+            },
+            "toasts": {
+                "saved": "Endpoint route saved.",
+                "deleted": "Endpoint route deleted.",
+                "enabled": "Endpoint route enabled.",
+                "disabled": "Endpoint route disabled."
+            },
+            "errors": {
+                "save": "Could not save the endpoint route.",
+                "delete": "Could not delete the endpoint route.",
+                "toggle": "Could not update the endpoint route.",
+                "nameRequired": "Enter a name for the endpoint route.",
+                "upstreamsRequired": "Enter at least one upstream address.",
+                "upstreamsInvalid": "Invalid upstream address: {upstream}",
+                "upstreamsTooMany": "At most {max} upstreams are allowed.",
+                "fixErrors": "Fix the highlighted fields before saving."
+            }
+        },
+        "settings": {
+            "title": "Gateway settings",
+            "description": "TLS, ACME and container settings for the managed gateway on this node.",
+            "portsHint": "HTTP, HTTPS and the dedicated port pool are allocated automatically and are read-only.",
+            "save": "Save settings",
+            "saving": "Saving…",
+            "saved": "Gateway settings saved.",
+            "fields": {
+                "enabled": "Enable the managed gateway",
+                "enabledHint": "When disabled, the gateway container is stopped and routes are not served.",
+                "image": "Gateway image",
+                "imageHint": "Caddy container image, for example caddy:2.11.9-alpine.",
+                "acmeDirectory": "Custom ACME directory",
+                "acmeDirectoryHint": "HTTPS directory URL for an internal CA such as step-ca. Leave empty to use Caddy's public ACME directory.",
+                "acmeTrustedRootPem": "ACME trusted root (PEM)",
+                "acmeTrustedRootPemHint": "Public root certificate PEM trusted when calling the ACME directory over TLS. Leave empty to use the system roots.",
+                "acmeDisableTlsAlpn": "Disable TLS-ALPN-01",
+                "acmeDisableTlsAlpnHint": "Use HTTP-01 only. Enable this for CAs that do not support TLS-ALPN-01.",
+                "dnsServers": "DNS servers",
+                "dnsServersHint": "Resolver IP addresses for the gateway container, one per line or comma separated."
+            },
+            "errors": {
+                "image": "Enter a gateway image.",
+                "acmeDirectory": "Enter an HTTPS URL without spaces, or leave the field empty.",
+                "dnsServers": "Invalid DNS server IP address: {server}",
+                "save": "Could not save the gateway settings.",
+                "fixErrors": "Fix the highlighted fields before saving."
+            }
+        }
+    },
     "ops": {
         "menu": "Ops",
         "title": "Ops",

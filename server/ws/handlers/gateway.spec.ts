@@ -7,15 +7,18 @@ const gatewayMocks = {
     getStatus: vi.fn(),
     saveRoute: vi.fn(),
     deleteRoute: vi.fn(),
+    getOverview: vi.fn(),
+    saveSettings: vi.fn(),
 };
 const requireStackAccess = vi.fn();
+const requireAdmin = vi.fn();
 const sendStackList = vi.fn(async () => undefined);
 
 function makeContext(peerAuthorized = false) {
     return {
         runtime: {
             gateway: gatewayMocks,
-            authz: { requireStackAccess },
+            authz: { requireStackAccess, requireAdmin },
             sendStackList,
         },
         session: { userID: 7, endpoint: "", ...(peerAuthorized ? { peerAuthorized: true } : {}) },
@@ -34,11 +37,21 @@ beforeEach(() => {
     gatewayMocks.getStatus.mockResolvedValue({ stack: "app", routes: [] });
     gatewayMocks.saveRoute.mockResolvedValue({ id: "route-1", stack: "app" });
     gatewayMocks.deleteRoute.mockResolvedValue({ id: "route-1", stack: "app" });
+    gatewayMocks.getOverview.mockResolvedValue({ settings: {}, gateway: {}, routes: [] });
+    gatewayMocks.saveSettings.mockResolvedValue({ enabled: true });
 });
 
 describe("gateway WS handlers", () => {
-    it("exposes the three gateway events", () => {
-        expect(Object.keys(gatewayHandlers).sort()).toEqual(["deleteGatewayRoute", "getGatewayStatus", "saveGatewayRoute"]);
+    it("exposes the gateway events", () => {
+        expect(Object.keys(gatewayHandlers).sort()).toEqual([
+            "deleteGatewayEndpointRoute",
+            "deleteGatewayRoute",
+            "getGatewayOverview",
+            "getGatewayStatus",
+            "saveGatewayEndpointRoute",
+            "saveGatewayRoute",
+            "saveGatewaySettings",
+        ]);
     });
 
     it("returns route status with a view grant", async () => {
@@ -86,5 +99,48 @@ describe("gateway WS handlers", () => {
         replies = await call(gatewayHandlers.saveGatewayRoute, makeContext(), ["app", { service: "web" }]);
         expect(replies[0]).toMatchObject({ ok: false, msg: "route invalid" });
         expect(sendStackList).not.toHaveBeenCalled();
+    });
+
+    it("returns the node-wide overview and requires admin", async () => {
+        const replies = await call(gatewayHandlers.getGatewayOverview, makeContext(), []);
+        expect(requireAdmin).toHaveBeenCalledWith(7);
+        expect(gatewayMocks.getOverview).toHaveBeenCalledTimes(1);
+        expect(replies).toEqual([{ ok: true, overview: { settings: {}, gateway: {}, routes: [] } }]);
+    });
+
+    it("saves endpoint routes with admin rights and forces endpoint kind", async () => {
+        gatewayMocks.saveRoute.mockResolvedValueOnce({ id: "endpoint-1", kind: "endpoint", stack: "", service: "dsh" });
+        const input = { name: "dsh", ingressMode: "hostname", hostnames: ["dsh.home"], upstreams: ["192.168.68.121:6324"] };
+        const replies = await call(gatewayHandlers.saveGatewayEndpointRoute, makeContext(), [input]);
+        expect(requireAdmin).toHaveBeenCalledWith(7);
+        expect(gatewayMocks.saveRoute).toHaveBeenCalledWith({ ...input, kind: "endpoint" });
+        expect(sendStackList).toHaveBeenCalledTimes(1);
+        expect(replies[0]).toMatchObject({ ok: true, route: { id: "endpoint-1", kind: "endpoint" } });
+    });
+
+    it("rejects endpoint payloads that belong to a stack and invalid objects", async () => {
+        let replies = await call(gatewayHandlers.saveGatewayEndpointRoute, makeContext(), ["nope"]);
+        expect(replies[0]).toMatchObject({ ok: false, msg: "Gateway route must be an object" });
+        replies = await call(gatewayHandlers.saveGatewayEndpointRoute, makeContext(), [{ stack: "app", name: "dsh" }]);
+        expect(replies[0]).toMatchObject({ ok: false, msg: "Endpoint routes do not belong to a stack" });
+        expect(gatewayMocks.saveRoute).not.toHaveBeenCalled();
+    });
+
+    it("deletes only endpoint routes", async () => {
+        const replies = await call(gatewayHandlers.deleteGatewayEndpointRoute, makeContext(), ["endpoint-1"]);
+        expect(requireAdmin).toHaveBeenCalledWith(7);
+        expect(gatewayMocks.deleteRoute).toHaveBeenCalledWith("endpoint-1", undefined, "endpoint");
+        expect(sendStackList).toHaveBeenCalledTimes(1);
+        expect(replies[0]).toMatchObject({ ok: true });
+    });
+
+    it("saves gateway settings and skips admin checks for peer calls", async () => {
+        const replies = await call(gatewayHandlers.saveGatewaySettings, makeContext(), [{ enabled: false }]);
+        expect(requireAdmin).toHaveBeenCalledWith(7);
+        expect(gatewayMocks.saveSettings).toHaveBeenCalledWith({ enabled: false });
+        expect(replies[0]).toMatchObject({ ok: true, settings: { enabled: true } });
+        requireAdmin.mockClear();
+        await call(gatewayHandlers.saveGatewaySettings, makeContext(true), [{ enabled: true }]);
+        expect(requireAdmin).not.toHaveBeenCalled();
     });
 });

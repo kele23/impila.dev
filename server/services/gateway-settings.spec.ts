@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultGatewaySettings } from "../../common/gateway";
-import { normalizeGatewaySettings } from "./gateway-settings";
+import { normalizeGatewaySettings, parseGatewaySettingsPatch } from "./gateway-settings";
 
 describe("normalizeGatewaySettings", () => {
     it("returns defaults for missing or corrupt values", () => {
@@ -25,6 +25,10 @@ describe("normalizeGatewaySettings", () => {
             httpPort: 8080,
             httpsPort: 8443,
             portPool: [9000, 9001],
+            acmeDirectory: null,
+            acmeTrustedRootPem: null,
+            acmeDisableTlsAlpn: false,
+            dnsServers: [],
         });
     });
 
@@ -38,5 +42,66 @@ describe("normalizeGatewaySettings", () => {
         expect(normalized.httpPort).toBeNull();
         expect(normalized.httpsPort).toBeNull();
         expect(normalized.portPool).toEqual([80, 8080]);
+    });
+
+    it("normalizes custom ACME and DNS settings", () => {
+        const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+        const normalized = normalizeGatewaySettings({
+            acmeDirectory: " https://ca.home:9000/acme/acme/directory ",
+            acmeTrustedRootPem: pem,
+            acmeDisableTlsAlpn: true,
+            dnsServers: ["192.168.68.127", "bad", "192.168.68.127", "fd00::53"],
+        });
+        expect(normalized.acmeDirectory).toBe("https://ca.home:9000/acme/acme/directory");
+        expect(normalized.acmeTrustedRootPem).toBe(pem + "\n");
+        expect(normalized.acmeDisableTlsAlpn).toBe(true);
+        expect(normalized.dnsServers).toEqual(["192.168.68.127", "fd00::53"]);
+        expect(normalizeGatewaySettings({ acmeDirectory: "http://insecure", acmeTrustedRootPem: "nope", dnsServers: "x" })).toEqual(
+            defaultGatewaySettings(),
+        );
+    });
+});
+
+describe("parseGatewaySettingsPatch", () => {
+    const pem = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+
+    it("accepts supported fields and normalizes values", () => {
+        expect(
+            parseGatewaySettingsPatch({
+                enabled: false,
+                image: " caddy:2.11.9-alpine ",
+                acmeDirectory: "https://ca.home:9000/acme/acme/directory",
+                acmeTrustedRootPem: pem,
+                acmeDisableTlsAlpn: true,
+                dnsServers: ["192.168.68.127", "192.168.68.127"],
+            }),
+        ).toEqual({
+            enabled: false,
+            image: "caddy:2.11.9-alpine",
+            acmeDirectory: "https://ca.home:9000/acme/acme/directory",
+            acmeTrustedRootPem: pem,
+            acmeDisableTlsAlpn: true,
+            dnsServers: ["192.168.68.127"],
+        });
+        expect(parseGatewaySettingsPatch({ acmeDirectory: null, acmeTrustedRootPem: "" })).toEqual({
+            acmeDirectory: null,
+            acmeTrustedRootPem: null,
+        });
+    });
+
+    it("rejects unknown fields, automatic ports and invalid values", () => {
+        expect(() => parseGatewaySettingsPatch("nope")).toThrow(/must be an object/);
+        expect(() => parseGatewaySettingsPatch({ httpPort: 80 })).toThrow(/allocated automatically/);
+        expect(() => parseGatewaySettingsPatch({ other: true })).toThrow(/Unknown gateway setting/);
+        expect(() => parseGatewaySettingsPatch({ enabled: "yes" })).toThrow(/enabled must be a boolean/);
+        expect(() => parseGatewaySettingsPatch({ image: "bad image" })).toThrow(/valid container image/);
+        expect(() => parseGatewaySettingsPatch({ acmeDirectory: "http://ca.home/dir" })).toThrow(/must be an https URL/);
+        expect(() => parseGatewaySettingsPatch({ acmeDirectory: 42 })).toThrow(/must be an https URL/);
+        expect(() => parseGatewaySettingsPatch({ acmeTrustedRootPem: "not a cert" })).toThrow(/PEM certificate/);
+        expect(() => parseGatewaySettingsPatch({ acmeDisableTlsAlpn: 1 })).toThrow(/must be a boolean/);
+        expect(() => parseGatewaySettingsPatch({ dnsServers: ["not-an-ip"] })).toThrow(/valid IP addresses/);
+        expect(() => parseGatewaySettingsPatch({ dnsServers: Array.from({ length: 9 }, (_v, i) => "10.0.0." + (i + 1)) })).toThrow(
+            /at most 8 valid IP addresses/,
+        );
     });
 });

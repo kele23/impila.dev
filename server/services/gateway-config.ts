@@ -18,6 +18,13 @@ export interface GatewayConfigInput {
     httpPort: number;
     httpsPort: number;
     routes: GatewayConfigRoute[];
+    acme?: GatewayConfigAcme;
+}
+
+export interface GatewayConfigAcme {
+    directory: string | null;
+    trustedRootFile: string | null;
+    disableTlsAlpn: boolean;
 }
 
 export interface CaddyJsonConfig {
@@ -47,7 +54,7 @@ export interface CaddyReverseProxyHandler {
     handler: "reverse_proxy";
     upstreams: { dial: string }[];
     load_balancing: { selection_policy: { policy: "least_conn" | "round_robin" } };
-    health_checks: CaddyHealthChecks;
+    health_checks?: CaddyHealthChecks;
 }
 
 export interface CaddyHealthChecks {
@@ -75,7 +82,14 @@ export interface CaddyStaticResponseHandler {
 
 export interface CaddyTlsPolicy {
     subjects: string[];
-    issuers: { module: string }[];
+    issuers: CaddyAcmeIssuer[];
+}
+
+export interface CaddyAcmeIssuer {
+    module: "acme";
+    ca?: string;
+    trusted_roots_pem_files?: string[];
+    challenges?: { "tls-alpn"?: { disabled?: boolean } };
 }
 
 export const GATEWAY_ADMIN_LISTEN = "localhost:2019";
@@ -89,11 +103,13 @@ function sortHostnames(hostnames: string[]): string[] {
 function reverseProxyHandler(route: GatewayRoute, upstreams: string[]): CaddyReverseProxyHandler {
     const uniqueUpstreams = Array.from(new Set(upstreams.filter(Boolean))).sort((a, b) => a.localeCompare(b));
     const firstHostname = route.hostnames.length > 0 ? sortHostnames(route.hostnames)[0] : null;
-    return {
+    const handler: CaddyReverseProxyHandler = {
         handler: "reverse_proxy",
         upstreams: uniqueUpstreams.map((dial) => ({ dial })),
         load_balancing: { selection_policy: { policy: route.algorithm } },
-        health_checks: {
+    };
+    if (route.healthChecks) {
+        handler.health_checks = {
             active: {
                 uri: route.healthPath,
                 interval: route.healthIntervalMs * NS_PER_MS,
@@ -108,8 +124,9 @@ function reverseProxyHandler(route: GatewayRoute, upstreams: string[]): CaddyRev
                 max_fails: GATEWAY_PASSIVE_MAX_FAILS,
                 unhealthy_status: [...GATEWAY_PASSIVE_UNHEALTHY_STATUS],
             },
-        },
-    };
+        };
+    }
+    return handler;
 }
 
 function hostRoute(hostnames: string[], handler: CaddyHandler): CaddyRoute {
@@ -133,6 +150,19 @@ function redirectRoute(hostnames: string[]): CaddyRoute {
  * Routes with ``enabled === false`` are ignored. Throws on ingress collisions/invalid routes
  * so a broken config can never be written.
  */
+function acmeIssuer(acme: GatewayConfigAcme | undefined): CaddyAcmeIssuer {
+    if (!acme?.directory) {
+        return { module: "acme" };
+    }
+    const issuer: CaddyAcmeIssuer = { module: "acme", ca: acme.directory };
+    if (acme.trustedRootFile) {
+        issuer.trusted_roots_pem_files = [acme.trustedRootFile];
+    }
+    if (acme.disableTlsAlpn) {
+        issuer.challenges = { "tls-alpn": { disabled: true } };
+    }
+    return issuer;
+}
 export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig {
     const { httpPort, httpsPort } = input;
     const enabled = input.routes.filter(({ route }) => route.enabled);
@@ -225,8 +255,6 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
             .map(({ route, upstreams }) => hostRoute(sortHostnames(route.hostnames), reverseProxyHandler(route, upstreams)));
         servers[`https-${httpsPort}`] = {
             listen: [`:${httpsPort}`],
-            automatic_https: { disable: true },
-            tls_connection_policies: [{}],
             routes: httpsRoutes,
         };
     }
@@ -255,7 +283,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         const subjects = sortHostnames(acmeRoutes.flatMap(({ route }) => route.hostnames));
         config.apps.tls = {
             automation: {
-                policies: [{ subjects, issuers: [{ module: "acme" }] }],
+                policies: [{ subjects, issuers: [acmeIssuer(input.acme)] }],
             },
         };
     }
