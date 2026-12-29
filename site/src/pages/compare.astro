@@ -1,0 +1,269 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Icon from "../components/Icon.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import "../styles/landing.css";
+import "../styles/content.css";
+
+const gh = "https://github.com/kele23/impila.dev";
+
+const faqs = [
+  {
+    id: "is-impila-a-portainer-replacement",
+    question: "Is impila a Portainer replacement?",
+    answer:
+      "Not a full one. impila focuses on Docker Compose stacks, while Portainer CE covers broader Docker and Kubernetes management. For single containers, networks and other Docker objects, Portainer CE or the Docker CLI are better fits, and impila can run alongside Portainer.",
+  },
+  {
+    id: "is-impila-a-fork-of-dockge",
+    question: "Is impila a fork of Dockge?",
+    answer:
+      "Yes. impila started as a fork of Dockge by Louis Lam. Both are MIT-licensed Compose stack managers; impila adds a native peer mesh, multi-user accounts and roles, passkeys and a built-in MCP server.",
+  },
+  {
+    id: "does-dockge-have-an-mcp-server",
+    question: "Does Dockge have an MCP server?",
+    answer:
+      "Dockge's documented feature set has no built-in MCP server. It is an MIT-licensed Compose stack manager and supports multiple agents since 1.4.0.",
+  },
+  {
+    id: "does-portainer-ce-have-an-mcp-server",
+    question: "Does Portainer CE have an MCP server?",
+    answer:
+      "Portainer provides a separate MCP server that uses an API key. impila ships its MCP server at /mcp over Streamable HTTP, with OAuth 2.1 or personal access tokens, read/write/admin scopes and 26 tools.",
+  },
+  {
+    id: "which-tool-is-free",
+    question: "Which of these tools is free?",
+    answer:
+      "All three. impila and Dockge are released under the MIT license. Portainer Community Edition is zlib-licensed and free; role hierarchy is part of the paid Business Edition.",
+  },
+  {
+    id: "which-tool-for-a-home-lab",
+    question: "Which tool should I choose for a home lab?",
+    answer:
+      "If you want a Compose-first console with a node mesh, passkeys and MCP, start with impila. If you need broad Docker and Kubernetes management, choose Portainer CE. If you want a minimal Compose stack manager, Dockge is a good fit. The tools can also run alongside each other.",
+  },
+];
+
+const faqLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqs.map((faq) => ({
+    "@type": "Question",
+    name: faq.question,
+    acceptedAnswer: { "@type": "Answer", text: faq.answer },
+  })),
+};
+
+const breadcrumbLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "impila", item: "https://impila.dev/" },
+    { "@type": "ListItem", position: 2, name: "Compare", item: "https://impila.dev/compare/" },
+  ],
+};
+
+const jsonLd = [faqLd, breadcrumbLd];
+---
+<BaseLayout
+  title="impila vs Dockge vs Portainer CE — self-hosted Docker Compose manager"
+  description="Compare impila, Dockge and Portainer CE as a self-hosted Docker Compose manager for a home lab. See where each tool fits, what is documented, and when to choose Portainer or Dockge."
+  path="/compare/"
+  jsonLd={jsonLd}
+>
+  <SiteHeader />
+  <main id="main">
+    <section class="hero page-hero">
+      <div class="hero__bg" aria-hidden="true">
+        <div class="hero__grid"></div>
+        <div class="hero__glow"></div>
+      </div>
+      <div class="container hero__inner">
+        <p class="eyebrow hero__eyebrow">Compare</p>
+        <h1 class="hero__title">impila vs Dockge vs <span>Portainer CE</span></h1>
+        <p class="hero__lede">Looking for a self-hosted Docker Compose manager for a home lab? Here is how impila compares with Dockge and Portainer Community Edition, including where each tool fits better.</p>
+        <div class="hero__actions">
+          <a class="btn btn--primary btn--lg" href="/demo/">Try the live demo <Icon name="arrow-right" /></a>
+          <a class="btn btn--ghost btn--lg" href="#compare">Jump to the table</a>
+        </div>
+        <p class="hero__meta">
+          <span><Icon name="check" /> Compose-first</span>
+          <span><Icon name="check" /> MIT licensed</span>
+          <span><Icon name="check" /> Runs alongside Portainer</span>
+        </p>
+      </div>
+    </section>
+
+    <section class="content-section" id="compare">
+      <div class="container">
+        <header class="content-head">
+          <p class="eyebrow">Feature comparison</p>
+          <h2>impila vs Dockge vs Portainer CE</h2>
+          <p>Each column reflects the vendor's documented feature set. impila is Compose-first, Dockge is a Compose stack manager, and Portainer CE is a broad Docker and Kubernetes management platform.</p>
+        </header>
+        <div class="compare-table-wrap">
+          <table class="compare-table">
+            <caption>Conservative comparison based on documented features. “Not documented” and “Not verified” are not claims that a feature is impossible.</caption>
+            <thead>
+              <tr>
+                <th scope="col">Feature</th>
+                <th scope="col" class="is-impila">impila</th>
+                <th scope="col">Dockge</th>
+                <th scope="col">Portainer CE</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">License</th>
+                <td class="is-impila cell-strong">MIT</td>
+                <td>MIT</td>
+                <td>zlib (Community Edition)</td>
+              </tr>
+              <tr>
+                <th scope="row">Primary focus</th>
+                <td class="is-impila">Docker Compose stack manager for home labs and small teams</td>
+                <td>Docker Compose stack manager</td>
+                <td>Broad Docker and Kubernetes management</td>
+              </tr>
+              <tr>
+                <th scope="row">Compose files</th>
+                <td class="is-impila"><span class="mono">compose.yaml</span> stays on disk (default <span class="mono">/opt/stacks</span>)</td>
+                <td>Compose stack manager</td>
+                <td>Stacks from the UI or Git</td>
+              </tr>
+              <tr>
+                <th scope="row">Multi-node</th>
+                <td class="is-impila">Native peer mesh with LAN discovery, QR pairing and encrypted tunnels</td>
+                <td>Multiple agents since 1.4.0</td>
+                <td>Environments and agents</td>
+              </tr>
+              <tr>
+                <th scope="row">Multi-user roles</th>
+                <td class="is-impila">Accounts, roles, invite links, tags and per-user grants</td>
+                <td class="cell-muted">Not documented</td>
+                <td>Basic CE user system; role hierarchy in paid Business Edition</td>
+              </tr>
+              <tr>
+                <th scope="row">Passkeys (WebAuthn)</th>
+                <td class="is-impila">Yes, with recovery codes</td>
+                <td class="cell-muted">Not documented</td>
+                <td class="cell-muted">Not verified</td>
+              </tr>
+              <tr>
+                <th scope="row">Built-in MCP server</th>
+                <td class="is-impila">Yes, at <span class="mono">/mcp</span> over Streamable HTTP; OAuth 2.1 or personal access tokens</td>
+                <td class="cell-muted">No built-in MCP server in documented features</td>
+                <td>Separate Portainer MCP server using an API key</td>
+              </tr>
+              <tr>
+                <th scope="row">Best for</th>
+                <td class="is-impila cell-strong">Compose-first home labs and small teams that want nodes, passkeys and MCP</td>
+                <td>Minimal Compose stack management with multiple agents</td>
+                <td>Broad Docker/Kubernetes management, including single containers and networks</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="table-hint">Scroll the table horizontally to see all three columns.</p>
+        <p class="content-note">Competitor cells reflect publicly documented features at the time of writing. “Not documented” means no documented support was found; it is not a claim that a feature cannot be added by plugins or future releases. impila's cells describe its current feature set.</p>
+        <div class="content-links">
+          <a class="text-link" href={gh + "#readme"} target="_blank" rel="noreferrer">impila README <Icon name="external" /></a>
+          <a class="text-link" href={gh + "/blob/main/docs/MCP.md"} target="_blank" rel="noreferrer">impila MCP reference <Icon name="external" /></a>
+          <a class="text-link" href={gh + "/blob/main/docs/PEERING.md"} target="_blank" rel="noreferrer">impila peering protocol <Icon name="external" /></a>
+          <a class="text-link" href={gh + "/blob/main/docs/BACKUP.md"} target="_blank" rel="noreferrer">impila backups <Icon name="external" /></a>
+          <a class="text-link" href="https://github.com/louislam/dockge" target="_blank" rel="noreferrer">Dockge repository <Icon name="external" /></a>
+          <a class="text-link" href="https://docs.portainer.io/" target="_blank" rel="noreferrer">Portainer documentation <Icon name="external" /></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="content-section content-section--alt">
+      <div class="container">
+        <header class="content-head">
+          <p class="eyebrow">Choose your tool</p>
+          <h2>Choose the right tool for the job</h2>
+          <p>There is no single winner for every setup. These are the cases where each option fits best.</p>
+        </header>
+        <div class="choose-grid">
+          <article class="choose-card choose-card--impila">
+            <span class="icon-box"><Icon name="layers" /></span>
+            <h3>Choose impila when</h3>
+            <p>You want a Compose-first console that keeps your files on disk and adds team and agent features.</p>
+            <ul>
+              <li>You keep <span class="mono">compose.yaml</span> files on disk and want them to stay portable.</li>
+              <li>You need multi-node pairing, per-node scopes and moving stacks between nodes.</li>
+              <li>You want passkeys, multi-user roles and a built-in MCP server for AI agents.</li>
+              <li>You can use Docker 20+ or Podman on Linux amd64 or arm64.</li>
+            </ul>
+            <p class="card-tag">MIT · Compose-native · /mcp</p>
+          </article>
+          <article class="choose-card">
+            <span class="icon-box"><Icon name="box" /></span>
+            <h3>Choose Dockge when</h3>
+            <p>You want a minimal, MIT-licensed Compose stack manager and do not need built-in MCP, multi-user or passkey features.</p>
+            <ul>
+              <li>Your workflow is centered on editing and operating Compose stacks.</li>
+              <li>You want multiple agents, supported since 1.4.0.</li>
+              <li>You do not need a built-in MCP server, multi-user roles or passkeys.</li>
+            </ul>
+            <p class="card-tag">MIT · Compose stack manager</p>
+          </article>
+          <article class="choose-card">
+            <span class="icon-box"><Icon name="server" /></span>
+            <h3>Choose Portainer CE when</h3>
+            <p>You need broad Docker and Kubernetes management rather than a Compose-only console.</p>
+            <ul>
+              <li>You manage single containers, networks and other Docker objects.</li>
+              <li>You want environments and agents across hosts.</li>
+              <li>You want stacks from the UI or Git, and can use the separate Portainer MCP server.</li>
+            </ul>
+            <p class="card-tag">zlib · Community Edition</p>
+          </article>
+        </div>
+        <p class="content-note">Other tools in this space: Komodo is an open-source build and deploy platform with Core and Periphery agents, Git deploys and RBAC/OIDC; it is heavier to run because it uses MongoDB or FerretDB. CasaOS and Cosmos are app-store style dashboards, not Compose-first stack managers. impila can run alongside Portainer if you need both a Compose console and broad Docker management.</p>
+      </div>
+    </section>
+
+    <section class="content-section">
+      <div class="container">
+        <header class="content-head">
+          <p class="eyebrow">Common questions</p>
+          <h2>impila vs Dockge vs Portainer: quick answers</h2>
+        </header>
+        <div class="faq-list">
+          {faqs.map((faq) => (
+            <article class="faq-item" id={faq.id}>
+              <h3>{faq.question}</h3>
+              <p>{faq.answer}</p>
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="content-cta">
+          <div class="content-cta__copy">
+            <h2>See impila in action</h2>
+            <p>Try the seeded demo, install impila from one compose file, or read the full FAQ before choosing.</p>
+          </div>
+          <div class="content-cta__actions">
+            <a class="btn btn--primary" href="/demo/">Open the live demo <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/faq/">Read the FAQ</a>
+            <a class="btn btn--ghost" href={gh + "#quick-start"} target="_blank" rel="noreferrer">Install guide <Icon name="external" /></a>
+          </div>
+        </div>
+        <div class="content-links">
+          <a class="text-link" href="/#install">Install commands <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/#mcp">MCP server <Icon name="arrow-right" /></a>
+          <a class="text-link" href={gh} target="_blank" rel="noreferrer">GitHub repository <Icon name="external" /></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</BaseLayout>

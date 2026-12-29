@@ -10,11 +10,33 @@ const jsonLd = {
   "@type": "SoftwareApplication",
   name: "impila",
   description: "Self-hosted Docker Compose stack manager for home labs and small teams.",
-    url: "https://impila.dev/",
+  url: "https://impila.dev/",
   applicationCategory: "DeveloperApplication",
   operatingSystem: "Linux (Docker or Podman)",
   license: "https://opensource.org/licenses/MIT",
   offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+  isAccessibleForFree: true,
+  featureList: [
+    "Docker Compose stack management with compose.yaml files on disk",
+    "Native peer mesh across nodes with LAN discovery, QR pairing and encrypted tunnels",
+    "Multi-user accounts, roles, invite links, tags and per-user grants",
+    "Passkeys (WebAuthn) with recovery codes",
+    "Built-in MCP server at /mcp with 26 tools, node-aware tools and audit logs",
+    "Backups, snapshots, self-update, web terminals and a compose editor",
+  ],
+  screenshot: "https://impila.dev/screenshots/dashboard.png",
+  downloadUrl: "https://github.com/kele23/impila.dev/releases",
+  codeRepository: "https://github.com/kele23/impila.dev",
+  publisher: {
+    "@type": "Organization",
+    name: "impila",
+    url: "https://impila.dev/",
+  },
+  author: {
+    "@type": "Organization",
+    name: "impila",
+    url: "https://impila.dev/",
+  },
   sameAs: ["https://github.com/kele23/impila.dev"],
 };
 
@@ -375,6 +397,8 @@ const gh = "https://github.com/kele23/impila.dev";
               <a class="text-link" href={`${gh}#quick-start`} target="_blank" rel="noreferrer">Quick-start guide <Icon name="arrow-right" /></a>
               <a class="text-link" href={`${gh}#rootless-docker-recommended`} target="_blank" rel="noreferrer">Rootless Docker setup <Icon name="arrow-right" /></a>
               <a class="text-link" href={`${gh}/blob/main/docs/MCP.md`} target="_blank" rel="noreferrer">MCP reference <Icon name="arrow-right" /></a>
+              <a class="text-link" href="/compare/">Compare impila vs Dockge vs Portainer <Icon name="arrow-right" /></a>
+              <a class="text-link" href="/faq/">Read the FAQ <Icon name="arrow-right" /></a>
             </div>
           </div>
           <div class="install__terminal" data-reveal>
