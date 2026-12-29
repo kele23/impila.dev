@@ -11,6 +11,7 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     getStack: "read",
     getStackOperation: "read",
     requestStackList: "read",
+    gatewayAnnounceRoutes: "read",
     serviceStatusList: "read",
     dockerStats: "read",
     getDockerNetworkList: "read",

@@ -248,6 +248,7 @@ export class Runtime {
             inventory: (options) => getLocalPortInventory(this, options),
             identity: this.nodeIdentity,
             peers: this.peers,
+            peerManager: this.peerManager,
             onLocalGatewayInfoChange: () => {
                 void this.peerManager.refreshLocalGatewayInfo().catch((error) => {
                     log.debug(

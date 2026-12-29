@@ -512,7 +512,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "read",
         description:
-            "Show the managed Impila gateway status. With a stack argument: gateway stack presence/ports, compose services, balancing routes, target addresses and health, and last errors (requires stack view access). Without a stack argument: node-wide overview including settings and all stack and endpoint routes (requires admin).",
+            "Show the managed Impila gateway status. With a stack argument: gateway stack presence/ports, compose services, balancing routes, participants, target addresses and health, and last errors (requires stack view access). Without a stack argument: node-wide overview including settings, all stack and endpoint routes with participants, remote route announcements, warnings and data plane status (requires admin).",
         inputSchema: {
             stack: stackSchema.optional().describe("Stack name to inspect; omit for the node-wide overview (admin)."),
         },
@@ -787,11 +787,19 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "write",
         description:
-            "Create or update a gateway route. Stack route (stack+service): balances a local stack service (targetPort). Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). Both support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
+            "Create or update a gateway route. Stack route (stack+service): balances a local stack service (targetPort). Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). Both support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. To join a hostname route announced by an online peer, pass `joinRouteId` with the local stack, service and targetPort; the route id and ingress/health settings are adopted from the announcement. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
         inputSchema: {
             stack: stackSchema.optional().describe("Stack name for a stack route; omit or use an empty string for an endpoint route."),
             kind: z.enum(["stack", "endpoint"]).optional().describe("Route kind; inferred from stack/name/upstreams when omitted."),
             id: z.string().min(1).max(80).optional().describe("Route id for an update; omit to create a new route."),
+            joinRouteId: z
+                .string()
+                .min(1)
+                .max(80)
+                .optional()
+                .describe(
+                    "Announced hostname route id from a peer (see gateway_status overview.remoteRoutes) to join; adopts the id and ingress.",
+                ),
             service: z.string().min(1).max(128).optional().describe("Compose service name (required when creating)."),
             name: z.string().min(1).max(128).optional().describe("Endpoint route name (required when creating an endpoint route)."),
             upstreams: z

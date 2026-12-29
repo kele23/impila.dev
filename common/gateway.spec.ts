@@ -5,7 +5,9 @@ import {
     GATEWAY_CUSTOM_IMAGE_REPO,
     GATEWAY_DEFAULT_IMAGE,
     GATEWAY_UPSTREAM_IMAGE,
+    gatewayAnnouncementsAgree,
     gatewayCredentialSigningString,
+    gatewayIngressCompatible,
     gatewayUpstreamKey,
     isGatewayAlgorithm,
     isGatewayPort,
@@ -16,6 +18,8 @@ import {
     normalizeGatewayHostnames,
     normalizeGatewayUpstreams,
     parseGatewayUpstream,
+    parseGatewayAnnouncementSnapshot,
+    parseGatewayRouteAnnouncement,
 } from "./gateway";
 
 describe("gateway shared helpers", () => {
@@ -127,5 +131,111 @@ describe("gateway shared helpers", () => {
                 expiresAt: "2027-01-28T20:00:00.000Z",
             }),
         ).toBe("impila-gateway-credential-v1|node-a|ed-key|x-key|2026-12-29T19:55:00.000Z|2027-01-28T20:00:00.000Z");
+    });
+
+    it("validates route announcements and snapshots", () => {
+        const announcement = {
+            id: "route-1",
+            kind: "stack" as const,
+            stack: "app",
+            service: "web",
+            targetPort: 3000,
+            ingressMode: "hostname" as const,
+            hostnames: ["App.Example.com"],
+            listenPort: null,
+            tlsMode: "none" as const,
+            tlsCertRef: null,
+            algorithm: "least_conn" as const,
+            healthChecks: true,
+            healthPath: "/health",
+            healthIntervalMs: 5000,
+            healthTimeoutMs: 2000,
+            enabled: true,
+            healthyTargets: 3,
+        };
+        expect(parseGatewayRouteAnnouncement(announcement)).toEqual({
+            ...announcement,
+            hostnames: ["app.example.com"],
+        });
+        expect(parseGatewayRouteAnnouncement({ ...announcement, kind: "endpoint" })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, hostnames: [] })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, hostnames: ["bad host"] })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, listenPort: 8000 })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, healthTimeoutMs: 9000 })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, healthyTargets: -1 })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, healthyTargets: 1.5 })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, enabled: "yes" })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, healthPath: "health" })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, tlsCertRef: "" })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, tlsCertRef: "  " })).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, tlsCertRef: "cert-ref" })).toMatchObject({
+            tlsCertRef: "cert-ref",
+        });
+        const portAnnouncement = parseGatewayRouteAnnouncement({
+            ...announcement,
+            ingressMode: "port",
+            hostnames: [],
+            listenPort: 8000,
+        });
+        expect(portAnnouncement).toMatchObject({ ingressMode: "port", hostnames: [], listenPort: 8000 });
+        expect(
+            parseGatewayRouteAnnouncement({ ...announcement, ingressMode: "port", hostnames: ["app.example.com"], listenPort: 8000 }),
+        ).toBeNull();
+        expect(parseGatewayRouteAnnouncement({ ...announcement, ingressMode: "port", hostnames: [], listenPort: null })).toBeNull();
+
+        expect(parseGatewayAnnouncementSnapshot({ routes: [announcement], endpoint: "node-b" })).toEqual({
+            routes: [{ ...announcement, hostnames: ["app.example.com"] }],
+            endpoint: "node-b",
+        });
+        expect(parseGatewayAnnouncementSnapshot({ routes: [] })).toEqual({ routes: [] });
+        expect(parseGatewayAnnouncementSnapshot({ routes: [announcement, announcement] })).toBeNull();
+        expect(parseGatewayAnnouncementSnapshot({ routes: [announcement], endpoint: "x".repeat(81) })).toBeNull();
+        expect(parseGatewayAnnouncementSnapshot({ routes: "nope" })).toBeNull();
+        expect(
+            parseGatewayAnnouncementSnapshot({
+                routes: Array.from({ length: 257 }, (_, index) => ({ ...announcement, id: "route-" + index })),
+            }),
+        ).toBeNull();
+    });
+
+    it("compares gateway ingress and announcement agreement", () => {
+        const ingress = { ingressMode: "hostname" as const, hostnames: ["a.example.com", "b.example.com"], listenPort: null };
+        expect(
+            gatewayIngressCompatible(ingress, { ingressMode: "hostname", hostnames: ["B.example.com", "a.example.com"], listenPort: null }),
+        ).toBe(true);
+        expect(gatewayIngressCompatible(ingress, { ingressMode: "hostname", hostnames: ["a.example.com"], listenPort: null })).toBe(false);
+        expect(gatewayIngressCompatible(ingress, { ingressMode: "port", hostnames: [], listenPort: 8000 })).toBe(false);
+        expect(
+            gatewayIngressCompatible(
+                { ingressMode: "port", hostnames: [], listenPort: 8000 },
+                { ingressMode: "port", hostnames: [], listenPort: 8000 },
+            ),
+        ).toBe(false);
+        const base = {
+            id: "route-1",
+            kind: "stack" as const,
+            stack: "app",
+            service: "web",
+            targetPort: 3000,
+            ingressMode: "hostname" as const,
+            hostnames: ["a.example.com"],
+            listenPort: null,
+            tlsMode: "none" as const,
+            tlsCertRef: null,
+            algorithm: "least_conn" as const,
+            healthChecks: true,
+            healthPath: "/",
+            healthIntervalMs: 5000,
+            healthTimeoutMs: 2000,
+            enabled: true,
+            healthyTargets: 1,
+        };
+        expect(gatewayAnnouncementsAgree(base, { ...base, healthyTargets: 9, service: "api", targetPort: 4000 })).toBe(true);
+        expect(gatewayAnnouncementsAgree(base, { ...base, hostnames: ["b.example.com"] })).toBe(false);
+        expect(gatewayAnnouncementsAgree(base, { ...base, algorithm: "round_robin" })).toBe(false);
+        expect(gatewayAnnouncementsAgree(base, { ...base, healthPath: "/health" })).toBe(false);
+        const port = { ...base, ingressMode: "port" as const, hostnames: [], listenPort: 8000 };
+        expect(gatewayAnnouncementsAgree(port, { ...port, healthyTargets: 2 })).toBe(true);
+        expect(gatewayAnnouncementsAgree(port, { ...port, listenPort: 8001 })).toBe(false);
     });
 });

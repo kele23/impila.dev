@@ -66,6 +66,28 @@
                     <span class="gw-alert-text">{{ overview.error }}</span>
                 </p>
 
+                <BaseCard v-if="warningViews.length > 0" padding="md" data-cy="gateway-warnings">
+                    <div class="gw-card-head">
+                        <div class="gw-card-heading">
+                            <h2 class="section-label gw-card-title">{{ t("gateway.warnings.title") }}</h2>
+                        </div>
+                    </div>
+                    <ul class="gw-warnings">
+                        <li
+                            v-for="(warning, index) in warningViews"
+                            :key="warning.code + '|' + (warning.peerNodeId ?? '') + '|' + (warning.routeId ?? '') + '|' + index"
+                            class="gw-warning"
+                            role="status"
+                        >
+                            <Icon name="alert" :size="14" />
+                            <span class="gw-warning-body">
+                                <span class="gw-warning-title">{{ t(warning.titleKey) }}</span>
+                                <span v-if="warning.message" class="gw-warning-message">{{ warning.message }}</span>
+                            </span>
+                        </li>
+                    </ul>
+                </BaseCard>
+
                 <BaseCard padding="md">
                     <div class="gw-card-head">
                         <div class="gw-card-heading">
@@ -96,6 +118,260 @@
                             <dd class="mono" :title="fact.value">{{ fact.value }}</dd>
                         </div>
                     </dl>
+                </BaseCard>
+
+                <BaseCard padding="md" data-cy="gateway-stack-routes">
+                    <div class="gw-card-head">
+                        <div class="gw-card-heading">
+                            <h2 class="section-label gw-card-title">{{ t("gateway.routes.title") }}</h2>
+                        </div>
+                    </div>
+                    <p class="gw-desc">{{ t("gateway.routes.description") }}</p>
+                    <BaseEmptyState
+                        v-if="stackRoutes.length === 0"
+                        icon="boxes"
+                        :title="t('gateway.routes.empty')"
+                        :description="t('gateway.routes.emptyHint')"
+                    />
+                    <div v-else class="gw-routes">
+                        <article
+                            v-for="route in stackRoutes"
+                            :key="route.id"
+                            class="gw-route"
+                            :data-cy="'gateway-route-' + route.stack + '-' + route.service"
+                        >
+                            <header class="gw-route-head">
+                                <div class="gw-route-title">
+                                    <span class="svc-ico"><Icon name="boxes" :size="15" /></span>
+                                    <span class="gw-route-name">{{ route.stack }} / {{ route.service }}</span>
+                                    <BaseBadge :tone="endpointEnabledTone(route.enabled)" dot>
+                                        {{ endpointEnabledLabel(route.enabled) }}
+                                    </BaseBadge>
+                                    <BaseBadge :tone="route.applied ? 'ok' : 'warn'" dot>
+                                        {{
+                                            route.applied
+                                                ? t("stacks.balancing.services.applied")
+                                                : t("stacks.balancing.services.notApplied")
+                                        }}
+                                    </BaseBadge>
+                                </div>
+                            </header>
+                            <dl class="gw-route-facts">
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.routes.facts.stack") }}</dt>
+                                    <dd class="mono">{{ route.stack }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.routes.facts.service") }}</dt>
+                                    <dd class="mono">{{ route.service }}</dd>
+                                </div>
+                                <div class="gw-route-fact gw-route-fact-wide">
+                                    <dt class="label">{{ t("stacks.balancing.services.ingress") }}</dt>
+                                    <dd class="mono">{{ ingressLabel(route) }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("stacks.balancing.services.targetPort") }}</dt>
+                                    <dd class="mono">{{ route.targetPort }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("stacks.balancing.services.algorithm") }}</dt>
+                                    <dd>{{ algorithmLabel(route.algorithm) }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("stacks.balancing.services.tlsMode") }}</dt>
+                                    <dd>{{ tlsLabel(route.tlsMode) }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("stacks.balancing.services.healthPath") }}</dt>
+                                    <dd class="mono">{{ route.healthPath }}</dd>
+                                </div>
+                            </dl>
+                            <p v-if="route.error" class="gw-route-error" role="alert">
+                                <Icon name="alert" :size="14" />
+                                <span>{{ route.error }}</span>
+                            </p>
+                            <div class="gw-targets-block">
+                                <span class="label">{{ t("stacks.balancing.services.targets") }}</span>
+                                <p v-if="route.targets.length === 0" class="gw-targets-empty">
+                                    {{ t("stacks.balancing.services.noTargets") }}
+                                </p>
+                                <ul v-else class="gw-targets">
+                                    <li
+                                        v-for="target in route.targets"
+                                        :key="target.containerId + '|' + target.address + '|' + target.port"
+                                        class="gw-target"
+                                    >
+                                        <span class="gw-target-main">
+                                            <BaseBadge :tone="healthTone(target.health)" dot>{{ healthLabel(target.health) }}</BaseBadge>
+                                            <span class="gw-target-address mono" :title="targetTitle(target)">{{ target.address }}</span>
+                                            <span v-if="target.containerName" class="gw-target-name">{{ target.containerName }}</span>
+                                        </span>
+                                        <span v-if="hasCount(target.requests) || hasCount(target.fails)" class="gw-target-stats mono">
+                                            <span v-if="hasCount(target.requests)">
+                                                {{ t("stacks.balancing.services.requests") }}: {{ target.requests }}
+                                            </span>
+                                            <span v-if="hasCount(target.fails)">
+                                                {{ t("stacks.balancing.services.fails") }}: {{ target.fails }}
+                                            </span>
+                                        </span>
+                                    </li>
+                                </ul>
+                            </div>
+                            <GatewayRouteParticipants :participants="route.participants" />
+                        </article>
+                    </div>
+                </BaseCard>
+
+                <BaseCard padding="md" data-cy="gateway-shared-routes">
+                    <div class="gw-card-head">
+                        <div class="gw-card-heading">
+                            <h2 class="section-label gw-card-title">{{ t("gateway.shared.title") }}</h2>
+                        </div>
+                    </div>
+                    <p class="gw-desc">{{ t("gateway.shared.description") }}</p>
+                    <BaseEmptyState
+                        v-if="remoteRouteRows.length === 0"
+                        icon="link"
+                        :title="t('gateway.shared.empty')"
+                        :description="t('gateway.shared.emptyHint')"
+                    />
+                    <div v-else class="gw-routes">
+                        <article
+                            v-for="row in remoteRouteRows"
+                            :key="row.remote.id + '|' + row.remote.peerNodeId"
+                            class="gw-route gw-remote-route"
+                            :data-cy="'gateway-remote-' + row.remote.id + '-' + row.remote.peerNodeId"
+                        >
+                            <header class="gw-route-head">
+                                <div class="gw-route-title">
+                                    <span class="svc-ico"><Icon name="link" :size="15" /></span>
+                                    <span class="gw-route-name">{{ row.remote.stack }} / {{ row.remote.service }}</span>
+                                    <BaseBadge :tone="row.remote.peerOnline ? 'ok' : 'neutral'" dot>
+                                        {{ row.remote.peerName }} ·
+                                        {{ row.remote.peerOnline ? t("gateway.shared.peerOnline") : t("gateway.shared.peerOffline") }}
+                                    </BaseBadge>
+                                    <BaseBadge v-if="row.remote.joinable" tone="ok">{{ t("gateway.shared.joinable") }}</BaseBadge>
+                                    <BaseBadge v-if="row.remote.hasLocalRow" tone="accent">
+                                        {{ t("gateway.shared.hasLocalRow") }}
+                                    </BaseBadge>
+                                    <BaseBadge v-if="row.remote.conflict" tone="err">{{ t("gateway.shared.conflict") }}</BaseBadge>
+                                    <BaseBadge v-if="!row.remote.eligible" tone="warn">
+                                        {{ t("gateway.shared.notEligible") }}
+                                    </BaseBadge>
+                                </div>
+                                <div v-if="row.remote.joinable" class="gw-route-actions">
+                                    <BaseButton
+                                        size="sm"
+                                        variant="primary"
+                                        icon="link"
+                                        :disabled="offline"
+                                        :data-cy="'gateway-remote-join-' + row.remote.id"
+                                        @click="openJoin(row.remote)"
+                                    >
+                                        {{ t("gateway.shared.join") }}
+                                    </BaseButton>
+                                </div>
+                            </header>
+                            <dl class="gw-route-facts">
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.shared.peer") }}</dt>
+                                    <dd>{{ row.remote.peerName }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.shared.ingress") }}</dt>
+                                    <dd class="mono">{{ remoteIngressLabel(row.remote) }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.shared.service") }}</dt>
+                                    <dd class="mono">{{ row.remote.stack }} / {{ row.remote.service }}</dd>
+                                </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.shared.healthyTargets") }}</dt>
+                                    <dd class="mono">{{ row.remote.healthyTargets }}</dd>
+                                </div>
+                            </dl>
+                            <p v-if="row.reason" class="gw-remote-reason" role="status">
+                                <Icon name="alert" :size="14" />
+                                <span>{{ row.reason.detail || t(row.reason.key) }}</span>
+                            </p>
+                        </article>
+                    </div>
+                </BaseCard>
+
+                <BaseCard v-if="dataPlaneView || dataPlaneUnavailable" padding="md" data-cy="gateway-data-plane">
+                    <div class="gw-card-head">
+                        <div class="gw-card-heading">
+                            <h2 class="section-label gw-card-title">{{ t("gateway.dataPlane.title") }}</h2>
+                        </div>
+                        <div v-if="dataPlaneView" class="gw-badges">
+                            <BaseBadge :tone="dataPlaneView.ready ? 'ok' : 'warn'" dot>
+                                {{ t(dataPlaneView.readyKey) }}
+                            </BaseBadge>
+                        </div>
+                    </div>
+                    <template v-if="dataPlaneView">
+                        <p class="gw-desc">{{ t("gateway.dataPlane.description") }}</p>
+                        <dl class="gw-facts">
+                            <div class="gw-fact">
+                                <dt class="label">{{ t("gateway.dataPlane.version") }}</dt>
+                                <dd class="mono">{{ dataPlaneView.version }}</dd>
+                            </div>
+                            <div class="gw-fact">
+                                <dt class="label">{{ t("gateway.dataPlane.nodeId") }}</dt>
+                                <dd class="mono">{{ dataPlaneView.nodeId }}</dd>
+                            </div>
+                            <div class="gw-fact">
+                                <dt class="label">{{ t("gateway.dataPlane.activeStreams") }}</dt>
+                                <dd class="mono">{{ dataPlaneView.activeStreams }}</dd>
+                            </div>
+                        </dl>
+                        <div class="gw-targets-block">
+                            <span class="label">{{ t("gateway.dataPlane.peers") }}</span>
+                            <p v-if="dataPlaneView.peers.length === 0" class="gw-targets-empty">
+                                {{ t("gateway.dataPlane.noPeers") }}
+                            </p>
+                            <ul v-else class="gw-dp-peers">
+                                <li
+                                    v-for="peer in dataPlaneView.peers"
+                                    :key="peer.nodeId"
+                                    class="gw-dp-peer"
+                                    :data-cy="'gateway-dp-peer-' + peer.nodeId"
+                                >
+                                    <span class="gw-dp-peer-main">
+                                        <BaseBadge :tone="peer.stateTone" dot>
+                                            {{ peer.stateKey ? t(peer.stateKey) : peer.state }}
+                                        </BaseBadge>
+                                        <span class="gw-dp-peer-name">{{ peer.name }}</span>
+                                        <span class="gw-dp-peer-mode mono">{{ t(peer.modeKey) }}</span>
+                                    </span>
+                                    <span class="gw-dp-peer-streams mono">
+                                        {{ t("gateway.dataPlane.streams") }}: {{ peer.activeStreams }}
+                                    </span>
+                                    <p v-if="peer.lastError" class="gw-dp-peer-error" role="alert">
+                                        <Icon name="alert" :size="13" />
+                                        <span>{{ t("gateway.dataPlane.lastError") }}: {{ peer.lastError }}</span>
+                                    </p>
+                                </li>
+                            </ul>
+                        </div>
+                        <div v-if="dataPlaneView.routes.length > 0" class="gw-targets-block">
+                            <span class="label">{{ t("gateway.dataPlane.routes") }}</span>
+                            <ul class="gw-dp-routes">
+                                <li
+                                    v-for="route in dataPlaneView.routes"
+                                    :key="route.id"
+                                    class="gw-dp-route mono"
+                                    :data-cy="'gateway-dp-route-' + route.id"
+                                >
+                                    <span>{{ route.id }}</span>
+                                    <span>{{ t("gateway.dataPlane.streams") }}: {{ route.activeStreams }}</span>
+                                </li>
+                            </ul>
+                        </div>
+                    </template>
+                    <p v-else-if="dataPlaneUnavailable" class="gw-hint" role="status">
+                        {{ t("gateway.dataPlane.unavailable") }}
+                    </p>
                 </BaseCard>
 
                 <BaseCard padding="md">
@@ -241,6 +517,7 @@
                                     </li>
                                 </ul>
                             </div>
+                            <GatewayRouteParticipants :participants="route.participants" />
                         </article>
                     </div>
                 </BaseCard>
@@ -389,6 +666,8 @@
             </template>
         </template>
 
+        <GatewayJoinRouteModal v-if="joinModal" :open="true" :remote="joinModal.remote" @saved="onJoinSaved" @close="joinModal = null" />
+
         <GatewayEndpointRouteModal
             v-if="routeModal && overview"
             :open="true"
@@ -405,6 +684,7 @@ import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
 import type {
     GatewayAlgorithm,
     GatewayOverview,
+    GatewayRemoteRoute,
     GatewayRouteStatus,
     GatewaySettings,
     GatewayStackStatus,
@@ -413,6 +693,8 @@ import type {
     GatewayTlsMode,
 } from "../../../common/gateway";
 import GatewayEndpointRouteModal from "../components/gateway/GatewayEndpointRouteModal.vue";
+import GatewayJoinRouteModal from "../components/gateway/GatewayJoinRouteModal.vue";
+import GatewayRouteParticipants from "../components/gateway/GatewayRouteParticipants.vue";
 import BaseBadge from "../components/ui/BaseBadge.vue";
 import BaseButton from "../components/ui/BaseButton.vue";
 import BaseCard from "../components/ui/BaseCard.vue";
@@ -423,13 +705,18 @@ import BaseSpinner from "../components/ui/BaseSpinner.vue";
 import Icon from "../components/ui/Icon.vue";
 import { deleteGatewayEndpointRoute, getGatewayOverview, saveGatewayEndpointRoute, saveGatewaySettings } from "../lib/gateway";
 import {
+    buildGatewayPeerNameMap,
     buildGatewaySettingsPatch,
     defaultGatewaySettingsFormState,
+    gatewaySharedRouteBlockedReason,
+    isGatewayDataPlaneUnavailable,
     isValidGatewayAcmeDirectoryUrl,
     isValidGatewayImage,
+    mapGatewayDataPlaneStatus,
+    mapGatewayWarnings,
     parseGatewayDnsServersInput,
 } from "../lib/gateway-admin";
-import type { GatewaySettingsFormState } from "../lib/gateway-admin";
+import type { GatewaySettingsFormState, GatewaySharedRouteReason } from "../lib/gateway-admin";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { connection } from "../lib/socket";
 import type { BaseRes } from "../lib/types";
@@ -453,6 +740,7 @@ const refreshing = ref(false);
 const fetchError = ref("");
 const savingIds = ref<string[]>([]);
 const routeModal = ref<{ route: GatewayRouteStatus | null } | null>(null);
+const joinModal = ref<{ remote: GatewayRemoteRoute } | null>(null);
 const settingsForm = reactive<GatewaySettingsFormState>(defaultGatewaySettingsFormState());
 const savingSettings = ref(false);
 const settingsTouched = ref(false);
@@ -467,6 +755,17 @@ const offline = computed(() => !connection.connected);
 const gateway = computed<GatewayStackStatus | null>(() => overview.value?.gateway ?? null);
 const gatewaySettings = computed<GatewaySettings | null>(() => overview.value?.settings ?? null);
 const endpointRoutes = computed<GatewayRouteStatus[]>(() => (overview.value?.routes ?? []).filter((route) => route.kind === "endpoint"));
+const stackRoutes = computed<GatewayRouteStatus[]>(() => (overview.value?.routes ?? []).filter((route) => route.kind === "stack"));
+const warningViews = computed(() => mapGatewayWarnings(overview.value?.warnings));
+const remoteRouteRows = computed<{ remote: GatewayRemoteRoute; reason: GatewaySharedRouteReason | null }[]>(() =>
+    (overview.value?.remoteRoutes ?? []).map((remote) => ({
+        remote,
+        reason: gatewaySharedRouteBlockedReason(remote),
+    })),
+);
+const peerNames = computed(() => buildGatewayPeerNameMap(overview.value));
+const dataPlaneView = computed(() => mapGatewayDataPlaneStatus(overview.value?.dataPlane, peerNames.value));
+const dataPlaneUnavailable = computed(() => isGatewayDataPlaneUnavailable(overview.value?.dataPlane, overview.value?.settings?.image));
 
 const adminOnlyDescription = computed(() => fetchError.value || t("gateway.adminOnly.description"));
 
@@ -609,6 +908,40 @@ function openEdit(route: GatewayRouteStatus): void {
 
 function onRouteSaved(next?: GatewayOverview): void {
     applyOverview(next);
+}
+
+function openJoin(remote: GatewayRemoteRoute): void {
+    joinModal.value = { remote };
+}
+
+async function refreshOverviewAfterJoin(): Promise<void> {
+    if (session.role === null || offline.value) {
+        return;
+    }
+    const seq = ++requestSeq;
+    const res = await getGatewayOverview();
+    if (!alive || seq !== requestSeq) {
+        return;
+    }
+    if (res.ok && res.overview) {
+        overview.value = res.overview;
+        fetchError.value = "";
+        return;
+    }
+    fetchError.value = message(res, "gateway.errors.load");
+}
+
+function onJoinSaved(): void {
+    joinModal.value = null;
+    void refreshOverviewAfterJoin();
+}
+
+function remoteIngressLabel(remote: GatewayRemoteRoute): string {
+    if (remote.ingressMode === "port") {
+        return t("stacks.balancing.services.port", { port: remote.listenPort === null ? "—" : remote.listenPort });
+    }
+    const hostnames = remote.hostnames.filter((hostname) => hostname.length > 0);
+    return hostnames.length > 0 ? hostnames.join(", ") : "—";
 }
 
 function endpointEnabledLabel(enabled: boolean): string {
@@ -1213,6 +1546,146 @@ onBeforeUnmount(() => {
     justify-content: flex-end;
     gap: 8px;
     flex-wrap: wrap;
+}
+
+.gw-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 10px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.gw-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-panel);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.gw-warning-body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.gw-warning-title {
+    font-weight: 600;
+}
+
+.gw-warning-message {
+    overflow-wrap: anywhere;
+}
+
+.gw-remote-reason {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin: 8px 0 0;
+    padding: 8px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-panel);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11.5px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.gw-dp-peers {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.gw-dp-peer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    background: var(--surface);
+    font-size: 11.5px;
+    min-width: 0;
+}
+
+.gw-dp-peer-main {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.gw-dp-peer-name {
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.gw-dp-peer-mode,
+.gw-dp-peer-streams {
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.gw-dp-peer-streams {
+    margin-left: auto;
+}
+
+.gw-dp-peer-error {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    flex-basis: 100%;
+    margin: 0;
+    color: var(--err);
+    font-size: 11px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.gw-dp-routes {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    margin: 6px 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.gw-dp-route {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    border: 1px solid var(--line-soft);
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.gw-hint {
+    margin: 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
 }
 
 @media (max-width: 767px) {

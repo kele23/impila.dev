@@ -74,6 +74,13 @@ export const GATEWAY_DEFAULT_TLS_MODE: GatewayTlsMode = "none";
 export const GATEWAY_ROUTE_KINDS = ["stack", "endpoint"] as const;
 export type GatewayRouteKind = (typeof GATEWAY_ROUTE_KINDS)[number];
 
+/** Peer-tunnel event used to exchange ephemeral route announcements between paired nodes. */
+export const GATEWAY_ANNOUNCE_EVENT = "gatewayAnnounceRoutes";
+/** Maximum number of route announcements accepted in one snapshot. */
+export const GATEWAY_MAX_ANNOUNCED_ROUTES = 256;
+export const GATEWAY_MAX_ROUTE_ID_LENGTH = 80;
+export const GATEWAY_MAX_HEALTHY_TARGETS = 1_000_000;
+
 /** True when the image reference points at the custom Impila gateway image. */
 export function isImpilaGatewayImage(value: unknown): boolean {
     if (typeof value !== "string") {
@@ -126,6 +133,8 @@ export interface GatewayRoute {
 /** Payload accepted when creating or updating a route. */
 export interface GatewayRouteInput {
     id?: string;
+    /** Announced route id to join: adopts the id and ingress from an online peer. */
+    joinRouteId?: string;
     kind?: GatewayRouteKind;
     stack?: string;
     service?: string;
@@ -166,6 +175,24 @@ export interface GatewayRouteStatus extends GatewayRoute {
     targets: GatewayTarget[];
     applied: boolean;
     error: string | null;
+    /** Local node plus every paired peer and its participation in this route. */
+    participants: GatewayRouteParticipant[];
+}
+
+/** One node's participation in a local route (self or a paired gateway peer). */
+export interface GatewayRouteParticipant {
+    nodeId: string;
+    name: string;
+    isLocal: boolean;
+    online: boolean;
+    /** Peer advertises gateway-v1 and gateway-data-v1 (always true for the local node). */
+    capability: boolean;
+    /** Healthy target count announced by this node for the route (0 when unknown/absent). */
+    healthyTargets: number;
+    /** Effective balancing weight; 0 when the node does not participate compatibly. */
+    weight: number;
+    /** True when the node has a local row announcing this route id (self always does). */
+    hasLocalRow: boolean;
 }
 
 export interface GatewayStackStatus {
@@ -202,6 +229,10 @@ export interface GatewayOverview {
     routes: GatewayRouteStatus[];
     error: string | null;
     dataPlane?: GatewayDataPlaneStatus | null;
+    /** Route announcements currently stored from paired gateway peers. */
+    remoteRoutes: GatewayRemoteRoute[];
+    /** Capability, descriptor and ingress conflict warnings. */
+    warnings: GatewayWarning[];
 }
 
 export interface GatewaySettings {
@@ -259,6 +290,65 @@ export interface GatewayDataPlaneStatus {
     peers: GatewayPeerConnection[];
     routes: { id: string; activeStreams: number }[];
     activeStreams: number;
+}
+
+/** Ephemeral route announcement sent by a node for every enabled local stack route. */
+export interface GatewayRouteAnnouncement {
+    id: string;
+    kind: GatewayRouteKind;
+    stack: string;
+    service: string;
+    targetPort: number;
+    ingressMode: GatewayIngressMode;
+    hostnames: string[];
+    listenPort: number | null;
+    tlsMode: GatewayTlsMode;
+    tlsCertRef: string | null;
+    algorithm: GatewayAlgorithm;
+    healthChecks: boolean;
+    healthPath: string;
+    healthIntervalMs: number;
+    healthTimeoutMs: number;
+    enabled: boolean;
+    /** Current discovered local target count; 0 when unknown. */
+    healthyTargets: number;
+}
+
+/** Payload of the gatewayAnnounceRoutes peer event. */
+export interface GatewayAnnouncementSnapshot {
+    routes: GatewayRouteAnnouncement[];
+    /** Announcing node id (optional; must match the tunnel caller when present). */
+    endpoint?: string;
+}
+
+/** An announced peer route enriched for the overview/UI. */
+export interface GatewayRemoteRoute extends GatewayRouteAnnouncement {
+    peerNodeId: string;
+    peerName: string;
+    peerOnline: boolean;
+    /** Peer advertises gateway-v1 + gateway-data-v1 and a valid gateway descriptor. */
+    eligible: boolean;
+    /** True when this route conflicts with a local route or another announcement. */
+    conflict: boolean;
+    conflictReason: string | null;
+    /** True when a compatible local route row with the same id exists. */
+    hasLocalRow: boolean;
+    /** True when the route can be joined from this node (eligible, enabled, no conflict, no local row). */
+    joinable: boolean;
+}
+
+export type GatewayWarningCode =
+    | "peer-missing-capability"
+    | "peer-missing-descriptor"
+    | "peer-invalid-descriptor"
+    | "route-id-conflict"
+    | "route-ingress-conflict";
+
+export interface GatewayWarning {
+    code: GatewayWarningCode;
+    message: string;
+    peerNodeId?: string;
+    routeId?: string;
 }
 
 /** Canonical string signed by the node identity Ed25519 key to issue a gateway credential. */
@@ -472,3 +562,207 @@ export function normalizeGatewayUpstreams(values: unknown): { upstreams: string[
 
 /** Configuration files generated by Impila inside the gateway stack directory. */
 export const GATEWAY_COMPOSE_FILE = "compose.yaml";
+
+/** Shape of the ingress fields used to compare routes and announcements. */
+export interface GatewayIngressShape {
+    ingressMode: GatewayIngressMode;
+    hostnames: string[];
+    listenPort: number | null;
+}
+
+function normalizedHostnameSet(hostnames: string[]): string[] {
+    const normalized: string[] = [];
+    for (const host of hostnames) {
+        const value = normalizeGatewayHostname(host);
+        if (value && !normalized.includes(value)) {
+            normalized.push(value);
+        }
+    }
+    return normalized.sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * True when two routes describe the same shareable hostname ingress. Port
+ * ingress is local-only in this phase and never compatible for entry sharing.
+ */
+export function gatewayIngressCompatible(a: GatewayIngressShape, b: GatewayIngressShape): boolean {
+    if (a.ingressMode !== "hostname" || b.ingressMode !== "hostname") {
+        return false;
+    }
+    const left = normalizedHostnameSet(a.hostnames);
+    const right = normalizedHostnameSet(b.hostnames);
+    if (left.length === 0 || left.length !== right.length) {
+        return false;
+    }
+    return left.every((host, index) => host === right[index]);
+}
+
+/** True when two announcements for the same route id agree on ingress and tuning. */
+export function gatewayAnnouncementsAgree(a: GatewayRouteAnnouncement, b: GatewayRouteAnnouncement): boolean {
+    return (
+        a.id === b.id &&
+        a.ingressMode === b.ingressMode &&
+        gatewayIngressCompatible(a, b) === (a.ingressMode === "hostname") &&
+        a.listenPort === b.listenPort &&
+        a.tlsMode === b.tlsMode &&
+        a.tlsCertRef === b.tlsCertRef &&
+        a.algorithm === b.algorithm &&
+        a.healthChecks === b.healthChecks &&
+        a.healthPath === b.healthPath &&
+        a.healthIntervalMs === b.healthIntervalMs &&
+        a.healthTimeoutMs === b.healthTimeoutMs
+    );
+}
+
+function announcementString(value: unknown, max: number): string | null {
+    if (typeof value !== "string") {
+        return null;
+    }
+    const trimmed = value.trim();
+    if (trimmed.length === 0 || trimmed.length > max) {
+        return null;
+    }
+    return trimmed;
+}
+
+function announcementInteger(value: unknown, min: number, max: number): number | null {
+    if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+        return null;
+    }
+    return value;
+}
+
+/**
+ * Validate and canonicalize one route announcement received from a peer.
+ * Returns null when any required field is missing, malformed or out of range.
+ */
+export function parseGatewayRouteAnnouncement(value: unknown): GatewayRouteAnnouncement | null {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return null;
+    }
+    const record = value as Record<string, unknown>;
+    const id = announcementString(record.id, GATEWAY_MAX_ROUTE_ID_LENGTH);
+    const stack = announcementString(record.stack, 128);
+    const service = announcementString(record.service, 128);
+    if (!id || !stack || !service) {
+        return null;
+    }
+    if (record.kind !== "stack") {
+        return null;
+    }
+    const targetPort = announcementInteger(record.targetPort, 1, 65535);
+    if (targetPort === null) {
+        return null;
+    }
+    if (record.ingressMode !== "hostname" && record.ingressMode !== "port") {
+        return null;
+    }
+    const ingressMode: GatewayIngressMode = record.ingressMode;
+    if (!Array.isArray(record.hostnames) || record.hostnames.length > GATEWAY_MAX_HOSTNAMES) {
+        return null;
+    }
+    const normalizedHostnames = normalizeGatewayHostnames(record.hostnames);
+    if (normalizedHostnames.invalid.length > 0 || normalizedHostnames.hostnames.length > GATEWAY_MAX_HOSTNAMES) {
+        return null;
+    }
+    if (ingressMode === "hostname" && normalizedHostnames.hostnames.length === 0) {
+        return null;
+    }
+    if (ingressMode === "port" && record.hostnames.length > 0) {
+        return null;
+    }
+    let listenPort: number | null = null;
+    if (ingressMode === "port") {
+        if (!isGatewayPort(record.listenPort)) {
+            return null;
+        }
+        listenPort = record.listenPort;
+    } else if (record.listenPort !== null) {
+        return null;
+    }
+    if (!isGatewayTlsMode(record.tlsMode)) {
+        return null;
+    }
+    if (ingressMode === "port" && record.tlsMode !== "none" && record.tlsMode !== "external") {
+        return null;
+    }
+    let tlsCertRef: string | null = null;
+    if (record.tlsCertRef !== undefined && record.tlsCertRef !== null) {
+        if (typeof record.tlsCertRef !== "string") {
+            return null;
+        }
+        const trimmed = record.tlsCertRef.trim();
+        if (trimmed.length === 0 || trimmed.length > 512) {
+            return null;
+        }
+        tlsCertRef = trimmed;
+    }
+    if (!isGatewayAlgorithm(record.algorithm)) {
+        return null;
+    }
+    if (typeof record.healthChecks !== "boolean" || typeof record.enabled !== "boolean") {
+        return null;
+    }
+    const healthPath = normalizeGatewayHealthPath(record.healthPath);
+    if (!healthPath || typeof record.healthPath !== "string") {
+        return null;
+    }
+    const healthIntervalMs = announcementInteger(record.healthIntervalMs, GATEWAY_MIN_HEALTH_INTERVAL_MS, GATEWAY_MAX_HEALTH_INTERVAL_MS);
+    const healthTimeoutMs = announcementInteger(record.healthTimeoutMs, GATEWAY_MIN_HEALTH_TIMEOUT_MS, GATEWAY_MAX_HEALTH_TIMEOUT_MS);
+    if (healthIntervalMs === null || healthTimeoutMs === null || healthTimeoutMs > healthIntervalMs) {
+        return null;
+    }
+    const healthyTargets = announcementInteger(record.healthyTargets, 0, GATEWAY_MAX_HEALTHY_TARGETS);
+    if (healthyTargets === null) {
+        return null;
+    }
+    return {
+        id,
+        kind: "stack",
+        stack,
+        service,
+        targetPort,
+        ingressMode,
+        hostnames: normalizedHostnames.hostnames,
+        listenPort,
+        tlsMode: record.tlsMode,
+        tlsCertRef,
+        algorithm: record.algorithm,
+        healthChecks: record.healthChecks,
+        healthPath,
+        healthIntervalMs,
+        healthTimeoutMs,
+        enabled: record.enabled,
+        healthyTargets,
+    };
+}
+
+/** Validate a complete announcement snapshot atomically (all routes or nothing). */
+export function parseGatewayAnnouncementSnapshot(value: unknown): GatewayAnnouncementSnapshot | null {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return null;
+    }
+    const record = value as Record<string, unknown>;
+    if (!Array.isArray(record.routes) || record.routes.length > GATEWAY_MAX_ANNOUNCED_ROUTES) {
+        return null;
+    }
+    const routes: GatewayRouteAnnouncement[] = [];
+    const seen = new Set<string>();
+    for (const raw of record.routes) {
+        const route = parseGatewayRouteAnnouncement(raw);
+        if (!route || seen.has(route.id)) {
+            return null;
+        }
+        seen.add(route.id);
+        routes.push(route);
+    }
+    let endpoint: string | undefined;
+    if (record.endpoint !== undefined && record.endpoint !== null) {
+        const parsed = announcementString(record.endpoint, GATEWAY_MAX_ROUTE_ID_LENGTH);
+        if (!parsed) {
+            return null;
+        }
+        endpoint = parsed;
+    }
+    return { routes, ...(endpoint ? { endpoint } : {}) };
+}

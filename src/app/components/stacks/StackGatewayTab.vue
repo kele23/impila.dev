@@ -168,6 +168,10 @@
                                         </BaseBadge>
                                     </dd>
                                 </div>
+                                <div class="gw-route-fact">
+                                    <dt class="label">{{ t("gateway.participants.entry") }}</dt>
+                                    <dd>{{ t(routeEntryKey(row.route)) }}</dd>
+                                </div>
                             </dl>
                             <p v-if="row.route.error" class="gw-route-error" role="alert">
                                 <Icon name="alert" :size="14" />
@@ -202,7 +206,38 @@
                                     </li>
                                 </ul>
                             </div>
+                            <div v-if="routeWarnings(row.route).length > 0" class="gw-route-warnings" data-cy="gateway-route-warnings">
+                                <p v-for="warning in routeWarnings(row.route)" :key="warning.key" class="gw-route-warning" role="status">
+                                    <Icon name="alert" :size="13" />
+                                    <span>{{ warning.text }}</span>
+                                </p>
+                            </div>
+                            <GatewayRouteParticipants :participants="row.route.participants" />
                         </template>
+                        <div
+                            v-if="!row.route && joinableAnnouncementsFor(row).length > 0"
+                            class="gw-joinable"
+                            data-cy="gateway-joinable-announcements"
+                        >
+                            <p
+                                v-for="remote in joinableAnnouncementsFor(row)"
+                                :key="remote.id + '|' + remote.peerNodeId"
+                                class="gw-joinable-row"
+                            >
+                                <span class="gw-joinable-text">
+                                    {{ t("gateway.shared.availableFrom", { peer: remote.peerName }) }}
+                                </span>
+                                <BaseButton
+                                    size="sm"
+                                    variant="primary"
+                                    icon="link"
+                                    :data-cy="'gateway-join-' + row.name + '-' + remote.id"
+                                    @click="openJoin(row, remote)"
+                                >
+                                    {{ t("gateway.shared.join") }}
+                                </BaseButton>
+                            </p>
+                        </div>
                     </article>
                 </div>
             </BaseCard>
@@ -218,6 +253,17 @@
                 @saved="onRouteSaved"
                 @close="routeModal = null"
             />
+
+            <GatewayJoinRouteModal
+                v-if="joinModal"
+                :open="true"
+                :remote="joinModal.remote"
+                :stack="stack.name"
+                :service="joinModal.service"
+                :endpoint="endpoint"
+                @saved="onJoinSaved"
+                @close="joinModal = null"
+            />
         </template>
     </div>
 </template>
@@ -226,6 +272,8 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import type {
     GatewayAlgorithm,
+    GatewayOverview,
+    GatewayRemoteRoute,
     GatewayRoute,
     GatewayRouteStatus,
     GatewayServicePorts,
@@ -234,10 +282,14 @@ import type {
     GatewayTargetHealth,
     GatewayTlsMode,
 } from "../../../../common/gateway";
-import { deleteGatewayRoute, getGatewayStatus, saveGatewayRoute } from "../../lib/gateway";
+import GatewayJoinRouteModal from "../gateway/GatewayJoinRouteModal.vue";
+import GatewayRouteParticipants from "../gateway/GatewayRouteParticipants.vue";
+import { deleteGatewayRoute, getGatewayOverview, getGatewayStatus, saveGatewayRoute } from "../../lib/gateway";
+import { gatewayWarningsForRoute, summarizeGatewayRouteParticipants } from "../../lib/gateway-admin";
 import { translateMessage, useI18n } from "../../lib/i18n";
 import type { BaseRes, StackInfo } from "../../lib/types";
 import { confirm } from "../../stores/confirm";
+import { session } from "../../stores/session";
 import { toastError, toastSuccess } from "../../stores/toasts";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
@@ -261,6 +313,11 @@ interface GatewayFact {
     value: string;
 }
 
+interface RouteWarning {
+    key: string;
+    text: string;
+}
+
 const props = defineProps<{ stack: StackInfo; endpoint: string }>();
 const { t } = useI18n();
 
@@ -272,6 +329,9 @@ const refreshing = ref(false);
 const fetchError = ref("");
 const savingIds = ref<string[]>([]);
 const routeModal = ref<{ service: GatewayServicePorts; route: GatewayRoute | null } | null>(null);
+const joinModal = ref<{ remote: GatewayRemoteRoute; service: string } | null>(null);
+const overview = ref<GatewayOverview | null>(null);
+const canReadOverview = computed(() => session.role === "admin");
 
 let alive = true;
 let requestSeq = 0;
@@ -279,6 +339,19 @@ let pollTimer: ReturnType<typeof setInterval> | undefined;
 
 function message(res: BaseRes, fallbackKey: string): string {
     return translateMessage(res.msg, res.msgi18n === true) || t(fallbackKey);
+}
+
+async function loadOverview(): Promise<void> {
+    if (!alive || !canReadOverview.value) {
+        return;
+    }
+    const res = await getGatewayOverview();
+    if (!alive) {
+        return;
+    }
+    if (res.ok && res.overview) {
+        overview.value = res.overview;
+    }
 }
 
 async function loadStatus(manual = false): Promise<void> {
@@ -298,6 +371,7 @@ async function loadStatus(manual = false): Promise<void> {
     if (res.ok && res.status) {
         status.value = res.status;
         fetchError.value = "";
+        void loadOverview();
         return;
     }
     fetchError.value = message(res, "stacks.balancing.errors.load");
@@ -507,6 +581,66 @@ function onRouteSaved(next?: GatewayStatus): void {
     applyStatus(next);
 }
 
+const joinableAnnouncements = computed<Record<string, GatewayRemoteRoute[]>>(() => {
+    const byService: Record<string, GatewayRemoteRoute[]> = {};
+    if (!canReadOverview.value) {
+        return byService;
+    }
+    for (const remote of overview.value?.remoteRoutes ?? []) {
+        if (!remote.joinable || remote.stack !== props.stack.name || !remote.service) {
+            continue;
+        }
+        const existing = byService[remote.service];
+        if (existing) {
+            existing.push(remote);
+        } else {
+            byService[remote.service] = [remote];
+        }
+    }
+    return byService;
+});
+
+function joinableAnnouncementsFor(row: ServiceRow): GatewayRemoteRoute[] {
+    return joinableAnnouncements.value[row.name] ?? [];
+}
+
+function openJoin(row: ServiceRow, remote: GatewayRemoteRoute): void {
+    joinModal.value = { remote, service: row.name };
+}
+
+function onJoinSaved(result: { status?: GatewayStatus }): void {
+    joinModal.value = null;
+    applyStatus(result.status);
+    void loadOverview();
+}
+
+function routeEntryKey(route: GatewayRouteStatus): string {
+    const shared = (route.participants ?? []).some((participant) => !participant.isLocal && participant.weight > 0);
+    return shared ? "gateway.participants.entryShared" : "gateway.participants.entryLocal";
+}
+
+function routeWarnings(route: GatewayRouteStatus): RouteWarning[] {
+    const warnings: RouteWarning[] = [];
+    for (const participant of summarizeGatewayRouteParticipants(route.participants)) {
+        if (participant.warningKey) {
+            warnings.push({
+                key: participant.warningKey + ":" + participant.nodeId,
+                text: t(participant.warningKey, participant.warningParams),
+            });
+        }
+    }
+    for (const warning of gatewayWarningsForRoute(overview.value?.warnings, route)) {
+        const text = warning.message || t(warning.titleKey);
+        if (text && !warnings.some((existing) => existing.text === text)) {
+            warnings.push({
+                key: warning.code + ":" + (warning.peerNodeId ?? "") + ":" + (warning.routeId ?? ""),
+                text,
+            });
+        }
+    }
+    return warnings;
+}
+
 async function onToggle(route: GatewayRouteStatus, event: Event): Promise<void> {
     const input = event.target as HTMLInputElement;
     const enabled = input.checked;
@@ -569,7 +703,20 @@ watch(
         fetchError.value = "";
         savingIds.value = [];
         routeModal.value = null;
+        joinModal.value = null;
+        overview.value = null;
         void loadStatus();
+    },
+);
+
+watch(
+    () => session.role,
+    (role) => {
+        if (role === "admin") {
+            void loadOverview();
+        } else {
+            overview.value = null;
+        }
     },
 );
 
@@ -899,6 +1046,55 @@ onBeforeUnmount(() => {
     gap: 10px;
     flex-wrap: wrap;
     color: var(--muted);
+}
+
+.gw-route-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.gw-route-warning {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-panel);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11.5px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+}
+
+.gw-joinable {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.gw-joinable-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--accent-line);
+    border-radius: var(--radius-panel);
+    background: var(--accent-soft);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+
+.gw-joinable-text {
+    color: var(--ink);
+    overflow-wrap: anywhere;
 }
 
 @media (max-width: 767px) {

@@ -3,15 +3,23 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PortInventoryEntry } from "../../common/ports";
-import { GATEWAY_STACK_NAME, type GatewayDataPlaneStatus, type GatewayTarget } from "../../common/gateway";
+import {
+    GATEWAY_ANNOUNCE_EVENT,
+    GATEWAY_STACK_NAME,
+    GATEWAY_UPSTREAM_IMAGE,
+    type GatewayAnnouncementSnapshot,
+    type GatewayDataPlaneStatus,
+    type GatewayRouteAnnouncement,
+    type GatewayTarget,
+} from "../../common/gateway";
 import { Database } from "../db/database";
 import { GatewayRouteRepository, NodeIdentityRepository, PeerRepository } from "../db/repositories";
 import { generateNodeKeys, issueGatewayCredential, verifyGatewayCredential } from "../peer/crypto";
 import { NodeIdentityService } from "./node-identity";
-import { PeerService, PEER_CAPABILITY_GATEWAY_DATA } from "./peers";
+import { PeerService, PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA, type PeerStatus } from "./peers";
 import { ValidationError } from "../util";
 import type { CommandResult } from "./commands";
-import { GatewayService, type GatewayServiceOptions } from "./gateway";
+import { GatewayService, type GatewayPeerTransport, type GatewayServiceOptions } from "./gateway";
 import type { GatewayConfigEntry } from "./gateway-config";
 import { getGatewaySettings } from "./gateway-settings";
 import {
@@ -250,6 +258,8 @@ function createHarness(
         inventory?: PortInventorySnapshot;
         identity?: NodeIdentityService;
         peers?: PeerService;
+        peerManager?: GatewayPeerTransport;
+        eventDebounceMs?: number;
         entryInfo?: (route: Parameters<NonNullable<GatewayServiceOptions["entryInfo"]>>[0]) => GatewayConfigEntry | undefined;
         onLocalGatewayInfoChange?: () => void;
     } = {},
@@ -303,9 +313,11 @@ function createHarness(
             return state.discovery.get(input.service) ?? { targets: [], networks: [] };
         },
         watchEvents: false,
+        eventDebounceMs: options.eventDebounceMs ?? 500,
         probeCacheTtlMs: 0,
         identity,
         peers: peerService,
+        peerManager: options.peerManager,
         entryInfo: options.entryInfo,
         onLocalGatewayInfoChange: options.onLocalGatewayInfoChange,
     });
@@ -844,5 +856,476 @@ describe("GatewayService", () => {
         plain.state.discovery.set("web", webDiscovery());
         await plain.service.saveSettings({ image: "caddy:2.11.9-alpine" });
         await expect(plain.service.saveRoute(ROUTE_DEFAULTS)).resolves.toMatchObject({ stack: "app" });
+    });
+});
+
+function fakePeerManager(statuses: Record<string, PeerStatus> = {}) {
+    const statusMap = new Map<string, PeerStatus>(Object.entries(statuses));
+    const calls: Array<{ nodeId: string; event: string; args: unknown[] }> = [];
+    const broadcasts: Array<{ event: string; args: unknown[] }> = [];
+    const manager: GatewayPeerTransport = {
+        call(nodeId, event, args, _onReply, _timeout) {
+            calls.push({ nodeId, event, args });
+        },
+        broadcast(event, args) {
+            broadcasts.push({ event, args });
+        },
+        getStatus(nodeId) {
+            return statusMap.get(nodeId) ?? "online";
+        },
+    };
+    return { manager, statusMap, calls, broadcasts };
+}
+
+function addGatewayPeer(
+    h: ReturnType<typeof createHarness>,
+    nodeId: string,
+    options: { name?: string; capabilities?: string[]; descriptor?: boolean } = {},
+) {
+    const identity = generateNodeKeys();
+    const gateway = generateNodeKeys();
+    const now = Date.now();
+    const credential = issueGatewayCredential({
+        nodeId,
+        gatewayEdPublicKey: gateway.edPublicKey,
+        gatewayXPublicKey: gateway.xPublicKey,
+        identityEdPrivateKey: identity.edPrivateKey,
+        notBefore: new Date(now - 60_000).toISOString(),
+        expiresAt: new Date(now + 3_600_000).toISOString(),
+    });
+    const descriptor = { credential, udpPort: 8443, wsPort: 8444 };
+    const capabilities = options.capabilities ?? [PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA];
+    new PeerRepository(h.db).insert({
+        nodeId,
+        name: options.name ?? "Peer " + nodeId,
+        url: "http://192.168.68.121:5001",
+        edPublicKey: identity.edPublicKey,
+        xPublicKey: identity.xPublicKey,
+        scopes: JSON.stringify(["read", "write", "admin"]),
+        capabilities: JSON.stringify(capabilities),
+        gatewayData: options.descriptor === false ? null : JSON.stringify(descriptor),
+        createdAt: new Date(now).toISOString(),
+        updatedAt: new Date(now).toISOString(),
+    });
+    return { identity, descriptor, credential };
+}
+
+function announcementFor(routeId: string, overrides: Partial<GatewayRouteAnnouncement> = {}, healthyTargets = 1): GatewayRouteAnnouncement {
+    return {
+        id: routeId,
+        kind: "stack",
+        stack: "app",
+        service: "web",
+        targetPort: 3000,
+        ingressMode: "hostname",
+        hostnames: ["app.example.com"],
+        listenPort: null,
+        tlsMode: "none",
+        tlsCertRef: null,
+        algorithm: "least_conn",
+        healthChecks: true,
+        healthPath: "/health",
+        healthIntervalMs: 5000,
+        healthTimeoutMs: 2000,
+        enabled: true,
+        healthyTargets,
+        ...overrides,
+    };
+}
+
+async function waitForGateway(check: () => boolean, timeoutMs = 2000): Promise<void> {
+    const started = Date.now();
+    while (!check()) {
+        if (Date.now() - started > timeoutMs) {
+            throw new Error("waitForGateway timed out");
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+}
+
+describe("GatewayService announcements and join flow", () => {
+    it("derives shared entries from peer announcements and reports overview data", async () => {
+        const peerManager = fakePeerManager();
+        const h = createHarness({ peerManager: peerManager.manager });
+        h.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(h, "node-peer");
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        const localNodeId = h.identity.getIdentity().node_id;
+
+        expect(peerManager.broadcasts).toHaveLength(1);
+        expect(peerManager.broadcasts[0].event).toBe(GATEWAY_ANNOUNCE_EVENT);
+        const localSnapshot = peerManager.broadcasts[0].args[0] as GatewayAnnouncementSnapshot;
+        expect(localSnapshot.endpoint).toBe(localNodeId);
+        expect(localSnapshot.routes).toEqual([
+            expect.objectContaining({
+                id: route.id,
+                hostnames: ["app.example.com"],
+                healthyTargets: 1,
+                enabled: true,
+            }),
+        ]);
+        let config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.impila).toBeUndefined();
+
+        expect(
+            h.service.receivePeerAnnouncements("node-peer", {
+                routes: [announcementFor(route.id, {}, 2)],
+                endpoint: "node-peer",
+            }),
+        ).toEqual({ accepted: 1, stored: true });
+        await h.service.reconcile();
+        config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["internal-" + route.id]).toBeDefined();
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+            transport: { protocol: "impila_peer", route: route.id },
+            upstreams: [{ dial: "impila/local:0" }, { dial: "impila/node-peer:0" }],
+            load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [1, 2] } },
+        });
+        expect(config.apps.impila.routes).toEqual([{ id: route.id, listen: "127.0.0.1:21000", peers: ["node-peer"] }]);
+
+        h.runtime.dataPlane = {
+            nodeId: localNodeId,
+            version: "test",
+            ready: true,
+            peers: [{ nodeId: "node-peer", mode: "quic", state: "connected", activeStreams: 1, lastError: null }],
+            routes: [{ id: route.id, activeStreams: 1 }],
+            activeStreams: 1,
+        };
+        const overview = await h.service.getOverview();
+        const overviewRoute = overview.routes.find((item) => item.id === route.id);
+        expect(overviewRoute?.participants).toEqual([
+            expect.objectContaining({
+                nodeId: localNodeId,
+                isLocal: true,
+                online: true,
+                capability: true,
+                healthyTargets: 1,
+                weight: 1,
+                hasLocalRow: true,
+            }),
+            expect.objectContaining({
+                nodeId: "node-peer",
+                name: "Peer node-peer",
+                isLocal: false,
+                online: true,
+                capability: true,
+                healthyTargets: 2,
+                weight: 2,
+                hasLocalRow: true,
+            }),
+        ]);
+        expect(overview.remoteRoutes).toEqual([
+            expect.objectContaining({
+                id: route.id,
+                peerNodeId: "node-peer",
+                peerName: "Peer node-peer",
+                eligible: true,
+                conflict: false,
+                conflictReason: null,
+                hasLocalRow: true,
+                joinable: false,
+                healthyTargets: 2,
+            }),
+        ]);
+        expect(overview.warnings).toEqual([]);
+        expect(overview.dataPlane).toEqual(h.runtime.dataPlane);
+        const status = await h.service.getStatus("app");
+        expect(status.routes[0].participants).toHaveLength(2);
+    });
+
+    it("ignores incompatible ingress, keeps port routes local-only and flags conflicts", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        addGatewayPeer(h, "node-peer");
+        h.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor(route.id, { hostnames: ["other.example.com"] }, 2)],
+            endpoint: "node-peer",
+        });
+        await h.service.reconcile();
+        let config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.impila).toBeUndefined();
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0].upstreams).toEqual([{ dial: "10.0.0.5:3000" }]);
+        let overview = await h.service.getOverview();
+        expect(overview.remoteRoutes[0]).toMatchObject({
+            conflict: true,
+            joinable: false,
+            hasLocalRow: true,
+        });
+        expect(overview.warnings).toEqual([expect.objectContaining({ code: "route-id-conflict", routeId: route.id })]);
+        expect(overview.routes[0].participants[1]).toMatchObject({
+            nodeId: "node-peer",
+            weight: 0,
+            healthyTargets: 2,
+            hasLocalRow: true,
+        });
+
+        const portHarness = createHarness();
+        portHarness.state.discovery.set("web", webDiscovery());
+        const portRoute = await portHarness.service.saveRoute({
+            ...ROUTE_DEFAULTS,
+            ingressMode: "port",
+            hostnames: [],
+            tlsMode: "none",
+            listenPort: null,
+        });
+        expect(portRoute.listenPort).toBe(8000);
+        addGatewayPeer(portHarness, "node-peer");
+        portHarness.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor(portRoute.id, { ingressMode: "port", hostnames: [], listenPort: 8000 }, 2)],
+            endpoint: "node-peer",
+        });
+        await portHarness.service.reconcile();
+        config = JSON.parse(portHarness.runtime.config ?? "{}");
+        expect(config.apps.impila).toBeUndefined();
+        expect(config.apps.http.servers["port-8000"].routes[0].handle[0]).toMatchObject({
+            handler: "reverse_proxy",
+            upstreams: [{ dial: "10.0.0.5:3000" }],
+        });
+        expect(config.apps.http.servers["port-8000"].routes[0].handle[0].transport).toBeUndefined();
+        overview = await portHarness.service.getOverview();
+        expect(overview.remoteRoutes[0]).toMatchObject({
+            conflict: true,
+            joinable: false,
+            hasLocalRow: true,
+            ingressMode: "port",
+        });
+        expect(overview.warnings).toEqual([expect.objectContaining({ code: "route-id-conflict", routeId: portRoute.id })]);
+    });
+
+    it("renders static 503 when every participant weight is zero or a local route has no targets", async () => {
+        const shared = createHarness();
+        shared.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(shared, "node-peer");
+        const route = await shared.service.saveRoute(ROUTE_DEFAULTS);
+        shared.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor(route.id, {}, 0)],
+            endpoint: "node-peer",
+        });
+        shared.state.discovery.set("web", { targets: [], networks: [] });
+        await shared.service.reconcile();
+        const config = JSON.parse(shared.runtime.config ?? "{}");
+        expect(config.apps.impila.routes).toEqual([{ id: route.id, listen: "127.0.0.1:21000", peers: ["node-peer"] }]);
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toEqual({
+            handler: "static_response",
+            status_code: 503,
+        });
+
+        const localOnly = createHarness();
+        await localOnly.service.saveRoute(ROUTE_DEFAULTS);
+        const localConfig = JSON.parse(localOnly.runtime.config ?? "{}");
+        expect(localConfig.apps.impila).toBeUndefined();
+        expect(localConfig.apps.http.servers["http-80"].routes[0].handle[0]).toEqual({
+            handler: "static_response",
+            status_code: 503,
+        });
+    });
+
+    it("gates announcements by capability and guards shared routes behind the Impila image", async () => {
+        const gated = createHarness();
+        gated.state.discovery.set("web", webDiscovery());
+        const gatedRoute = await gated.service.saveRoute(ROUTE_DEFAULTS);
+        addGatewayPeer(gated, "node-old", { capabilities: [PEER_CAPABILITY_GATEWAY_DATA] });
+        expect(
+            gated.service.receivePeerAnnouncements("node-old", {
+                routes: [announcementFor(gatedRoute.id, {}, 2)],
+                endpoint: "node-old",
+            }),
+        ).toEqual({ accepted: 0, stored: false, reason: "peer-not-eligible" });
+        const gatedOverview = await gated.service.getOverview();
+        expect(gatedOverview.remoteRoutes).toEqual([]);
+        expect(gatedOverview.warnings).toEqual([expect.objectContaining({ code: "peer-missing-capability", peerNodeId: "node-old" })]);
+
+        const guarded = createHarness();
+        guarded.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(guarded, "node-peer");
+        const route = await guarded.service.saveRoute(ROUTE_DEFAULTS);
+        await guarded.service.saveSettings({ image: GATEWAY_UPSTREAM_IMAGE });
+        guarded.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor(route.id, {}, 2)],
+            endpoint: "node-peer",
+        });
+        await expect(guarded.service.saveSettings({ image: GATEWAY_UPSTREAM_IMAGE })).rejects.toThrow(/keep the custom gateway image/);
+        await expect(guarded.service.reconcile()).rejects.toThrow(/require the Impila gateway image/);
+        const guardedOverview = await guarded.service.getOverview();
+        expect(guardedOverview.error).toContain("Shared gateway routes require the Impila gateway image");
+    });
+
+    it("joins an announced hostname route by adopting its id and ingress", async () => {
+        const peerManager = fakePeerManager();
+        const h = createHarness({ peerManager: peerManager.manager });
+        h.state.discovery.set("web", webDiscovery());
+        h.state.discovery.set("api", apiDiscovery());
+        addGatewayPeer(h, "node-peer");
+        const routeId = "shared-route-id";
+        const announcement = announcementFor(
+            routeId,
+            {
+                hostnames: ["shared.example.com"],
+                healthPath: "/ready",
+                algorithm: "round_robin",
+                healthChecks: false,
+            },
+            3,
+        );
+        expect(h.service.receivePeerAnnouncements("node-peer", { routes: [announcement], endpoint: "node-peer" })).toEqual({
+            accepted: 1,
+            stored: true,
+        });
+
+        await expect(h.service.saveRoute({ joinRouteId: "missing-route", stack: "app", service: "api", targetPort: 4000 })).rejects.toThrow(
+            /No online peer announces gateway route missing-route/,
+        );
+        await expect(
+            h.service.saveRoute({
+                joinRouteId: routeId,
+                kind: "endpoint",
+                name: "dsh",
+                upstreams: ["10.0.0.5:3000"],
+            }),
+        ).rejects.toThrow(/Endpoint routes cannot join/);
+        await expect(
+            h.service.saveRoute({
+                joinRouteId: routeId,
+                stack: "app",
+                service: "api",
+                targetPort: 4000,
+                hostnames: ["other.example.com"],
+            }),
+        ).rejects.toThrow(/Joined routes adopt hostnames/);
+        await expect(
+            h.service.saveRoute({
+                joinRouteId: routeId,
+                stack: "app",
+                service: "api",
+                targetPort: 4000,
+                algorithm: "least_conn",
+            }),
+        ).rejects.toThrow(/Joined routes adopt algorithm/);
+
+        const joined = await h.service.saveRoute({
+            joinRouteId: routeId,
+            stack: "app",
+            service: "api",
+            targetPort: 4000,
+            enabled: true,
+        });
+        expect(joined).toMatchObject({
+            id: routeId,
+            stack: "app",
+            service: "api",
+            targetPort: 4000,
+            ingressMode: "hostname",
+            hostnames: ["shared.example.com"],
+            listenPort: null,
+            healthPath: "/ready",
+            healthChecks: false,
+            algorithm: "round_robin",
+            tlsMode: "none",
+            enabled: true,
+        });
+        expect(h.repo.list().map((row) => row.id)).toEqual([routeId]);
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["internal-" + routeId].routes[0].handle[0].upstreams).toEqual([{ dial: "10.0.0.6:4000" }]);
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+            transport: { protocol: "impila_peer", route: routeId },
+            upstreams: [{ dial: "impila/local:0" }, { dial: "impila/node-peer:0" }],
+            load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [1, 3] } },
+        });
+        expect(config.apps.impila.routes).toEqual([{ id: routeId, listen: "127.0.0.1:21000", peers: ["node-peer"] }]);
+        const announced = peerManager.broadcasts[peerManager.broadcasts.length - 1].args[0] as GatewayAnnouncementSnapshot;
+        expect(announced.routes).toEqual([expect.objectContaining({ id: routeId, hostnames: ["shared.example.com"], healthyTargets: 1 })]);
+        await expect(h.service.saveRoute({ joinRouteId: routeId, stack: "app", service: "web", targetPort: 3000 })).rejects.toThrow(
+            /already exists/,
+        );
+    });
+
+    it("rejects join conflicts: disagreeing peers, port announcements, local hostname clashes", async () => {
+        const portHarness = createHarness();
+        addGatewayPeer(portHarness, "node-peer");
+        portHarness.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor("port-route", { ingressMode: "port", hostnames: [], listenPort: 8000 }, 1)],
+            endpoint: "node-peer",
+        });
+        await expect(
+            portHarness.service.saveRoute({ joinRouteId: "port-route", stack: "app", service: "web", targetPort: 3000 }),
+        ).rejects.toThrow(/Only hostname gateway routes can join/);
+
+        const disagreeing = createHarness();
+        addGatewayPeer(disagreeing, "node-b");
+        addGatewayPeer(disagreeing, "node-c");
+        disagreeing.service.receivePeerAnnouncements("node-b", {
+            routes: [announcementFor("route-x", { hostnames: ["a.example.com"] }, 1)],
+            endpoint: "node-b",
+        });
+        disagreeing.service.receivePeerAnnouncements("node-c", {
+            routes: [announcementFor("route-x", { hostnames: ["b.example.com"] }, 1)],
+            endpoint: "node-c",
+        });
+        await expect(
+            disagreeing.service.saveRoute({ joinRouteId: "route-x", stack: "app", service: "web", targetPort: 3000 }),
+        ).rejects.toThrow(/announcements for gateway route route-x disagree/);
+
+        const clashing = createHarness();
+        clashing.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(clashing, "node-peer");
+        await clashing.service.saveRoute(ROUTE_DEFAULTS);
+        clashing.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor("route-new", { hostnames: ["app.example.com"] }, 2)],
+            endpoint: "node-peer",
+        });
+        await expect(
+            clashing.service.saveRoute({ joinRouteId: "route-new", stack: "app", service: "api", targetPort: 4000 }),
+        ).rejects.toThrow(/Hostname "app.example.com" is already used/);
+    });
+
+    it("re-announces to peers on ready, clears announcements on offline and reconciles debounced changes", async () => {
+        const peerManager = fakePeerManager({ "node-peer": "offline" });
+        const h = createHarness({ peerManager: peerManager.manager, eventDebounceMs: 5 });
+        h.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(h, "node-peer");
+        await h.service.start();
+        try {
+            const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+            peerManager.calls.length = 0;
+            h.service.handlePeerReady("node-peer");
+            expect(
+                peerManager.calls.some(
+                    (call) =>
+                        call.nodeId === "node-peer" &&
+                        call.event === GATEWAY_ANNOUNCE_EVENT &&
+                        (call.args[0] as GatewayAnnouncementSnapshot).routes[0]?.id === route.id,
+                ),
+            ).toBe(true);
+
+            peerManager.statusMap.set("node-peer", "online");
+            expect(
+                h.service.receivePeerAnnouncements("node-peer", {
+                    routes: [announcementFor(route.id, {}, 2)],
+                    endpoint: "node-peer",
+                }).stored,
+            ).toBe(true);
+            await waitForGateway(() => JSON.stringify(JSON.parse(h.runtime.config ?? "{}").apps?.impila ?? null).includes(route.id));
+
+            h.service.handlePeerOffline("node-peer");
+            await waitForGateway(() => JSON.parse(h.runtime.config ?? "{}").apps?.impila === undefined);
+            expect((await h.service.getOverview()).remoteRoutes).toEqual([]);
+
+            peerManager.statusMap.set("node-peer", "online");
+            h.service.receivePeerAnnouncements("node-peer", {
+                routes: [announcementFor(route.id, {}, 2)],
+                endpoint: "node-peer",
+            });
+            await waitForGateway(() => JSON.stringify(JSON.parse(h.runtime.config ?? "{}").apps?.impila ?? null).includes(route.id));
+            peerManager.calls.length = 0;
+            h.service.handlePeerChanged("node-peer");
+            expect(peerManager.calls.some((call) => call.event === GATEWAY_ANNOUNCE_EVENT)).toBe(true);
+
+            peerManager.statusMap.set("node-peer", "offline");
+            h.service.handlePeerChanged("node-peer");
+            await waitForGateway(() => JSON.parse(h.runtime.config ?? "{}").apps?.impila === undefined);
+        } finally {
+            await h.service.stop();
+        }
     });
 });

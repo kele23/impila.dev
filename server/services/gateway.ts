@@ -16,6 +16,7 @@ import {
     GATEWAY_MIN_HEALTH_INTERVAL_MS,
     GATEWAY_MIN_HEALTH_TIMEOUT_MS,
     GATEWAY_STACK_NAME,
+    gatewayIngressCompatible,
     gatewayUpstreamKey,
     isImpilaGatewayImage,
     isGatewayAlgorithm,
@@ -26,12 +27,15 @@ import {
     normalizeGatewayUpstreams,
     parseGatewayUpstream,
     type GatewayAlgorithm,
+    type GatewayAnnouncementSnapshot,
     type GatewayDataPlaneStatus,
     type GatewayIngressMode,
     type GatewayOverview,
     type GatewayPeerDescriptor,
     type GatewayRoute,
+    type GatewayRouteAnnouncement,
     type GatewayRouteKind,
+    type GatewayRouteParticipant,
     type GatewayRouteStatus,
     type GatewayServicePorts,
     type GatewaySettings,
@@ -47,11 +51,17 @@ import { log } from "../log";
 import { localGatewayDescriptor } from "./node-identity";
 import type { NodeIdentityService } from "./node-identity";
 import { parseStoredGatewayDescriptor, parseStoredPeerCapabilities } from "./peers";
-import type { PeerService } from "./peers";
+import type { PeerService, PeerStatus } from "./peers";
 import { ValidationError } from "../util";
 import { runCommand } from "./commands";
 import { DockerEventsWatcher } from "./gateway-events";
 import { renderGatewayConfig, type GatewayConfigEntry, type GatewayConfigImpila } from "./gateway-config";
+import {
+    buildLocalRouteAnnouncement,
+    GATEWAY_ANNOUNCE_EVENT,
+    GatewayAnnouncements,
+    type GatewayAnnouncementUpdateResult,
+} from "./gateway-announcements";
 import { getGatewaySettings, normalizeGatewaySettings, parseGatewaySettingsPatch, saveGatewaySettings } from "./gateway-settings";
 import {
     allocateGatewayPorts,
@@ -73,6 +83,13 @@ import type { PortInventorySnapshot } from "./port-inventory";
 import type { SettingsService } from "./settings";
 import type { StackService } from "./stacks";
 
+/** Subset of PeerManager used to send announcements and read peer status. */
+export interface GatewayPeerTransport {
+    call(peerNodeId: string, event: string, args: unknown[], onReply: (replyArgs: unknown[]) => void, timeoutMs?: number): void;
+    broadcast(event: string, args: unknown[]): void;
+    getStatus(nodeId: string): PeerStatus;
+}
+
 export interface GatewayServiceOptions {
     stacksDir: string;
     version: string;
@@ -92,7 +109,11 @@ export interface GatewayServiceOptions {
     identity?: NodeIdentityService;
     /** Paired peers used to build the gateway data plane peer list. */
     peers?: PeerService;
-    /** Entry route participation; placeholder until shared routes are stored (phase 2b). */
+    /** Peer tunnel transport used to exchange route announcements. */
+    peerManager?: GatewayPeerTransport;
+    /** Injected announcement store (tests); otherwise created from identity + peers. */
+    announcements?: GatewayAnnouncements;
+    /** Explicit entry participation override; when set it replaces announcement derivation. */
     entryInfo?: (route: GatewayRoute) => GatewayConfigEntry | undefined;
     /** Called when the local gateway descriptor changed and peers must be refreshed. */
     onLocalGatewayInfoChange?: () => void;
@@ -199,6 +220,60 @@ function endpointTargets(route: GatewayRoute): GatewayTarget[] {
     return targets;
 }
 
+/** Field name of a caller-supplied value that disagrees with a joined announcement. */
+function joinInputMismatch(record: Record<string, unknown>, announcement: GatewayRouteAnnouncement): string | null {
+    if (record.ingressMode !== undefined && record.ingressMode !== announcement.ingressMode) {
+        return "ingressMode";
+    }
+    if (record.hostnames !== undefined) {
+        const normalized = normalizeGatewayHostnames(record.hostnames);
+        if (normalized.invalid.length > 0 || normalized.hostnames.length === 0) {
+            return "hostnames";
+        }
+        if (announcement.ingressMode !== "hostname") {
+            return "hostnames";
+        }
+        const compatible = gatewayIngressCompatible(
+            { ingressMode: "hostname", hostnames: normalized.hostnames, listenPort: null },
+            announcement,
+        );
+        if (!compatible) {
+            return "hostnames";
+        }
+    }
+    if (record.listenPort !== undefined && record.listenPort !== announcement.listenPort) {
+        return "listenPort";
+    }
+    if (record.tlsMode !== undefined && record.tlsMode !== announcement.tlsMode) {
+        return "tlsMode";
+    }
+    if (record.tlsCertRef !== undefined) {
+        const supplied = record.tlsCertRef === null || record.tlsCertRef === "" ? null : record.tlsCertRef;
+        if (supplied !== announcement.tlsCertRef) {
+            return "tlsCertRef";
+        }
+    }
+    if (record.algorithm !== undefined && record.algorithm !== announcement.algorithm) {
+        return "algorithm";
+    }
+    if (record.healthPath !== undefined) {
+        const normalized = normalizeGatewayHealthPath(record.healthPath);
+        if (!normalized || normalized !== announcement.healthPath) {
+            return "healthPath";
+        }
+    }
+    if (record.healthIntervalMs !== undefined && record.healthIntervalMs !== announcement.healthIntervalMs) {
+        return "healthIntervalMs";
+    }
+    if (record.healthTimeoutMs !== undefined && record.healthTimeoutMs !== announcement.healthTimeoutMs) {
+        return "healthTimeoutMs";
+    }
+    if (record.healthChecks !== undefined && record.healthChecks !== announcement.healthChecks) {
+        return "healthChecks";
+    }
+    return null;
+}
+
 function routeLabel(route: GatewayRoute): string {
     return route.kind === "endpoint" ? `endpoint "${route.service}"` : `${route.stack}/${route.service}`;
 }
@@ -273,6 +348,9 @@ export class GatewayService {
     private readonly now: () => number;
     private readonly identity: NodeIdentityService | undefined;
     private readonly peers: PeerService | undefined;
+    private readonly peerManager: GatewayPeerTransport | undefined;
+    private readonly announcementsOverride: GatewayAnnouncements | undefined;
+    private announcementsService: GatewayAnnouncements | undefined;
     private readonly entryInfo: ((route: GatewayRoute) => GatewayConfigEntry | undefined) | undefined;
     private readonly onLocalGatewayInfoChange: (() => void) | undefined;
     private readonly watcher: DockerEventsWatcher | null = null;
@@ -302,6 +380,8 @@ export class GatewayService {
         this.now = options.now ?? (() => Date.now());
         this.identity = options.identity;
         this.peers = options.peers;
+        this.peerManager = options.peerManager;
+        this.announcementsOverride = options.announcements;
         this.entryInfo = options.entryInfo;
         this.onLocalGatewayInfoChange = options.onLocalGatewayInfoChange;
         if (options.watchEvents !== false) {
@@ -361,8 +441,9 @@ export class GatewayService {
         this.requestReconcile(`docker-${event.action}-${event.project}`);
     }
 
-    private requestReconcile(reason: string): void {
-        if (this.stopped || this.eventTimer) {
+    /** Debounced reconcile usable by peer hooks, announcements and events. */
+    requestReconcile(reason: string): void {
+        if (this.stopped || this.eventTimer || !this.started) {
             return;
         }
         const timer = setTimeout(() => {
@@ -373,6 +454,184 @@ export class GatewayService {
         }, this.eventDebounceMs);
         timer.unref?.();
         this.eventTimer = timer;
+    }
+
+    /** Announcement store shared by apply, overview and peer handlers. */
+    private getAnnouncements(): GatewayAnnouncements | undefined {
+        if (this.announcementsOverride) {
+            return this.announcementsOverride;
+        }
+        if (!this.identity || !this.peers) {
+            return undefined;
+        }
+        if (!this.announcementsService) {
+            const nodeId = this.identity.getLocalInfo().nodeId;
+            const peerManager = this.peerManager;
+            this.announcementsService = new GatewayAnnouncements({
+                nodeId,
+                peers: this.peers,
+                now: this.now,
+                ...(peerManager
+                    ? {
+                          statusOf: (target: string) => peerManager.getStatus(target),
+                          sendToPeer: (target: string, snapshot: GatewayAnnouncementSnapshot) => {
+                              peerManager.call(target, GATEWAY_ANNOUNCE_EVENT, [snapshot], () => undefined, 5000);
+                          },
+                          broadcast: (snapshot: GatewayAnnouncementSnapshot) => {
+                              peerManager.broadcast(GATEWAY_ANNOUNCE_EVENT, [snapshot]);
+                          },
+                      }
+                    : {}),
+                onChange: () => this.requestReconcile("peer-announcements"),
+            });
+        }
+        return this.announcementsService;
+    }
+
+    /** Rebuild and broadcast the local route announcement snapshot after an apply. */
+    private updateLocalAnnouncements(routes: readonly GatewayRoute[], targetsByRoute: Map<string, GatewayTarget[]>): void {
+        const announcements = this.getAnnouncements();
+        if (!announcements) {
+            return;
+        }
+        const announced: GatewayRouteAnnouncement[] = [];
+        for (const route of routes) {
+            if (route.kind !== "stack") {
+                continue;
+            }
+            const announcement = buildLocalRouteAnnouncement(route, targetsByRoute.get(route.id)?.length ?? 0);
+            if (announcement) {
+                announced.push(announcement);
+            }
+        }
+        announced.sort((a, b) => a.id.localeCompare(b.id));
+        announcements.setLocalSnapshot({ routes: announced, endpoint: announcements.nodeId });
+    }
+
+    private retractLocalAnnouncements(): void {
+        const announcements = this.getAnnouncements();
+        if (announcements) {
+            announcements.setLocalSnapshot({ routes: [], endpoint: announcements.nodeId });
+        }
+    }
+
+    /** True when a route takes part in a shared entry (hook override or peer announcements). */
+    private routeHasEntry(route: GatewayRoute): boolean {
+        if (this.entryInfo) {
+            return this.entryInfo(route) !== undefined;
+        }
+        return this.getAnnouncements()?.isRouteShared(route) === true;
+    }
+
+    private entryForRoute(route: GatewayRoute, localHealthyTargets: number): GatewayConfigEntry | undefined {
+        if (this.entryInfo) {
+            return this.entryInfo(route);
+        }
+        return this.getAnnouncements()?.deriveEntry(route, localHealthyTargets);
+    }
+
+    private localNodeInfo(): { nodeId: string; name: string } {
+        if (this.identity) {
+            try {
+                const info = this.identity.getLocalInfo();
+                return { nodeId: info.nodeId, name: info.name };
+            } catch {
+                // Fall through to a placeholder; participants still include remote peers.
+            }
+        }
+        return { nodeId: "", name: "Local node" };
+    }
+
+    private buildRouteParticipants(route: GatewayRoute, localHealthyTargets: number): GatewayRouteParticipant[] {
+        const local = this.localNodeInfo();
+        const localWeight = Number.isFinite(localHealthyTargets) && localHealthyTargets > 0 ? Math.trunc(localHealthyTargets) : 0;
+        const participants: GatewayRouteParticipant[] = [
+            {
+                nodeId: local.nodeId,
+                name: local.name,
+                isLocal: true,
+                online: true,
+                capability: true,
+                healthyTargets: localWeight,
+                weight: localWeight,
+                hasLocalRow: true,
+            },
+        ];
+        const announcements = this.getAnnouncements();
+        if (!announcements || !this.peers) {
+            return participants;
+        }
+        const rows = [...this.peers.list()].sort((a, b) => a.node_id.localeCompare(b.node_id));
+        for (const row of rows) {
+            const status = announcements.getPeerGatewayStatus(row.node_id);
+            const snapshot = announcements.getPeerSnapshot(row.node_id);
+            const announced = snapshot?.routes.find((candidate) => candidate.id === route.id);
+            const compatible =
+                announced !== undefined &&
+                announced.enabled &&
+                route.kind === "stack" &&
+                route.enabled &&
+                route.ingressMode === "hostname" &&
+                announced.ingressMode === "hostname" &&
+                gatewayIngressCompatible(route, announced);
+            participants.push({
+                nodeId: row.node_id,
+                name: row.name,
+                isLocal: false,
+                online: status.online,
+                capability: status.capable,
+                healthyTargets: announced?.healthyTargets ?? 0,
+                weight: compatible ? (announced?.healthyTargets ?? 0) : 0,
+                hasLocalRow: announced !== undefined,
+            });
+        }
+        return participants;
+    }
+
+    /** Apply a route announcement snapshot received from a paired peer. */
+    receivePeerAnnouncements(peerNodeId: string, input: unknown): GatewayAnnouncementUpdateResult {
+        const announcements = this.getAnnouncements();
+        if (!announcements) {
+            return { accepted: 0, stored: false, reason: "unavailable" };
+        }
+        return announcements.handlePeerSnapshot(peerNodeId, input);
+    }
+
+    /** Peer tunnel is ready: clear stale state, announce our routes and reconcile. */
+    handlePeerReady(nodeId: string): void {
+        const announcements = this.getAnnouncements();
+        if (!announcements) {
+            return;
+        }
+        const cleared = announcements.clearPeer(nodeId);
+        announcements.sendLocalToPeer(nodeId);
+        if (cleared) {
+            this.requestReconcile("peer-ready");
+        }
+    }
+
+    /** Peer tunnel closed: drop its announcements and re-derive entries. */
+    handlePeerOffline(nodeId: string): void {
+        const announcements = this.getAnnouncements();
+        if (!announcements) {
+            return;
+        }
+        announcements.clearPeer(nodeId);
+        this.requestReconcile("peer-offline");
+    }
+
+    /** Peer info changed: re-evaluate eligibility, announce to it and reconcile. */
+    handlePeerChanged(nodeId: string): void {
+        const announcements = this.getAnnouncements();
+        if (!announcements) {
+            return;
+        }
+        if (!announcements.isPeerEligible(nodeId)) {
+            announcements.clearPeer(nodeId);
+        } else {
+            announcements.sendLocalToPeer(nodeId);
+        }
+        this.requestReconcile("peer-changed");
     }
 
     private ensureWatcher(hasRoutes: boolean): void {
@@ -496,6 +755,9 @@ export class GatewayService {
         } catch (error) {
             log.debug("gateway", "Failed to notify peers about the gateway descriptor: " + messageOf(error));
         }
+        if (this.started) {
+            this.requestReconcile("gateway-descriptor");
+        }
     }
 
     private buildImpilaContext(settings: GatewaySettings): GatewayConfigImpila | undefined {
@@ -537,6 +799,7 @@ export class GatewayService {
             this.appliedRouteIds = new Set();
             this.gatewayError = null;
             this.ensureWatcher(false);
+            this.retractLocalAnnouncements();
             this.notifyLocalDescriptor(currentSettings);
             try {
                 const container = await this.runtime.getContainer();
@@ -553,6 +816,7 @@ export class GatewayService {
             this.appliedRouteIds = new Set();
             this.gatewayError = null;
             this.ensureWatcher(false);
+            this.updateLocalAnnouncements(enabledRoutes, new Map());
             this.notifyLocalDescriptor(currentSettings);
             return;
         }
@@ -561,7 +825,7 @@ export class GatewayService {
             if (planned.httpPort === null || planned.httpsPort === null) {
                 throw new Error("Gateway ports could not be allocated");
             }
-            if (enabledRoutes.some((route) => this.entryInfo?.(route) !== undefined) && !isImpilaGatewayImage(planned.image)) {
+            if (enabledRoutes.some((route) => this.routeHasEntry(route)) && !isImpilaGatewayImage(planned.image)) {
                 throw new ValidationError(
                     "Shared gateway routes require the Impila gateway image (" +
                         GATEWAY_CUSTOM_IMAGE_REPO +
@@ -604,7 +868,7 @@ export class GatewayService {
             const configRoutes = enabledRoutes.map((route) => ({
                 route,
                 upstreams: (targetsByRoute.get(route.id) ?? []).map((target) => target.address),
-                entry: this.entryInfo?.(route),
+                entry: this.entryForRoute(route, targetsByRoute.get(route.id)?.length ?? 0),
             }));
             const impila = this.buildImpilaContext(planned);
             const config = renderGatewayConfig({
@@ -693,6 +957,7 @@ export class GatewayService {
             this.gatewayError = null;
             this.probeCache.clear();
             this.ensureWatcher(enabledRoutes.length > 0);
+            this.updateLocalAnnouncements(enabledRoutes, targetsByRoute);
             this.notifyLocalDescriptor(planned);
         } catch (error) {
             this.gatewayError = messageOf(error);
@@ -707,9 +972,23 @@ export class GatewayService {
             throw new ValidationError("The Impila gateway is disabled");
         }
         const allRoutes = this.pruneStaleRoutes(this.loadRoutes());
-        const id = optionalString(record.id);
+        const rawJoin = record.joinRouteId;
+        const joinRouteId = optionalString(rawJoin);
+        if (rawJoin !== undefined && rawJoin !== null && joinRouteId === undefined) {
+            throw new ValidationError("joinRouteId must be a non-empty string");
+        }
+        let id = optionalString(record.id);
+        if (joinRouteId !== undefined) {
+            if (id !== undefined && id !== joinRouteId) {
+                throw new ValidationError("joinRouteId and id must match when both are provided");
+            }
+            if (allRoutes.some((route) => route.id === joinRouteId)) {
+                throw new ValidationError("A gateway route with this id already exists");
+            }
+            id = joinRouteId;
+        }
         const existing = id ? (allRoutes.find((route) => route.id === id) ?? null) : null;
-        if (id && !existing) {
+        if (joinRouteId === undefined && id && !existing) {
             throw new ValidationError("Gateway route not found");
         }
         let kind: GatewayRouteKind;
@@ -730,6 +1009,28 @@ export class GatewayService {
                     : record.name !== undefined || record.upstreams !== undefined
                       ? "endpoint"
                       : "stack";
+        }
+        let joinAnnouncement: GatewayRouteAnnouncement | null = null;
+        if (joinRouteId !== undefined) {
+            if (kind === "endpoint") {
+                throw new ValidationError("Endpoint routes cannot join an announced route");
+            }
+            kind = "stack";
+            const announcements = this.getAnnouncements();
+            if (!announcements) {
+                throw new ValidationError(`No online peer announces gateway route ${joinRouteId}`);
+            }
+            joinAnnouncement = announcements.resolveJoinAnnouncement(joinRouteId);
+            if (joinAnnouncement.ingressMode !== "hostname") {
+                throw new ValidationError("Only hostname gateway routes can join an announced route");
+            }
+            if (joinAnnouncement.tlsCertRef !== null) {
+                throw new ValidationError("TLS certificate references are not supported yet");
+            }
+            const mismatch = joinInputMismatch(record, joinAnnouncement);
+            if (mismatch) {
+                throw new ValidationError(`Joined routes adopt ${mismatch} from the announced route; omit it or send the same value`);
+            }
         }
         const stack =
             kind === "endpoint"
@@ -761,7 +1062,7 @@ export class GatewayService {
                     : "The stack and service of a gateway route cannot be changed",
             );
         }
-        if (!id && this.repo.findByStackService(stack, service)) {
+        if (!existing && this.repo.findByStackService(stack, service)) {
             throw new ValidationError(
                 kind === "endpoint"
                     ? `A gateway endpoint route named "${service}" already exists`
@@ -818,14 +1119,22 @@ export class GatewayService {
                     ? existing.targetPort
                     : requireInteger(record.targetPort, "targetPort", 1, 65535);
         }
-        const ingressRaw = record.ingressMode === undefined && existing ? existing.ingressMode : record.ingressMode;
+        const ingressRaw = joinAnnouncement
+            ? joinAnnouncement.ingressMode
+            : record.ingressMode === undefined && existing
+              ? existing.ingressMode
+              : record.ingressMode;
         if (ingressRaw !== "hostname" && ingressRaw !== "port") {
             throw new ValidationError("ingressMode must be hostname or port");
         }
         const ingressMode: GatewayIngressMode = ingressRaw;
         const enabled = record.enabled === undefined ? (existing?.enabled ?? true) : requireBoolean(record.enabled, "enabled");
         const defaultTls: GatewayTlsMode = ingressMode === "port" ? "none" : GATEWAY_DEFAULT_TLS_MODE;
-        const tlsRaw = record.tlsMode === undefined ? (existing?.tlsMode ?? defaultTls) : record.tlsMode;
+        const tlsRaw = joinAnnouncement
+            ? joinAnnouncement.tlsMode
+            : record.tlsMode === undefined
+              ? (existing?.tlsMode ?? defaultTls)
+              : record.tlsMode;
         if (!isGatewayTlsMode(tlsRaw)) {
             throw new ValidationError("Invalid TLS mode");
         }
@@ -839,40 +1148,52 @@ export class GatewayService {
         if (tlsCertRef !== undefined && tlsCertRef !== null && tlsCertRef !== "") {
             throw new ValidationError("TLS certificate references are not supported yet");
         }
-        const algorithmRaw = record.algorithm === undefined ? (existing?.algorithm ?? GATEWAY_DEFAULT_ALGORITHM) : record.algorithm;
+        const algorithmRaw = joinAnnouncement
+            ? joinAnnouncement.algorithm
+            : record.algorithm === undefined
+              ? (existing?.algorithm ?? GATEWAY_DEFAULT_ALGORITHM)
+              : record.algorithm;
         if (!isGatewayAlgorithm(algorithmRaw)) {
             throw new ValidationError("Invalid load balancing algorithm");
         }
-        const healthPathRaw = record.healthPath === undefined ? (existing?.healthPath ?? GATEWAY_DEFAULT_HEALTH_PATH) : record.healthPath;
+        const healthPathRaw = joinAnnouncement
+            ? joinAnnouncement.healthPath
+            : record.healthPath === undefined
+              ? (existing?.healthPath ?? GATEWAY_DEFAULT_HEALTH_PATH)
+              : record.healthPath;
         const healthPath = normalizeGatewayHealthPath(healthPathRaw);
         if (!healthPath) {
             throw new ValidationError("healthPath must be an absolute path without whitespace");
         }
-        const healthIntervalMs =
-            record.healthIntervalMs === undefined
-                ? (existing?.healthIntervalMs ?? GATEWAY_DEFAULT_HEALTH_INTERVAL_MS)
-                : requireInteger(
-                      record.healthIntervalMs,
-                      "healthIntervalMs",
-                      GATEWAY_MIN_HEALTH_INTERVAL_MS,
-                      GATEWAY_MAX_HEALTH_INTERVAL_MS,
-                  );
-        const healthTimeoutMs =
-            record.healthTimeoutMs === undefined
-                ? (existing?.healthTimeoutMs ?? GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS)
-                : requireInteger(record.healthTimeoutMs, "healthTimeoutMs", GATEWAY_MIN_HEALTH_TIMEOUT_MS, GATEWAY_MAX_HEALTH_TIMEOUT_MS);
+        const healthIntervalMs = joinAnnouncement
+            ? joinAnnouncement.healthIntervalMs
+            : record.healthIntervalMs === undefined
+              ? (existing?.healthIntervalMs ?? GATEWAY_DEFAULT_HEALTH_INTERVAL_MS)
+              : requireInteger(record.healthIntervalMs, "healthIntervalMs", GATEWAY_MIN_HEALTH_INTERVAL_MS, GATEWAY_MAX_HEALTH_INTERVAL_MS);
+        const healthTimeoutMs = joinAnnouncement
+            ? joinAnnouncement.healthTimeoutMs
+            : record.healthTimeoutMs === undefined
+              ? (existing?.healthTimeoutMs ?? GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS)
+              : requireInteger(record.healthTimeoutMs, "healthTimeoutMs", GATEWAY_MIN_HEALTH_TIMEOUT_MS, GATEWAY_MAX_HEALTH_TIMEOUT_MS);
         if (healthTimeoutMs > healthIntervalMs) {
             throw new ValidationError("healthTimeoutMs must not exceed healthIntervalMs");
         }
-        const healthChecks =
-            record.healthChecks === undefined ? (existing?.healthChecks ?? true) : requireBoolean(record.healthChecks, "healthChecks");
+        const healthChecks = joinAnnouncement
+            ? joinAnnouncement.healthChecks
+            : record.healthChecks === undefined
+              ? (existing?.healthChecks ?? true)
+              : requireBoolean(record.healthChecks, "healthChecks");
 
         const snapshot = await this.inventory({ fresh: true });
         const plannedSettings = await this.planGatewaySettings(settings, allRoutes, snapshot);
 
         let hostnames: string[] = [];
         if (ingressMode === "hostname") {
-            const rawHostnames = record.hostnames === undefined && existing ? existing.hostnames : record.hostnames;
+            const rawHostnames = joinAnnouncement
+                ? joinAnnouncement.hostnames
+                : record.hostnames === undefined && existing
+                  ? existing.hostnames
+                  : record.hostnames;
             const normalized = normalizeGatewayHostnames(rawHostnames);
             if (normalized.invalid.length > 0) {
                 throw new ValidationError(`Invalid hostname: ${normalized.invalid[0]}`);
@@ -959,7 +1280,7 @@ export class GatewayService {
 
         const nowIso = new Date(this.now()).toISOString();
         const route: GatewayRoute = {
-            id: existing?.id ?? randomUUID(),
+            id: joinAnnouncement ? (joinRouteId as string) : (existing?.id ?? randomUUID()),
             enabled,
             kind,
             stack,
@@ -1183,6 +1504,7 @@ export class GatewayService {
                 targets,
                 applied,
                 error: discoveryError ?? serviceMissing ?? null,
+                participants: this.buildRouteParticipants(route, targets.length),
             });
         }
         return {
@@ -1210,7 +1532,7 @@ export class GatewayService {
         }
         if (!isImpilaGatewayImage(next.image)) {
             const routes = this.pruneStaleRoutes(this.loadRoutes());
-            const hasEntryRoutes = routes.some((route) => route.enabled && this.entryInfo?.(route) !== undefined);
+            const hasEntryRoutes = routes.some((route) => route.enabled && this.routeHasEntry(route));
             if (hasEntryRoutes) {
                 throw new ValidationError(
                     "Shared gateway routes require the Impila gateway image (" +
@@ -1345,7 +1667,13 @@ export class GatewayService {
         ) {
             error = `Service "${route.service}" not found in stack`;
         }
-        return { ...route, targets, applied, error };
+        return {
+            ...route,
+            targets,
+            applied,
+            error,
+            participants: this.buildRouteParticipants(route, targets.length),
+        };
     }
 
     /** Node-wide gateway state for the admin page and MCP overview. */
@@ -1392,6 +1720,8 @@ export class GatewayService {
             routes: statusRoutes,
             error: this.gatewayError ?? base.containerError,
             dataPlane: base.dataPlane,
+            remoteRoutes: this.getAnnouncements()?.getRemoteRoutes(routes) ?? [],
+            warnings: this.getAnnouncements()?.getWarnings(routes) ?? [],
         };
     }
 }
