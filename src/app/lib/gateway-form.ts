@@ -1,5 +1,12 @@
-import { GATEWAY_DEFAULT_ALGORITHM, GATEWAY_DEFAULT_HEALTH_PATH, GATEWAY_DEFAULT_TLS_MODE } from "../../../common/gateway";
-import type { GatewayAlgorithm, GatewayIngressMode, GatewayRoute, GatewayRouteInput, GatewayTlsMode } from "../../../common/gateway";
+import { GATEWAY_DEFAULT_ALGORITHM, GATEWAY_DEFAULT_HEALTH_PATH, defaultGatewayTlsMode } from "../../../common/gateway";
+import type {
+    GatewayAlgorithm,
+    GatewayIngressMode,
+    GatewayRoute,
+    GatewayRouteInput,
+    GatewayStaticCertificateInput,
+    GatewayTlsMode,
+} from "../../../common/gateway";
 
 /** Raw values held by the route create/edit form. Numbers are kept as input strings. */
 export interface GatewayRouteFormState {
@@ -12,6 +19,8 @@ export interface GatewayRouteFormState {
     healthTimeoutSeconds: string;
     algorithm: GatewayAlgorithm;
     tlsMode: GatewayTlsMode;
+    certificatePem: string;
+    privateKeyPem: string;
     enabled: boolean;
 }
 
@@ -37,9 +46,105 @@ export function defaultGatewayRouteFormState(containerPorts: readonly number[] =
         healthIntervalSeconds: "5",
         healthTimeoutSeconds: "2",
         algorithm: GATEWAY_DEFAULT_ALGORITHM,
-        tlsMode: GATEWAY_DEFAULT_TLS_MODE,
+        tlsMode: defaultGatewayTlsMode("hostname"),
+        certificatePem: "",
+        privateKeyPem: "",
         enabled: true,
     };
+}
+
+/** Default TLS mode for a newly created route of the given ingress mode. */
+export function defaultGatewayRouteTlsMode(ingressMode: GatewayIngressMode): GatewayTlsMode {
+    return defaultGatewayTlsMode(ingressMode);
+}
+
+/**
+ * TLS mode after an ingress-mode switch: follow the per-ingress default while the user has
+ * not overridden it, and always fall back to "none" when dedicated ports cannot use ACME/static.
+ */
+export function nextGatewayTlsModeAfterIngressChange(
+    currentTlsMode: GatewayTlsMode,
+    previousIngressMode: GatewayIngressMode,
+    nextIngressMode: GatewayIngressMode,
+): GatewayTlsMode {
+    if (nextIngressMode === "port") {
+        return currentTlsMode === "acme" || currentTlsMode === "static" ? "none" : currentTlsMode;
+    }
+    if (currentTlsMode === defaultGatewayTlsMode(previousIngressMode)) {
+        return defaultGatewayTlsMode(nextIngressMode);
+    }
+    return currentTlsMode;
+}
+
+/** Form fields holding a pasted or loaded static certificate pair. */
+export interface GatewayStaticCertificateFormState {
+    certificatePem: string;
+    privateKeyPem: string;
+}
+
+/** Translation keys for invalid static certificate fields. */
+export interface GatewayStaticCertificateErrors {
+    certificatePem?: string;
+    privateKeyPem?: string;
+}
+
+/** Basic client-side shape check for a PEM certificate. */
+export function isValidGatewayCertificatePem(value: string): boolean {
+    const pem = String(value ?? "");
+    return pem.includes("-----BEGIN CERTIFICATE-----") && pem.includes("-----END CERTIFICATE-----");
+}
+
+/** Basic client-side shape check for a PEM private key. */
+export function isValidGatewayPrivateKeyPem(value: string): boolean {
+    const pem = String(value ?? "");
+    return /-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(pem) && pem.includes("-----END ");
+}
+
+/** True when a static route needs a new certificate upload (create or non-static -> static). */
+export function isStaticCertificateUploadRequired(tlsMode: GatewayTlsMode, existingTlsMode: GatewayTlsMode | null | undefined): boolean {
+    return tlsMode === "static" && existingTlsMode !== "static";
+}
+
+/** Validate the static certificate fields, allowing an empty pair when keeping an existing one. */
+export function validateGatewayStaticCertificateInput(
+    state: GatewayStaticCertificateFormState,
+    options: { required: boolean },
+): GatewayStaticCertificateErrors {
+    const certificatePem = String(state.certificatePem ?? "");
+    const privateKeyPem = String(state.privateKeyPem ?? "");
+    const hasCertificate = certificatePem.trim() !== "";
+    const hasPrivateKey = privateKeyPem.trim() !== "";
+    if (!hasCertificate && !hasPrivateKey) {
+        if (options.required) {
+            return {
+                certificatePem: "gateway.tls.errors.certificateRequired",
+                privateKeyPem: "gateway.tls.errors.privateKeyRequired",
+            };
+        }
+        return {};
+    }
+    const errors: GatewayStaticCertificateErrors = {};
+    if (!hasCertificate) {
+        errors.certificatePem = "gateway.tls.errors.certificateRequired";
+    } else if (!isValidGatewayCertificatePem(certificatePem)) {
+        errors.certificatePem = "gateway.tls.errors.certificateInvalid";
+    }
+    if (!hasPrivateKey) {
+        errors.privateKeyPem = "gateway.tls.errors.privateKeyRequired";
+    } else if (!isValidGatewayPrivateKeyPem(privateKeyPem)) {
+        errors.privateKeyPem = "gateway.tls.errors.privateKeyInvalid";
+    }
+    return errors;
+}
+
+/** Build the upload payload only when both PEM fields are present. */
+export function buildGatewayStaticCertificateInput(state: GatewayStaticCertificateFormState): GatewayStaticCertificateInput | undefined {
+    const certificatePem = String(state.certificatePem ?? "").trim();
+    const privateKeyPem = String(state.privateKeyPem ?? "").trim();
+    if (certificatePem === "" || privateKeyPem === "") {
+        return undefined;
+    }
+    return { certificatePem, privateKeyPem };
 }
 
 /** Split comma/newline separated hostname input, lower-case it and remove duplicates. */
@@ -133,6 +238,12 @@ export function buildGatewayRouteInput(state: GatewayRouteFormState, context: Ga
         tlsMode: state.tlsMode,
         tlsCertRef: null,
     };
+    if (state.tlsMode === "static") {
+        const staticCertificate = buildGatewayStaticCertificateInput(state);
+        if (staticCertificate) {
+            input.staticCertificate = staticCertificate;
+        }
+    }
     if (context.id) {
         input.id = context.id;
     }

@@ -150,6 +150,7 @@ export interface NodeIdentityRow {
     gateway_x_public_key: string | null;
     gateway_credential_not_before: string | null;
     gateway_credential_expires_at: string | null;
+    gateway_internal_token: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -609,6 +610,11 @@ export class NodeIdentityRepository {
         }
         params.push(id);
         this.db.run("UPDATE node_identity SET " + sets.join(", ") + " WHERE id = ?", params);
+    }
+
+    /** Persist the lazy internal gateway bearer token. Never returned to browsers. */
+    updateGatewayInternalToken(id: number, token: string, updatedAt: string): void {
+        this.db.run("UPDATE node_identity SET gateway_internal_token = ?, updated_at = ? WHERE id = ?", [token, updatedAt, id]);
     }
 }
 
@@ -1800,5 +1806,109 @@ export class GatewayRouteRepository {
 
     deleteByStackService(stack: string, service: string): boolean {
         return this.db.run("DELETE FROM gateway_route WHERE stack = ? AND service = ?", [stack, service]).changes > 0;
+    }
+}
+
+export interface CertStoreRow {
+    key: string;
+    value: Uint8Array;
+    version: number;
+    writer: string;
+    updated_at: number;
+    tombstone: number;
+}
+
+export interface CertLockRow {
+    name: string;
+    owner: string;
+    expires_at: number;
+    updated_at: number;
+}
+
+function escapeLike(value: string): string {
+    return value.replace(/[\\%_]/g, (match) => "\\" + match);
+}
+
+/** Replicated certificate store replica: one row per key with version and tombstone. */
+export class CertStoreRepository {
+    constructor(private db: Database) {}
+
+    get(key: string): CertStoreRow | undefined {
+        return this.db.get<CertStoreRow>("SELECT * FROM cert_store WHERE key = ?", [key]);
+    }
+
+    all(): CertStoreRow[] {
+        return this.db.all<CertStoreRow>("SELECT * FROM cert_store ORDER BY key ASC");
+    }
+
+    maxVersion(): number {
+        return Number(this.db.getCell<number>("SELECT MAX(version) FROM cert_store") ?? 0);
+    }
+
+    /** Rows strictly below a directory prefix (key + "/..."). */
+    listDescendants(prefix: string): CertStoreRow[] {
+        return this.db.all<CertStoreRow>("SELECT * FROM cert_store WHERE key LIKE ? ESCAPE '\\' ORDER BY key ASC", [
+            escapeLike(prefix) + "/%",
+        ]);
+    }
+
+    /** Rows equal to the prefix or below it as a directory. */
+    listUnder(prefix: string): CertStoreRow[] {
+        return this.db.all<CertStoreRow>("SELECT * FROM cert_store WHERE key = ? OR key LIKE ? ESCAPE '\\' ORDER BY key ASC", [
+            prefix,
+            escapeLike(prefix) + "/%",
+        ]);
+    }
+
+    upsert(row: { key: string; value: Uint8Array; version: number; writer: string; updatedAt: number; tombstone: boolean }): CertStoreRow {
+        this.db.run(
+            "INSERT INTO cert_store (key, value, version, writer, updated_at, tombstone) VALUES (?, ?, ?, ?, ?, ?) " +
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, version = excluded.version, writer = excluded.writer, " +
+                "updated_at = excluded.updated_at, tombstone = excluded.tombstone",
+            [row.key, row.value, row.version, row.writer, row.updatedAt, row.tombstone ? 1 : 0],
+        );
+        return this.get(row.key) as CertStoreRow;
+    }
+
+    delete(key: string): boolean {
+        return this.db.run("DELETE FROM cert_store WHERE key = ?", [key]).changes > 0;
+    }
+
+    pruneTombstones(olderThanMs: number): number {
+        return this.db.run("DELETE FROM cert_store WHERE tombstone = 1 AND updated_at < ?", [olderThanMs]).changes;
+    }
+}
+
+/** Replicated lease locks held by gateway nodes. */
+export class CertLockRepository {
+    constructor(private db: Database) {}
+
+    get(name: string): CertLockRow | undefined {
+        return this.db.get<CertLockRow>("SELECT * FROM cert_lock WHERE name = ?", [name]);
+    }
+
+    all(): CertLockRow[] {
+        return this.db.all<CertLockRow>("SELECT * FROM cert_lock ORDER BY name ASC");
+    }
+
+    upsert(row: { name: string; owner: string; expiresAt: number; updatedAt: number }): CertLockRow {
+        this.db.run(
+            "INSERT INTO cert_lock (name, owner, expires_at, updated_at) VALUES (?, ?, ?, ?) " +
+                "ON CONFLICT(name) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at, updated_at = excluded.updated_at",
+            [row.name, row.owner, row.expiresAt, row.updatedAt],
+        );
+        return this.get(row.name) as CertLockRow;
+    }
+
+    delete(name: string): boolean {
+        return this.db.run("DELETE FROM cert_lock WHERE name = ?", [name]).changes > 0;
+    }
+
+    deleteOwned(name: string, owner: string): boolean {
+        return this.db.run("DELETE FROM cert_lock WHERE name = ? AND owner = ?", [name, owner]).changes > 0;
+    }
+
+    deleteExpired(nowMs: number): number {
+        return this.db.run("DELETE FROM cert_lock WHERE expires_at <= ?", [nowMs]).changes;
     }
 }

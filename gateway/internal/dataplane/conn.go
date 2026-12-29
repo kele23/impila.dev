@@ -308,7 +308,10 @@ func (p *peer) status() PeerStatus {
 // returns the winning connection. The caller holds p.mu.
 //
 // Duplicate rule: prefer the connection dialled by the lexicographically
-// smaller node id; the other connection is closed.
+// smaller node id. When both connections were dialled by the same node,
+// prefer QUIC over WebSocket; if the mode is the same as well, the newest
+// connection wins so a peer that restarted and re-dialled recovers from a
+// stale connection instead of having its incoming connection rejected.
 func (p *peer) installLocked(pc *peerConn) *peerConn {
 	if p.conn == nil {
 		p.conn = pc
@@ -322,8 +325,12 @@ func (p *peer) installLocked(pc *peerConn) *peerConn {
 	cur := p.conn
 	// Prefer the connection dialled by the lexicographically smaller node id.
 	// When the same node dialled both (for example a QUIC retry while on the
-	// WebSocket fallback), prefer QUIC over WebSocket.
-	if pc.dialerID < cur.dialerID || (pc.dialerID == cur.dialerID && pc.mode == "quic" && cur.mode != "quic") {
+	// WebSocket fallback), prefer QUIC over WebSocket. If both the dialer and
+	// the mode are the same, the newest connection replaces the existing one
+	// (for example a restarted peer re-dialling over the same transport).
+	replace := pc.dialerID < cur.dialerID ||
+		(pc.dialerID == cur.dialerID && (pc.mode == cur.mode || (pc.mode == "quic" && cur.mode != "quic")))
+	if replace {
 		p.conn = pc
 		p.state = "connected"
 		p.lastError = ""

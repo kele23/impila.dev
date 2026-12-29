@@ -1,5 +1,5 @@
 import type { PeerRepository, PeerRow } from "../db/repositories";
-import type { GatewayPeerDescriptor } from "../../common/gateway";
+import { GATEWAY_CERTSTORE_CAPABILITY, type GatewayPeerDescriptor } from "../../common/gateway";
 import { fingerprintOf, parseGatewayPeerDescriptorShape } from "../peer/crypto";
 import { API_SCOPES, type ApiScope } from "./api-tokens";
 import type { AuthzService } from "./authz";
@@ -17,6 +17,8 @@ export const PEER_CAPABILITY_GATEWAY = "gateway-v1";
 export const PEER_CAPABILITY_GATEWAY_DATA = "gateway-data-v1";
 /** Capability advertised by peers that expose the gateway data plane WebSocket fallback. */
 export const PEER_CAPABILITY_GATEWAY_DATA_WS = "gateway-data-ws-v1";
+/** Capability advertised by peers that take part in the shared certificate store. */
+export const PEER_CAPABILITY_GATEWAY_CERTSTORE = GATEWAY_CERTSTORE_CAPABILITY;
 /** Local capabilities advertised in the tunnel info frame. */
 export const PEER_CAPABILITIES: string[] = [
     "snapshot-store",
@@ -25,6 +27,7 @@ export const PEER_CAPABILITIES: string[] = [
     PEER_CAPABILITY_GATEWAY,
     PEER_CAPABILITY_GATEWAY_DATA,
     PEER_CAPABILITY_GATEWAY_DATA_WS,
+    PEER_CAPABILITY_GATEWAY_CERTSTORE,
 ];
 
 export interface PeerInfo {

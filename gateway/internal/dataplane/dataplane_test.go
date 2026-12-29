@@ -610,6 +610,321 @@ func TestReconnectAfterPeerClose(t *testing.T) {
 	})
 }
 
+func newTestPeerConn(m *Manager, peerID, dialerID, mode string) *peerConn {
+	ctx, cancel := context.WithCancel(m.ctx)
+	return &peerConn{m: m, peerID: peerID, dialerID: dialerID, mode: mode, ctx: ctx, cancel: cancel}
+}
+
+func TestInstallLockedDuplicateRule(t *testing.T) {
+	cases := []struct {
+		name               string
+		curDialer, curMode string
+		newDialer, newMode string
+		wantNew            bool
+	}{
+		{
+			name:      "larger dialer loses",
+			curDialer: nodeIDA, curMode: "quic",
+			newDialer: nodeIDB, newMode: "quic",
+			wantNew: false,
+		},
+		{
+			name:      "smaller dialer wins",
+			curDialer: nodeIDB, curMode: "quic",
+			newDialer: nodeIDA, newMode: "quic",
+			wantNew: true,
+		},
+		{
+			name:      "same dialer same mode newest quic wins",
+			curDialer: nodeIDA, curMode: "quic",
+			newDialer: nodeIDA, newMode: "quic",
+			wantNew: true,
+		},
+		{
+			name:      "same dialer same mode newest ws wins",
+			curDialer: nodeIDA, curMode: "ws",
+			newDialer: nodeIDA, newMode: "ws",
+			wantNew: true,
+		},
+		{
+			name:      "same dialer quic beats ws",
+			curDialer: nodeIDA, curMode: "ws",
+			newDialer: nodeIDA, newMode: "quic",
+			wantNew: true,
+		},
+		{
+			name:      "same dialer ws loses to quic",
+			curDialer: nodeIDA, curMode: "quic",
+			newDialer: nodeIDA, newMode: "ws",
+			wantNew: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := NewManager()
+			t.Cleanup(func() { _ = m.Close() })
+			p := newPeer(m, &peerConfig{nodeID: nodeIDB})
+			cur := newTestPeerConn(m, nodeIDB, tc.curDialer, tc.curMode)
+			p.conn = cur
+			p.state = "connected"
+			p.mode = cur.mode
+			next := newTestPeerConn(m, nodeIDB, tc.newDialer, tc.newMode)
+
+			p.mu.Lock()
+			winner := p.installLocked(next)
+			p.mu.Unlock()
+
+			if tc.wantNew {
+				if winner != next || p.conn != next {
+					t.Fatalf("winner = %p (conn %p), want new connection %p", winner, p.conn, next)
+				}
+				if p.state != "connected" || p.mode != tc.newMode {
+					t.Fatalf("state=%q mode=%q, want connected/%q", p.state, p.mode, tc.newMode)
+				}
+				waitFor(t, time.Second, "replaced connection closed", func() bool { return cur.ctx.Err() != nil })
+			} else {
+				if winner != cur || p.conn != cur {
+					t.Fatalf("winner = %p (conn %p), want existing connection %p", winner, p.conn, cur)
+				}
+				if p.state != "connected" || p.mode != tc.curMode {
+					t.Fatalf("state=%q mode=%q, want connected/%q", p.state, p.mode, tc.curMode)
+				}
+				waitFor(t, time.Second, "rejected connection closed", func() bool { return next.ctx.Err() != nil })
+			}
+		})
+	}
+}
+
+func TestInvalidatePeerConnectionReconnects(t *testing.T) {
+	targetAddr, _ := newTargetServer(t)
+	nodeA := testutil.NewNode(t, nodeIDA)
+	nodeB := testutil.NewNode(t, nodeIDB)
+
+	cfgA := baseNodeConfig(nodeA, "127.0.0.1:0", "127.0.0.1:0")
+	cfgA.Peers = []PeerConfig{placeholderPeer(nodeB)}
+	cfgA.Routes = []RouteConfig{{ID: "route-a", Listen: targetAddr, Peers: []string{nodeB.NodeID}}}
+	mA := configureManager(t, cfgA)
+	aUDP, aWS := mA.Addrs()
+
+	cfgB := baseNodeConfig(nodeB, "127.0.0.1:0", "127.0.0.1:0")
+	cfgB.Peers = []PeerConfig{peerForAddrs(t, nodeA, aUDP, aWS)}
+	cfgB.Routes = []RouteConfig{{ID: "route-b", Listen: targetAddr, Peers: []string{nodeA.NodeID}}}
+	mB := configureManager(t, cfgB)
+	bUDP, bWS := mB.Addrs()
+
+	cfgA.Peers = []PeerConfig{peerForAddrs(t, nodeB, bUDP, bWS)}
+	if err := mA.Configure(cfgA); err != nil {
+		t.Fatalf("reconfigure A: %v", err)
+	}
+
+	// Establish a connection with B as the dialer.
+	conn := openStream(t, mB, nodeIDA, "route-a")
+	status, _ := doStreamRequest(t, conn, http.MethodGet, "/before", nil, false)
+	if status != http.StatusOK {
+		t.Fatalf("GET before invalidation status=%d", status)
+	}
+	_ = conn.Close()
+	waitFor(t, 2*time.Second, "connection established", func() bool {
+		return findPeerStatus(mA, nodeIDB).State == "connected" && findPeerStatus(mB, nodeIDA).State == "connected"
+	})
+
+	pA := mA.peerByID(nodeIDB)
+	pA.mu.Lock()
+	oldConn := pA.conn
+	pA.mu.Unlock()
+	if oldConn == nil {
+		t.Fatal("A has no active connection to invalidate")
+	}
+
+	mA.InvalidatePeerConnection(nodeIDB)
+	pA.mu.Lock()
+	attached := pA.conn
+	pA.mu.Unlock()
+	if attached != nil {
+		t.Fatal("A still has a connection attached after invalidation")
+	}
+	if ps := findPeerStatus(mA, nodeIDB); ps.State != "idle" {
+		t.Fatalf("A peer state = %q after invalidation, want idle", ps.State)
+	}
+	waitFor(t, 2*time.Second, "B notices the closed connection", func() bool {
+		return findPeerStatus(mB, nodeIDA).State == "idle"
+	})
+
+	// The next OpenStream from A must dial a fresh connection and succeed.
+	conn = openStream(t, mA, nodeIDB, "route-b")
+	status, body := doStreamRequest(t, conn, http.MethodGet, "/after", nil, false)
+	if status != http.StatusOK || !strings.Contains(body, "path=/after") {
+		t.Fatalf("GET after invalidation: status=%d body=%q", status, body)
+	}
+	_ = conn.Close()
+
+	pA.mu.Lock()
+	newConn := pA.conn
+	pA.mu.Unlock()
+	if newConn == nil || newConn == oldConn {
+		t.Fatalf("A did not install a fresh connection (old=%p new=%p)", oldConn, newConn)
+	}
+	if ps := findPeerStatus(mA, nodeIDB); ps.State != "connected" {
+		t.Fatalf("A peer state = %q after reconnect, want connected", ps.State)
+	}
+
+	// Unknown peers and repeated invalidation are harmless no-ops.
+	mA.InvalidatePeerConnection(nodeIDC)
+	mA.InvalidatePeerConnection(nodeIDB)
+	if ps := findPeerStatus(mA, nodeIDB); ps.State != "idle" {
+		t.Fatalf("A peer state = %q after invalidation, want idle", ps.State)
+	}
+	waitFor(t, 2*time.Second, "B becomes idle after second invalidation", func() bool {
+		return findPeerStatus(mB, nodeIDA).State == "idle"
+	})
+
+	// B can dial a fresh connection as well.
+	conn = openStream(t, mB, nodeIDA, "route-a")
+	status, _ = doStreamRequest(t, conn, http.MethodGet, "/from-b-again", nil, false)
+	if status != http.StatusOK {
+		t.Fatalf("GET from B after invalidation status=%d", status)
+	}
+	_ = conn.Close()
+}
+
+func TestRestartedPeerRedialReplacesStaleConnection(t *testing.T) {
+	targetAddr, _ := newTargetServer(t)
+	nodeA := testutil.NewNode(t, nodeIDA)
+	nodeB := testutil.NewNode(t, nodeIDB)
+
+	cfgA := baseNodeConfig(nodeA, "127.0.0.1:0", "127.0.0.1:0")
+	cfgA.Peers = []PeerConfig{placeholderPeer(nodeB)}
+	cfgA.Routes = []RouteConfig{{ID: "route-a", Listen: targetAddr, Peers: []string{nodeB.NodeID}}}
+	mA := configureManager(t, cfgA)
+	aUDP, aWS := mA.Addrs()
+
+	// First incarnation of B (will be "restarted" below).
+	cfgB1 := baseNodeConfig(nodeB, "127.0.0.1:0", "127.0.0.1:0")
+	cfgB1.Peers = []PeerConfig{peerForAddrs(t, nodeA, aUDP, aWS)}
+	cfgB1.Routes = []RouteConfig{{ID: "route-b", Listen: targetAddr, Peers: []string{nodeA.NodeID}}}
+	mB1 := configureManager(t, cfgB1)
+	b1UDP, b1WS := mB1.Addrs()
+	cfgA.Peers = []PeerConfig{peerForAddrs(t, nodeB, b1UDP, b1WS)}
+	if err := mA.Configure(cfgA); err != nil {
+		t.Fatalf("reconfigure A for B1: %v", err)
+	}
+
+	// Establish a connection dialled by B (same dialer id for both incarnations).
+	conn := openStream(t, mB1, nodeIDA, "route-a")
+	status, _ := doStreamRequest(t, conn, http.MethodGet, "/before-restart", nil, false)
+	if status != http.StatusOK {
+		t.Fatalf("GET before restart status=%d", status)
+	}
+	_ = conn.Close()
+	waitFor(t, 2*time.Second, "B1 connected to A", func() bool {
+		return findPeerStatus(mA, nodeIDB).State == "connected" && findPeerStatus(mB1, nodeIDA).State == "connected"
+	})
+	pA := mA.peerByID(nodeIDB)
+	pA.mu.Lock()
+	staleConn := pA.conn
+	pA.mu.Unlock()
+	if staleConn == nil {
+		t.Fatal("A has no stale connection to replace")
+	}
+
+	// B restarts with new listeners but the same node identity/credential.
+	cfgB2 := baseNodeConfig(nodeB, "127.0.0.1:0", "127.0.0.1:0")
+	cfgB2.Peers = []PeerConfig{peerForAddrs(t, nodeA, aUDP, aWS)}
+	cfgB2.Routes = []RouteConfig{{ID: "route-b", Listen: targetAddr, Peers: []string{nodeA.NodeID}}}
+	mB2 := configureManager(t, cfgB2)
+	b2UDP, b2WS := mB2.Addrs()
+
+	// Point A at the restarted B's addresses. The peer identity is unchanged,
+	// so A keeps its stale connection to B1.
+	cfgA.Peers = []PeerConfig{peerForAddrs(t, nodeB, b2UDP, b2WS)}
+	if err := mA.Configure(cfgA); err != nil {
+		t.Fatalf("reconfigure A for B2: %v", err)
+	}
+	pA.mu.Lock()
+	stillStale := pA.conn
+	pA.mu.Unlock()
+	if stillStale != staleConn {
+		t.Fatal("A replaced its connection during a config reload; test setup invalid")
+	}
+
+	// B2 re-dials A. A must replace the stale connection with the same dialer
+	// id and mode instead of rejecting the incoming connection.
+	conn = openStream(t, mB2, nodeIDA, "route-a")
+	status, body := doStreamRequest(t, conn, http.MethodGet, "/after-restart", nil, false)
+	if status != http.StatusOK || !strings.Contains(body, "path=/after-restart") {
+		t.Fatalf("GET from restarted B: status=%d body=%q", status, body)
+	}
+	_ = conn.Close()
+
+	pA.mu.Lock()
+	fresh := pA.conn
+	pA.mu.Unlock()
+	if fresh == nil || fresh == staleConn {
+		t.Fatalf("A did not replace the stale connection (stale=%p fresh=%p)", staleConn, fresh)
+	}
+	if ps := findPeerStatus(mA, nodeIDB); ps.State != "connected" {
+		t.Fatalf("A peer state = %q after restarted peer re-dial, want connected", ps.State)
+	}
+	if ps := findPeerStatus(mB2, nodeIDA); ps.State != "connected" || ps.Mode == nil || *ps.Mode != "quic" {
+		t.Fatalf("B2 peer status = %+v, want connected/quic", ps)
+	}
+}
+
+func TestQUICListenIPv4Wildcard(t *testing.T) {
+	cases := []struct {
+		in, wantNetwork, wantBind string
+	}{
+		{":8008", "udp4", "0.0.0.0:8008"},
+		{"0.0.0.0:8008", "udp4", "0.0.0.0:8008"},
+		{"127.0.0.1:0", "udp4", "127.0.0.1:0"},
+		{"[::]:8008", "udp6", "[::]:8008"},
+		{"[::1]:8008", "udp6", "[::1]:8008"},
+	}
+	for _, tc := range cases {
+		network, bind := udpListenNetwork(tc.in)
+		if network != tc.wantNetwork || bind != tc.wantBind {
+			t.Errorf("udpListenNetwork(%q) = (%q, %q), want (%q, %q)", tc.in, network, bind, tc.wantNetwork, tc.wantBind)
+		}
+	}
+
+	targetAddr, _ := newTargetServer(t)
+	nodeA := testutil.NewNode(t, nodeIDA)
+	nodeB := testutil.NewNode(t, nodeIDB)
+	cfgA := baseNodeConfig(nodeA, ":0", "127.0.0.1:0")
+	cfgA.Peers = []PeerConfig{placeholderPeer(nodeB)}
+	cfgA.Routes = []RouteConfig{{ID: "route-a", Listen: targetAddr, Peers: []string{nodeB.NodeID}}}
+	mA := configureManager(t, cfgA)
+	udpAddr, wsAddr := mA.Addrs()
+	host, portStr, err := net.SplitHostPort(udpAddr)
+	if err != nil {
+		t.Fatalf("split udp addr %q: %v", udpAddr, err)
+	}
+	if host != "0.0.0.0" {
+		t.Fatalf("QUIC listener bound to %q, want IPv4 wildcard 0.0.0.0", host)
+	}
+	if udp, ok := mA.quicPacketConn.LocalAddr().(*net.UDPAddr); !ok || udp.IP.To4() == nil {
+		t.Fatalf("QUIC listener address %v is not IPv4", mA.quicPacketConn.LocalAddr())
+	}
+	port, err := net.LookupPort("udp", portStr)
+	if err != nil {
+		t.Fatalf("parse udp port %q: %v", portStr, err)
+	}
+
+	// An IPv4 peer can reach the wildcard listener over QUIC.
+	cfgB := baseNodeConfig(nodeB, "127.0.0.1:0", "127.0.0.1:0")
+	cfgB.Peers = []PeerConfig{makePeerConfig(nodeA, "127.0.0.1", port, "ws://"+wsAddr+"/peer-data")}
+	mB := configureManager(t, cfgB)
+	conn := openStream(t, mB, nodeIDA, "route-a")
+	status, _ := doStreamRequest(t, conn, http.MethodGet, "/udp4", nil, false)
+	if status != http.StatusOK {
+		t.Fatalf("GET via IPv4 wildcard listener status=%d", status)
+	}
+	_ = conn.Close()
+	if ps := findPeerStatus(mB, nodeIDA); ps.Mode == nil || *ps.Mode != "quic" {
+		t.Fatalf("expected QUIC mode with IPv4 wildcard listener, got %+v", ps)
+	}
+}
+
 func TestIdleConnectionClose(t *testing.T) {
 	c := newTestCluster(t, &Limits{
 		MaxStreamsPerPeer:  10,

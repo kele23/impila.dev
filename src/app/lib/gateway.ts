@@ -5,6 +5,7 @@ import type {
     GatewayRoute,
     GatewayRouteInput,
     GatewaySettings,
+    GatewayStaticCertificateInput,
     GatewayStatus,
     GatewayTlsMode,
 } from "../../../common/gateway";
@@ -58,6 +59,8 @@ export interface GatewayEndpointRouteInput {
     healthChecks?: boolean;
     algorithm?: GatewayAlgorithm;
     tlsMode?: GatewayTlsMode;
+    /** BYO certificate upload for hostname routes with tlsMode "static". */
+    staticCertificate?: GatewayStaticCertificateInput;
     enabled?: boolean;
 }
 

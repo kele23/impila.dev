@@ -6,6 +6,8 @@ import { DatabaseSync } from "node:sqlite";
 import { Database } from "./database";
 import {
     AlertEventRepository,
+    CertLockRepository,
+    CertStoreRepository,
     ConsoleAuditRepository,
     NodeIdentityRepository,
     OpsRunRepository,
@@ -73,11 +75,13 @@ describe("greenfield node:sqlite database", () => {
                 "alert_event",
                 "ops_run",
                 "gateway_route",
+                "cert_store",
+                "cert_lock",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -101,6 +105,8 @@ describe("greenfield node:sqlite database", () => {
                 "index_ops_run_kind_started",
                 "index_ops_run_stack_started",
                 "index_gateway_route_stack_service",
+                "index_cert_store_updated_at",
+                "index_cert_lock_expires_at",
             ]),
         );
         expect(indexes).toEqual(
@@ -132,7 +138,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
         second.close();
     });
 
@@ -164,12 +170,14 @@ describe("greenfield node:sqlite database", () => {
                 "alert_event",
                 "ops_run",
                 "gateway_route",
+                "cert_store",
+                "cert_lock",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
         db.close();
     });
 
@@ -212,6 +220,8 @@ describe("greenfield node:sqlite database", () => {
                 "alert_event",
                 "ops_run",
                 "gateway_route",
+                "cert_store",
+                "cert_lock",
                 ...MESH_TABLES,
             ]),
         );
@@ -225,7 +235,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
         db.close();
     });
 
@@ -265,7 +275,7 @@ describe("greenfield node:sqlite database", () => {
                 "ops_run",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
         db.close();
     });
 });
@@ -319,6 +329,10 @@ describe("repositories", () => {
         expect(updatedIdentity.name).toBe("Renamed");
         expect(updatedIdentity.updated_at).toBe("2026-01-01T00:02:00.000Z");
         expect(updatedIdentity.gateway_ed_private_key).toBeNull();
+        expect(updatedIdentity.gateway_internal_token).toBeNull();
+        identities.updateGatewayInternalToken(identity.id, "internal-token", "2026-01-01T00:02:30.000Z");
+        expect(identities.get()?.gateway_internal_token).toBe("internal-token");
+        expect(identities.get()?.updated_at).toBe("2026-01-01T00:02:30.000Z");
         identities.updateGatewayIdentity(identity.id, {
             gatewayEdPrivateKey: "gw-ed-private",
             gatewayEdPublicKey: "gw-ed-public",
@@ -887,6 +901,68 @@ describe("alert event and ops run repositories", () => {
         expect(runs.latestForStack("demo", "heal")?.started_at).toBe("2026-01-03T00:00:00.000Z");
         expect(runs.latestForStack("demo", "prune")).toBeUndefined();
         expect(runs.latestForStack("missing")).toBeUndefined();
+        db.close();
+    });
+
+    it("stores certificate replicas with versions/tombstones and lease locks", () => {
+        const { db } = openTemp();
+        const store = new CertStoreRepository(db);
+        const locks = new CertLockRepository(db);
+        expect(store.all()).toEqual([]);
+        expect(store.maxVersion()).toBe(0);
+        const first = store.upsert({
+            key: "acme/a/b",
+            value: Buffer.from("v1"),
+            version: 10,
+            writer: "node-a",
+            updatedAt: 1000,
+            tombstone: false,
+        });
+        expect(store.get("acme/a/b")).toMatchObject({ version: 10, writer: "node-a", tombstone: 0 });
+        expect(Buffer.from(first.value).toString()).toBe("v1");
+        expect(store.maxVersion()).toBe(10);
+        store.upsert({
+            key: "acme/a/b/c",
+            value: Buffer.from("child"),
+            version: 11,
+            writer: "node-a",
+            updatedAt: 1001,
+            tombstone: false,
+        });
+        store.upsert({
+            key: "acme/a/d",
+            value: Buffer.from("d"),
+            version: 12,
+            writer: "node-a",
+            updatedAt: 1001,
+            tombstone: false,
+        });
+        expect(store.listDescendants("acme/a").map((row) => row.key)).toEqual(["acme/a/b", "acme/a/b/c", "acme/a/d"]);
+        expect(store.listUnder("acme/a/b").map((row) => row.key)).toEqual(["acme/a/b", "acme/a/b/c"]);
+        store.upsert({
+            key: "acme/a/b",
+            value: new Uint8Array(0),
+            version: 13,
+            writer: "node-a",
+            updatedAt: 1002,
+            tombstone: true,
+        });
+        expect(store.get("acme/a/b")?.tombstone).toBe(1);
+        expect(store.pruneTombstones(1002)).toBe(0);
+        expect(store.pruneTombstones(1003)).toBe(1);
+        expect(store.get("acme/a/b")).toBeUndefined();
+        expect(store.delete("acme/a/d")).toBe(true);
+        expect(store.delete("acme/a/d")).toBe(false);
+
+        locks.upsert({ name: "issue_cert_x", owner: "node-a", expiresAt: 2000, updatedAt: 1000 });
+        expect(locks.get("issue_cert_x")).toMatchObject({ owner: "node-a", expires_at: 2000 });
+        locks.upsert({ name: "ari_1", owner: "node-b", expiresAt: 1500, updatedAt: 1000 });
+        expect(locks.all().map((row) => row.name)).toEqual(["ari_1", "issue_cert_x"]);
+        expect(locks.deleteOwned("issue_cert_x", "node-b")).toBe(false);
+        expect(locks.deleteExpired(1600)).toBe(1);
+        expect(locks.all().map((row) => row.name)).toEqual(["issue_cert_x"]);
+        expect(locks.deleteOwned("issue_cert_x", "node-a")).toBe(true);
+        expect(locks.all()).toEqual([]);
         db.close();
     });
 });

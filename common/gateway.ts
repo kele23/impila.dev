@@ -71,6 +71,11 @@ export type GatewayTlsMode = (typeof GATEWAY_TLS_MODES)[number];
 export const GATEWAY_DEFAULT_ALGORITHM: GatewayAlgorithm = "least_conn";
 export const GATEWAY_DEFAULT_TLS_MODE: GatewayTlsMode = "none";
 
+/** Default TLS mode for a newly created route: ACME for hostnames, none for dedicated ports. */
+export function defaultGatewayTlsMode(ingressMode: GatewayIngressMode): GatewayTlsMode {
+    return ingressMode === "port" ? "none" : "acme";
+}
+
 export const GATEWAY_ROUTE_KINDS = ["stack", "endpoint"] as const;
 export type GatewayRouteKind = (typeof GATEWAY_ROUTE_KINDS)[number];
 
@@ -80,6 +85,31 @@ export const GATEWAY_ANNOUNCE_EVENT = "gatewayAnnounceRoutes";
 export const GATEWAY_MAX_ANNOUNCED_ROUTES = 256;
 export const GATEWAY_MAX_ROUTE_ID_LENGTH = 80;
 export const GATEWAY_MAX_HEALTHY_TARGETS = 1_000_000;
+
+/** Internal HTTP endpoint the local gateway uses as its Caddy certificate store. */
+export const GATEWAY_CERTSTORE_PATH = "/api/internal/gateway/certstore";
+/** Peer capability a node advertises when it takes part in the shared certificate store. */
+export const GATEWAY_CERTSTORE_CAPABILITY = "gateway-certstore-v1";
+/** Peer-tunnel events used to replicate certificate store data and locks. */
+export const GATEWAY_CERTSTORE_EVENTS = {
+    put: "gatewayCertStorePut",
+    get: "gatewayCertStoreGet",
+    list: "gatewayCertStoreList",
+    sync: "gatewayCertStoreSync",
+    lock: "gatewayCertLock",
+} as const;
+/** Caddy storage module configuration defaults emitted into caddy.json. */
+export const GATEWAY_CERTSTORE_CACHE_DIR = "/data/certmagic";
+export const GATEWAY_CERTSTORE_REQUEST_TIMEOUT_MS = 10_000;
+export const GATEWAY_CERTSTORE_LOCK_TTL_MS = 60_000;
+/** Static BYO certificate files live under <stack>/caddy/static and /etc/caddy/static. */
+export const GATEWAY_STATIC_CERT_DIR = "static";
+export const GATEWAY_CONTAINER_STATIC_DIR = "/etc/caddy/static";
+
+/** True when a route id is safe to use as a static certificate file name. */
+export function isSafeGatewayStaticRouteId(id: string): boolean {
+    return id.length > 0 && id.length <= GATEWAY_MAX_ROUTE_ID_LENGTH && !id.includes("..") && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id);
+}
 
 /** True when the image reference points at the custom Impila gateway image. */
 export function isImpilaGatewayImage(value: unknown): boolean {
@@ -153,6 +183,14 @@ export interface GatewayRouteInput {
     algorithm?: GatewayAlgorithm;
     tlsMode?: GatewayTlsMode;
     tlsCertRef?: string | null;
+    /** BYO certificate upload for hostname routes with tlsMode "static". */
+    staticCertificate?: GatewayStaticCertificateInput;
+}
+
+/** PEM certificate and private key uploaded for a static TLS route. */
+export interface GatewayStaticCertificateInput {
+    certificatePem: string;
+    privateKeyPem: string;
 }
 
 export type GatewayTargetHealth = "healthy" | "unhealthy" | "unknown";
@@ -233,6 +271,8 @@ export interface GatewayOverview {
     remoteRoutes: GatewayRemoteRoute[];
     /** Capability, descriptor and ingress conflict warnings. */
     warnings: GatewayWarning[];
+    /** Certificates held by the shared certificate store (ACME and static). */
+    certificates: GatewayCertificate[];
 }
 
 export interface GatewaySettings {
@@ -342,7 +382,25 @@ export type GatewayWarningCode =
     | "peer-missing-descriptor"
     | "peer-invalid-descriptor"
     | "route-id-conflict"
-    | "route-ingress-conflict";
+    | "route-ingress-conflict"
+    | "peer-missing-certstore-capability"
+    | "certificate-expiring"
+    | "certificate-expired";
+
+export type GatewayCertificateSource = "acme" | "static";
+
+/** One certificate known to the shared certificate store, for the overview. */
+export interface GatewayCertificate {
+    hostnames: string[];
+    issuer: string;
+    notBefore: string;
+    notAfter: string;
+    source: GatewayCertificateSource;
+    /** Node ids that hold a copy of the certificate (local node plus store members). */
+    holders: string[];
+    /** True when more than one node holds the certificate. */
+    shared: boolean;
+}
 
 export interface GatewayWarning {
     code: GatewayWarningCode;

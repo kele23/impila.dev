@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httptrace"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -264,5 +266,78 @@ func TestTransportDirectLocalAndPeer(t *testing.T) {
 	}
 	if _, err := peer.RoundTrip(noDialInfo); err == nil {
 		t.Fatal("request without dial info did not return an error")
+	}
+}
+
+func TestTransportInvalidatesPeerConnectionOnFailure(t *testing.T) {
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+
+	var hits atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if hits.Add(1) == 1 {
+			select {
+			case <-release:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		_, _ = io.WriteString(w, "fresh")
+	}))
+	t.Cleanup(srv.Close)
+	targetAddr := strings.TrimPrefix(srv.URL, "http://")
+
+	entry := entryNode(t)
+	nodeA := testutil.NewNode(t, "00000000-0000-4000-8000-0000000000a2")
+	cfgA := nodeConfig(nodeA,
+		[]dataplane.RouteConfig{{ID: "route-a", Listen: targetAddr, Peers: []string{entry.NodeID}}},
+		[]dataplane.PeerConfig{placeholderPeer(entry)},
+	)
+	mA := dataplane.NewManager()
+	if err := mA.Configure(cfgA); err != nil {
+		t.Fatalf("configure A: %v", err)
+	}
+	t.Cleanup(func() { _ = mA.Close() })
+	aUDP, aWS := mA.Addrs()
+
+	app, m := buildEntryApp(t,
+		[]dataplane.PeerConfig{peerForAddrs(t, nodeA, aUDP, aWS)},
+		[]dataplane.RouteConfig{{ID: "route-local", Listen: targetAddr}},
+		nil,
+	)
+	peer := &peerTransport{Route: "route-a", app: app}
+
+	// The first request opens a stream, then times out waiting for response
+	// headers (the target never responds).
+	req := seekRequest(t, http.MethodGet, nodeA.NodeID, "0", "/hang", nil)
+	ctx, cancel := context.WithTimeout(req.Context(), 250*time.Millisecond)
+	defer cancel()
+	req = req.WithContext(ctx)
+	if _, err := peer.RoundTrip(req); err == nil {
+		t.Fatal("hanging peer request did not return an error")
+	}
+	unblock()
+
+	// The transport must detach the stale connection after the failed RoundTrip.
+	waitUntil(t, 2*time.Second, "peer connection invalidated to idle", func() bool {
+		ps := findPeerStatus(m, nodeA.NodeID)
+		return ps != nil && ps.State == "idle" && ps.ActiveStreams == 0
+	})
+
+	// The next request must dial a fresh connection and succeed.
+	resp, err := peer.RoundTrip(seekRequest(t, http.MethodGet, nodeA.NodeID, "0", "/fresh", nil))
+	if err != nil {
+		t.Fatalf("fresh peer RoundTrip: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("fresh peer status=%d", resp.StatusCode)
+	}
+	if body := readAllResponse(t, resp); body != "fresh" {
+		t.Fatalf("fresh peer body=%q", body)
+	}
+	if ps := findPeerStatus(m, nodeA.NodeID); ps == nil || ps.State != "connected" {
+		t.Fatalf("peer status after fresh request = %+v, want connected", ps)
 	}
 }

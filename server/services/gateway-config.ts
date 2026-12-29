@@ -1,5 +1,9 @@
 import {
     GATEWAY_ADMIN_PORT,
+    GATEWAY_CERTSTORE_CACHE_DIR,
+    GATEWAY_CERTSTORE_LOCK_TTL_MS,
+    GATEWAY_CERTSTORE_REQUEST_TIMEOUT_MS,
+    GATEWAY_CONTAINER_STATIC_DIR,
     GATEWAY_DATA_DEFAULT_LIMITS,
     GATEWAY_HEALTH_FAILS,
     GATEWAY_HEALTH_PASSES,
@@ -7,6 +11,7 @@ import {
     GATEWAY_PASSIVE_FAIL_DURATION_MS,
     GATEWAY_PASSIVE_MAX_FAILS,
     GATEWAY_PASSIVE_UNHEALTHY_STATUS,
+    isSafeGatewayStaticRouteId,
     normalizeGatewayHostname,
     type GatewayCredential,
     type GatewayPeerDescriptor,
@@ -60,6 +65,17 @@ export interface GatewayConfigInput {
     routes: GatewayConfigRoute[];
     acme?: GatewayConfigAcme;
     impila?: GatewayConfigImpila;
+    /** Present when the shared Impila certificate store backs this gateway. */
+    storage?: GatewayConfigStorage;
+}
+
+/** Shared certificate store connection written to caddy.json (never sent to browsers). */
+export interface GatewayConfigStorage {
+    apiUrl: string;
+    token: string;
+    cacheDir?: string;
+    requestTimeoutMs?: number;
+    lockTtlMs?: number;
 }
 
 export interface GatewayConfigAcme {
@@ -70,11 +86,35 @@ export interface GatewayConfigAcme {
 
 export interface CaddyJsonConfig {
     admin: { listen: string };
+    storage?: CaddyStorageConfig;
     apps: {
         http: { servers: Record<string, CaddyServer> };
-        tls?: { automation: { policies: CaddyTlsPolicy[] } };
+        tls?: CaddyTlsConfig;
         impila?: CaddyImpilaApp;
     };
+}
+
+export interface CaddyStorageConfig {
+    module: "impila_certstore";
+    api_url: string;
+    token: string;
+    cache_dir: string;
+    request_timeout_ms: number;
+    lock_ttl_ms: number;
+}
+
+export interface CaddyLoadedCertificate {
+    certificate: string;
+    key: string;
+}
+
+export interface CaddyTlsConfig {
+    automation?: { policies: CaddyTlsPolicy[] };
+    certificates?: { load_files: CaddyLoadedCertificate[] };
+    /** The ACL rejects certmagic's rw_test_ storage self-check probe. */
+    disable_storage_check?: boolean;
+    /** Caddy 2.11.9 does not propagate disable_storage_check to automation policies. */
+    disable_storage_clean?: boolean;
 }
 
 export interface CaddyServer {
@@ -411,6 +451,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
     const seenPorts = new Set<string>();
     const plainHttpHostRoutes: GatewayConfigRoute[] = [];
     const acmeRoutes: GatewayConfigRoute[] = [];
+    const staticRoutes: GatewayConfigRoute[] = [];
     const acmeRedirectHostnames: string[] = [];
     const portRoutes: { listenPort: number; item: GatewayConfigRoute; route: GatewayRoute }[] = [];
 
@@ -438,6 +479,15 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
             };
             if (route.tlsMode === "acme") {
                 acmeRoutes.push(normalizedItem);
+                acmeRedirectHostnames.push(...normalizedHostnames);
+            } else if (route.tlsMode === "static") {
+                if (!isSafeGatewayStaticRouteId(route.id)) {
+                    throw new Error(`Gateway route ${route.id} is not a valid static certificate file name`);
+                }
+                if (route.tlsCertRef !== null && route.tlsCertRef !== route.id) {
+                    throw new Error(`Gateway route ${route.id} static certificate reference must match the route id`);
+                }
+                staticRoutes.push(normalizedItem);
                 acmeRedirectHostnames.push(...normalizedHostnames);
             } else if (route.tlsMode === "none" || route.tlsMode === "external") {
                 plainHttpHostRoutes.push(normalizedItem);
@@ -502,8 +552,8 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         };
     }
 
-    if (acmeRoutes.length > 0) {
-        const httpsRoutes = acmeRoutes
+    if (acmeRoutes.length > 0 || staticRoutes.length > 0) {
+        const httpsRoutes = [...acmeRoutes, ...staticRoutes]
             .sort((a, b) => a.route.hostnames[0].localeCompare(b.route.hostnames[0]))
             .map((item) => hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route)));
         servers[`https-${httpsPort}`] = {
@@ -545,12 +595,44 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         },
     };
 
+    const tlsConfig: CaddyTlsConfig = {};
     if (acmeRoutes.length > 0) {
         const subjects = sortHostnames(acmeRoutes.flatMap((item) => item.route.hostnames));
-        config.apps.tls = {
-            automation: {
-                policies: [{ subjects, issuers: [acmeIssuer(input.acme)] }],
-            },
+        tlsConfig.automation = {
+            policies: [{ subjects, issuers: [acmeIssuer(input.acme)] }],
+        };
+    }
+    if (staticRoutes.length > 0) {
+        const loadFiles = [...staticRoutes]
+            .sort((a, b) => a.route.id.localeCompare(b.route.id))
+            .map((item) => ({
+                certificate: `${GATEWAY_CONTAINER_STATIC_DIR}/${item.route.id}.crt`,
+                key: `${GATEWAY_CONTAINER_STATIC_DIR}/${item.route.id}.key`,
+            }));
+        tlsConfig.certificates = { load_files: loadFiles };
+    }
+    if (input.storage) {
+        // The namespace ACL rejects certmagic's rw_test_ storage self-check key.
+        tlsConfig.disable_storage_check = true;
+        // Caddy 2.11.9 does not propagate disable_storage_check to automation policies;
+        // the storage maintenance (last_clean.json) must be disabled explicitly.
+        tlsConfig.disable_storage_clean = true;
+    }
+    if (Object.keys(tlsConfig).length > 0) {
+        config.apps.tls = tlsConfig;
+    }
+
+    if (input.storage) {
+        if (!input.storage.apiUrl || !input.storage.token) {
+            throw new Error("Gateway certificate store storage requires an API URL and token");
+        }
+        config.storage = {
+            module: "impila_certstore",
+            api_url: input.storage.apiUrl,
+            token: input.storage.token,
+            cache_dir: input.storage.cacheDir ?? GATEWAY_CERTSTORE_CACHE_DIR,
+            request_timeout_ms: input.storage.requestTimeoutMs ?? GATEWAY_CERTSTORE_REQUEST_TIMEOUT_MS,
+            lock_ttl_ms: input.storage.lockTtlMs ?? GATEWAY_CERTSTORE_LOCK_TTL_MS,
         };
     }
 

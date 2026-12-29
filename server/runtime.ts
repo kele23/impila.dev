@@ -7,6 +7,8 @@ import { Database } from "./db/database";
 import {
     ApiTokenRepository,
     AlertEventRepository,
+    CertLockRepository,
+    CertStoreRepository,
     ConsoleAuditRepository,
     GatewayRouteRepository,
     McpAuditRepository,
@@ -52,6 +54,7 @@ import { McpAuditService } from "./services/mcp-audit";
 import { SnapshotScheduler } from "./services/snapshot-scheduler";
 import { OpsScheduler } from "./services/ops-scheduler";
 import { GatewayService } from "./services/gateway";
+import { CertStoreService } from "./services/cert-store";
 import { getLocalPortInventory } from "./services/port-inventory";
 import { SelfUpdateService } from "./services/self-update";
 import { detectDockerMode, type DockerMode } from "./services/docker";
@@ -133,6 +136,8 @@ export class Runtime {
     readonly alertEvents: AlertEventRepository;
     readonly opsRuns: OpsRunRepository;
     readonly gatewayRoutes: GatewayRouteRepository;
+    readonly certStoreRepo: CertStoreRepository;
+    readonly certLockRepo: CertLockRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
     readonly authz: AuthzService;
@@ -156,6 +161,7 @@ export class Runtime {
     readonly snapshotScheduler: SnapshotScheduler;
     readonly opsScheduler: OpsScheduler;
     readonly gateway: GatewayService;
+    readonly certStore: CertStoreService;
     readonly sessions = new Map<string, ClientSession>();
     /** terminalName -> owning endpoint/stack for cross-instance terminal authorization. */
     readonly terminalStacks = new Map<string, { endpoint: string; stackName: string }>();
@@ -200,6 +206,8 @@ export class Runtime {
         this.alertEvents = new AlertEventRepository(this.database);
         this.opsRuns = new OpsRunRepository(this.database);
         this.gatewayRoutes = new GatewayRouteRepository(this.database);
+        this.certStoreRepo = new CertStoreRepository(this.database);
+        this.certLockRepo = new CertLockRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo, config.sessionTtlHours * 60 * 60);
@@ -224,6 +232,13 @@ export class Runtime {
         this.peers = new PeerService(this.peerRepo);
         this.pairing = new PairingService(this.nodeIdentity, this.peers, this.peerInviteRepo);
         this.peerManager = new PeerManager(this, { peerService: this.peers, identity: this.nodeIdentity });
+        this.certStore = new CertStoreService({
+            storeRepo: this.certStoreRepo,
+            lockRepo: this.certLockRepo,
+            nodeId: () => this.nodeIdentity.getLocalInfo().nodeId,
+            peers: this.peers,
+            peerManager: this.peerManager,
+        });
         this.discovery = new DiscoveryService({
             identity: this.nodeIdentity,
             peers: this.peers,
@@ -249,6 +264,8 @@ export class Runtime {
             identity: this.nodeIdentity,
             peers: this.peers,
             peerManager: this.peerManager,
+            certStore: this.certStore,
+            apiPort: config.port,
             onLocalGatewayInfoChange: () => {
                 void this.peerManager.refreshLocalGatewayInfo().catch((error) => {
                     log.debug(
@@ -315,6 +332,7 @@ export class Runtime {
         // Create the local node identity (if missing) and start the peer mesh.
         this.nodeIdentity.getIdentity();
         this.peerManager.start();
+        this.certStore.start();
         void this.discovery.start().catch((error) => {
             log.warn("peer", "LAN discovery unavailable: " + (error instanceof Error ? error.message : String(error)));
         });
@@ -791,6 +809,7 @@ export class Runtime {
         }
         this.discovery.dispose();
         this.peerManager.dispose();
+        this.certStore.stop();
 
         // TODO: Close all terminals (now implemented on shutdown).
         this.terminalService.disposeAll();

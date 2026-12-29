@@ -201,6 +201,28 @@ describe("NodeIdentityService", () => {
             false,
         );
     });
+
+    it("generates and persists a stable lazy gateway internal token", () => {
+        const db = openTemp();
+        const repo = new NodeIdentityRepository(db);
+        const service = new NodeIdentityService(repo);
+        const row = service.getIdentity();
+        expect(row.gateway_internal_token).toBeNull();
+
+        const token = service.getOrCreateGatewayInternalToken();
+        expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(Buffer.from(token, "base64url").length).toBe(32);
+        expect(repo.get()?.gateway_internal_token).toBe(token);
+
+        const restarted = new NodeIdentityService(repo);
+        expect(restarted.getOrCreateGatewayInternalToken()).toBe(token);
+        const otherDb = openTemp();
+        const other = new NodeIdentityService(new NodeIdentityRepository(otherDb));
+        expect(other.getOrCreateGatewayInternalToken()).not.toBe(token);
+
+        expect(JSON.stringify(service.getLocalInfo())).not.toContain(token);
+        expect(JSON.stringify(service.getGatewayIdentity())).not.toContain(token);
+    });
 });
 
 describe("normalizeBaseUrl", () => {

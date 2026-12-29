@@ -3,7 +3,7 @@ import type { PeerRow } from "../db/repositories";
 import { generateNodeKeys, issueGatewayCredential } from "../peer/crypto";
 import type { GatewayRoute } from "../../common/gateway";
 import { buildLocalRouteAnnouncement, GatewayAnnouncements, type GatewayAnnouncementsOptions } from "./gateway-announcements";
-import { PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA } from "./peers";
+import { PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_CERTSTORE, PEER_CAPABILITY_GATEWAY_DATA } from "./peers";
 
 const NOW = Date.now();
 const ISO_NOW = new Date(NOW).toISOString();
@@ -201,7 +201,7 @@ describe("GatewayAnnouncements", () => {
         expect(h.onChange).toHaveBeenCalledTimes(3);
     });
 
-    it("rejects snapshots from ineligible peers", () => {
+    it("rejects snapshots from offline or gateway-incapable peers", () => {
         const oldPeer = makePeer("node-old", { capabilities: [PEER_CAPABILITY_GATEWAY_DATA] });
         const missing = makePeer("node-missing", { descriptor: "none" });
         const forged = makePeer("node-forged", { descriptor: "forged" });
@@ -209,13 +209,22 @@ describe("GatewayAnnouncements", () => {
         const offline = makePeer("node-offline");
         const h = harness([oldPeer, missing, forged, expired, offline], ["node-old", "node-missing", "node-forged", "node-expired"]);
         const announcement = snapshot();
-        for (const nodeId of ["node-old", "node-missing", "node-forged", "node-expired", "node-offline", "unknown"]) {
+        for (const nodeId of ["node-old", "node-offline", "unknown"]) {
             expect(h.service.handlePeerSnapshot(nodeId, { routes: [announcement] }), nodeId).toEqual({
                 accepted: 0,
                 stored: false,
                 reason: "peer-not-eligible",
             });
             expect(h.service.getPeerSnapshot(nodeId)).toBeUndefined();
+        }
+        for (const nodeId of ["node-missing", "node-forged", "node-expired"]) {
+            expect(h.service.handlePeerSnapshot(nodeId, { routes: [announcement] }), nodeId).toEqual({
+                accepted: 1,
+                stored: true,
+            });
+            expect(h.service.getPeerSnapshot(nodeId)).toBeDefined();
+            expect(h.service.isPeerEligible(nodeId)).toBe(false);
+            h.service.clearPeer(nodeId);
         }
         expect(h.service.isPeerEligible("node-offline")).toBe(false);
         expect(h.service.getPeerGatewayStatus("node-old").missingCapabilities).toEqual([PEER_CAPABILITY_GATEWAY]);
@@ -347,5 +356,104 @@ describe("GatewayAnnouncements", () => {
             endpoint: "node-c",
         });
         expect(() => h.service.resolveJoinAnnouncement("route-1")).toThrow(/announcements for gateway route route-1 disagree/);
+    });
+
+    it("excludes peers without gateway-certstore-v1 from shared ACME/static routes", () => {
+        const legacy = makePeer("node-legacy", {
+            name: "Legacy",
+            capabilities: [PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA],
+        });
+        const capable = makePeer("node-capable", {
+            name: "Capable",
+            capabilities: [PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA, PEER_CAPABILITY_GATEWAY_CERTSTORE],
+        });
+        const h = harness([legacy, capable]);
+        const acmeAnnouncement = snapshot("route-acme", { tlsMode: "acme" }, 2);
+        const plainAnnouncement = snapshot("route-plain", { tlsMode: "none", hostnames: ["plain.example.com"] }, 1);
+        h.service.handlePeerSnapshot("node-legacy", { routes: [acmeAnnouncement, plainAnnouncement], endpoint: "node-legacy" });
+        h.service.handlePeerSnapshot("node-capable", { routes: [acmeAnnouncement], endpoint: "node-capable" });
+        const local = route({ id: "route-acme", tlsMode: "acme", hostnames: ["app.example.com"] });
+        expect(h.service.isRouteShared(local)).toBe(true);
+        expect(h.service.deriveEntry(local, 1)).toEqual({
+            localWeight: 1,
+            peers: [{ nodeId: "node-capable", weight: 2 }],
+        });
+        expect(h.service.resolveJoinAnnouncement("route-acme")).toEqual(acmeAnnouncement);
+
+        const plain = route({ id: "route-plain", tlsMode: "none", hostnames: ["plain.example.com"] });
+        expect(h.service.deriveEntry(plain, 1)).toEqual({
+            localWeight: 1,
+            peers: [{ nodeId: "node-legacy", weight: 1 }],
+        });
+
+        const remoteAcme = h.service.getRemoteRoutes([local]).filter((entry) => entry.id === "route-acme");
+        const fromLegacy = remoteAcme.find((entry) => entry.peerNodeId === "node-legacy");
+        const fromCapable = remoteAcme.find((entry) => entry.peerNodeId === "node-capable");
+        expect(fromLegacy).toMatchObject({ eligible: false, joinable: false });
+        expect(fromCapable).toMatchObject({ eligible: true });
+
+        const warnings = h.service.getWarnings([local]);
+        expect(warnings).toEqual(
+            expect.arrayContaining([expect.objectContaining({ code: "peer-missing-certstore-capability", peerNodeId: "node-legacy" })]),
+        );
+        expect(
+            warnings.some((warning) => warning.code === "peer-missing-certstore-capability" && warning.peerNodeId === "node-capable"),
+        ).toBe(false);
+    });
+
+    it("stores snapshots from capable peers before their descriptor arrives and activates them later", () => {
+        const row = makePeer("node-b", { name: "Node B", descriptor: "valid" });
+        const validGatewayData = row.gateway_data;
+        row.gateway_data = null;
+        const h = harness([row]);
+        const announcement = snapshot("route-1", { tlsMode: "none" }, 2);
+        expect(h.service.handlePeerSnapshot("node-b", { routes: [announcement], endpoint: "node-b" })).toEqual({
+            accepted: 1,
+            stored: true,
+        });
+        expect(h.service.getPeerSnapshot("node-b")?.routes).toHaveLength(1);
+        const local = route({ id: "route-1", tlsMode: "none" });
+        expect(h.service.isPeerEligible("node-b")).toBe(false);
+        expect(h.service.isRouteShared(local)).toBe(false);
+        expect(h.service.deriveEntry(local, 1)).toBeUndefined();
+        expect(h.service.getRemoteRoutes([local])[0]).toMatchObject({ eligible: false, joinable: false });
+        expect(() => h.service.resolveJoinAnnouncement("route-1")).toThrow(/No online peer announces gateway route route-1/);
+
+        // A later descriptor refresh activates the already stored snapshot.
+        row.gateway_data = validGatewayData;
+        expect(h.service.isPeerEligible("node-b")).toBe(true);
+        expect(h.service.isRouteShared(local)).toBe(true);
+        expect(h.service.deriveEntry(local, 1)).toEqual({
+            localWeight: 1,
+            peers: [{ nodeId: "node-b", weight: 2 }],
+        });
+        expect(h.service.getRemoteRoutes([])[0]).toMatchObject({ eligible: true, joinable: true, hasLocalRow: false });
+        expect(h.service.resolveJoinAnnouncement("route-1")).toEqual(announcement);
+    });
+
+    it("accepts snapshots from peers with invalid descriptors but still rejects offline or incapable peers", () => {
+        const forged = makePeer("node-forged", { descriptor: "forged" });
+        const forgedHarness = harness([forged]);
+        const forgedAnnouncement = snapshot("route-forged", { hostnames: ["forged.example.com"] }, 1);
+        expect(forgedHarness.service.handlePeerSnapshot("node-forged", { routes: [forgedAnnouncement], endpoint: "node-forged" })).toEqual({
+            accepted: 1,
+            stored: true,
+        });
+        expect(forgedHarness.service.isPeerEligible("node-forged")).toBe(false);
+        expect(forgedHarness.service.getPeerSnapshot("node-forged")?.routes).toHaveLength(1);
+        expect(forgedHarness.service.getRemoteRoutes([])[0]).toMatchObject({ eligible: false, joinable: false });
+
+        const offline = harness([makePeer("node-b")], []);
+        expect(offline.service.handlePeerSnapshot("node-b", { routes: [snapshot("route-offline")], endpoint: "node-b" })).toEqual({
+            accepted: 0,
+            stored: false,
+            reason: "peer-not-eligible",
+        });
+        const incapable = harness([makePeer("node-old", { capabilities: [] })]);
+        expect(incapable.service.handlePeerSnapshot("node-old", { routes: [snapshot("route-old")], endpoint: "node-old" })).toEqual({
+            accepted: 0,
+            stored: false,
+            reason: "peer-not-eligible",
+        });
     });
 });

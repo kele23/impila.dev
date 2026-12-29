@@ -153,6 +153,8 @@ function tlsLabel(mode: GatewayTlsMode): string {
             return t("stacks.balancing.options.tlsExternal");
         case "acme":
             return t("stacks.balancing.options.tlsAcme");
+        case "static":
+            return t("stacks.balancing.options.tlsStatic");
         case "none":
             return t("stacks.balancing.options.tlsNone");
         default:

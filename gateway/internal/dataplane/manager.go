@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -192,6 +193,56 @@ func (m *Manager) Addrs() (udp, ws string) {
 	return udp, ws
 }
 
+// udpListenNetwork chooses the UDP network and bind address for the QUIC
+// listener. An empty host means the IPv4 wildcard (0.0.0.0) on udp4, so IPv4
+// peers always work and the listener never ends up on the IPv6 wildcard
+// ([::]) where sends to IPv4 peers can fail with "network is unreachable".
+func udpListenNetwork(addr string) (network, bind string) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "udp4", addr
+	}
+	if host == "" {
+		return "udp4", net.JoinHostPort("0.0.0.0", port)
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if ip.To4() != nil && !strings.Contains(host, ":") {
+			return "udp4", addr
+		}
+		return "udp6", addr
+	}
+	return "udp4", addr
+}
+
+// InvalidatePeerConnection detaches and closes the current connection to
+// peerID (if any), stops its idle/retry timers and leaves the peer idle (or
+// connecting if a dial is already in progress) so the next OpenStream dials a
+// fresh connection. It is used when a transport-level failure indicates that
+// the cached connection is stale, for example after the peer restarted or a
+// response-header timeout. Dialing state is intentionally preserved so
+// concurrent waiters on an in-flight dial keep working.
+func (m *Manager) InvalidatePeerConnection(peerID string) {
+	p := m.peerByID(peerID)
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	conn := p.conn
+	p.conn = nil
+	if !p.closed {
+		if p.dialing {
+			p.state = "connecting"
+		} else {
+			p.state = "idle"
+		}
+	}
+	p.stopTimersLocked()
+	p.mu.Unlock()
+	if conn != nil {
+		conn.close()
+	}
+}
+
 // Configure validates cfg and applies it to the manager. It is idempotent and
 // only rebinds listeners whose listen address changed; existing peer objects
 // and connections are preserved across reloads.
@@ -213,7 +264,8 @@ func (m *Manager) Configure(cfg *Config) error {
 	var newQL *quic.Listener
 	var newPC net.PacketConn
 	if udpChanged {
-		pc, err := net.ListenPacket("udp", rt.udpListen)
+		udpNetwork, udpBind := udpListenNetwork(rt.udpListen)
+		pc, err := net.ListenPacket(udpNetwork, udpBind)
 		if err != nil {
 			m.mu.Unlock()
 			return fmt.Errorf("binding QUIC listener on %s: %w", rt.udpListen, err)

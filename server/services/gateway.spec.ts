@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -13,20 +14,29 @@ import {
     type GatewayTarget,
 } from "../../common/gateway";
 import { Database } from "../db/database";
-import { GatewayRouteRepository, NodeIdentityRepository, PeerRepository } from "../db/repositories";
+import {
+    CertLockRepository,
+    CertStoreRepository,
+    GatewayRouteRepository,
+    NodeIdentityRepository,
+    PeerRepository,
+} from "../db/repositories";
 import { generateNodeKeys, issueGatewayCredential, verifyGatewayCredential } from "../peer/crypto";
 import { NodeIdentityService } from "./node-identity";
 import { PeerService, PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA, type PeerStatus } from "./peers";
 import { ValidationError } from "../util";
 import type { CommandResult } from "./commands";
 import { GatewayService, type GatewayPeerTransport, type GatewayServiceOptions } from "./gateway";
+import { CertStoreService } from "./cert-store";
 import type { GatewayConfigEntry } from "./gateway-config";
 import { getGatewaySettings } from "./gateway-settings";
 import {
     renderGatewayCompose,
+    type GatewayComposeOptions,
     type GatewayConfigValidation,
     type GatewayContainerInfo,
     type GatewayRuntime,
+    type GatewayStaticCertificateFile,
     type GatewayUpstreamCounters,
 } from "./gateway-stack";
 import type { DiscoverRouteTargetsInput, RouteTargetSelection } from "./gateway-targets";
@@ -73,6 +83,9 @@ class FakeRuntime implements GatewayRuntime {
     reloadError: Error | null = null;
     dataPlane: GatewayDataPlaneStatus | null = null;
     dataPlaneError: Error | null = null;
+    staticFiles = new Map<string, { certificatePem: string; privateKeyPem: string }>();
+    staticWrites = 0;
+    staticPrunes = 0;
 
     constructor(stackDir: string) {
         this.stackDir = stackDir;
@@ -115,6 +128,7 @@ class FakeRuntime implements GatewayRuntime {
             dataWsPort?: number | null;
         },
         version: string,
+        options?: GatewayComposeOptions,
     ): boolean {
         this.calls.push("writeCompose");
         if (settings.httpPort === null || settings.httpsPort === null) {
@@ -129,11 +143,34 @@ class FakeRuntime implements GatewayRuntime {
             dnsServers: settings.dnsServers,
             dataUdpPort: settings.dataUdpPort ?? null,
             dataWsPort: settings.dataWsPort ?? null,
+            ...(options?.extraHosts ? { extraHosts: options.extraHosts } : {}),
         });
         const changed = this.compose !== content;
         this.compose = content;
         this.stackPresent = true;
         return changed;
+    }
+    writeStaticCertificates(files: readonly GatewayStaticCertificateFile[]): boolean {
+        let changed = false;
+        for (const file of files) {
+            const previous = this.staticFiles.get(file.routeId);
+            const next = { certificatePem: file.certificatePem, privateKeyPem: file.privateKeyPem };
+            if (!previous || previous.certificatePem !== next.certificatePem || previous.privateKeyPem !== next.privateKeyPem) {
+                this.staticFiles.set(file.routeId, next);
+                changed = true;
+                this.staticWrites += 1;
+            }
+        }
+        return changed;
+    }
+    pruneStaticCertificates(activeRouteIds: readonly string[]): void {
+        const active = new Set(activeRouteIds);
+        for (const routeId of Array.from(this.staticFiles.keys())) {
+            if (!active.has(routeId)) {
+                this.staticFiles.delete(routeId);
+                this.staticPrunes += 1;
+            }
+        }
     }
     async getContainer(): Promise<GatewayContainerInfo | null> {
         return this.container;
@@ -253,6 +290,35 @@ function entryForAllRoutes() {
     return { localWeight: 1, peers: [] };
 }
 
+function makeCert(hostnames: string[], days = 30): { certificatePem: string; privateKeyPem: string } {
+    const dir = mkdtempSync(path.join(tmpdir(), "impila-gateway-cert-"));
+    tempDirs.push(dir);
+    const keyPath = path.join(dir, "key.pem");
+    const certPath = path.join(dir, "cert.pem");
+    execFileSync(
+        "openssl",
+        [
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            keyPath,
+            "-out",
+            certPath,
+            "-subj",
+            "/CN=" + hostnames[0],
+            "-days",
+            String(days),
+            "-addext",
+            "subjectAltName=" + hostnames.map((host) => "DNS:" + host).join(","),
+        ],
+        { stdio: "pipe" },
+    );
+    return { certificatePem: readFileSync(certPath, "utf8"), privateKeyPem: readFileSync(keyPath, "utf8") };
+}
+
 function createHarness(
     options: {
         inventory?: PortInventorySnapshot;
@@ -278,6 +344,11 @@ function createHarness(
     const repo = new GatewayRouteRepository(db);
     const identity = options.identity ?? new NodeIdentityService(new NodeIdentityRepository(db));
     const peerService = options.peers ?? new PeerService(new PeerRepository(db));
+    const certStore = new CertStoreService({
+        storeRepo: new CertStoreRepository(db),
+        lockRepo: new CertLockRepository(db),
+        nodeId: () => identity.getLocalInfo().nodeId,
+    });
     const settingsFake = new FakeSettings();
     const runtime = new FakeRuntime(path.join(stacksDir, GATEWAY_STACK_NAME));
     const state = {
@@ -318,10 +389,11 @@ function createHarness(
         identity,
         peers: peerService,
         peerManager: options.peerManager,
+        certStore,
         entryInfo: options.entryInfo,
         onLocalGatewayInfoChange: options.onLocalGatewayInfoChange,
     });
-    return { root, stacksDir, appDir, db, repo, settingsFake, runtime, state, service, stackService, identity, peerService };
+    return { root, stacksDir, appDir, db, repo, settingsFake, runtime, state, service, stackService, identity, peerService, certStore };
 }
 
 function webDiscovery(): RouteTargetSelection {
@@ -405,7 +477,7 @@ describe("GatewayService", () => {
             healthIntervalMs: 5000,
             healthTimeoutMs: 2000,
             algorithm: "least_conn",
-            tlsMode: "none",
+            tlsMode: "acme",
             enabled: true,
         });
     });
@@ -420,7 +492,7 @@ describe("GatewayService", () => {
             [{ ...ROUTE_DEFAULTS, stack: GATEWAY_STACK_NAME }, /managed gateway stack cannot be balanced/],
             [{ ...ROUTE_DEFAULTS, stack: "missing" }, /Stack not found/],
             [{ ...ROUTE_DEFAULTS, tlsMode: "acme" }, /ports 80 and 443/],
-            [{ ...ROUTE_DEFAULTS, tlsMode: "static" }, /not supported yet/],
+            [{ ...ROUTE_DEFAULTS, tlsMode: "static" }, /staticCertificate is required/],
             [{ ...ROUTE_DEFAULTS, ingressMode: "port", hostnames: [], tlsMode: "acme" }, /Port ingress supports only/],
             [{ ...ROUTE_DEFAULTS, healthPath: "health" }, /healthPath/],
             [{ ...ROUTE_DEFAULTS, healthTimeoutMs: 9000 }, /must not exceed/],
@@ -694,6 +766,8 @@ describe("GatewayService", () => {
                     },
                 ],
             },
+            disable_storage_check: true,
+            disable_storage_clean: true,
         });
         expect(config.apps.http.servers["https-443"].automatic_https).toBeUndefined();
         expect(h.runtime.compose).toContain("dns:");
@@ -952,8 +1026,10 @@ describe("GatewayService announcements and join flow", () => {
         const route = await h.service.saveRoute(ROUTE_DEFAULTS);
         const localNodeId = h.identity.getIdentity().node_id;
 
-        expect(peerManager.broadcasts).toHaveLength(1);
-        expect(peerManager.broadcasts[0].event).toBe(GATEWAY_ANNOUNCE_EVENT);
+        // One broadcast when the snapshot changes and one when the local descriptor becomes available.
+        expect(peerManager.broadcasts).toHaveLength(2);
+        expect(peerManager.broadcasts.every((entry) => entry.event === GATEWAY_ANNOUNCE_EVENT)).toBe(true);
+        expect(peerManager.broadcasts[1].args[0]).toEqual(peerManager.broadcasts[0].args[0]);
         const localSnapshot = peerManager.broadcasts[0].args[0] as GatewayAnnouncementSnapshot;
         expect(localSnapshot.endpoint).toBe(localNodeId);
         expect(localSnapshot.routes).toEqual([
@@ -1327,5 +1403,199 @@ describe("GatewayService announcements and join flow", () => {
         } finally {
             await h.service.stop();
         }
+    });
+
+    it("stores announcements before a peer descriptor arrives and includes them after handlePeerChanged", async () => {
+        const peerManager = fakePeerManager();
+        const h = createHarness({ peerManager: peerManager.manager, eventDebounceMs: 5 });
+        h.state.discovery.set("web", webDiscovery());
+        const peer = addGatewayPeer(h, "node-peer", { descriptor: false });
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        expect(
+            h.service.receivePeerAnnouncements("node-peer", {
+                routes: [announcementFor(route.id, {}, 2)],
+                endpoint: "node-peer",
+            }),
+        ).toEqual({ accepted: 1, stored: true });
+
+        let overview = await h.service.getOverview();
+        expect(overview.remoteRoutes).toEqual([expect.objectContaining({ peerNodeId: "node-peer", eligible: false, joinable: false })]);
+        expect(overview.routes[0].participants.find((participant) => participant.nodeId === "node-peer")?.weight).toBe(0);
+
+        new PeerRepository(h.db).update("node-peer", {
+            gatewayData: JSON.stringify(peer.descriptor),
+            updatedAt: new Date().toISOString(),
+        });
+        peerManager.calls.length = 0;
+        h.service.handlePeerChanged("node-peer");
+        expect(peerManager.calls.some((call) => call.nodeId === "node-peer" && call.event === GATEWAY_ANNOUNCE_EVENT)).toBe(true);
+        await h.service.reconcile();
+        expect(JSON.parse(h.runtime.config ?? "{}").apps?.impila?.routes?.[0]?.id).toBe(route.id);
+
+        overview = await h.service.getOverview();
+        expect(overview.remoteRoutes[0]).toMatchObject({ peerNodeId: "node-peer", eligible: true, joinable: false });
+        expect(overview.routes[0].participants.find((participant) => participant.nodeId === "node-peer")).toMatchObject({
+            weight: 2,
+            online: true,
+            capability: true,
+        });
+        expect(overview.warnings).toEqual([]);
+    });
+
+    it("re-broadcasts the local snapshot when the descriptor changes even if the snapshot is unchanged", async () => {
+        const peerManager = fakePeerManager();
+        const h = createHarness({ peerManager: peerManager.manager });
+        h.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(h, "node-peer");
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        expect(peerManager.broadcasts).toHaveLength(2);
+        const broadcastSnapshot = peerManager.broadcasts[1].args[0] as GatewayAnnouncementSnapshot;
+        expect(broadcastSnapshot.routes[0]?.id).toBe(route.id);
+        expect(peerManager.broadcasts[1].args[0]).toEqual(peerManager.broadcasts[0].args[0]);
+        peerManager.broadcasts.length = 0;
+        await h.service.reconcile();
+        expect(peerManager.broadcasts).toEqual([]);
+    });
+
+    it("emits the shared certificate store and host-gateway only for the Impila gateway image", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        const route = await h.service.saveRoute({
+            stack: "app",
+            service: "web",
+            targetPort: 3000,
+            ingressMode: "hostname",
+            hostnames: ["app.example.com"],
+        });
+        expect(route.tlsMode).toBe("acme");
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.storage).toEqual({
+            module: "impila_certstore",
+            api_url: "http://host.docker.internal:5001/api/internal/gateway/certstore",
+            token: h.identity.getOrCreateGatewayInternalToken(),
+            cache_dir: "/data/certmagic",
+            request_timeout_ms: 10000,
+            lock_ttl_ms: 60000,
+        });
+        expect(config.apps.tls.disable_storage_check).toBe(true);
+        expect(config.apps.tls.disable_storage_clean).toBe(true);
+        expect(h.runtime.compose).toContain("host.docker.internal:host-gateway");
+
+        await h.service.saveSettings({ image: GATEWAY_UPSTREAM_IMAGE });
+        const upstreamConfig = JSON.parse(h.runtime.config ?? "{}");
+        expect(upstreamConfig.storage).toBeUndefined();
+        expect(upstreamConfig.apps.tls.disable_storage_check).toBeUndefined();
+        expect(upstreamConfig.apps.tls.disable_storage_clean).toBeUndefined();
+        expect(upstreamConfig.apps.tls.automation.policies).toHaveLength(1);
+        expect(h.runtime.compose ?? "").not.toContain("host.docker.internal");
+    });
+
+    it("saves, validates, switches and deletes static TLS routes with certificate store files", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        const cert = makeCert(["app.example.com"]);
+        const route = await h.service.saveRoute({
+            ...ROUTE_DEFAULTS,
+            tlsMode: "static",
+            staticCertificate: { certificatePem: cert.certificatePem, privateKeyPem: cert.privateKeyPem },
+        });
+        expect(route.tlsMode).toBe("static");
+        expect(route.tlsCertRef).toBe(route.id);
+        const stored = await h.certStore.loadStaticCertificate(route.id);
+        expect(stored?.certificatePem).toContain("BEGIN CERTIFICATE");
+        expect(stored?.privateKeyPem).toContain("PRIVATE KEY");
+        expect(h.runtime.staticFiles.get(route.id)?.certificatePem).toContain("BEGIN CERTIFICATE");
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.tls.certificates.load_files).toEqual([
+            { certificate: "/etc/caddy/static/" + route.id + ".crt", key: "/etc/caddy/static/" + route.id + ".key" },
+        ]);
+        expect(config.apps.tls.disable_storage_check).toBe(true);
+        expect(config.apps.tls.disable_storage_clean).toBe(true);
+        expect(config.apps.http.servers["https-443"].routes[0].match).toEqual([{ host: ["app.example.com"] }]);
+        expect(h.runtime.compose).toContain("host.docker.internal:host-gateway");
+
+        const wrongHost = makeCert(["other.example.com"]);
+        await expect(
+            h.service.saveRoute({
+                ...ROUTE_DEFAULTS,
+                id: route.id,
+                tlsMode: "static",
+                staticCertificate: { certificatePem: wrongHost.certificatePem, privateKeyPem: wrongHost.privateKeyPem },
+            }),
+        ).rejects.toThrow(/does not cover/);
+        await expect(
+            h.service.saveRoute({
+                ...ROUTE_DEFAULTS,
+                id: route.id,
+                tlsMode: "static",
+                staticCertificate: { certificatePem: cert.certificatePem, privateKeyPem: wrongHost.privateKeyPem },
+            }),
+        ).rejects.toThrow(/does not match/);
+        await expect(
+            h.service.saveRoute({
+                ...ROUTE_DEFAULTS,
+                service: "api",
+                targetPort: 4000,
+                hostnames: ["missing.example.com"],
+                tlsMode: "static",
+            }),
+        ).rejects.toThrow(/staticCertificate is required/);
+        await expect(
+            h.service.saveRoute({ ...ROUTE_DEFAULTS, id: route.id, ingressMode: "port", hostnames: [], tlsMode: "static" }),
+        ).rejects.toThrow(/Port ingress supports only/);
+        await expect(
+            h.service.saveRoute({
+                ...ROUTE_DEFAULTS,
+                id: route.id,
+                tlsMode: "none",
+                staticCertificate: { certificatePem: cert.certificatePem, privateKeyPem: cert.privateKeyPem },
+            }),
+        ).rejects.toThrow(/requires tlsMode static/);
+
+        const switched = await h.service.saveRoute({ ...ROUTE_DEFAULTS, id: route.id, tlsMode: "acme" });
+        expect(switched.tlsMode).toBe("acme");
+        expect(switched.tlsCertRef).toBeNull();
+        expect(await h.certStore.loadStaticCertificate(route.id)).toBeNull();
+        expect(h.runtime.staticFiles.has(route.id)).toBe(false);
+
+        const secondCert = makeCert(["api.example.com"]);
+        const second = await h.service.saveRoute({
+            ...ROUTE_DEFAULTS,
+            service: "api",
+            targetPort: 4000,
+            hostnames: ["api.example.com"],
+            tlsMode: "static",
+            staticCertificate: { certificatePem: secondCert.certificatePem, privateKeyPem: secondCert.privateKeyPem },
+        });
+        expect(h.runtime.staticFiles.has(second.id)).toBe(true);
+        await h.service.deleteRoute(second.id, "app");
+        expect(await h.certStore.loadStaticCertificate(second.id)).toBeNull();
+        expect(h.runtime.staticFiles.has(second.id)).toBe(false);
+    });
+
+    it("reports ACME and static certificate inventory and expiry warnings in the overview", async () => {
+        const h = createHarness();
+        const cert = makeCert(["app.example.com"]);
+        await h.certStore.store("certificates/issuer/app.example.com/app.example.com.crt", Buffer.from(cert.certificatePem));
+        await h.certStore.store("certificates/issuer/bad.example.com/bad.example.com.crt", Buffer.from("corrupt"));
+        await h.certStore.saveStaticCertificate("route-demo", cert.certificatePem, cert.privateKeyPem);
+        const overview = await h.service.getOverview();
+        expect(overview.certificates).toHaveLength(2);
+        expect(overview.certificates.map((entry) => entry.source).sort()).toEqual(["acme", "static"]);
+        const localNodeId = h.identity.getLocalInfo().nodeId;
+        for (const entry of overview.certificates) {
+            expect(entry.hostnames).toEqual(["app.example.com"]);
+            expect(entry.holders).toEqual([localNodeId]);
+            expect(entry.shared).toBe(false);
+            expect(Number.isFinite(Date.parse(entry.notBefore))).toBe(true);
+            expect(Number.isFinite(Date.parse(entry.notAfter))).toBe(true);
+        }
+        expect(overview.warnings).toEqual([]);
+
+        const short = makeCert(["short.example.com"], 1);
+        await h.certStore.store("certificates/issuer/short.example.com/short.example.com.crt", Buffer.from(short.certificatePem));
+        const withShort = await h.service.getOverview();
+        expect(withShort.certificates).toHaveLength(3);
+        expect(withShort.warnings).toEqual([expect.objectContaining({ code: "certificate-expiring" })]);
     });
 });

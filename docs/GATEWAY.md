@@ -7,12 +7,13 @@ enabling a route adds it to a per-node managed Caddy stack that Impila creates a
 reconciles.
 
 The custom Impila gateway image ships the multi-node data-plane module (peer
-credentials, QUIC/WebSocket data connections, the Caddy `impila_peer` transport
-and `/impila/status`). Phase 2b adds route announcements, joining a hostname route
-announced by a paired node and symmetric entry across every node that joined the
-same route id with the same hostname set. Shared TLS certificate storage and
-balancer-aware moves remain later phases (see `plans/gateway.md` and
-`plans/gateway-tls.md`).
+credentials, QUIC/WebSocket data connections, the Caddy `impila_peer` transport,
+the `impila_certstore` Caddy storage module and `/impila/status`). It supports
+route announcements, joining a hostname route announced by a paired node,
+symmetric entry across every node that joined the same route id with the same
+hostname set, the replicated shared certificate store (B4) and BYO static
+certificates. Balancer-aware moves remain a later phase (see `plans/gateway.md`
+and `plans/gateway-tls.md`).
 
 ## Enabling balancing
 
@@ -185,31 +186,132 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
 
 ## TLS
 
-TLS is per route (v1, single node):
+TLS is configured per route:
 
 - `none`: plain HTTP on the shared listener (or the dedicated port).
 - `external`: TLS is terminated by an existing proxy/load balancer that forwards
   plain HTTP to Impila; use this when 80/443 are already owned by that proxy.
-- `acme`: Caddy obtains and renews certificates through ACME (HTTP-01 by default;
-  TLS-ALPN-01 unless disabled) using Caddy's automatic HTTPS on the HTTPS listener.
-  This requires the hostname to resolve to this node and the gateway to listen on
-  host ports 80 and 443. By default Caddy uses the public ACME directory; set
-  `acmeDirectory` and `acmeTrustedRootPem` (and optionally disable TLS-ALPN) to use a
-  private CA such as step-ca. The trusted root PEM is written to
-  `caddy/acme-root.pem` in the gateway stack and mounted read-only into the
-  container. Multiple entry nodes share hostname routes through route
-  announcements, but shared certificate storage (B4) is still phase 2c: until then
-  each entry node manages its own certificates.
-- Port-mode routes accept only `none` and `external` in v1. `static` (bring your own
-  certificate) is rejected until phase 2c.
+- `acme` (default for hostname routes): Caddy obtains and renews certificates through
+  ACME (HTTP-01 by default; TLS-ALPN-01 unless disabled) using Caddy's automatic
+  HTTPS on the HTTPS listener. This requires the gateway to listen on host ports 80
+  and 443. With the custom Impila gateway image, the ACME certificate store is the
+  replicated shared store below, so certmagic's distributed solver issues one
+  certificate per hostname set for the whole mesh: any entry node can issue and any
+  entry node answers HTTP-01/TLS-ALPN challenges from the shared store. By default
+  Caddy uses the public ACME directory; set `acmeDirectory` and
+  `acmeTrustedRootPem` (and optionally disable TLS-ALPN) to use a private CA such as
+  step-ca. The trusted root PEM is written to `caddy/acme-root.pem` in the gateway
+  stack and mounted read-only into the container. Each hostname must resolve to the
+  entry nodes and ports 80/443 must reach the gateway containers.
+- `static` (hostname routes only): bring your own certificate. Pass
+  `staticCertificate: { certificatePem, privateKeyPem }` when saving the route (WS,
+  MCP `gateway_save_route` or `saveGatewayRoute`). Impila validates that both PEMs
+  parse, the private key matches the certificate, the certificate is not expired and
+  it covers every route hostname (SAN DNS names or CN; a single-label wildcard such
+  as `*.example.com` matches one label). The certificate and key are stored in the
+  replicated certificate store under `impila_static/<routeId>/cert.pem` and
+  `key.pem`, and `tlsCertRef` is set to the route id. When rendering, Impila writes
+  `<stack>/caddy/static/<routeId>.crt` and `.key` with mode `0600` and adds
+  `apps.tls.certificates.load_files` entries for
+  `/etc/caddy/static/<routeId>.crt` / `.key`; Caddy then skips automatic ACME for
+  those subjects. Removing a static route or switching its TLS mode deletes the
+  stored certificate and prunes the rendered files. Static is rejected for port-mode
+  routes. Updating an existing static route without a new `staticCertificate` keeps
+  the stored certificate and revalidates it against the current hostnames.
+- Port-mode routes accept only `none` and `external`. Existing stored rows keep
+  their stored TLS mode; only new/updated routes without an explicit `tlsMode` use
+  the defaults above (hostname to `acme`, port to `none`).
+
+## Shared certificate store (B4)
+
+- **Replicated store.** The node SQLite database (migration v12) holds `cert_store`
+  (`key`, `value`, `version`, `writer`, `updated_at`, `tombstone`) and
+  `cert_lock` (`name`, `owner`, `expires_at`, `updated_at`). Every store bumps
+  the key's monotonic version (writer nodeId breaks ties) and every delete writes a
+  tombstone; directory deletes also tombstone descendants and hide older entries.
+  Tombstones are pruned after 24h.
+- **Membership and replication.** Paired peers take part when they are online and
+  advertise `gateway-certstore-v1` in the peer tunnel info frame. Certificate-store
+  peer events (`gatewayCertStorePut`, `gatewayCertStoreGet`, `gatewayCertStoreList`,
+  `gatewayCertStoreSync`, `gatewayCertLock`) require the peer `admin` scope.
+  `Store` pushes to reachable members and waits bounded acks (1.5s default);
+  `Load`/`Exists`/`List`/`Stat` read through to reachable members on a local miss
+  (bounded ~1s) and persist merged newer entries. Anti-entropy digests run when a
+  peer tunnel becomes ready and every 60s, exchanging newer records and lock rows so
+  partitions converge on reconnect. Values are never logged (keys only).
+- **Locks.** Lease locks are owned by the local node id (one gateway per node) with
+  `lock_ttl_ms` (60s default). `acquire`, `renew` (heartbeat; `lease` is an alias) and
+  `release` replicate to reachable members; expired locks can be taken over and
+  renewing an expired or lost lease fails. Expired locks are cleaned up locally.
+  There is no quorum/fencing: during a partition two nodes can briefly hold the same
+  lock and issue duplicate certificates (rare); lock rows converge by
+  `updatedAt`/expiry/owner after heal.
+- **Shared routes and capability gating.** Shared ACME/static hostname routes require
+  every participant peer to advertise `gateway-certstore-v1`. Peers lacking it are
+  excluded from the shared entry (the route still works locally) and the overview
+  `warnings` includes `peer-missing-certstore-capability`; joining an ACME/static
+  announcement from such a peer is rejected.
+- **Internal gateway API.** The gateway talks to
+  `POST http://host.docker.internal:<impila httpPort>/api/internal/gateway/certstore`
+  (Impila default port 5001) with `Authorization: Bearer <token>`. The token is a
+  random 32-byte base64url secret stored in `node_identity.gateway_internal_token`,
+  generated lazily and stable across restarts; it is written only to the gateway
+  `caddy.json` and never exposed to browsers or logs. Compose adds
+  `extra_hosts: ["host.docker.internal:host-gateway"]` for the Impila gateway image
+  (containers on Linux need it to reach the host). Requests and responses are JSON
+  with base64url values (`store`, `load`, `delete`, `exists`, `list`, `stat`, `lock`,
+  `renew`, `lease`, `unlock`); errors are HTTP 4xx/5xx with
+  `{"ok":false,"error":"..."}` (400 malformed, 401 unauthorized, 403 forbidden, 404
+  missing, 409 `locked`/`lost`). No browser session is required; only the bearer
+  token authenticates the caller. A missing or wrong token returns 401.
+- **ACL.** Keys under `acme/...` (ACME account/challenge material) are allowed;
+  `certificates/<issuer>/<domain>/...` only when `<domain>` is an enabled hostname of
+  a gateway route on this node (including joined/shared routes);
+  `impila_static/<routeId>/...` only for existing route ids. Absolute paths,
+  backslashes, empty, `.` or `..` segments, and other prefixes are rejected. List
+  prefixes are limited to `acme`/`certificates` and returned keys are filtered by the
+  same ACL. Lock names are validated (no traversal) but are not secret.
+- **Caddy storage module.** When the image is the Impila gateway image and TLS needs
+  the store (any hostname `acme`/`static` route, or an emitted Impila data-plane
+  app), `caddy.json` gets the global storage config
+  `{"module":"impila_certstore","api_url":"http://host.docker.internal:<httpPort>/api/internal/gateway/certstore","token":"...","cache_dir":"/data/certmagic","request_timeout_ms":10000,"lock_ttl_ms":60000}`
+  and sets `apps.tls.disable_storage_clean = true` (plus the harmless
+  `apps.tls.disable_storage_check = true`). `disable_storage_clean` is required:
+  Caddy 2.11.9 does not propagate `disable_storage_check` to per-automation-policy
+  certmagic configs and storage maintenance would write `last_clean.json` outside
+  the ACL; the Go module also handles the self-check key (`rw_test_*`),
+  `last_clean.json` and `instance.uuid` locally, while the ACL keeps rejecting
+  `rw_test_*`. With the upstream
+  `caddy:2.11.9-alpine` image no storage config or `host-gateway` entry is emitted.
+  The Go module caches reads under `/data/certmagic` so cached certificates keep
+  serving while Impila is down; stores and locks fail during the outage and catch up
+  on restart.
+- **Certificate inventory.** The gateway overview includes
+  `certificates: [{hostnames, issuer, notBefore, notAfter, source: "acme"|"static", holders: [nodeId...], shared}]`
+  computed from `certificates/*/*.crt` and `impila_static/*/cert.pem` entries in the
+  store (parsed with Node's X509; corrupt entries are skipped). `holders` lists the
+  local node plus online store members; `shared` is true when more than one node
+  holds a copy. Overview `warnings` add `certificate-expiring` (expires within 7
+  days) and `certificate-expired`.
+- **Security and limitations.** Store values, including leaf private keys and ACME
+  account keys, live unencrypted in Impila's SQLite database under the data
+  directory and replicate over the existing encrypted peer tunnel. Leaf private keys
+  necessarily exist on every member gateway; revoking a peer does not retract keys
+  already replicated; reissue affected certificates after a security incident.
+  `rw_test_*` keys stay forbidden. DNS-01 provider modules are not included (HTTP-01
+  / TLS-ALPN or static certificates only), DNS records are not managed by Impila,
+  and HSTS / trusted-proxy configuration is not emitted yet. The bearer token is
+  only as protected as the read-only `caddy.json` mount and the data directory
+  permissions.
 
 ## Limits in v1
 
 - Stack routes balance local replicas; endpoint routes proxy to explicit addresses
   (including endpoints hosted on paired mesh nodes) over the network. Hostname
   routes can be joined across paired nodes and served symmetrically by every
-  participating node (phase 2b). Port routes stay local-only; shared certificate
-  storage is phase 2c.
+  participating node. Port routes stay local-only. Hostname routes share the
+  replicated certificate store and support static certificates; see the TLS
+  sections above.
 - No autoscaling: balancing distributes traffic across existing replicas, it does
   not spawn or remove replicas.
 - No sticky sessions or session affinity. Applications keeping sessions in memory
