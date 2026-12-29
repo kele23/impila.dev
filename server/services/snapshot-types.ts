@@ -84,6 +84,8 @@ export interface SnapshotTargetInfo {
     kind: "local" | "peer";
     label: string;
     online: boolean;
+    /** Backup store directory on the target node, when known. */
+    location?: string;
 }
 
 export type SnapshotScheduleFrequency = "daily" | "weekly";

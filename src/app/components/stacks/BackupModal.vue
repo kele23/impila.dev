@@ -18,6 +18,10 @@
             </p>
             <p v-else-if="!targetsError && !hasSelectableTarget" class="backup-error" role="alert">{{ t("stacks.backup.noTargets") }}</p>
             <p v-if="targetsError" class="backup-error" role="alert" data-cy="backup-targets-error">{{ targetsError }}</p>
+            <p v-if="targetLocationText" class="backup-target-location" data-cy="backup-target-location">
+                <Icon name="database" :size="14" />
+                <span>{{ targetLocationText }}</span>
+            </p>
 
             <div class="backup-note" role="note">
                 <Icon name="alert" :size="15" />
@@ -80,6 +84,16 @@
                                     {{ t("stacks.backup.delete") }}
                                 </BaseButton>
                             </div>
+                        </div>
+                        <div v-if="snapshot.warnings.length" class="backup-warnings" role="note" data-cy="backup-warnings">
+                            <p class="backup-warnings-title">
+                                <Icon name="alert" :size="14" />
+                                <span>{{ t("stacks.backup.warningsTitle") }}</span>
+                            </p>
+                            <p class="backup-warnings-note">{{ t("stacks.backup.warningsNote") }}</p>
+                            <ul class="backup-warnings-list">
+                                <li v-for="(warning, index) in snapshot.warnings" :key="index">{{ warning }}</li>
+                            </ul>
                         </div>
                         <div v-if="restoreId === snapshot.snapshotId" class="backup-restore">
                             <p class="backup-restore-intro">
@@ -204,6 +218,7 @@ import {
     listBackupTargets,
     listStackSnapshots,
     restoreStackSnapshot,
+    upsertSnapshotSummary,
 } from "../../lib/stack-backup";
 import type { SnapshotJobEvent, SnapshotJobPayload, SnapshotSummary, SnapshotTargetInfo } from "../../lib/stack-backup";
 import { getStackEntry, refreshBackupStatuses, requestStackList } from "../../stores/stacks";
@@ -242,6 +257,18 @@ let snapshotRequest = 0;
 const targetOptions = computed(() => backupTargetOptions(targets.value, t("stacks.backup.thisNode"), t("stacks.backup.offline")));
 const hasSelectableTarget = computed(() => targetOptions.value.some((option) => !option.disabled));
 const canCreate = computed(() => targetOptions.value.some((option) => !option.disabled && option.value === selectedTarget.value));
+
+const selectedTargetInfo = computed(() => targets.value.find((item) => item.id === selectedTarget.value) ?? null);
+const targetLocationText = computed(() => {
+    const info = selectedTargetInfo.value;
+    if (!info) {
+        return "";
+    }
+    if (info.location) {
+        return t("stacks.backup.targetLocation", { path: info.location });
+    }
+    return t("stacks.backup.targetLocationPeer", { target: info.label });
+});
 
 const orderedSnapshots = computed(() =>
     [...snapshots.value].sort((a, b) => {
@@ -404,12 +431,19 @@ async function createBackup(): Promise<void> {
         actionError.value = errorText(res, "stacks.backup.errors.create");
         return;
     }
+    const created = res.snapshot;
     toastSuccess(translate("stacks.backup.created"));
     runsRefreshToken.value += 1;
     void refreshBackupStatuses(props.endpoint, { silent: true });
     emit("updated");
     if (selectedTarget.value === target) {
+        if (created) {
+            snapshots.value = upsertSnapshotSummary(snapshots.value, created);
+        }
         await loadSnapshots();
+        if (created && selectedTarget.value === target && !snapshots.value.some((item) => item.snapshotId === created.snapshotId)) {
+            snapshots.value = upsertSnapshotSummary(snapshots.value, created);
+        }
     }
 }
 
@@ -665,6 +699,22 @@ onBeforeUnmount(() => {
     margin: 0;
 }
 
+.backup-target-location {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
+.backup-target-location :deep(.icon) {
+    flex: none;
+    margin-top: 1px;
+}
+
 .backup-snapshots {
     display: flex;
     flex-direction: column;
@@ -728,6 +778,48 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 12px;
     min-width: 0;
+}
+
+.backup-warnings {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 10px;
+    border: 1px solid var(--warn-line);
+    border-radius: var(--radius-control);
+    background: var(--warn-soft);
+    color: var(--warn);
+    font-size: 11.5px;
+    line-height: 1.45;
+}
+
+.backup-warnings-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    font-weight: 600;
+}
+
+.backup-warnings-title :deep(.icon) {
+    flex: none;
+}
+
+.backup-warnings-note {
+    margin: 0;
+}
+
+.backup-warnings-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding-left: 18px;
+    list-style: disc;
+}
+
+.backup-warnings-list li {
+    overflow-wrap: anywhere;
 }
 
 .backup-row-main {

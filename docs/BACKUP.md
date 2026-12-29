@@ -73,8 +73,8 @@ For a stack `<stacksDir>/<name>`:
   `external: true` volumes (shared, not owned by the stack; reported as a warning in the
   manifest);
 - absolute bind mounts outside the stack directory and anonymous volumes are not captured;
-  bind mounts inside the stack directory are captured with the directory and flagged in the
-  manifest when detected.
+  bind mounts inside the stack directory are captured with the directory and do not produce
+  a snapshot warning.
 
 Compose is the source of truth for volumes: the backend runs `docker compose config --format
 json` in the stack directory (with the same env-file ordering as other compose commands) and

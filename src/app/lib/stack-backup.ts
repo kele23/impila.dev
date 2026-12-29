@@ -32,6 +32,8 @@ export interface SnapshotTargetInfo {
     kind: "local" | "peer";
     label: string;
     online: boolean;
+    /** Backup store directory on the target node, when known. */
+    location?: string;
 }
 
 /** Summary of one snapshot in a backup store. */
@@ -56,6 +58,11 @@ export interface BackupTargetsRes extends BaseRes {
 
 export interface CreateStackSnapshotRes extends BaseRes {
     snapshot?: SnapshotSummary;
+}
+
+/** Insert one snapshot into a list, replacing an entry with the same id. */
+export function upsertSnapshotSummary(snapshots: SnapshotSummary[], snapshot: SnapshotSummary): SnapshotSummary[] {
+    return [snapshot, ...snapshots.filter((item) => item.snapshotId !== snapshot.snapshotId)];
 }
 
 export interface ListStackSnapshotsRes extends BaseRes {
