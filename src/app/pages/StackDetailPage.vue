@@ -536,7 +536,7 @@ let offTerminalWrite: (() => void) | undefined;
 let offTerminalExit: (() => void) | undefined;
 
 function setTab(key: string): void {
-    if (key !== "services" && key !== "compose" && key !== "logs" && key !== "terminal") {
+    if (key !== "services" && key !== "compose" && key !== "logs" && key !== "terminal" && key !== "ops") {
         return;
     }
     const query = {
