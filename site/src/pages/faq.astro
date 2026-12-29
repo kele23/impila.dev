@@ -60,6 +60,7 @@ const faqs: Faq[] = [
     links: [
       { label: "Install commands", href: "/#install" },
       { label: "Quick-start guide", href: gh + "#quick-start", external: true },
+      { label: "Home lab guides", href: "/guides/" },
       { label: "Rootless Docker guide", href: gh + "/blob/main/docs/ROOTLESS-MIGRATION.md", external: true },
     ],
   },
@@ -79,6 +80,7 @@ const faqs: Faq[] = [
     answer:
       "Yes. Nodes form a native peer mesh with LAN discovery, QR and auto-pair, SAS verification and an app-layer encrypted tunnel built on Ed25519, X25519 and ChaCha20-Poly1305. Each peer gets read, write or admin scopes, and you can move stacks between nodes.",
     links: [
+      { label: "Manage multiple Docker hosts", href: "/guides/manage-multiple-docker-hosts/" },
       { label: "Peering protocol", href: gh + "/blob/main/docs/PEERING.md", external: true },
       { label: "Node mesh", href: "/#mesh" },
     ],
@@ -89,6 +91,7 @@ const faqs: Faq[] = [
     answer:
       "Yes. impila includes an MCP server at /mcp using Streamable HTTP. MCP clients authenticate with OAuth 2.1 or personal access tokens that are stored as SHA-256 hashes, and tokens carry read, write or admin scopes across 26 tools, including node-aware tools. Calls are recorded in the audit log and rate limited.",
     links: [
+      { label: "Give AI assistants MCP access", href: "/guides/docker-compose-mcp/" },
       { label: "MCP reference", href: gh + "/blob/main/docs/MCP.md", external: true },
       { label: "MCP overview", href: "/#mcp" },
     ],
@@ -109,6 +112,7 @@ const faqs: Faq[] = [
     answer:
       "Yes. A rootless Docker profile and bootstrap script are included, and rootless Docker is the recommended setup. The rootless profile targets Linux and does not support Docker Desktop or Podman; Docker Desktop still works for the web UI with Docker socket access. See docs/ROOTLESS-MIGRATION.md.",
     links: [
+      { label: "Run impila with rootless Docker", href: "/guides/rootless-docker/" },
       { label: "Rootless Docker guide", href: gh + "/blob/main/docs/ROOTLESS-MIGRATION.md", external: true },
     ],
   },
@@ -118,7 +122,18 @@ const faqs: Faq[] = [
     answer:
       "Yes. impila includes backups and snapshots; see docs/BACKUP.md in the repository for details.",
     links: [
+      { label: "Back up stacks and named volumes", href: "/guides/backup-docker-compose-stacks/" },
       { label: "Backups and snapshots", href: gh + "/blob/main/docs/BACKUP.md", external: true },
+    ],
+  },
+  {
+    id: "home-dns-server",
+    question: "Can I run a home DNS server with AdGuard Home and Caddy on impila?",
+    answer:
+      "Yes. A home DNS setup is a normal Compose stack: run AdGuard Home for DNS, run Caddy in the same stack to serve HTTPS for the admin UI, and use AdGuard Home DNS rewrites for local names. The guide covers automatic certificates, port 53 conflicts and verification.",
+    links: [
+      { label: "Home DNS server guide", href: "/guides/home-dns-server-caddy/" },
+      { label: "Home lab guides", href: "/guides/" },
     ],
   },
   {
@@ -241,10 +256,11 @@ const jsonLd = [faqLd, breadcrumbLd];
         <div class="content-cta">
           <div class="content-cta__copy">
             <h2>Keep exploring</h2>
-            <p>See how impila, Dockge and Portainer CE compare, or open the live demo and try the console without installing anything.</p>
+            <p>Read the step-by-step home lab guides, see how impila, Dockge and Portainer CE compare, or open the live demo without installing anything.</p>
           </div>
           <div class="content-cta__actions">
-            <a class="btn btn--primary" href="/compare/">Compare tools <Icon name="arrow-right" /></a>
+            <a class="btn btn--primary" href="/guides/">Home lab guides <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/compare/">Compare tools</a>
             <a class="btn btn--ghost" href="/demo/">Open the live demo</a>
             <a class="btn btn--ghost" href={gh} target="_blank" rel="noreferrer">GitHub <Icon name="external" /></a>
           </div>

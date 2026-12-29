@@ -4,8 +4,9 @@ import Icon from "../components/Icon.astro";
 import SiteFooter from "../components/SiteFooter.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 import "../styles/landing.css";
+import "../styles/content.css";
 
-const jsonLd = {
+const softwareLd = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
   name: "impila",
@@ -39,6 +40,71 @@ const jsonLd = {
   },
   sameAs: ["https://github.com/kele23/impila.dev"],
 };
+
+const faqs = [
+  {
+    id: "self-hosted-compose-manager",
+    question: "Is impila a self-hosted Docker Compose manager for a home lab?",
+    answer:
+      "Yes. impila is a self-hosted, open-source Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk (by default under /opt/stacks), scans existing stacks and gives you one console for stacks, terminals, peer nodes and MCP. It started as a fork of Dockge by Louis Lam.",
+    links: [
+      { label: "Features", href: "/#features" },
+      { label: "Home lab guides", href: "/guides/" },
+    ],
+  },
+  {
+    id: "multiple-machines",
+    question: "Can impila manage stacks across multiple home lab machines?",
+    answer:
+      "Yes. Independent impila instances pair into a native peer mesh with LAN discovery, QR and auto-pair, SAS verification and an app-layer encrypted tunnel. Each peer gets read, write or admin scopes, and administrators can move stacks between nodes.",
+    links: [
+      { label: "Manage multiple Docker hosts", href: "/guides/manage-multiple-docker-hosts/" },
+      { label: "Node mesh", href: "/#mesh" },
+    ],
+  },
+  {
+    id: "ai-mcp",
+    question: "Can AI assistants access my Docker Compose stacks through MCP?",
+    answer:
+      "Yes. impila includes an MCP server at /mcp over Streamable HTTP with 26 tools, OAuth 2.1 or personal access tokens, read/write/admin scopes and node-aware tools. Calls are recorded in the audit log and rate limited. Tokens can only narrow the owner's access, and admin is required for destructive tools.",
+    links: [
+      { label: "Give AI assistants MCP access", href: "/guides/docker-compose-mcp/" },
+      { label: "MCP overview", href: "/#mcp" },
+    ],
+  },
+  {
+    id: "portainer",
+    question: "Is impila a Portainer replacement?",
+    answer:
+      "Not a full one. impila focuses on Docker Compose stacks. For single containers, networks and other Docker objects, Portainer CE or the Docker CLI are better fits, and impila can run alongside Portainer.",
+    links: [
+      { label: "Compare impila, Dockge and Portainer CE", href: "/compare/" },
+      { label: "Read the FAQ", href: "/faq/" },
+    ],
+  },
+  {
+    id: "open-source",
+    question: "Is impila open source and free?",
+    answer:
+      "Yes. impila is released under the MIT license and the source code is public at github.com/kele23/impila.dev. You can self-host and modify it under that license.",
+    links: [
+      { label: "GitHub repository", href: "https://github.com/kele23/impila.dev", external: true },
+      { label: "Compare the options", href: "/compare/" },
+    ],
+  },
+];
+
+const faqLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqs.map((faq) => ({
+    "@type": "Question",
+    name: faq.question,
+    acceptedAnswer: { "@type": "Answer", text: faq.answer },
+  })),
+};
+
+const jsonLd = [softwareLd, faqLd];
 
 const gh = "https://github.com/kele23/impila.dev";
 ---
@@ -397,6 +463,7 @@ const gh = "https://github.com/kele23/impila.dev";
               <a class="text-link" href={`${gh}#quick-start`} target="_blank" rel="noreferrer">Quick-start guide <Icon name="arrow-right" /></a>
               <a class="text-link" href={`${gh}#rootless-docker-recommended`} target="_blank" rel="noreferrer">Rootless Docker setup <Icon name="arrow-right" /></a>
               <a class="text-link" href={`${gh}/blob/main/docs/MCP.md`} target="_blank" rel="noreferrer">MCP reference <Icon name="arrow-right" /></a>
+              <a class="text-link" href="/guides/">Home lab guides <Icon name="arrow-right" /></a>
               <a class="text-link" href="/compare/">Compare impila vs Dockge vs Portainer <Icon name="arrow-right" /></a>
               <a class="text-link" href="/faq/">Read the FAQ <Icon name="arrow-right" /></a>
             </div>
@@ -423,6 +490,40 @@ const gh = "https://github.com/kele23/impila.dev";
               <div><dt>Arch</dt><dd><span class="mono">amd64</span> · <span class="mono">arm64</span></dd></div>
             </dl>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="content-section" id="home-faq">
+      <div class="container">
+        <header class="content-head">
+          <p class="eyebrow">Common questions</p>
+          <h2>Home lab questions, answered</h2>
+          <p>Short answers about running impila for a home lab. The full FAQ covers installation, security, backups and more.</p>
+        </header>
+        <div class="faq-list">
+          {faqs.map((faq) => (
+            <article class="faq-item" id={faq.id}>
+              <h3>{faq.question}</h3>
+              <p>{faq.answer}</p>
+              <p class="faq-links">
+                {faq.links.map((link) => (
+                  <a
+                    href={link.href}
+                    target={link.external ? "_blank" : undefined}
+                    rel={link.external ? "noreferrer" : undefined}
+                  >
+                    {link.label} {link.external && <Icon name="external" />}
+                  </a>
+                ))}
+              </p>
+            </article>
+          ))}
+        </div>
+        <div class="content-links">
+          <a class="text-link" href="/faq/">Read the full FAQ <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/guides/">Browse the home lab guides <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/compare/">Compare impila, Dockge and Portainer CE <Icon name="arrow-right" /></a>
         </div>
       </div>
     </section>

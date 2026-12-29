@@ -1,0 +1,458 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import GuideCode from "../../components/GuideCode.astro";
+import Icon from "../../components/Icon.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import "../../styles/landing.css";
+import "../../styles/content.css";
+
+const path = "/guides/home-dns-server-caddy/";
+const title = "Home DNS server with AdGuard Home, Caddy and automatic HTTPS certificates";
+const description =
+  "Run a home DNS server with AdGuard Home and Caddy in one impila Compose stack: LAN DNS on port 53, local DNS rewrites, and automatic HTTPS with a public certificate, DNS-01 or Caddy's internal CA.";
+const updated = "2026-12-29";
+
+const articleLd = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: title,
+  description,
+  inLanguage: "en",
+  datePublished: updated,
+  dateModified: updated,
+  mainEntityOfPage: { "@type": "WebPage", "@id": `https://impila.dev${path}` },
+  image: "https://impila.dev/og.png",
+  author: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+  publisher: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+};
+
+const breadcrumbLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "impila", item: "https://impila.dev/" },
+    { "@type": "ListItem", position: 2, name: "Guides", item: "https://impila.dev/guides/" },
+    { "@type": "ListItem", position: 3, name: "Home DNS server with AdGuard Home and Caddy", item: `https://impila.dev${path}` },
+  ],
+};
+
+const jsonLd = [articleLd, breadcrumbLd];
+
+const architectureDiagram = `LAN clients ── DNS (53/tcp + 53/udp) ──▶ adguardhome:53
+                                                    │
+                                                    ▼
+                                              upstream DNS
+
+LAN browsers ── HTTPS (443) ──▶ caddy:443 ── reverse_proxy ──▶ adguardhome:3000`;
+
+const directoryTree = `/opt/stacks/dns/
+├── compose.yaml
+├── .env                      # only for Option B (DNS provider API token)
+├── adguardhome/
+│   ├── work/                 # persistent data, created on first start
+│   └── conf/                 # AdGuardHome.yaml, created on first start
+└── caddy/
+    ├── Caddyfile
+    ├── Dockerfile            # only for Option B
+    ├── data/                 # certificates and Caddy state, created on first start
+    └── config/               # Caddy autosaved config, created on first start`;
+
+const composeYaml = `services:
+  adguardhome:
+    image: adguard/adguardhome
+    restart: unless-stopped
+    ports:
+      - "53:53/tcp"
+      - "53:53/udp"
+      # Keep this only while you complete the setup wizard, then remove it:
+      - "3000:3000/tcp"
+    volumes:
+      - ./adguardhome/work:/opt/adguardhome/work
+      - ./adguardhome/conf:/opt/adguardhome/conf
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    depends_on:
+      - adguardhome`;
+
+const caddyInternal = `dns.home.example.com {
+  tls internal
+  reverse_proxy adguardhome:3000
+}`;
+
+const resolvedCommands = `sudo mkdir -p /etc/systemd/resolved.conf.d
+sudo tee /etc/systemd/resolved.conf.d/adguardhome.conf >/dev/null <<'EOF'
+[Resolve]
+DNS=127.0.0.1
+DNSStubListener=no
+EOF
+sudo mv /etc/resolv.conf /etc/resolv.conf.backup
+sudo ln -s /run/systemd/resolve/resolv.conf /etc/resolv.conf
+sudo systemctl reload-or-restart systemd-resolved`;
+
+const containerCommands = `caddy validate --config /etc/caddy/Caddyfile
+caddy reload --config /etc/caddy/Caddyfile`;
+
+const caddyPublic = `{
+  email you@example.com
+}
+
+dns.home.example.com {
+  reverse_proxy adguardhome:3000
+}`;
+
+const rootCaCopy = `cd /opt/stacks/dns
+docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt ./caddy-root.crt`;
+
+const rootCaInstall = `# Debian / Ubuntu
+sudo cp caddy-root.crt /usr/local/share/ca-certificates/impila-caddy-root.crt
+sudo update-ca-certificates
+
+# Fedora / RHEL
+sudo cp caddy-root.crt /etc/pki/ca-trust/source/anchors/impila-caddy-root.crt
+sudo update-ca-trust
+
+# macOS
+sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ./caddy-root.crt`;
+
+const dockerfileCloudflare = `FROM caddy:2-builder AS builder
+RUN xcaddy build \\
+    --with github.com/caddy-dns/cloudflare
+FROM caddy:2
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy`;
+
+const caddyServiceDns = `  caddy:
+    build:
+      context: ./caddy
+    image: caddy-cloudflare:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      - CF_API_TOKEN=\${CF_API_TOKEN}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
+    depends_on:
+      - adguardhome`;
+
+const envToken = `# /opt/stacks/dns/.env (keep out of version control)
+CF_API_TOKEN=your-cloudflare-api-token`;
+
+const caddyDns = `{
+  email you@example.com
+}
+
+dns.home.example.com {
+  tls {
+    dns cloudflare {env.CF_API_TOKEN}
+  }
+  reverse_proxy adguardhome:3000
+}`;
+
+const verifyCommands = `# 1. DNS answers on the host's LAN IP
+dig @192.168.1.10 example.com +short
+dig @192.168.1.10 dns.home.example.com +short
+# or: nslookup dns.home.example.com 192.168.1.10
+
+# 2. HTTPS through Caddy. Add --cacert for Option C until the root CA is trusted.
+curl --cacert ./caddy-root.crt --resolve dns.home.example.com:443:192.168.1.10 -I https://dns.home.example.com/
+
+# From a LAN client that uses AdGuard and trusts the certificate:
+curl -I https://dns.home.example.com
+
+# 3. Issuer and validity dates
+openssl s_client -connect 192.168.1.10:443 -servername dns.home.example.com </dev/null 2>/dev/null \\
+  | openssl x509 -noout -subject -issuer -dates`;
+
+const caddyResolvers = `dns.home.example.com {
+  tls {
+    dns cloudflare {env.CF_API_TOKEN}
+    resolvers 1.1.1.1
+  }
+  reverse_proxy adguardhome:3000
+}`;
+---
+<BaseLayout
+  title={`${title} — impila`}
+  description={description}
+  path={path}
+  type="article"
+  jsonLd={jsonLd}
+>
+  <SiteHeader />
+  <main id="main">
+    <section class="hero page-hero guide-hero">
+      <div class="hero__bg" aria-hidden="true">
+        <div class="hero__grid"></div>
+        <div class="hero__glow"></div>
+      </div>
+      <div class="container hero__inner">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/guides/">Guides</a></li>
+            <li aria-current="page">Home DNS server</li>
+          </ol>
+        </nav>
+        <p class="eyebrow hero__eyebrow">Home lab guide · DNS &amp; TLS</p>
+        <h1 class="hero__title">{title}</h1>
+        <p class="hero__lede">AdGuard Home answers DNS for your LAN; Caddy puts HTTPS in front of its admin UI and renews certificates without cron. Here is the whole stack, the router changes and the verification checks.</p>
+        <p class="hero__meta">
+          <span><Icon name="clock" /> Updated {updated}</span>
+          <span><Icon name="box" /> impila Compose stack</span>
+          <span><Icon name="lock" /> Automatic HTTPS</span>
+        </p>
+      </div>
+    </section>
+
+    <div class="guide">
+      <div class="container guide__inner">
+        <article class="guide-body">
+          <aside class="tldr" aria-labelledby="tldr-title">
+            <p class="tldr__label">TL;DR</p>
+            <h2 id="tldr-title">One stack, two services, three certificate paths.</h2>
+            <p>Put AdGuard Home and Caddy in a single impila stack at <code>/opt/stacks/dns</code>. AdGuard Home serves DNS on port 53 and its admin UI on 3000; Caddy publishes 80/443 and proxies to <code>adguardhome:3000</code>.</p>
+            <ul class="tldr__list">
+              <li><Icon name="check" /> <span><strong>Option C, LAN-only:</strong> <code>tls internal</code> uses Caddy's local CA. Trust Caddy's root certificate on your devices. The best default when you do not own a public domain.</span></li>
+              <li><Icon name="check" /> <span><strong>Option B, public domain via DNS-01:</strong> a custom Caddy build with your DNS provider plugin gets a publicly trusted certificate without opening any inbound ports.</span></li>
+              <li><Icon name="check" /> <span><strong>Option A, public domain via ports 80/443:</strong> the standard Caddy image gets a publicly trusted certificate when 80 and 443 are reachable from the internet.</span></li>
+            </ul>
+            <p><strong>For most home labs, start with Option C.</strong> If you own a public domain and want a publicly trusted certificate without opening ports, choose Option B.</p>
+            <div class="tldr__links">
+              <a class="text-link" href="#stack">Jump to the stack files <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#certificates">Certificate options <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#verify">Verify <Icon name="arrow-right" /></a>
+            </div>
+          </aside>
+
+          <section class="guide-section" id="architecture">
+            <h2>How the stack fits together</h2>
+            <GuideCode label="traffic flow" code={architectureDiagram} wrap />
+            <p>AdGuard Home is the LAN resolver: clients send DNS queries to port 53, AdGuard Home filters them and forwards allowed queries to its upstream servers. Its web admin interface listens on port 3000 inside the container.</p>
+            <p>Caddy terminates TLS on ports 80 and 443 and forwards HTTPS requests to <code>adguardhome:3000</code>. Both services join the stack's default Compose network, so Caddy resolves the service name <code>adguardhome</code> without the admin port being published on the host.</p>
+            <p>The stack lives in the default impila stacks directory:</p>
+            <GuideCode label="stack layout" code={directoryTree} />
+            <p>The AdGuard Home volumes match the image's documented paths (<code>/opt/adguardhome/work</code> and <code>/opt/adguardhome/conf</code>); the Caddy volumes keep its certificates in <code>/data</code>, its autosaved config in <code>/config</code> and the Caddyfile at <code>/etc/caddy/Caddyfile</code>.</p>
+          </section>
+
+          <section class="guide-section" id="prerequisites">
+            <h2>Before you start</h2>
+            <ul>
+              <li>A Linux host running Docker and impila, with a fixed LAN IP. The examples use <code>192.168.1.10</code> as the host, <code>home.example.com</code> as the domain and <code>dns.home.example.com</code> as the HTTPS name.</li>
+              <li>Ports 53, 80 and 443 free on the host. Check before deploying:</li>
+            </ul>
+            <GuideCode label="shell" code={`sudo ss -lntup | grep -E ':(53|80|443) ' || echo "ports 53, 80 and 443 look free"`} />
+            <p>Ubuntu and Debian often run <code>systemd-resolved</code>, which listens on <code>127.0.0.53:53</code> and stops AdGuard Home from binding port 53. The <a href="https://adguard-dns.io/kb/adguard-home/docker/" target="_blank" rel="noreferrer">AdGuard Home Docker docs</a> describe disabling the stub listener. Only run this if <code>ss</code> shows <code>systemd-resolved</code> on port 53:</p>
+            <GuideCode label="shell" code={resolvedCommands} />
+            <p>If another resolver or container holds port 53, stop it or move it to a different port instead. The host's own DNS will be unavailable until AdGuard Home is running after the stub listener is disabled.</p>
+            <div class="guide-callout guide-callout--warn">
+              <Icon name="shield" />
+              <div class="guide-callout__body">
+                <p class="guide-callout__title">Rootless Docker and ports below 1024</p>
+                <p>Publishing ports below 1024 with rootless Docker requires extra configuration; the repository README calls this out in its rootless limits and suggests publishing higher ports. For a DNS and reverse-proxy stack on 53/80/443, either run this stack with rootful Docker or configure low-port binding or higher ports. impila itself can keep running rootless — see the <a href="/guides/rootless-docker/">rootless Docker guide</a> and the <a href="https://github.com/kele23/impila.dev#rootless-docker-recommended" target="_blank" rel="noreferrer">README rootless section</a>.</p>
+              </div>
+            </div>
+            <p>You also need the public domain only for Option A or B. Option C works with names that exist solely in AdGuard Home.</p>
+          </section>
+
+          <section class="guide-section" id="stack">
+            <h2>The stack files</h2>
+            <p><code>compose.yaml</code> starts both services with persistent storage and publishes DNS and HTTPS. The admin port 3000 is published only for the initial setup and is removed later.</p>
+            <GuideCode label="compose.yaml" code={composeYaml} />
+            <p>The base Caddyfile below uses Option C (<code>tls internal</code>). Options A and B change only this file and, for Option B, the Caddy image and build context:</p>
+            <GuideCode label="caddy/Caddyfile" code={caddyInternal} />
+            <p>Caddy redirects HTTP on port 80 to HTTPS automatically. Publishing <code>443/udp</code> also allows HTTP/3; Caddy serves HTTP/2 regardless.</p>
+            <div class="guide-callout guide-callout--note">
+              <Icon name="lock" />
+              <div class="guide-callout__body">
+                <p class="guide-callout__title">Keep port 3000 out of the final setup</p>
+                <p>During setup you need <code>http://192.168.1.10:3000</code> to run the AdGuard Home wizard. Once HTTPS works, remove the <code>3000:3000/tcp</code> mapping and redeploy. Caddy keeps reaching AdGuard Home over the Compose network, and the admin UI is no longer published directly on the host.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="guide-section" id="deploy">
+            <h2>Create, deploy and configure from impila</h2>
+            <h3>Deploy the stack</h3>
+            <ol class="guide-steps">
+              <li>
+                <h3>Create the stack</h3>
+                <p>In impila open <strong>Stacks</strong> and choose <strong>New stack</strong>. Name it <code>dns</code> and create it.</p>
+              </li>
+              <li>
+                <h3>Add the files</h3>
+                <p>Paste the <code>compose.yaml</code> above, create <code>caddy/Caddyfile</code> in the stack's file tree with the Caddyfile above, and save both. If you choose Option B later, add <code>caddy/Dockerfile</code> and a stack <code>.env</code> as well.</p>
+              </li>
+              <li>
+                <h3>Deploy</h3>
+                <p>Click <strong>Deploy</strong>. If you use the Option B build, use <strong>Deploy with --build</strong> the first time so Compose builds the custom Caddy image. Wait for the operation to finish and check <strong>Logs</strong> for both services.</p>
+              </li>
+            </ol>
+
+            <h3>Run the AdGuard Home wizard</h3>
+            <p>Open <code>http://192.168.1.10:3000</code> in a browser on the LAN. Create the admin account and, in the wizard, keep both the DNS server and the admin web interface listening on all interfaces (port 53 and port 3000). The admin interface must not be bound to <code>127.0.0.1</code> inside the container, because Caddy connects to it over the Compose network.</p>
+
+            <h3>Point clients at the host</h3>
+            <p>Set the DNS server handed out by your router's DHCP server to <code>192.168.1.10</code> (the host's LAN IP). Renew the DHCP lease on a client or reconnect its network to pick up the change. Avoid advertising a second public DNS server alongside it: clients may use that server when AdGuard Home is slow or briefly unavailable, which bypasses filtering and local names.</p>
+            <p>If you use IPv6 on the LAN and the router advertises IPv6 DNS servers, point those at the host too or disable the router's IPv6 DNS advertisement. Otherwise clients can resolve names through the router instead of AdGuard Home.</p>
+            <p>In AdGuard Home open <strong>Settings → DNS settings</strong> and set <strong>Upstream DNS servers</strong> to your preferred resolvers, for example <code>1.1.1.1</code> and <code>9.9.9.9</code>. Do not set an upstream that loops back to AdGuard Home, and do not set the router as upstream when the router's DHCP DNS points at this host.</p>
+
+            <h3>Add local DNS rewrites</h3>
+            <p>Open <strong>Filters → DNS rewrites</strong> in AdGuard Home and add your local names. A rewrite returns the host's LAN IP for clients on the LAN:</p>
+            <ul>
+              <li><code>dns.home.example.com</code> → <code>192.168.1.10</code> — the HTTPS name for AdGuard Home's admin UI.</li>
+              <li><code>*.lab.example.com</code> → <code>192.168.1.10</code> — a wildcard for other services you later put behind Caddy. Wildcards match subdomains, not the bare domain, so add explicit records for the apex if you need it.</li>
+            </ul>
+            <p>For Options A and B, keep the public DNS <code>A</code>/<code>AAAA</code> record for <code>dns.home.example.com</code> pointing at your public IP so the certificate authority can validate the domain, and use the AdGuard rewrite so LAN clients reach Caddy at its LAN address instead of hairpinning through the router. For Option C there is no public record; the rewrite is the only answer.</p>
+
+            <h3>Apply Caddyfile changes</h3>
+            <p>The Caddyfile is mounted read-only. After editing and saving it in impila, open the stack's <strong>Terminal</strong>, select the <code>caddy</code> service and a <code>sh</code> shell, then validate and reload:</p>
+            <GuideCode label="caddy service shell" code={containerCommands} />
+            <p>A reload applies the new Caddyfile without restarting the container. Changes to <code>compose.yaml</code> need a redeploy.</p>
+          </section>
+
+          <section class="guide-section" id="certificates">
+            <h2>Choose a certificate option</h2>
+            <p>All three options issue and renew certificates automatically. Caddy handles renewal in-process; you do not need a cron job or a systemd timer.</p>
+            <div class="guide-table-wrap">
+              <table class="guide-table">
+                <caption>Pick the row that matches your domain and network.</caption>
+                <thead>
+                  <tr><th scope="col">Option</th><th scope="col">Certificate</th><th scope="col">Public DNS</th><th scope="col">Inbound ports</th><th scope="col">Client trust</th></tr>
+                </thead>
+                <tbody>
+                  <tr><th scope="row">A · public ports</th><td>Let's Encrypt or ZeroSSL via HTTP-01 or TLS-ALPN-01</td><td>Public A/AAAA record</td><td>80 and 443 reachable from the internet</td><td>Publicly trusted</td></tr>
+                  <tr><th scope="row">B · DNS-01</th><td>Let's Encrypt or ZeroSSL via DNS-01</td><td>Public domain and DNS provider token</td><td>None</td><td>Publicly trusted</td></tr>
+                  <tr><th scope="row">C · internal CA</th><td>Caddy local CA</td><td>None</td><td>None</td><td>Install Caddy's root CA</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3>Option C — LAN-only with Caddy's internal CA</h3>
+            <p>This is the simplest home-lab choice when you do not own a public domain. The Caddyfile in the stack files above uses <code>tls internal</code>, so Caddy signs its own certificate from a locally generated authority and renews it automatically.</p>
+            <p>Clients must trust Caddy's root certificate. From a terminal in the stack directory on the host — the impila host console (enable <code>IMPILA_ENABLE_CONSOLE</code> first) or an SSH session — copy it out:</p>
+            <GuideCode label="host shell / impila host console" code={rootCaCopy} />
+            <p>The stack's service <strong>Terminal</strong> runs inside a container and does not have the Docker CLI. If that is the only terminal you have, print the certificate from the <code>caddy</code> service shell and copy the output instead:</p>
+            <GuideCode label="caddy service shell" code={`cat /data/caddy/pki/authorities/local/root.crt`} />
+            <p>Install the root certificate in each client's trust store. Common commands:</p>
+            <GuideCode label="client shell" code={rootCaInstall} />
+            <p>On Windows, import <code>caddy-root.crt</code> into <em>Trusted Root Certification Authorities</em>. Browsers and mobile operating systems may keep their own trust stores, so import the root there too if the browser still warns. The <a href="https://caddyserver.com/docs/automatic-https#local-https" target="_blank" rel="noreferrer">Caddy automatic HTTPS docs</a> explain the local CA and its trust model.</p>
+            <p>To test before changing the OS trust store, pass the certificate to curl: <code>curl --cacert ./caddy-root.crt -I https://dns.home.example.com</code>. Caddy keeps the local root CA in its <code>/data</code> volume; back that volume up if you do not want to reinstall the root on every client.</p>
+
+            <h3>Option A — public domain with ports 80/443</h3>
+            <p>Use the standard <code>caddy:2</code> image and let Caddy obtain a publicly trusted certificate. Create the public DNS <code>A</code>/<code>AAAA</code> record before deploying, forward TCP 80 and 443 (and 443/udp for HTTP/3) to this host, and remove <code>tls internal</code> from the Caddyfile:</p>
+            <GuideCode label="caddy/Caddyfile" code={caddyPublic} />
+            <p>Caddy automatically obtains a certificate from Let's Encrypt or ZeroSSL using the HTTP-01 or TLS-ALPN-01 challenge and renews it before expiry, with no cron job or systemd timer. Set the email in the global block to receive any CA notices. If your public IP changes, keep the DNS record updated so renewal can complete.</p>
+            <p>Do not open port 3000. The admin UI stays available through Caddy and, if you want direct LAN access, through the AdGuard Home publish you can re-add temporarily. If you cannot forward ports — for example behind CGNAT or an ISP that blocks 80/443 — use Option B instead.</p>
+
+            <h3>Option B — public domain over DNS-01, no inbound ports</h3>
+            <p>Use DNS-01 when you own a public domain but do not want to expose ports 80/443, or when you need a wildcard certificate. Caddy validates the certificate by creating a temporary TXT record through your DNS provider's API. The standard image does not include DNS provider plugins, so build a custom image with <a href="https://caddyserver.com/docs/build" target="_blank" rel="noreferrer">xcaddy</a>.</p>
+            <p>The example uses Cloudflare. The same pattern applies to the other providers in the <a href="https://github.com/caddy-dns" target="_blank" rel="noreferrer">caddy-dns</a> repositories.</p>
+            <GuideCode label="caddy/Dockerfile" code={dockerfileCloudflare} />
+            <p>Replace the <code>caddy</code> service in <code>compose.yaml</code> with this build-enabled service:</p>
+            <GuideCode label="compose.yaml (caddy service)" code={caddyServiceDns} />
+            <p>Store the token in the stack's <code>.env</code> file, which Compose uses for <code>${'{'}CF_API_TOKEN{'}'}</code> substitution and which is not baked into the image:</p>
+            <GuideCode label=".env" code={envToken} />
+            <p>For Cloudflare the API token needs <code>Zone:Read</code> and <code>DNS:Edit</code> for the domain, as described in the <a href="https://github.com/caddy-dns/cloudflare" target="_blank" rel="noreferrer">caddy-dns/cloudflare README</a>. Then change the Caddyfile to use the DNS challenge:</p>
+            <GuideCode label="caddy/Caddyfile" code={caddyDns} />
+            <p>The <code>&#123;env.CF_API_TOKEN&#125;</code> placeholder is read by Caddy at runtime; Compose passes the value into the container through the <code>environment</code> entry. The token itself never appears in the Caddyfile.</p>
+            <p>Deploy with <strong>Deploy with --build</strong> the first time so the custom image is built. Confirm the plugin is in the binary from the <code>caddy</code> service shell:</p>
+            <GuideCode label="caddy service shell" code={`caddy list-modules | grep dns.providers.cloudflare`} />
+            <p>A wildcard site address such as <code>*.home.example.com</code> also works with DNS-01 by using the same <code>tls</code> block; wildcard certificates require the DNS challenge. Add the AdGuard rewrites for the local names you want to reach. Caddy renews the certificate automatically, so no cron job or systemd timer is needed.</p>
+          </section>
+
+          <section class="guide-section" id="verify">
+            <h2>Verify</h2>
+            <p>Run these checks from the host or from a LAN client that uses AdGuard Home. Replace the IP and names with your own.</p>
+            <GuideCode label="shell" code={verifyCommands} />
+            <ul>
+              <li>The first <code>dig</code> should return a public address from your upstream resolver, confirming AdGuard Home is resolving.</li>
+              <li>The second should return <code>192.168.1.10</code> from the rewrite, confirming local names resolve.</li>
+              <li><code>curl</code> should return <code>HTTP/2 200</code> or a redirect to the AdGuard Home login page. Without <code>--cacert</code>, use a client that trusts the certificate (Option A/B) or has Caddy's root CA installed (Option C). From a LAN client with trust and DNS configured, <code>curl -I https://dns.home.example.com</code> should succeed.</li>
+              <li>The certificate's issuer should be Let's Encrypt or ZeroSSL for Options A/B, or Caddy's local authority for Option C. The validity dates should be current and not near expiry.</li>
+              <li>Open the <code>dns</code> stack in impila and check <strong>Logs</strong>: Caddy reports certificate issuance and reloads, and AdGuard Home reports queries from LAN clients.</li>
+            </ul>
+          </section>
+
+          <section class="guide-section" id="troubleshooting">
+            <h2>Troubleshooting</h2>
+            <h3>Port 53 is already in use</h3>
+            <p>The deploy log reports a bind failure on port 53. Check what owns it with <code>sudo ss -lntup | grep ':53 '</code>. If it is <code>systemd-resolved</code>, disable its stub listener as shown above. If it is another resolver, stop it or move it off port 53.</p>
+
+            <h3>Option A cannot obtain a certificate</h3>
+            <p>Confirm that the public <code>A</code>/<code>AAAA</code> record points at your public IP, that ports 80 and 443 are forwarded to this host, and that the ISP does not block them or put you behind CGNAT. Caddy's logs report the ACME challenge result. If inbound ports are not viable, switch to Option B.</p>
+
+            <h3>DNS-01 validation fails</h3>
+            <p>Confirm the API token has <code>Zone:Read</code> and <code>DNS:Edit</code>, that the custom image includes the provider module (see the <code>caddy list-modules</code> check), and that the public DNS zone is active. The caddy-dns/cloudflare README suggests adding a public resolver when local DNS caching makes propagation checks fail:</p>
+            <GuideCode label="caddy/Caddyfile (tls block)" code={caddyResolvers} />
+            <p>Check the provider dashboard for the temporary <code>_acme-challenge</code> TXT record during a retry.</p>
+
+            <h3>Option C still shows a browser certificate warning</h3>
+            <p>The client does not trust Caddy's local root CA yet. Import the root certificate you copied from the stack into the client's trust store and restart the browser. If the Caddy data volume was removed and recreated, Caddy has a new root CA; copy and install it again.</p>
+
+            <h3>Caddy cannot reach the AdGuard Home admin UI</h3>
+            <p>Make sure the admin interface listens on all interfaces inside the container, not only <code>127.0.0.1</code>. Check that the Caddyfile proxies to <code>adguardhome:3000</code> and that the <code>dns.home.example.com</code> rewrite returns the host's LAN IP.</p>
+
+            <h3>Port 3000 is still reachable on the LAN</h3>
+            <p>Remove the <code>3000:3000/tcp</code> mapping from <code>compose.yaml</code> and redeploy. The admin UI remains available through Caddy on HTTPS.</p>
+
+            <h3>Clients bypass AdGuard Home</h3>
+            <p>Check that the router advertises only the host's LAN IP as the DHCP DNS server and that IPv6 router advertisements do not advertise another DNS server. Renew the client's DHCP lease or reconnect the network after changing router settings.</p>
+
+            <h3>Caddyfile edits are not taking effect</h3>
+            <p>Save the file in impila first, then run <code>caddy validate</code> and <code>caddy reload</code> in the <code>caddy</code> service shell. Changes to <code>compose.yaml</code> require a redeploy. If the rootless Docker daemon refuses to bind 53, 80 or 443, see the rootless warning above and the <a href="/guides/rootless-docker/">rootless Docker guide</a>.</p>
+          </section>
+
+          <section class="guide-section" id="reference">
+            <h2>Reference</h2>
+            <ul class="guide-refs">
+              <li><a href="/guides/rootless-docker/">Run impila with rootless Docker <Icon name="arrow-right" /></a></li>
+              <li><a href="https://adguard-dns.io/kb/adguard-home/docker/" target="_blank" rel="noreferrer">AdGuard Home Docker docs <Icon name="external" /></a></li>
+              <li><a href="https://adguard-dns.io/kb/adguard-home/configuration/" target="_blank" rel="noreferrer">AdGuard Home configuration <Icon name="external" /></a></li>
+              <li><a href="https://caddyserver.com/docs/automatic-https" target="_blank" rel="noreferrer">Caddy automatic HTTPS <Icon name="external" /></a></li>
+              <li><a href="https://caddyserver.com/docs/caddyfile/directives/tls" target="_blank" rel="noreferrer">Caddy tls directive <Icon name="external" /></a></li>
+              <li><a href="https://caddyserver.com/docs/build" target="_blank" rel="noreferrer">Build Caddy from source <Icon name="external" /></a></li>
+              <li><a href="https://github.com/caddy-dns/cloudflare" target="_blank" rel="noreferrer">caddy-dns/cloudflare <Icon name="external" /></a></li>
+              <li><a href="https://github.com/kele23/impila.dev#rootless-docker-recommended" target="_blank" rel="noreferrer">impila README: rootless limits <Icon name="external" /></a></li>
+            </ul>
+          </section>
+        </article>
+      </div>
+    </div>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="content-cta">
+          <div class="content-cta__copy">
+            <h2>Run it from impila</h2>
+            <p>Install impila from one compose file, create the <code>dns</code> stack and manage it from the same console as your other services.</p>
+          </div>
+          <div class="content-cta__actions">
+            <a class="btn btn--primary" href="/#install">Install impila <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/demo/">Open the live demo</a>
+          </div>
+        </div>
+        <div class="content-links">
+          <a class="text-link" href="/guides/">All home lab guides <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/guides/rootless-docker/">Rootless Docker guide <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/faq/">Read the FAQ <Icon name="arrow-right" /></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</BaseLayout>

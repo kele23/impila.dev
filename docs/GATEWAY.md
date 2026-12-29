@@ -389,5 +389,3 @@ stays in the gateway's data directory.
    participants/weights and no warnings, and that stopping one node removes it from
    the other's entry while remaining traffic keeps working. Confirm port routes stay
    local-only.
-
-Written by an AI agent on behalf of @kele23

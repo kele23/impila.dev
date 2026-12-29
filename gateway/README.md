@@ -308,7 +308,5 @@ top-level value is the sum over peers. `routes` only lists local routes.
 
 The `caddy.storage.impila_certstore` storage module is implemented in this
 phase. Impila-side configuration generation (including
-`apps.tls.disable_storage_check`), compose networking and peer replication of
-the certificate store live outside this tree.
-
-Written by an AI agent on behalf of @kele23
+`apps.tls.disable_storage_check` and `disable_storage_clean`), compose
+networking and peer replication of the certificate store live outside this tree.
