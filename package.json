@@ -12,9 +12,17 @@
     "keywords": [
         "docker",
         "compose",
+        "docker-compose",
         "self-hosted",
+        "homelab",
+        "home-lab",
+        "docker-management",
         "stack",
         "manager",
+        "mcp",
+        "mcp-server",
+        "portainer",
+        "dockge",
         "impila"
     ],
     "version": "1.5.0",

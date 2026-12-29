@@ -1,0 +1,256 @@
+---
+import BaseLayout from "../layouts/BaseLayout.astro";
+import Icon from "../components/Icon.astro";
+import SiteFooter from "../components/SiteFooter.astro";
+import SiteHeader from "../components/SiteHeader.astro";
+import "../styles/landing.css";
+import "../styles/content.css";
+
+const gh = "https://github.com/kele23/impila.dev";
+
+interface FaqLink {
+  label: string;
+  href: string;
+  external?: boolean;
+}
+
+interface Faq {
+  id: string;
+  question: string;
+  answer: string;
+  links: FaqLink[];
+}
+
+const faqs: Faq[] = [
+  {
+    id: "what-is-impila",
+    question: "What is impila?",
+    answer:
+      "impila is an open-source, self-hosted Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk (by default under /opt/stacks), scans existing stacks and gives you one console for stacks, terminals, peer nodes and MCP. impila started as a fork of Dockge by Louis Lam.",
+    links: [
+      { label: "How impila compares", href: "/compare/" },
+      { label: "Features", href: "/#features" },
+    ],
+  },
+  {
+    id: "free-and-open-source",
+    question: "Is impila free and open source?",
+    answer:
+      "Yes. impila is released under the MIT license and the source code is public at github.com/kele23/impila.dev. You can self-host and modify it under that license.",
+    links: [
+      { label: "GitHub repository", href: gh, external: true },
+      { label: "Compare the options", href: "/compare/" },
+    ],
+  },
+  {
+    id: "home-lab-compose-manager",
+    question: "Is impila a good self-hosted Docker Compose manager for a home lab?",
+    answer:
+      "impila is built for exactly that use case: it works directly with compose.yaml files, scans existing stacks and adds a peer mesh, passkeys and an MCP server without leaving Docker Compose. For broad Docker or Kubernetes management beyond Compose, Portainer CE or the Docker CLI may fit better.",
+    links: [
+      { label: "impila vs Dockge vs Portainer", href: "/compare/" },
+      { label: "Try the live demo", href: "/demo/" },
+    ],
+  },
+  {
+    id: "install-and-requirements",
+    question: "How do I install impila, and what are the requirements?",
+    answer:
+      "Create a directory, download the compose file and run docker compose up -d, then open http://localhost:5001 and create the admin account on first run. You need Docker 20+ or Podman on Linux amd64 or arm64. The published image is ghcr.io/kele23/impila.dev:latest and the default port is 5001. A rootless Docker profile is recommended; Docker Desktop works for the web UI but needs Docker socket access.",
+    links: [
+      { label: "Install commands", href: "/#install" },
+      { label: "Quick-start guide", href: gh + "#quick-start", external: true },
+      { label: "Rootless Docker guide", href: gh + "/blob/main/docs/ROOTLESS-MIGRATION.md", external: true },
+    ],
+  },
+  {
+    id: "existing-stacks",
+    question: "Can impila manage my existing Docker Compose stacks?",
+    answer:
+      "Yes. impila scans existing stacks and reads normal compose.yaml files. Files stay on disk (default /opt/stacks), so they remain portable and usable with plain docker compose.",
+    links: [
+      { label: "Features", href: "/#features" },
+      { label: "README", href: gh, external: true },
+    ],
+  },
+  {
+    id: "multiple-nodes",
+    question: "Can impila manage multiple nodes?",
+    answer:
+      "Yes. Nodes form a native peer mesh with LAN discovery, QR and auto-pair, SAS verification and an app-layer encrypted tunnel built on Ed25519, X25519 and ChaCha20-Poly1305. Each peer gets read, write or admin scopes, and you can move stacks between nodes.",
+    links: [
+      { label: "Peering protocol", href: gh + "/blob/main/docs/PEERING.md", external: true },
+      { label: "Node mesh", href: "/#mesh" },
+    ],
+  },
+  {
+    id: "ai-mcp-access",
+    question: "Can AI agents access impila through MCP?",
+    answer:
+      "Yes. impila includes an MCP server at /mcp using Streamable HTTP. MCP clients authenticate with OAuth 2.1 or personal access tokens that are stored as SHA-256 hashes, and tokens carry read, write or admin scopes across 26 tools, including node-aware tools. Calls are recorded in the audit log and rate limited.",
+    links: [
+      { label: "MCP reference", href: gh + "/blob/main/docs/MCP.md", external: true },
+      { label: "MCP overview", href: "/#mcp" },
+    ],
+  },
+  {
+    id: "passkeys-and-users",
+    question: "Does impila support passkeys and multiple users?",
+    answer:
+      "Yes. impila has multi-user accounts, roles, invite links, tags and per-user grants. Sign-in supports passkeys (WebAuthn) with recovery codes, and a CLI password reset is available.",
+    links: [
+      { label: "Security features", href: "/#security" },
+      { label: "Compare the options", href: "/compare/" },
+    ],
+  },
+  {
+    id: "rootless-docker",
+    question: "Does impila support rootless Docker?",
+    answer:
+      "Yes. A rootless Docker profile and bootstrap script are included, and rootless Docker is the recommended setup. The rootless profile targets Linux and does not support Docker Desktop or Podman; Docker Desktop still works for the web UI with Docker socket access. See docs/ROOTLESS-MIGRATION.md.",
+    links: [
+      { label: "Rootless Docker guide", href: gh + "/blob/main/docs/ROOTLESS-MIGRATION.md", external: true },
+    ],
+  },
+  {
+    id: "backups",
+    question: "Does impila back up my stacks?",
+    answer:
+      "Yes. impila includes backups and snapshots; see docs/BACKUP.md in the repository for details.",
+    links: [
+      { label: "Backups and snapshots", href: gh + "/blob/main/docs/BACKUP.md", external: true },
+    ],
+  },
+  {
+    id: "portainer-replacement",
+    question: "Is impila a Portainer replacement?",
+    answer:
+      "Not a full one. impila focuses on Docker Compose stacks. For single containers, networks and other Docker objects, Portainer CE or the Docker CLI are better fits, and impila can run alongside Portainer.",
+    links: [
+      { label: "impila vs Portainer CE", href: "/compare/" },
+    ],
+  },
+  {
+    id: "single-containers",
+    question: "Can impila manage single containers without a compose.yaml?",
+    answer:
+      "No. impila is Compose-first and manages compose.yaml stacks. Single containers that are not part of a Compose project are better handled by Portainer CE or the Docker CLI.",
+    links: [
+      { label: "Compare the options", href: "/compare/" },
+    ],
+  },
+  {
+    id: "difference-from-dockge-and-portainer",
+    question: "How is impila different from Dockge and Portainer?",
+    answer:
+      "impila started as a fork of Dockge by Louis Lam, and both are MIT-licensed Compose stack managers. impila adds a native peer mesh, multi-user accounts and roles, passkeys and a built-in MCP server. Portainer CE is zlib-licensed and free and covers much broader Docker and Kubernetes management; its MCP server is a separate product that uses an API key, and its CE user system is basic, with role hierarchy in the paid Business Edition. Dockge supports multiple agents since 1.4.0; its documented feature set has no built-in MCP server, multi-user roles or passkeys.",
+    links: [
+      { label: "Full comparison", href: "/compare/" },
+      { label: "GitHub repository", href: gh, external: true },
+    ],
+  },
+  {
+    id: "live-demo",
+    question: "Can I try impila without installing it?",
+    answer:
+      "Yes. The live demo at impila.dev/demo/ runs on a fake backend with no Docker and no signup, and each visitor gets a sandboxed session that can be reset.",
+    links: [
+      { label: "Open the live demo", href: "/demo/" },
+    ],
+  },
+];
+
+const faqLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: faqs.map((faq) => ({
+    "@type": "Question",
+    name: faq.question,
+    acceptedAnswer: { "@type": "Answer", text: faq.answer },
+  })),
+};
+
+const breadcrumbLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "impila", item: "https://impila.dev/" },
+    { "@type": "ListItem", position: 2, name: "FAQ", item: "https://impila.dev/faq/" },
+  ],
+};
+
+const jsonLd = [faqLd, breadcrumbLd];
+---
+<BaseLayout
+  title="impila FAQ — self-hosted Docker Compose stack manager"
+  description="Answers about impila: open source, installation, requirements, existing Compose stacks, multi-node management, MCP access, passkeys, rootless Docker, backups, Portainer and the live demo."
+  path="/faq/"
+  jsonLd={jsonLd}
+>
+  <SiteHeader />
+  <main id="main">
+    <section class="hero page-hero">
+      <div class="hero__bg" aria-hidden="true">
+        <div class="hero__grid"></div>
+        <div class="hero__glow"></div>
+      </div>
+      <div class="container hero__inner">
+        <p class="eyebrow hero__eyebrow">FAQ</p>
+        <h1 class="hero__title">impila <span>questions, answered.</span></h1>
+        <p class="hero__lede">What impila is, what it needs, how it compares with Dockge and Portainer, and where it is deliberately not the right tool.</p>
+        <div class="hero__actions">
+          <a class="btn btn--primary btn--lg" href="/#install">Install impila <Icon name="arrow-right" /></a>
+          <a class="btn btn--ghost btn--lg" href="/compare/">Compare the options</a>
+        </div>
+        <p class="hero__meta">
+          <span><Icon name="check" /> {faqs.length} answers</span>
+          <span><Icon name="check" /> Open source · MIT</span>
+          <span><Icon name="check" /> Live demo available</span>
+        </p>
+      </div>
+    </section>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="faq-list">
+          {faqs.map((faq) => (
+            <article class="faq-item" id={faq.id}>
+              <h2>{faq.question}</h2>
+              <p>{faq.answer}</p>
+              {faq.links.length > 0 && (
+                <p class="faq-links">
+                  {faq.links.map((link) => (
+                    <a
+                      href={link.href}
+                      target={link.external ? "_blank" : undefined}
+                      rel={link.external ? "noreferrer" : undefined}
+                    >
+                      {link.label} {link.external && <Icon name="external" />}
+                    </a>
+                  ))}
+                </p>
+              )}
+            </article>
+          ))}
+        </div>
+      </div>
+    </section>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="content-cta">
+          <div class="content-cta__copy">
+            <h2>Keep exploring</h2>
+            <p>See how impila, Dockge and Portainer CE compare, or open the live demo and try the console without installing anything.</p>
+          </div>
+          <div class="content-cta__actions">
+            <a class="btn btn--primary" href="/compare/">Compare tools <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/demo/">Open the live demo</a>
+            <a class="btn btn--ghost" href={gh} target="_blank" rel="noreferrer">GitHub <Icon name="external" /></a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</BaseLayout>

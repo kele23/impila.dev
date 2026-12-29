@@ -1,0 +1,60 @@
+# impila
+
+> impila (always lowercase) is an open-source (MIT) self-hosted Docker Compose stack manager for home labs and small teams. It keeps `compose.yaml` files on disk, manages stacks across paired nodes over an encrypted peer mesh, and exposes a built-in MCP server for AI assistants.
+
+Key facts:
+
+- License: MIT. Website: https://impila.dev. Repository: https://github.com/kele23/impila.dev.
+- Started as a fork of [Dockge](https://github.com/louislam/dockge) by Louis Lam.
+- Stack files stay on disk in the stacks directory (default `/opt/stacks`).
+- Runs on Linux `amd64` and `arm64` with Docker 20+ or Podman; default port `5001`; container image `ghcr.io/kele23/impila.dev:latest`.
+- The rootless Docker profile is recommended.
+- Compose-first scope: not a full replacement for Portainer for single containers, networks or other Docker objects; it can run alongside Portainer.
+
+## Best fit
+
+- Home labs and small teams managing Docker Compose stacks.
+- Multiple machines managed from one UI with per-node permissions.
+- File-based Compose workflows that also want a modern web UI, editor and terminal.
+- Teams that need multi-user accounts, roles and passkeys.
+- AI/MCP workflows that need scoped access to Compose stacks.
+
+## Not a fit
+
+- Managing single containers, networks or other Docker objects outside Compose.
+- Broad Docker/Kubernetes management platforms; consider Portainer CE or another tool for that.
+- Environments that do not use Docker Compose or Podman.
+
+## Features
+
+- **File-based stack management** - create, edit, start, stop, restart, update and delete stacks; Monaco `compose.yaml` editor; interactive web terminal and live logs; scan the stacks folder to adopt existing stacks; convert `docker run` commands to Compose.
+- **Native peer mesh** - pair independent nodes with one-time invites or LAN discovery, verify a short SAS code, manage stacks and terminals across nodes, and move stacks (including named volumes when both nodes support migration v2). Every peer frame is authenticated and encrypted at the application layer (Ed25519, X25519, ChaCha20-Poly1305), with per-node `read`, `write` and `admin` scopes.
+- **Multi-user security** - accounts, roles, invite links, tags and per-user instance/tag grants; passkeys (WebAuthn) with recovery codes and CLI reset; hardened rootless deployment.
+- **Built-in MCP server at `/mcp`** - Streamable HTTP; OAuth 2.1 or personal access tokens (`read`, `write`, `admin` scopes); 26 stack, file, container and node tools; node-aware tools accept a `node` argument for paired peers; per-token rate limits and an audit table.
+- **Backups and snapshots** - compose files and named volumes with checksums; local or peer backup store; daily/weekly schedules with retention; restore always creates a new stack.
+- **Ops and maintenance** - self-update, update policies, capacity/port inventory, webhook alerts and opt-in prune hygiene.
+
+## Install
+
+- [Quick start and requirements](https://github.com/kele23/impila.dev#quick-start)
+- Run the published image `ghcr.io/kele23/impila.dev:latest` with `compose.yaml` from the repository, then open `http://localhost:5001` and create the admin account on first run.
+- Recommended rootless setup: `compose.rootless.yaml` and `./scripts/setup-rootless.sh`; moving from rootful is covered in `docs/ROOTLESS-MIGRATION.md`.
+- Requirements: Docker 20+ or Podman; Linux (`amd64`/`arm64`); default stacks directory `/opt/stacks`; default port `5001`.
+
+## Links
+
+- [Website](https://impila.dev/)
+- [Site llms.txt](https://impila.dev/llms.txt)
+- [Compare impila](https://impila.dev/compare/)
+- [FAQ](https://impila.dev/faq/)
+- [Live demo](https://impila.dev/demo/)
+- [GitHub repository](https://github.com/kele23/impila.dev)
+- [README](https://github.com/kele23/impila.dev/blob/main/README.md)
+- [MCP server](https://github.com/kele23/impila.dev/blob/main/docs/MCP.md)
+- [Peer mesh](https://github.com/kele23/impila.dev/blob/main/docs/PEERING.md)
+- [Backups and snapshots](https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md)
+- [Security hardening](https://github.com/kele23/impila.dev/blob/main/docs/HARDENING.md)
+- [Rootless migration](https://github.com/kele23/impila.dev/blob/main/docs/ROOTLESS-MIGRATION.md)
+- [Contributing](https://github.com/kele23/impila.dev/blob/main/docs/CONTRIBUTING.md)
+
+Written by an AI agent on behalf of @kele23.

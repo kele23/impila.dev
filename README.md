@@ -8,6 +8,28 @@ A self-hosted Docker Compose stack manager for home labs and small teams.
 
 At home I run a few small computers and servers on local machines. For a long time I looked for a system that would let me manage Docker at home the way I wanted. [Dockge](https://github.com/louislam/dockge) helped me for a while, but its interface and some of its workflows felt dated. So I rebuilt it as impila: I kept the file-based approach I liked and replaced the rest with a modern UI, real multi-user support and the tooling I was missing for managing more than one machine.
 
+## Compare impila
+
+impila is one option among several. This table lists only verified facts; "Not asserted here" means the point is outside the scope of this comparison, not that the feature is absent. See [impila.dev/compare](https://impila.dev/compare/) for the detailed comparison and each project's own documentation for current details.
+
+| | impila | Dockge | Portainer CE |
+| --- | --- | --- | --- |
+| Focus | Self-hosted Docker Compose stack manager for home labs and small teams | Self-hosted Docker Compose stack manager | Broad Docker and Kubernetes management (environments, stacks) |
+| License | MIT | MIT | zlib |
+| Multiple hosts | Native peer mesh with an encrypted tunnel, per-node read/write/admin scopes, SAS pairing and stack moves | Multiple agents (since 1.4.0) | Environments and agents |
+| Users and roles | Accounts, roles, tags and per-user instance/tag grants | No multi-user roles | Basic CE users; paid Business Edition adds roles |
+| Passkeys (WebAuthn) | Built in | Not built in | Not asserted here |
+| AI / MCP access | Built-in MCP server at `/mcp` (Streamable HTTP, OAuth 2.1 or personal access tokens, scoped, node-aware, 26 tools) | No built-in MCP server | Separate MCP server using an API key |
+| Stacks | `compose.yaml` files on disk (default `/opt/stacks`), web editor, terminal, scan existing stacks | Compose stacks managed from the web UI | Stacks from the UI or Git |
+| Single containers, networks and other Docker objects | Out of scope; impila is Compose-first and can run alongside Portainer | Compose scope | Covered by Portainer's broader Docker/Kubernetes management |
+
+impila started as a fork of Dockge and remains inspired by it; Dockge is a separate MIT-licensed project. Portainer Community Edition is free and zlib-licensed, with a paid Business Edition that adds roles.
+
+- [Compare impila with Dockge and Portainer](https://impila.dev/compare/)
+- [impila FAQ](https://impila.dev/faq/)
+- [llms.txt for AI assistants](https://impila.dev/llms.txt)
+- [Try the live demo](https://impila.dev/demo/)
+
 ## What it supports
 
 ### Multiple instances from one place
@@ -407,6 +429,37 @@ Yes or no. Portainer provides many Docker features, while impila focuses on Dock
 #### Can I install both impila and Portainer?
 
 Yes, you can.
+
+#### Can I manage more than one machine?
+
+Yes. Pair independent impila instances ("nodes") from the **Nodes** page and manage their stacks and terminals from one UI. Each peer receives only the `read`, `write` or `admin` scopes you grant, every peer frame is authenticated and encrypted at the application layer, and you compare a short SAS code on both nodes before trusting the link. You can also move stacks between paired nodes, including named Docker volumes when both nodes support migration v2. See [docs/PEERING.md](./docs/PEERING.md) for the protocol and operations guide.
+
+#### Does impila have an AI/MCP interface?
+
+Yes. impila includes a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`. MCP clients can authenticate with OAuth 2.1 or a scoped personal access token and use 26 stack, file, container and node tools; node-aware tools accept a `node` argument to run on a paired peer. Token scopes (`read`, `write`, `admin`) can only narrow the owner's permissions. See [docs/MCP.md](./docs/MCP.md) for client setup, tools and limits.
+
+#### Does impila support multiple users and passkeys?
+
+Yes. Admins manage accounts, one-time invite links, tags and per-user permissions. Users can sign in with passkeys (WebAuthn); enrolling the first passkey disables password login until an admin resets the credentials, with recovery codes and `pnpm reset-password` as fallbacks. Passkeys require a secure context (HTTPS or localhost). See [docs/HARDENING.md](./docs/HARDENING.md) for the security model and reverse-proxy setup.
+
+#### Should I run impila rootless?
+
+The rootless Docker profile is recommended. It keeps the daemon, impila and its stacks under your unprivileged user account; the repository includes [compose.rootless.yaml](./compose.rootless.yaml) and [scripts/setup-rootless.sh](./scripts/setup-rootless.sh). Rootless requires Linux with cgroup v2, unprivileged user namespaces, `/etc/subuid` and `/etc/subgid` ranges, `newuidmap`/`newgidmap` and a systemd user session; Docker Desktop and Podman are not supported by this profile. Already running rootful? [docs/ROOTLESS-MIGRATION.md](./docs/ROOTLESS-MIGRATION.md) walks through adding a rootless node, pairing the nodes and moving stacks one at a time.
+
+#### Does impila back up my stacks?
+
+Yes. You can snapshot a stack's compose files and named Docker volumes with a manifest and per-part checksums, store the snapshot locally or on a paired node, schedule daily or weekly backups with retention, and restore it as a new stack. The stack is stopped briefly while data is captured. See [docs/BACKUP.md](./docs/BACKUP.md) for the snapshot format, scheduling and restore behavior.
+
+#### What do I need to run impila?
+
+- [Docker](https://docs.docker.com/engine/install/) 20+ or Podman (with `podman-docker`)
+- A major Linux distribution able to run Docker or Podman (`amd64` or `arm64`); Docker Desktop on Windows/macOS works for the web UI, but impila needs access to the Docker socket
+- A browser with WebSocket and WebAuthn support
+- Default port `5001`; compose files live in `/opt/stacks` unless you change `IMPILA_STACKS_DIR`
+
+See [Quick start](#quick-start) for install steps.
+
+For the full FAQ and a detailed comparison, see [impila.dev/faq](https://impila.dev/faq/) and [impila.dev/compare](https://impila.dev/compare/).
 
 ## Background
 
