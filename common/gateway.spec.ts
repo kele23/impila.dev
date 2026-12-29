@@ -1,10 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+    defaultGatewaySettings,
     formatGatewayUpstreamAddress,
+    GATEWAY_CUSTOM_IMAGE_REPO,
+    GATEWAY_DEFAULT_IMAGE,
+    GATEWAY_UPSTREAM_IMAGE,
+    gatewayCredentialSigningString,
     gatewayUpstreamKey,
     isGatewayAlgorithm,
     isGatewayPort,
     isGatewayTlsMode,
+    isImpilaGatewayImage,
     normalizeGatewayHealthPath,
     normalizeGatewayHostname,
     normalizeGatewayHostnames,
@@ -86,5 +92,40 @@ describe("gateway shared helpers", () => {
             invalid: ["bad"],
         });
         expect(normalizeGatewayUpstreams("nope")).toEqual({ upstreams: [], invalid: [] });
+    });
+
+    it("recognizes the custom Impila gateway image", () => {
+        expect(GATEWAY_DEFAULT_IMAGE).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":latest");
+        expect(GATEWAY_UPSTREAM_IMAGE).toBe("caddy:2.11.9-alpine");
+        expect(isImpilaGatewayImage(GATEWAY_DEFAULT_IMAGE)).toBe(true);
+        expect(isImpilaGatewayImage(" ghcr.io/kele23/impila-gateway:v1.2.3 ")).toBe(true);
+        expect(isImpilaGatewayImage("ghcr.io/kele23/impila-gateway")).toBe(true);
+        expect(isImpilaGatewayImage(GATEWAY_CUSTOM_IMAGE_REPO + "@sha256:" + "a".repeat(64))).toBe(true);
+        expect(isImpilaGatewayImage("caddy:2.11.9-alpine")).toBe(false);
+        expect(isImpilaGatewayImage("ghcr.io/kele23/impila-gateway-extra:latest")).toBe(false);
+        expect(isImpilaGatewayImage("ghcr.io/kele23/impila-gateway:")).toBe(false);
+        expect(isImpilaGatewayImage("ghcr.io/kele23/impila-gateway:latest@sha256:" + "a".repeat(64))).toBe(false);
+        expect(isImpilaGatewayImage("ghcr.io/kele23/impila-gateway@sha256:bad")).toBe(false);
+        expect(isImpilaGatewayImage(null)).toBe(false);
+    });
+
+    it("defaults to the custom image with unallocated data ports", () => {
+        expect(defaultGatewaySettings()).toMatchObject({
+            image: GATEWAY_CUSTOM_IMAGE_REPO + ":latest",
+            dataUdpPort: null,
+            dataWsPort: null,
+        });
+    });
+
+    it("builds the canonical gateway credential signing string", () => {
+        expect(
+            gatewayCredentialSigningString({
+                nodeId: "node-a",
+                gatewayEdPublicKey: "ed-key",
+                gatewayXPublicKey: "x-key",
+                notBefore: "2026-12-29T19:55:00.000Z",
+                expiresAt: "2027-01-28T20:00:00.000Z",
+            }),
+        ).toBe("impila-gateway-credential-v1|node-a|ed-key|x-key|2026-12-29T19:55:00.000Z|2027-01-28T20:00:00.000Z");
     });
 });

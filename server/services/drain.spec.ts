@@ -58,6 +58,7 @@ function peerRow(
         pairing_sas: null,
         last_seen_at: null,
         capabilities: JSON.stringify(capabilities),
+        gateway_data: null,
         created_at: now,
         updated_at: now,
     };

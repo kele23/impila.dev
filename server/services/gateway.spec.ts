@@ -3,12 +3,16 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PortInventoryEntry } from "../../common/ports";
-import { GATEWAY_STACK_NAME, type GatewayTarget } from "../../common/gateway";
+import { GATEWAY_STACK_NAME, type GatewayDataPlaneStatus, type GatewayTarget } from "../../common/gateway";
 import { Database } from "../db/database";
-import { GatewayRouteRepository } from "../db/repositories";
+import { GatewayRouteRepository, NodeIdentityRepository, PeerRepository } from "../db/repositories";
+import { generateNodeKeys, issueGatewayCredential, verifyGatewayCredential } from "../peer/crypto";
+import { NodeIdentityService } from "./node-identity";
+import { PeerService, PEER_CAPABILITY_GATEWAY_DATA } from "./peers";
 import { ValidationError } from "../util";
 import type { CommandResult } from "./commands";
-import { GatewayService } from "./gateway";
+import { GatewayService, type GatewayServiceOptions } from "./gateway";
+import type { GatewayConfigEntry } from "./gateway-config";
 import { getGatewaySettings } from "./gateway-settings";
 import {
     renderGatewayCompose,
@@ -59,6 +63,8 @@ class FakeRuntime implements GatewayRuntime {
     calls: string[] = [];
     composeUpError: Error | null = null;
     reloadError: Error | null = null;
+    dataPlane: GatewayDataPlaneStatus | null = null;
+    dataPlaneError: Error | null = null;
 
     constructor(stackDir: string) {
         this.stackDir = stackDir;
@@ -91,7 +97,15 @@ class FakeRuntime implements GatewayRuntime {
         return this.compose;
     }
     writeCompose(
-        settings: { image: string; httpPort: number | null; httpsPort: number | null; portPool: number[]; dnsServers?: string[] },
+        settings: {
+            image: string;
+            httpPort: number | null;
+            httpsPort: number | null;
+            portPool: number[];
+            dnsServers?: string[];
+            dataUdpPort?: number | null;
+            dataWsPort?: number | null;
+        },
         version: string,
     ): boolean {
         this.calls.push("writeCompose");
@@ -105,6 +119,8 @@ class FakeRuntime implements GatewayRuntime {
             httpsPort: settings.httpsPort,
             portPool: settings.portPool,
             dnsServers: settings.dnsServers,
+            dataUdpPort: settings.dataUdpPort ?? null,
+            dataWsPort: settings.dataWsPort ?? null,
         });
         const changed = this.compose !== content;
         this.compose = content;
@@ -152,6 +168,12 @@ class FakeRuntime implements GatewayRuntime {
     }
     async queryUpstreams(): Promise<Map<string, GatewayUpstreamCounters>> {
         return this.counters;
+    }
+    async queryDataPlaneStatus(): Promise<GatewayDataPlaneStatus | null> {
+        if (this.dataPlaneError) {
+            throw this.dataPlaneError;
+        }
+        return this.dataPlane;
     }
     async probe(ip: string, port: number, healthPath: string): Promise<"healthy" | "unhealthy" | "unknown"> {
         this.probes.push(`${ip}:${port}${healthPath}`);
@@ -219,7 +241,19 @@ const ROUTE_DEFAULTS = {
     algorithm: "least_conn" as const,
 };
 
-function createHarness(options: { inventory?: PortInventorySnapshot } = {}) {
+function entryForAllRoutes() {
+    return { localWeight: 1, peers: [] };
+}
+
+function createHarness(
+    options: {
+        inventory?: PortInventorySnapshot;
+        identity?: NodeIdentityService;
+        peers?: PeerService;
+        entryInfo?: (route: Parameters<NonNullable<GatewayServiceOptions["entryInfo"]>>[0]) => GatewayConfigEntry | undefined;
+        onLocalGatewayInfoChange?: () => void;
+    } = {},
+) {
     const root = mkdtempSync(path.join(tmpdir(), "impila-gateway-service-"));
     tempDirs.push(root);
     const stacksDir = path.join(root, "stacks");
@@ -232,6 +266,8 @@ function createHarness(options: { inventory?: PortInventorySnapshot } = {}) {
     db.open();
     databases.push(db);
     const repo = new GatewayRouteRepository(db);
+    const identity = options.identity ?? new NodeIdentityService(new NodeIdentityRepository(db));
+    const peerService = options.peers ?? new PeerService(new PeerRepository(db));
     const settingsFake = new FakeSettings();
     const runtime = new FakeRuntime(path.join(stacksDir, GATEWAY_STACK_NAME));
     const state = {
@@ -268,8 +304,12 @@ function createHarness(options: { inventory?: PortInventorySnapshot } = {}) {
         },
         watchEvents: false,
         probeCacheTtlMs: 0,
+        identity,
+        peers: peerService,
+        entryInfo: options.entryInfo,
+        onLocalGatewayInfoChange: options.onLocalGatewayInfoChange,
     });
-    return { root, stacksDir, appDir, db, repo, settingsFake, runtime, state, service, stackService };
+    return { root, stacksDir, appDir, db, repo, settingsFake, runtime, state, service, stackService, identity, peerService };
 }
 
 function webDiscovery(): RouteTargetSelection {
@@ -675,5 +715,134 @@ describe("GatewayService", () => {
         await h.service.saveSettings({ enabled: true });
         expect(h.runtime.calls).toContain("composeUp");
         expect(h.runtime.container?.running).toBe(true);
+    });
+
+    it("renders the impila app for entry routes and polls the data plane status", async () => {
+        let descriptorNotifications = 0;
+        const h = createHarness({
+            entryInfo: () => ({ localWeight: 1, peers: [{ nodeId: "node-peer", weight: 2 }] }),
+            onLocalGatewayInfoChange: () => {
+                descriptorNotifications += 1;
+            },
+        });
+        h.state.discovery.set("web", webDiscovery());
+        const peerIdentity = generateNodeKeys();
+        const peerGateway = generateNodeKeys();
+        const now = Date.now();
+        const peerCredential = issueGatewayCredential({
+            nodeId: "node-peer",
+            gatewayEdPublicKey: peerGateway.edPublicKey,
+            gatewayXPublicKey: peerGateway.xPublicKey,
+            identityEdPrivateKey: peerIdentity.edPrivateKey,
+            notBefore: new Date(now - 60_000).toISOString(),
+            expiresAt: new Date(now + 60 * 60 * 1000).toISOString(),
+        });
+        new PeerRepository(h.db).insert({
+            nodeId: "node-peer",
+            name: "Peer",
+            url: "http://192.168.68.121:5001",
+            edPublicKey: peerIdentity.edPublicKey,
+            xPublicKey: peerIdentity.xPublicKey,
+            scopes: "[]",
+            capabilities: JSON.stringify([PEER_CAPABILITY_GATEWAY_DATA]),
+            gatewayData: JSON.stringify({ credential: peerCredential, udpPort: 8443, wsPort: 8444 }),
+            createdAt: new Date(now).toISOString(),
+            updatedAt: new Date(now).toISOString(),
+        });
+
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        const settings = await getGatewaySettings(h.settingsFake as unknown as SettingsService);
+        expect(settings.dataUdpPort).toBe(8008);
+        expect(settings.dataWsPort).toBe(8009);
+        expect(h.runtime.compose).toContain("8008:8008/udp");
+        expect(h.runtime.compose).toContain("8009:8009/tcp");
+        expect(descriptorNotifications).toBeGreaterThan(0);
+
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["internal-" + route.id]).toBeDefined();
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+            transport: { protocol: "impila_peer", route: route.id },
+            load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [1, 2] } },
+        });
+        const impila = config.apps.impila;
+        expect(impila.schema_version).toBe(1);
+        const localRow = h.identity.getIdentity();
+        expect(impila.node_id).toBe(localRow.node_id);
+        expect(impila.keys.ed_private_key).toBe(localRow.gateway_ed_private_key);
+        expect(impila.keys.x_private_key).toBe(localRow.gateway_x_private_key);
+        expect(impila.data).toEqual({ udp_listen: ":8008", ws_listen: ":8009" });
+        expect(verifyGatewayCredential(impila.credential, localRow.ed_public_key, { expectedNodeId: localRow.node_id }).ok).toBe(true);
+        expect(impila.peers).toEqual([
+            {
+                node_id: "node-peer",
+                identity_ed_public_key: peerIdentity.edPublicKey,
+                credential: peerCredential,
+                udp_host: "192.168.68.121",
+                udp_port: 8443,
+                ws_url: "ws://192.168.68.121:8444/peer-data",
+            },
+        ]);
+        expect(impila.routes).toEqual([{ id: route.id, listen: "127.0.0.1:21000", peers: ["node-peer"] }]);
+
+        const dataPlane: GatewayDataPlaneStatus = {
+            nodeId: localRow.node_id,
+            version: "0.1.0",
+            ready: true,
+            peers: [{ nodeId: "node-peer", mode: "quic", state: "connected", activeStreams: 2, lastError: null }],
+            routes: [{ id: route.id, activeStreams: 3 }],
+            activeStreams: 5,
+        };
+        h.runtime.dataPlane = dataPlane;
+        expect((await h.service.getStatus("app")).dataPlane).toEqual(dataPlane);
+        expect((await h.service.getOverview()).dataPlane).toEqual(dataPlane);
+
+        // Status polling failures are ignored without breaking the status response.
+        h.runtime.dataPlaneError = new Error("boom");
+        const degraded = await h.service.getStatus("app");
+        expect(degraded.dataPlane).toBeNull();
+        expect(degraded.routes).toHaveLength(1);
+        h.runtime.dataPlaneError = null;
+        h.runtime.dataPlane = null;
+        expect((await h.service.getStatus("app")).dataPlane).toBeNull();
+    });
+
+    it("does not poll the data plane status for the upstream Caddy image", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        await h.service.saveSettings({ image: "caddy:2.11.9-alpine" });
+        await h.service.saveRoute(ROUTE_DEFAULTS);
+        h.runtime.dataPlane = {
+            nodeId: "node",
+            version: "0.1.0",
+            ready: true,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        };
+        expect((await h.service.getStatus("app")).dataPlane).toBeNull();
+        expect((await h.service.getOverview()).dataPlane).toBeNull();
+    });
+
+    it("guards entry routes behind the custom gateway image", async () => {
+        const h = createHarness({ entryInfo: entryForAllRoutes });
+        h.state.discovery.set("web", webDiscovery());
+        await h.service.saveSettings({ image: "caddy:2.11.9-alpine" });
+        await expect(h.service.saveRoute(ROUTE_DEFAULTS)).rejects.toThrow(/require the Impila gateway image/);
+        expect(h.repo.list()).toEqual([]);
+        expect(h.runtime.stackPresent).toBe(false);
+
+        const custom = createHarness({ entryInfo: entryForAllRoutes });
+        custom.state.discovery.set("web", webDiscovery());
+        await custom.service.saveRoute(ROUTE_DEFAULTS);
+        await expect(custom.service.saveSettings({ image: "caddy:2.11.9-alpine" })).rejects.toThrow(/keep the custom gateway image/);
+        expect((await getGatewaySettings(custom.settingsFake as unknown as SettingsService)).image).toBe(
+            "ghcr.io/kele23/impila-gateway:latest",
+        );
+
+        // Non-entry routes keep working with the upstream image.
+        const plain = createHarness();
+        plain.state.discovery.set("web", webDiscovery());
+        await plain.service.saveSettings({ image: "caddy:2.11.9-alpine" });
+        await expect(plain.service.saveRoute(ROUTE_DEFAULTS)).resolves.toMatchObject({ stack: "app" });
     });
 });

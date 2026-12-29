@@ -61,6 +61,7 @@ function peerRow(nodeId: string, name: string, scopes: string[] = ["read", "writ
         pairing_sas: null,
         last_seen_at: null,
         capabilities: JSON.stringify(capabilities),
+        gateway_data: null,
         created_at: now,
         updated_at: now,
     };

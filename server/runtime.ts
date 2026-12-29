@@ -246,6 +246,16 @@ export class Runtime {
             settings: this.settings,
             stackService: this.stackService,
             inventory: (options) => getLocalPortInventory(this, options),
+            identity: this.nodeIdentity,
+            peers: this.peers,
+            onLocalGatewayInfoChange: () => {
+                void this.peerManager.refreshLocalGatewayInfo().catch((error) => {
+                    log.debug(
+                        "gateway",
+                        "Failed to refresh peer gateway descriptors: " + (error instanceof Error ? error.message : String(error)),
+                    );
+                });
+            },
         });
     }
 

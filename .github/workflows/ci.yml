@@ -54,3 +54,32 @@ jobs:
 
       - name: Build
         run: pnpm run build
+
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: gateway/go.mod
+          cache-dependency-path: gateway/go.sum
+
+      - name: Check Format
+        working-directory: gateway
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        working-directory: gateway
+        run: go vet ./...
+
+      - name: Test
+        working-directory: gateway
+        run: go test ./...

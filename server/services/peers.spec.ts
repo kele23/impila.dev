@@ -8,11 +8,14 @@ import { fingerprintOf, generateNodeKeys } from "../peer/crypto";
 import type { Runtime } from "../runtime";
 import {
     PEER_CAPABILITIES,
+    PEER_CAPABILITY_GATEWAY_DATA,
+    PEER_CAPABILITY_GATEWAY_DATA_WS,
     PEER_CAPABILITY_PORT_INVENTORY,
     PeerService,
     normalizePeerCapabilities,
     normalizePeerScopes,
     parseStoredAddresses,
+    parseStoredGatewayDescriptor,
     parseStoredPeerCapabilities,
     parseStoredPeerScopes,
     peerSupportsPortInventory,
@@ -154,6 +157,32 @@ describe("PeerService", () => {
         service.applyRemoteCapabilities("node-a", ["x".repeat(65)]);
         expect(service.toInfo(service.get("node-a")!, "online").capabilities).toEqual([]);
         expect(service.applyRemoteCapabilities("missing", ["move-v2"])).toBeUndefined();
+    });
+
+    it("advertises gateway data capabilities and stores descriptors", () => {
+        const { service } = openTemp();
+        expect(PEER_CAPABILITIES).toEqual(expect.arrayContaining([PEER_CAPABILITY_GATEWAY_DATA, PEER_CAPABILITY_GATEWAY_DATA_WS]));
+        service.upsertFromPairing(pairInput("node-a", "Node A"));
+        const descriptor = {
+            credential: {
+                version: 1 as const,
+                nodeId: "node-a",
+                gatewayEdPublicKey: "gw-ed",
+                gatewayXPublicKey: "gw-x",
+                notBefore: "2026-12-29T19:55:00.000Z",
+                expiresAt: "2027-01-28T20:00:00.000Z",
+                signature: "sig",
+            },
+            udpPort: 8443,
+            wsPort: 8444,
+        };
+        const updated = service.applyRemoteGatewayDescriptor("node-a", descriptor);
+        expect(JSON.parse(updated!.gateway_data!)).toEqual(descriptor);
+        expect(parseStoredGatewayDescriptor(updated!.gateway_data)).toEqual(descriptor);
+        expect(service.applyRemoteGatewayDescriptor("node-a", null)!.gateway_data).toBeNull();
+        expect(parseStoredGatewayDescriptor("not json")).toBeNull();
+        expect(parseStoredGatewayDescriptor(JSON.stringify({ ...descriptor, wsPort: 0 }))).toBeNull();
+        expect(service.applyRemoteGatewayDescriptor("missing", descriptor)).toBeUndefined();
     });
 
     it("updates names and scopes with validation and removes peers", () => {

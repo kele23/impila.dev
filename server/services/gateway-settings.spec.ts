@@ -29,6 +29,25 @@ describe("normalizeGatewaySettings", () => {
             acmeTrustedRootPem: null,
             acmeDisableTlsAlpn: false,
             dnsServers: [],
+            dataUdpPort: null,
+            dataWsPort: null,
+        });
+    });
+
+    it("normalizes data plane ports and drops collisions with reserved ports", () => {
+        const normalized = normalizeGatewaySettings({
+            httpPort: 8080,
+            httpsPort: 8443,
+            portPool: [9000],
+            dataUdpPort: 9000,
+            dataWsPort: 9001,
+        });
+        expect(normalized.dataUdpPort).toBeNull();
+        expect(normalized.dataWsPort).toBe(9001);
+        expect(normalizeGatewaySettings({ dataUdpPort: 70000, dataWsPort: "nope" })).toMatchObject({ dataUdpPort: null, dataWsPort: null });
+        expect(normalizeGatewaySettings({ dataUdpPort: 9001, dataWsPort: 9001 })).toMatchObject({
+            dataUdpPort: null,
+            dataWsPort: null,
         });
     });
 
@@ -92,6 +111,8 @@ describe("parseGatewaySettingsPatch", () => {
     it("rejects unknown fields, automatic ports and invalid values", () => {
         expect(() => parseGatewaySettingsPatch("nope")).toThrow(/must be an object/);
         expect(() => parseGatewaySettingsPatch({ httpPort: 80 })).toThrow(/allocated automatically/);
+        expect(() => parseGatewaySettingsPatch({ dataUdpPort: 8443 })).toThrow(/allocated automatically/);
+        expect(() => parseGatewaySettingsPatch({ dataWsPort: 8444 })).toThrow(/allocated automatically/);
         expect(() => parseGatewaySettingsPatch({ other: true })).toThrow(/Unknown gateway setting/);
         expect(() => parseGatewaySettingsPatch({ enabled: "yes" })).toThrow(/enabled must be a boolean/);
         expect(() => parseGatewaySettingsPatch({ image: "bad image" })).toThrow(/valid container image/);

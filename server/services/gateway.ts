@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import * as path from "node:path";
 import {
     GATEWAY_ACME_ROOT_PATH,
+    GATEWAY_CUSTOM_IMAGE_REPO,
     GATEWAY_DEFAULT_ALGORITHM,
     GATEWAY_DEFAULT_HEALTH_INTERVAL_MS,
     GATEWAY_DEFAULT_HEALTH_PATH,
@@ -16,6 +17,7 @@ import {
     GATEWAY_MIN_HEALTH_TIMEOUT_MS,
     GATEWAY_STACK_NAME,
     gatewayUpstreamKey,
+    isImpilaGatewayImage,
     isGatewayAlgorithm,
     isGatewayPort,
     isGatewayTlsMode,
@@ -24,8 +26,10 @@ import {
     normalizeGatewayUpstreams,
     parseGatewayUpstream,
     type GatewayAlgorithm,
+    type GatewayDataPlaneStatus,
     type GatewayIngressMode,
     type GatewayOverview,
+    type GatewayPeerDescriptor,
     type GatewayRoute,
     type GatewayRouteKind,
     type GatewayRouteStatus,
@@ -40,10 +44,14 @@ import {
 import { normalizeIngressHost } from "../../common/ports";
 import type { GatewayRouteRepository, GatewayRouteRow } from "../db/repositories";
 import { log } from "../log";
+import { localGatewayDescriptor } from "./node-identity";
+import type { NodeIdentityService } from "./node-identity";
+import { parseStoredGatewayDescriptor, parseStoredPeerCapabilities } from "./peers";
+import type { PeerService } from "./peers";
 import { ValidationError } from "../util";
 import { runCommand } from "./commands";
 import { DockerEventsWatcher } from "./gateway-events";
-import { renderGatewayConfig } from "./gateway-config";
+import { renderGatewayConfig, type GatewayConfigEntry, type GatewayConfigImpila } from "./gateway-config";
 import { getGatewaySettings, normalizeGatewaySettings, parseGatewaySettingsPatch, saveGatewaySettings } from "./gateway-settings";
 import {
     allocateGatewayPorts,
@@ -80,6 +88,14 @@ export interface GatewayServiceOptions {
     resyncIntervalMs?: number;
     probeCacheTtlMs?: number;
     now?: () => number;
+    /** Node identity used to sign the gateway data plane credential. */
+    identity?: NodeIdentityService;
+    /** Paired peers used to build the gateway data plane peer list. */
+    peers?: PeerService;
+    /** Entry route participation; placeholder until shared routes are stored (phase 2b). */
+    entryInfo?: (route: GatewayRoute) => GatewayConfigEntry | undefined;
+    /** Called when the local gateway descriptor changed and peers must be refreshed. */
+    onLocalGatewayInfoChange?: () => void;
 }
 
 function messageOf(error: unknown): string {
@@ -255,6 +271,10 @@ export class GatewayService {
     private readonly resyncIntervalMs: number;
     private readonly probeCacheTtlMs: number;
     private readonly now: () => number;
+    private readonly identity: NodeIdentityService | undefined;
+    private readonly peers: PeerService | undefined;
+    private readonly entryInfo: ((route: GatewayRoute) => GatewayConfigEntry | undefined) | undefined;
+    private readonly onLocalGatewayInfoChange: (() => void) | undefined;
     private readonly watcher: DockerEventsWatcher | null = null;
     private started = false;
     private stopped = false;
@@ -265,6 +285,7 @@ export class GatewayService {
     private gatewayError: string | null = null;
     private needsReload = false;
     private probeCache = new Map<string, { at: number; health: GatewayTargetHealth }>();
+    private lastLocalDescriptorJson: string | null | undefined = undefined;
 
     constructor(options: GatewayServiceOptions) {
         this.stacksDir = options.stacksDir;
@@ -279,6 +300,10 @@ export class GatewayService {
         this.resyncIntervalMs = options.resyncIntervalMs ?? 60_000;
         this.probeCacheTtlMs = options.probeCacheTtlMs ?? 10_000;
         this.now = options.now ?? (() => Date.now());
+        this.identity = options.identity;
+        this.peers = options.peers;
+        this.entryInfo = options.entryInfo;
+        this.onLocalGatewayInfoChange = options.onLocalGatewayInfoChange;
         if (options.watchEvents !== false) {
             this.watcher = new DockerEventsWatcher((event) => this.handleDockerEvent(event), {
                 onReconnected: () => this.requestReconcile("events-reconnected"),
@@ -402,7 +427,13 @@ export class GatewayService {
         routes: readonly GatewayRoute[],
         snapshot?: PortInventorySnapshot,
     ): Promise<GatewaySettings> {
-        if (current.httpPort !== null && current.httpsPort !== null && current.portPool.length > 0) {
+        if (
+            current.httpPort !== null &&
+            current.httpsPort !== null &&
+            current.portPool.length > 0 &&
+            current.dataUdpPort !== null &&
+            current.dataWsPort !== null
+        ) {
             return current;
         }
         const inv = snapshot ?? (await this.inventory({ fresh: true }));
@@ -415,9 +446,82 @@ export class GatewayService {
             httpPort: current.httpPort,
             httpsPort: current.httpsPort,
             portPool: current.portPool,
+            dataUdpPort: current.dataUdpPort,
+            dataWsPort: current.dataWsPort,
             requiredPoolPorts,
         });
-        return { ...current, httpPort: ports.httpPort, httpsPort: ports.httpsPort, portPool: ports.portPool };
+        return {
+            ...current,
+            httpPort: ports.httpPort,
+            httpsPort: ports.httpsPort,
+            portPool: ports.portPool,
+            dataUdpPort: ports.dataUdpPort,
+            dataWsPort: ports.dataWsPort,
+        };
+    }
+
+    /** Compute the descriptor advertised to peers for the current gateway state. */
+    private descriptorForSettings(settings: GatewaySettings): GatewayPeerDescriptor | null {
+        if (!this.identity) {
+            return null;
+        }
+        if (!settings.enabled || settings.dataUdpPort === null || settings.dataWsPort === null) {
+            return null;
+        }
+        const identity = this.identity.getOrCreateGatewayIdentity();
+        return localGatewayDescriptor(identity, settings);
+    }
+
+    /** Local gateway data plane descriptor, or null when the data plane is disabled/unallocated. */
+    async getLocalGatewayDescriptor(): Promise<GatewayPeerDescriptor | null> {
+        const settings = await getGatewaySettings(this.settingsService);
+        return this.descriptorForSettings(settings);
+    }
+
+    private notifyLocalDescriptor(settings: GatewaySettings): void {
+        let json: string | null = null;
+        try {
+            const descriptor = this.descriptorForSettings(settings);
+            json = descriptor ? JSON.stringify(descriptor) : null;
+        } catch (error) {
+            log.debug("gateway", "Failed to build the local gateway descriptor: " + messageOf(error));
+            return;
+        }
+        if (this.lastLocalDescriptorJson !== undefined && this.lastLocalDescriptorJson === json) {
+            return;
+        }
+        this.lastLocalDescriptorJson = json;
+        try {
+            this.onLocalGatewayInfoChange?.();
+        } catch (error) {
+            log.debug("gateway", "Failed to notify peers about the gateway descriptor: " + messageOf(error));
+        }
+    }
+
+    private buildImpilaContext(settings: GatewaySettings): GatewayConfigImpila | undefined {
+        if (!this.identity || !this.peers) {
+            return undefined;
+        }
+        if (!settings.enabled || settings.dataUdpPort === null || settings.dataWsPort === null) {
+            return undefined;
+        }
+        const identity = this.identity.getOrCreateGatewayIdentity();
+        const peerRows = this.peers.list();
+        return {
+            nodeId: identity.nodeId,
+            credential: identity.credential,
+            edPrivateKey: identity.edPrivateKey,
+            xPrivateKey: identity.xPrivateKey,
+            dataUdpPort: settings.dataUdpPort,
+            dataWsPort: settings.dataWsPort,
+            peers: peerRows.map((row) => ({
+                nodeId: row.node_id,
+                url: row.url,
+                edPublicKey: row.ed_public_key,
+                capabilities: parseStoredPeerCapabilities(row.capabilities),
+                descriptor: parseStoredGatewayDescriptor(row.gateway_data),
+            })),
+        };
     }
 
     /**
@@ -433,6 +537,7 @@ export class GatewayService {
             this.appliedRouteIds = new Set();
             this.gatewayError = null;
             this.ensureWatcher(false);
+            this.notifyLocalDescriptor(currentSettings);
             try {
                 const container = await this.runtime.getContainer();
                 if (container?.running) {
@@ -448,12 +553,20 @@ export class GatewayService {
             this.appliedRouteIds = new Set();
             this.gatewayError = null;
             this.ensureWatcher(false);
+            this.notifyLocalDescriptor(currentSettings);
             return;
         }
         try {
             const planned = options.plannedSettings ?? (await this.planGatewaySettings(currentSettings, routes));
             if (planned.httpPort === null || planned.httpsPort === null) {
                 throw new Error("Gateway ports could not be allocated");
+            }
+            if (enabledRoutes.some((route) => this.entryInfo?.(route) !== undefined) && !isImpilaGatewayImage(planned.image)) {
+                throw new ValidationError(
+                    "Shared gateway routes require the Impila gateway image (" +
+                        GATEWAY_CUSTOM_IMAGE_REPO +
+                        ":latest); update the gateway image setting first",
+                );
             }
             if (JSON.stringify(planned) !== JSON.stringify(currentSettings)) {
                 await saveGatewaySettings(this.settingsService, planned);
@@ -488,18 +601,22 @@ export class GatewayService {
                 }
             }
 
+            const configRoutes = enabledRoutes.map((route) => ({
+                route,
+                upstreams: (targetsByRoute.get(route.id) ?? []).map((target) => target.address),
+                entry: this.entryInfo?.(route),
+            }));
+            const impila = this.buildImpilaContext(planned);
             const config = renderGatewayConfig({
                 httpPort: planned.httpPort,
                 httpsPort: planned.httpsPort,
-                routes: enabledRoutes.map((route) => ({
-                    route,
-                    upstreams: (targetsByRoute.get(route.id) ?? []).map((target) => target.address),
-                })),
+                routes: configRoutes,
                 acme: {
                     directory: planned.acmeDirectory,
                     trustedRootFile: planned.acmeDirectory && planned.acmeTrustedRootPem ? GATEWAY_ACME_ROOT_PATH : null,
                     disableTlsAlpn: planned.acmeDisableTlsAlpn,
                 },
+                ...(impila ? { impila } : {}),
             });
             const configJson = JSON.stringify(config, null, 2) + "\n";
             const previousConfig = this.runtime.readConfig();
@@ -576,6 +693,7 @@ export class GatewayService {
             this.gatewayError = null;
             this.probeCache.clear();
             this.ensureWatcher(enabledRoutes.length > 0);
+            this.notifyLocalDescriptor(planned);
         } catch (error) {
             this.gatewayError = messageOf(error);
             throw error;
@@ -976,11 +1094,20 @@ export class GatewayService {
 
         let container: GatewayContainerInfo | null = null;
         let counters = new Map<string, GatewayUpstreamCounters>();
+        let dataPlane: GatewayDataPlaneStatus | null = null;
         let containerError: string | null = null;
         try {
             container = await this.runtime.getContainer();
             if (container?.running) {
                 counters = await this.runtime.queryUpstreams();
+                if (isImpilaGatewayImage(settings.image)) {
+                    try {
+                        dataPlane = await this.runtime.queryDataPlaneStatus();
+                    } catch (error) {
+                        log.debug("gateway", "Failed to read gateway data plane status: " + messageOf(error));
+                        dataPlane = null;
+                    }
+                }
             }
         } catch (error) {
             containerError = messageOf(error);
@@ -1065,6 +1192,7 @@ export class GatewayService {
             routes: statusRoutes,
             services,
             error: this.gatewayError ?? statusError ?? containerError,
+            dataPlane,
         };
     }
 
@@ -1079,6 +1207,17 @@ export class GatewayService {
         const next = normalizeGatewaySettings({ ...previous, ...patch });
         if (next.acmeTrustedRootPem !== null && next.acmeDirectory === null) {
             throw new ValidationError("acmeTrustedRootPem requires acmeDirectory");
+        }
+        if (!isImpilaGatewayImage(next.image)) {
+            const routes = this.pruneStaleRoutes(this.loadRoutes());
+            const hasEntryRoutes = routes.some((route) => route.enabled && this.entryInfo?.(route) !== undefined);
+            if (hasEntryRoutes) {
+                throw new ValidationError(
+                    "Shared gateway routes require the Impila gateway image (" +
+                        GATEWAY_CUSTOM_IMAGE_REPO +
+                        ":latest); keep the custom gateway image",
+                );
+            }
         }
         await saveGatewaySettings(this.settingsService, next);
         try {
@@ -1100,14 +1239,24 @@ export class GatewayService {
         containerError: string | null;
         counterByKey: Map<string, GatewayUpstreamCounters>;
         gateway: GatewayStackStatus;
+        dataPlane: GatewayDataPlaneStatus | null;
     }> {
         let container: GatewayContainerInfo | null = null;
         let counters = new Map<string, GatewayUpstreamCounters>();
+        let dataPlane: GatewayDataPlaneStatus | null = null;
         let containerError: string | null = null;
         try {
             container = await this.runtime.getContainer();
             if (container?.running) {
                 counters = await this.runtime.queryUpstreams();
+                if (isImpilaGatewayImage(settings.image)) {
+                    try {
+                        dataPlane = await this.runtime.queryDataPlaneStatus();
+                    } catch (error) {
+                        log.debug("gateway", "Failed to read gateway data plane status: " + messageOf(error));
+                        dataPlane = null;
+                    }
+                }
             }
         } catch (error) {
             containerError = messageOf(error);
@@ -1127,7 +1276,7 @@ export class GatewayService {
         for (const [address, value] of counters) {
             counterByKey.set(gatewayUpstreamKey(address), value);
         }
-        return { container, containerError, counterByKey, gateway };
+        return { container, containerError, counterByKey, gateway, dataPlane };
     }
 
     private async buildRouteStatus(
@@ -1242,6 +1391,7 @@ export class GatewayService {
             gateway: base.gateway,
             routes: statusRoutes,
             error: this.gatewayError ?? base.containerError,
+            dataPlane: base.dataPlane,
         };
     }
 }

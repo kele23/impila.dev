@@ -35,6 +35,7 @@ function makeRow(overrides: Partial<PeerRow> = {}): PeerRow {
         pairing_sas: "AAAA-BBBB",
         last_seen_at: null,
         capabilities: JSON.stringify(["snapshot-store", "move-v2"]),
+        gateway_data: null,
         created_at: NOW,
         updated_at: NOW,
         ...overrides,

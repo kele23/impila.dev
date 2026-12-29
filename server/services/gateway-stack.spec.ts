@@ -15,6 +15,7 @@ import type { CommandResult } from "./commands";
 import {
     allocateGatewayPorts,
     GatewayStack,
+    parseGatewayDataPlaneStatus,
     renderGatewayCompose,
     renderGatewayComposeDocument,
     type GatewayCommandRunner,
@@ -84,6 +85,40 @@ describe("allocateGatewayPorts", () => {
             /No free host port/,
         );
     });
+
+    it("allocates data plane ports after the pool and keeps stored ones", () => {
+        const fresh = allocateGatewayPorts({ occupied: new Set(), portPool: [8000, 8001], poolSize: 2 });
+        expect(fresh.dataUdpPort).toBe(8002);
+        expect(fresh.dataWsPort).toBe(8003);
+        const kept = allocateGatewayPorts({
+            occupied: new Set([9000]),
+            httpPort: 80,
+            httpsPort: 443,
+            portPool: [8000, 8001],
+            poolSize: 2,
+            dataUdpPort: 7000,
+            dataWsPort: 7001,
+        });
+        expect(kept.dataUdpPort).toBe(7000);
+        expect(kept.dataWsPort).toBe(7001);
+        // A partially stored pair still avoids the stored port when allocating the other.
+        const partial = allocateGatewayPorts({
+            occupied: new Set(),
+            httpPort: 80,
+            httpsPort: 443,
+            portPool: [8000, 8001],
+            poolSize: 2,
+            dataWsPort: 8002,
+        });
+        expect(partial.dataWsPort).toBe(8002);
+        expect(partial.dataUdpPort).toBe(8003);
+        expect(() =>
+            allocateGatewayPorts({ occupied: new Set(), portPool: [8000], poolSize: 1, dataUdpPort: 8000, dataWsPort: 8001 }),
+        ).toThrow(/data UDP port 8000 is already in use/);
+        expect(() =>
+            allocateGatewayPorts({ occupied: new Set(), portPool: [8000], poolSize: 1, dataUdpPort: 8001, dataWsPort: 8001 }),
+        ).toThrow(/data WebSocket port 8001 is already in use/);
+    });
 });
 
 describe("renderGatewayCompose", () => {
@@ -122,6 +157,76 @@ describe("renderGatewayCompose", () => {
         ) as Record<string, any>;
         expect(doc.services[GATEWAY_COMPOSE_SERVICE].dns).toEqual(["192.168.68.127", "fd00::53"]);
     });
+
+    it("publishes the data plane ports with their protocols", () => {
+        const doc = yaml.parse(
+            renderGatewayCompose({
+                image: "ghcr.io/kele23/impila-gateway:latest",
+                version: "1.2.3",
+                httpPort: 80,
+                httpsPort: 443,
+                portPool: [8080],
+                dataUdpPort: 8081,
+                dataWsPort: 8082,
+            }),
+        ) as Record<string, any>;
+        expect(doc.services[GATEWAY_COMPOSE_SERVICE].ports).toEqual(["80:80", "443:443", "8080:8080", "8081:8081/udp", "8082:8082/tcp"]);
+    });
+});
+
+describe("parseGatewayDataPlaneStatus", () => {
+    it("maps snake_case status JSON to the shared contract", () => {
+        const status = parseGatewayDataPlaneStatus({
+            schema_version: 1,
+            version: "0.1.0",
+            node_id: "node-a",
+            ready: true,
+            peers: [{ node_id: "node-b", mode: "quic", state: "connected", active_streams: 2, last_error: null }],
+            routes: [{ id: "route-1", active_streams: 4 }],
+            active_streams: 6,
+        });
+        expect(status).toEqual({
+            nodeId: "node-a",
+            version: "0.1.0",
+            ready: true,
+            peers: [{ nodeId: "node-b", mode: "quic", state: "connected", activeStreams: 2, lastError: null }],
+            routes: [{ id: "route-1", activeStreams: 4 }],
+            activeStreams: 6,
+        });
+        expect(parseGatewayDataPlaneStatus({ node_id: "node-a", version: "1", ready: false, active_streams: 0 })).toEqual({
+            nodeId: "node-a",
+            version: "1",
+            ready: false,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        });
+    });
+
+    it("returns null for malformed payloads", () => {
+        expect(parseGatewayDataPlaneStatus(null)).toBeNull();
+        expect(parseGatewayDataPlaneStatus("nope")).toBeNull();
+        expect(parseGatewayDataPlaneStatus({ schema_version: 2, node_id: "a", version: "1", ready: true, active_streams: 0 })).toBeNull();
+        expect(parseGatewayDataPlaneStatus({ node_id: "a", version: "1", ready: true, active_streams: "x" })).toBeNull();
+        expect(
+            parseGatewayDataPlaneStatus({
+                node_id: "a",
+                version: "1",
+                ready: true,
+                active_streams: 0,
+                peers: [{ node_id: 1 }],
+            }),
+        ).toBeNull();
+        expect(
+            parseGatewayDataPlaneStatus({
+                node_id: "a",
+                version: "1",
+                ready: true,
+                active_streams: 0,
+                routes: [{ id: "r", active_streams: "bad" }],
+            }),
+        ).toBeNull();
+    });
 });
 
 describe("GatewayStack", () => {
@@ -134,7 +239,7 @@ describe("GatewayStack", () => {
         expect(stack.writeCompose(settings, "2.0.0")).toBe(false);
         expect(stack.hasStack()).toBe(true);
         expect(readManagedStackMarker(stack.stackDir)).toMatchObject({ managed: true, kind: "gateway", version: "2.0.0" });
-        expect(stack.readCompose()).toContain("caddy:2.11.9-alpine");
+        expect(stack.readCompose()).toContain("ghcr.io/kele23/impila-gateway:latest");
         expect(stack.readConfig()).toBeNull();
         expect(stack.writeConfig("{}\n")).toBe(true);
         expect(stack.writeConfig("{}\n")).toBe(false);
@@ -168,6 +273,19 @@ describe("GatewayStack", () => {
             if (args.some((arg) => arg.includes("reverse_proxy/upstreams"))) {
                 return result({ stdout: JSON.stringify([{ address: "10.0.0.5:3000", num_requests: 4, fails: 1 }]) });
             }
+            if (args.some((arg) => arg.includes("/impila/status"))) {
+                return result({
+                    stdout: JSON.stringify({
+                        schema_version: 1,
+                        version: "0.1.0",
+                        node_id: "node-a",
+                        ready: true,
+                        peers: [],
+                        routes: [],
+                        active_streams: 0,
+                    }),
+                });
+            }
             return result();
         };
         const stack = new GatewayStack(stacksDir, runner);
@@ -182,10 +300,19 @@ describe("GatewayStack", () => {
         expect(await stack.validateConfig(false, settings.image)).toEqual({ ok: true, output: "" });
         await stack.reload();
         expect(await stack.queryUpstreams()).toEqual(new Map([["10.0.0.5:3000", { requests: 4, fails: 1 }]]));
+        expect(await stack.queryDataPlaneStatus()).toEqual({
+            nodeId: "node-a",
+            version: "0.1.0",
+            ready: true,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        });
         expect(calls.map((call) => call.args[0])).toContain("ps");
         expect(calls.some((call) => call.args[0] === "compose" && call.args.includes("up"))).toBe(true);
         expect(calls.some((call) => call.args[0] === "compose" && call.args.includes("reload"))).toBe(true);
         expect(calls.some((call) => call.args[0] === "run")).toBe(true);
+        expect(calls.some((call) => call.args.some((arg) => arg.includes("/impila/status")))).toBe(true);
     });
 
     it("maps curl probes to target health and throws on failed compose up", async () => {

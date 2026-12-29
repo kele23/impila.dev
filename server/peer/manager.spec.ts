@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { GatewayPeerDescriptor } from "../../common/gateway";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import type { ApiScope } from "../services/api-tokens";
@@ -25,7 +26,7 @@ import { terminalHandlers } from "../ws/handlers/terminals";
 import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
 import { nodePortsHandlers } from "../ws/handlers/ops-ports";
 import { nodeOpsHandlers } from "../ws/handlers/ops";
-import { generateNodeKeys, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
+import { generateNodeKeys, issueGatewayCredential, type LocalPeerIdentity, type NodeKeyPair } from "./crypto";
 import { PeerManager, peerBackoffDelay, toPeerWebSocketUrl } from "./manager";
 import { PeerSession } from "./session";
 import { PEER_DEFAULT_SCOPES, PEER_EVENT_SCOPES, requiredPeerScope } from "./scopes";
@@ -166,6 +167,20 @@ class FakePeerService {
         return next;
     }
 
+    applyRemoteGatewayDescriptor(nodeId: string, descriptor: unknown): PeerRow | undefined {
+        const row = this.rows.get(nodeId);
+        if (!row) {
+            return undefined;
+        }
+        const next: PeerRow = {
+            ...row,
+            gateway_data: descriptor ? JSON.stringify(descriptor) : null,
+            updated_at: NOW,
+        };
+        this.rows.set(nodeId, next);
+        return next;
+    }
+
     touch(nodeId: string, info: { version: string | null; lastSeenAt: string }): void {
         const row = this.rows.get(nodeId);
         if (!row) {
@@ -234,6 +249,7 @@ interface FakeRuntime {
     };
     getTerminalStack: ReturnType<typeof vi.fn>;
     terminalContexts: Map<string, { endpoint: string; stackName: string }>;
+    gateway?: { getLocalGatewayDescriptor: () => Promise<GatewayPeerDescriptor | null> };
 }
 
 interface TestNode {
@@ -339,6 +355,7 @@ function rowFor(
         pairing_sas: null,
         last_seen_at: null,
         capabilities: JSON.stringify(opts.capabilities ?? []),
+        gateway_data: null,
         created_at: NOW,
         updated_at: NOW,
     };
@@ -1176,6 +1193,67 @@ describe("PeerManager", () => {
         await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 1);
         raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0" });
         await waitFor(() => b.manager.listPayload().peers[0]?.capabilities.length === 0);
+    });
+
+    it("verifies remote gateway descriptors and pushes local descriptor changes", async () => {
+        const b = setupNode("node-b");
+        const a = setupNode("node-a");
+        b.peerService.add(rowFor(a));
+        b.manager.start();
+        const raw = connectRawInitiator(b, a);
+        await waitFor(() => b.manager.getStatus("node-a") === "online");
+
+        const now = Date.now();
+        const remoteGateway = generateNodeKeys();
+        const credential = issueGatewayCredential({
+            nodeId: "node-a",
+            gatewayEdPublicKey: remoteGateway.edPublicKey,
+            gatewayXPublicKey: remoteGateway.xPublicKey,
+            identityEdPrivateKey: a.identity.keys.edPrivateKey,
+            notBefore: new Date(now - 60_000).toISOString(),
+            expiresAt: new Date(now + 60 * 60 * 1000).toISOString(),
+        });
+        const descriptor = { credential, udpPort: 8443, wsPort: 8444 };
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: PEER_CAPABILITIES, gateway: descriptor });
+        await waitFor(() => b.peerService.get("node-a")?.gateway_data !== null);
+        expect(JSON.parse(b.peerService.get("node-a")!.gateway_data!)).toEqual(descriptor);
+
+        // A descriptor signed by another identity key is rejected and clears the stored one.
+        const forgedKeys = generateNodeKeys();
+        raw.tunnel.sendFrame({
+            t: "info",
+            name: "A",
+            version: "1.5.0",
+            capabilities: PEER_CAPABILITIES,
+            gateway: { ...descriptor, udpPort: 9443, credential: { ...credential, gatewayEdPublicKey: forgedKeys.edPublicKey } },
+        });
+        await waitFor(() => b.peerService.get("node-a")?.gateway_data === null);
+        // A missing descriptor also clears it.
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: PEER_CAPABILITIES, gateway: descriptor });
+        await waitFor(() => b.peerService.get("node-a")?.gateway_data !== null);
+        raw.tunnel.sendFrame({ t: "info", name: "A", version: "1.5.0", capabilities: PEER_CAPABILITIES });
+        await waitFor(() => b.peerService.get("node-a")?.gateway_data === null);
+
+        // The local descriptor is included in info frames and pushed when it changes.
+        const localGateway = generateNodeKeys();
+        const localCredential = issueGatewayCredential({
+            nodeId: "node-b",
+            gatewayEdPublicKey: localGateway.edPublicKey,
+            gatewayXPublicKey: localGateway.xPublicKey,
+            identityEdPrivateKey: b.identity.keys.edPrivateKey,
+            notBefore: new Date(now - 60_000).toISOString(),
+            expiresAt: new Date(now + 60 * 60 * 1000).toISOString(),
+        });
+        const localDescriptor = { credential: localCredential, udpPort: 8008, wsPort: 8009 };
+        b.runtime.gateway = { getLocalGatewayDescriptor: async () => localDescriptor };
+        raw.frames.length = 0;
+        await b.manager.refreshLocalGatewayInfo();
+        await waitFor(() => raw.frames.some((frame) => frame.t === "info" && frame.gateway !== undefined));
+        expect(raw.frames.find((frame) => frame.t === "info" && frame.gateway !== undefined)?.gateway).toEqual(localDescriptor);
+        // Unchanged descriptors do not trigger another frame.
+        const count = raw.frames.length;
+        await b.manager.refreshLocalGatewayInfo();
+        expect(raw.frames.length).toBe(count);
     });
 
     it("pushes a fresh info frame to ready peers after a local rename", async () => {

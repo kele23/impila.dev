@@ -4,13 +4,23 @@ import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import {
+    GATEWAY_DATA_DEFAULT_LIMITS,
     GATEWAY_DEFAULT_ALGORITHM,
     GATEWAY_DEFAULT_HEALTH_INTERVAL_MS,
     GATEWAY_DEFAULT_HEALTH_PATH,
     GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
+    type GatewayPeerDescriptor,
     type GatewayRoute,
 } from "../../common/gateway";
-import { renderGatewayConfig, renderGatewayConfigJson, type GatewayConfigRoute } from "./gateway-config";
+import { generateNodeKeys, issueGatewayCredential } from "../peer/crypto";
+import {
+    renderGatewayConfig,
+    renderGatewayConfigJson,
+    type GatewayConfigEntry,
+    type GatewayConfigImpila,
+    type GatewayConfigRoute,
+} from "./gateway-config";
+import { PEER_CAPABILITY_GATEWAY, PEER_CAPABILITY_GATEWAY_DATA, PEER_CAPABILITY_GATEWAY_DATA_WS } from "./peers";
 
 const tempDirs: string[] = [];
 
@@ -84,6 +94,53 @@ function validateWithCaddy(config: ReturnType<typeof renderGatewayConfig>) {
     const file = path.join(dir, "caddy.json");
     writeFileSync(file, JSON.stringify(config), "utf8");
     execFileSync(caddyBinary, ["validate", "--config", file], { stdio: "pipe" });
+}
+
+function signedCredential(nodeId: string, identityEdPrivateKey: string) {
+    const gatewayKeys = generateNodeKeys();
+    const now = Date.now();
+    return issueGatewayCredential({
+        nodeId,
+        gatewayEdPublicKey: gatewayKeys.edPublicKey,
+        gatewayXPublicKey: gatewayKeys.xPublicKey,
+        identityEdPrivateKey,
+        notBefore: new Date(now - 60_000).toISOString(),
+        expiresAt: new Date(now + 60 * 60 * 1000).toISOString(),
+    });
+}
+
+function entryHarness() {
+    const localIdentity = generateNodeKeys();
+    const gatewayKeys = generateNodeKeys();
+    const localCredential = issueGatewayCredential({
+        nodeId: "node-local",
+        gatewayEdPublicKey: gatewayKeys.edPublicKey,
+        gatewayXPublicKey: gatewayKeys.xPublicKey,
+        identityEdPrivateKey: localIdentity.edPrivateKey,
+        notBefore: new Date(Date.now() - 60_000).toISOString(),
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000).toISOString(),
+    });
+    const peerIdentity = generateNodeKeys();
+    const peerCredential = signedCredential("node-peer", peerIdentity.edPrivateKey);
+    const peerDescriptor: GatewayPeerDescriptor = { credential: peerCredential, udpPort: 8443, wsPort: 8444 };
+    const impila: GatewayConfigImpila = {
+        nodeId: "node-local",
+        credential: localCredential,
+        edPrivateKey: gatewayKeys.edPrivateKey,
+        xPrivateKey: gatewayKeys.xPrivateKey,
+        dataUdpPort: 8443,
+        dataWsPort: 8444,
+        peers: [
+            {
+                nodeId: "node-peer",
+                url: "http://192.168.68.121:5001",
+                edPublicKey: peerIdentity.edPublicKey,
+                capabilities: [PEER_CAPABILITY_GATEWAY_DATA, PEER_CAPABILITY_GATEWAY_DATA_WS],
+                descriptor: peerDescriptor,
+            },
+        ],
+    };
+    return { localCredential, peerIdentity, peerCredential, peerDescriptor, impila, gatewayKeys };
 }
 
 describe("renderGatewayConfig", () => {
@@ -309,5 +366,273 @@ describe("renderGatewayConfig", () => {
             }),
         );
         validateWithCaddy(renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [] }));
+    });
+
+    it("renders entry routes through the impila_peer transport with weighted upstreams", () => {
+        const h = entryHarness();
+        const entry: GatewayConfigEntry = {
+            localWeight: 2,
+            peers: [
+                { nodeId: "node-peer", weight: 3 },
+                { nodeId: "node-zero", weight: 0 },
+            ],
+        };
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [{ ...item({ id: "entry-1", hostnames: ["shared.example.com"] }, ["10.0.0.5:3000"]), entry }],
+            impila: h.impila,
+        });
+        const handler = findHandler(config, "http-80");
+        expect(handler).toMatchObject({
+            handler: "reverse_proxy",
+            upstreams: [{ dial: "impila/local:0" }, { dial: "impila/node-peer:0" }],
+            transport: { protocol: "impila_peer", route: "entry-1" },
+            load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [2, 3] } },
+            health_checks: {
+                active: {
+                    uri: "/",
+                    interval: 5_000_000_000,
+                    timeout: 2_000_000_000,
+                    fails: 2,
+                    passes: 2,
+                    follow_redirects: true,
+                    headers: { Host: ["shared.example.com"] },
+                },
+                passive: {
+                    fail_duration: 30_000_000_000,
+                    max_fails: 2,
+                    unhealthy_status: [502, 503, 504],
+                },
+            },
+        });
+        expect(config.apps.http.servers["internal-entry-1"]).toEqual({
+            listen: ["127.0.0.1:21000"],
+            automatic_https: { disable: true },
+            routes: [
+                {
+                    handle: [
+                        {
+                            handler: "reverse_proxy",
+                            upstreams: [{ dial: "10.0.0.5:3000" }],
+                            load_balancing: { selection_policy: { policy: "least_conn" } },
+                            health_checks: {
+                                active: {
+                                    uri: "/",
+                                    interval: 5_000_000_000,
+                                    timeout: 2_000_000_000,
+                                    fails: 2,
+                                    passes: 2,
+                                    follow_redirects: true,
+                                    headers: { Host: ["shared.example.com"] },
+                                },
+                                passive: {
+                                    fail_duration: 30_000_000_000,
+                                    max_fails: 2,
+                                    unhealthy_status: [502, 503, 504],
+                                },
+                            },
+                        },
+                    ],
+                    terminal: true,
+                },
+            ],
+        });
+        expect(config.apps.impila).toEqual({
+            schema_version: 1,
+            node_id: "node-local",
+            credential: h.localCredential,
+            keys: { ed_private_key: h.gatewayKeys.edPrivateKey, x_private_key: h.gatewayKeys.xPrivateKey },
+            data: { udp_listen: ":8443", ws_listen: ":8444" },
+            peers: [
+                {
+                    node_id: "node-peer",
+                    identity_ed_public_key: h.peerIdentity.edPublicKey,
+                    credential: h.peerCredential,
+                    udp_host: "192.168.68.121",
+                    udp_port: 8443,
+                    ws_url: "ws://192.168.68.121:8444/peer-data",
+                },
+            ],
+            routes: [{ id: "entry-1", listen: "127.0.0.1:21000", peers: ["node-peer", "node-zero"] }],
+            limits: { ...GATEWAY_DATA_DEFAULT_LIMITS },
+        });
+    });
+
+    it("omits the impila app and internal servers when no entry route exists", () => {
+        const h = entryHarness();
+        const withoutContext = renderGatewayConfigJson({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ hostnames: ["app.example.com"] })],
+        });
+        const withContext = renderGatewayConfigJson({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ hostnames: ["app.example.com"] })],
+            impila: h.impila,
+        });
+        expect(withContext).toBe(withoutContext);
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ id: "disabled-entry", hostnames: ["off.example.com"] }, ["10.0.0.5:3000"])],
+            impila: h.impila,
+        });
+        expect(config.apps.impila).toBeUndefined();
+    });
+
+    it("filters gateway peers by capability and valid credential, and builds wss URLs", () => {
+        const h = entryHarness();
+        const httpsPeer = generateNodeKeys();
+        const httpsCredential = signedCredential("node-https", httpsPeer.edPrivateKey);
+        const invalidPeer = generateNodeKeys();
+        const impila: GatewayConfigImpila = {
+            ...h.impila,
+            peers: [
+                ...h.impila.peers,
+                {
+                    nodeId: "node-https",
+                    url: "https://node.example:5001/base",
+                    edPublicKey: httpsPeer.edPublicKey,
+                    capabilities: [PEER_CAPABILITY_GATEWAY_DATA],
+                    descriptor: { credential: httpsCredential, udpPort: 9443, wsPort: 9444 },
+                },
+                {
+                    nodeId: "node-other-cap",
+                    url: "http://other.example:5001",
+                    edPublicKey: httpsPeer.edPublicKey,
+                    capabilities: [PEER_CAPABILITY_GATEWAY],
+                    descriptor: { credential: httpsCredential, udpPort: 9443, wsPort: 9444 },
+                },
+                {
+                    nodeId: "node-bad-credential",
+                    url: "http://bad.example:5001",
+                    edPublicKey: invalidPeer.edPublicKey,
+                    capabilities: [PEER_CAPABILITY_GATEWAY_DATA],
+                    descriptor: { credential: httpsCredential, udpPort: 9443, wsPort: 9444 },
+                },
+                {
+                    nodeId: "node-missing-descriptor",
+                    url: "http://missing.example:5001",
+                    edPublicKey: invalidPeer.edPublicKey,
+                    capabilities: [PEER_CAPABILITY_GATEWAY_DATA],
+                    descriptor: null,
+                },
+                {
+                    nodeId: "node-no-url",
+                    url: null,
+                    edPublicKey: httpsPeer.edPublicKey,
+                    capabilities: [PEER_CAPABILITY_GATEWAY_DATA],
+                    descriptor: { credential: httpsCredential, udpPort: 9443, wsPort: 9444 },
+                },
+            ],
+        };
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [
+                {
+                    ...item({ id: "entry-1", hostnames: ["shared.example.com"] }, ["10.0.0.5:3000"]),
+                    entry: { localWeight: 1, peers: [{ nodeId: "node-peer", weight: 1 }] },
+                },
+            ],
+            impila,
+        });
+        expect(config.apps.impila?.peers.map((peer) => peer.node_id)).toEqual(["node-https", "node-peer"]);
+        expect(config.apps.impila?.peers[0]).toMatchObject({
+            udp_host: "node.example",
+            udp_port: 9443,
+            ws_url: "wss://node.example:9444/peer-data",
+        });
+    });
+
+    it("renders a static 503 when every entry weight is zero and validates entry input", () => {
+        const h = entryHarness();
+        const entry = { localWeight: 0, peers: [{ nodeId: "node-peer", weight: 0 }] };
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [{ ...item({ id: "entry-1", hostnames: ["shared.example.com"] }), entry }],
+            impila: h.impila,
+        });
+        expect(findHandler(config, "http-80")).toEqual({ handler: "static_response", status_code: 503 });
+        expect(config.apps.http.servers["internal-entry-1"]).toBeDefined();
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [{ ...item({ id: "entry-1", hostnames: ["shared.example.com"] }), entry }],
+            }),
+        ).toThrow(/require the Impila gateway data plane configuration/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [
+                    {
+                        ...item({ id: "entry-1", hostnames: ["shared.example.com"] }),
+                        entry: { localWeight: -1, peers: [] },
+                    },
+                ],
+                impila: h.impila,
+            }),
+        ).toThrow(/non-negative integer/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [
+                    {
+                        ...item({ id: "entry-1", hostnames: ["shared.example.com"] }),
+                        entry: {
+                            localWeight: 1,
+                            peers: [
+                                { nodeId: "p", weight: 1 },
+                                { nodeId: "p", weight: 2 },
+                            ],
+                        },
+                    },
+                ],
+                impila: h.impila,
+            }),
+        ).toThrow(/Duplicate gateway entry peer/);
+    });
+
+    it("assigns internal ports in sorted entry route id order", () => {
+        const h = entryHarness();
+        const entry: GatewayConfigEntry = { localWeight: 1, peers: [] };
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [
+                { ...item({ id: "entry-b", hostnames: ["b.example.com"] }), entry },
+                { ...item({ id: "entry-a", hostnames: ["a.example.com"] }), entry },
+            ],
+            impila: h.impila,
+        });
+        expect(config.apps.http.servers["internal-entry-a"]?.listen).toEqual(["127.0.0.1:21000"]);
+        expect(config.apps.http.servers["internal-entry-b"]?.listen).toEqual(["127.0.0.1:21001"]);
+        expect(config.apps.impila?.routes).toEqual([
+            { id: "entry-a", listen: "127.0.0.1:21000", peers: [] },
+            { id: "entry-b", listen: "127.0.0.1:21001", peers: [] },
+        ]);
+        expect(findHandler(config, "http-80")).toMatchObject({ transport: { protocol: "impila_peer", route: "entry-a" } });
+        // local weight 0 omits the local upstream
+        const remoteOnly = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [
+                {
+                    ...item({ id: "entry-c", hostnames: ["c.example.com"] }),
+                    entry: { localWeight: 0, peers: [{ nodeId: "node-peer", weight: 5 }] },
+                },
+            ],
+            impila: h.impila,
+        });
+        expect(findHandler(remoteOnly, "http-80")).toMatchObject({
+            upstreams: [{ dial: "impila/node-peer:0" }],
+            load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [5] } },
+        });
     });
 });

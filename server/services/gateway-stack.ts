@@ -16,6 +16,7 @@ import {
     GATEWAY_STACK_NAME,
     GATEWAY_VERSION_LABEL,
     isGatewayPort,
+    type GatewayDataPlaneStatus,
     type GatewaySettings,
     type GatewayTargetHealth,
 } from "../../common/gateway";
@@ -39,6 +40,8 @@ export interface GatewayPorts {
     httpPort: number;
     httpsPort: number;
     portPool: number[];
+    dataUdpPort: number;
+    dataWsPort: number;
 }
 
 export interface AllocateGatewayPortsInput {
@@ -47,6 +50,8 @@ export interface AllocateGatewayPortsInput {
     httpPort?: number | null;
     httpsPort?: number | null;
     portPool?: readonly number[] | null;
+    dataUdpPort?: number | null;
+    dataWsPort?: number | null;
     /** Dedicated ports already referenced by existing port-mode routes. */
     requiredPoolPorts?: readonly number[];
     poolSize?: number;
@@ -122,7 +127,26 @@ export function allocateGatewayPorts(input: AllocateGatewayPortsInput): GatewayP
     while (pool.length < poolSize) {
         pool.push(pickFree(rangeMin));
     }
-    return { httpPort, httpsPort, portPool: pool };
+
+    const storedDataPorts: Array<{ stored: number | null | undefined; label: string }> = [
+        { stored: input.dataUdpPort, label: "data UDP" },
+        { stored: input.dataWsPort, label: "data WebSocket" },
+    ];
+    const fixedDataPorts: Array<number | null> = [null, null];
+    for (let index = 0; index < storedDataPorts.length; index++) {
+        const { stored, label } = storedDataPorts[index];
+        if (stored === null || stored === undefined) {
+            continue;
+        }
+        if (!isGatewayPort(stored) || occupied.has(stored) || reserved.has(stored)) {
+            throw new Error(`Gateway ${label} port ${String(stored)} is already in use`);
+        }
+        reserved.add(stored);
+        fixedDataPorts[index] = stored;
+    }
+    const dataUdpPort = fixedDataPorts[0] ?? pickFree(rangeMin);
+    const dataWsPort = fixedDataPorts[1] ?? pickFree(rangeMin);
+    return { httpPort, httpsPort, portPool: pool, dataUdpPort, dataWsPort };
 }
 
 export interface GatewayComposeInput {
@@ -132,11 +156,29 @@ export interface GatewayComposeInput {
     httpsPort: number;
     portPool: readonly number[];
     dnsServers?: readonly string[];
+    dataUdpPort?: number | null;
+    dataWsPort?: number | null;
 }
 
 /** Build the compose document for the managed gateway stack. */
 export function renderGatewayComposeDocument(input: GatewayComposeInput): Record<string, unknown> {
-    const ports = Array.from(new Set([input.httpPort, input.httpsPort, ...input.portPool])).filter(isGatewayPort);
+    const tcpPorts = Array.from(new Set([input.httpPort, input.httpsPort, ...input.portPool])).filter(isGatewayPort);
+    const ports: string[] = tcpPorts.map((port) => `${port}:${port}`);
+    const dataPorts = new Set<number>();
+    if (isGatewayPort(input.dataUdpPort)) {
+        dataPorts.add(input.dataUdpPort);
+    }
+    if (isGatewayPort(input.dataWsPort)) {
+        dataPorts.add(input.dataWsPort);
+    }
+    for (const port of dataPorts) {
+        if (port === input.dataUdpPort) {
+            ports.push(`${port}:${port}/udp`);
+        }
+        if (port === input.dataWsPort) {
+            ports.push(`${port}:${port}/tcp`);
+        }
+    }
     return {
         name: GATEWAY_STACK_NAME,
         services: {
@@ -144,7 +186,7 @@ export function renderGatewayComposeDocument(input: GatewayComposeInput): Record
                 image: input.image,
                 restart: "unless-stopped",
                 command: ["caddy", "run", "--config", GATEWAY_CONTAINER_CONFIG_PATH],
-                ports: ports.map((port) => `${port}:${port}`),
+                ports,
                 ...(input.dnsServers && input.dnsServers.length > 0 ? { dns: [...input.dnsServers] } : {}),
                 volumes: [
                     { type: "bind", source: "./caddy", target: "/etc/caddy", read_only: true },
@@ -163,6 +205,77 @@ export function renderGatewayComposeDocument(input: GatewayComposeInput): Record
 
 export function renderGatewayCompose(input: GatewayComposeInput): string {
     return yaml.stringify(renderGatewayComposeDocument(input));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Safely map the Caddy admin /impila/status JSON (snake_case) to the shared
+ * camelCase status contract. Returns null on malformed payloads.
+ */
+export function parseGatewayDataPlaneStatus(value: unknown): GatewayDataPlaneStatus | null {
+    if (!isRecord(value)) {
+        return null;
+    }
+    if (value.schema_version !== undefined && value.schema_version !== 1) {
+        return null;
+    }
+    if (
+        typeof value.node_id !== "string" ||
+        typeof value.version !== "string" ||
+        typeof value.ready !== "boolean" ||
+        typeof value.active_streams !== "number" ||
+        !Number.isFinite(value.active_streams)
+    ) {
+        return null;
+    }
+    const rawPeers = value.peers ?? [];
+    const rawRoutes = value.routes ?? [];
+    if (!Array.isArray(rawPeers) || !Array.isArray(rawRoutes)) {
+        return null;
+    }
+    const peers = [];
+    for (const entry of rawPeers) {
+        if (
+            !isRecord(entry) ||
+            typeof entry.node_id !== "string" ||
+            typeof entry.state !== "string" ||
+            typeof entry.active_streams !== "number" ||
+            !Number.isFinite(entry.active_streams)
+        ) {
+            return null;
+        }
+        const mode = entry.mode === "quic" || entry.mode === "ws" ? entry.mode : null;
+        peers.push({
+            nodeId: entry.node_id,
+            mode: mode as "quic" | "ws" | null,
+            state: entry.state,
+            activeStreams: entry.active_streams,
+            lastError: typeof entry.last_error === "string" ? entry.last_error : null,
+        });
+    }
+    const routes = [];
+    for (const entry of rawRoutes) {
+        if (
+            !isRecord(entry) ||
+            typeof entry.id !== "string" ||
+            typeof entry.active_streams !== "number" ||
+            !Number.isFinite(entry.active_streams)
+        ) {
+            return null;
+        }
+        routes.push({ id: entry.id, activeStreams: entry.active_streams });
+    }
+    return {
+        nodeId: value.node_id,
+        version: value.version,
+        ready: value.ready,
+        peers,
+        routes,
+        activeStreams: value.active_streams,
+    };
 }
 
 export interface GatewayContainerInfo {
@@ -199,6 +312,7 @@ export interface GatewayRuntime {
     connectNetwork(id: string, network: string): Promise<void>;
     disconnectNetwork(id: string, network: string): Promise<CommandResult>;
     queryUpstreams(): Promise<Map<string, GatewayUpstreamCounters>>;
+    queryDataPlaneStatus(): Promise<GatewayDataPlaneStatus | null>;
     probe(ip: string, port: number, healthPath: string, timeoutMs: number, host?: string): Promise<GatewayTargetHealth>;
 }
 
@@ -302,6 +416,8 @@ export class GatewayStack implements GatewayRuntime {
             httpsPort: settings.httpsPort,
             portPool: settings.portPool,
             dnsServers: settings.dnsServers,
+            dataUdpPort: settings.dataUdpPort,
+            dataWsPort: settings.dataWsPort,
         });
         return writeIfChanged(this.composePath, compose);
     }
@@ -481,6 +597,20 @@ export class GatewayStack implements GatewayRuntime {
             // Current counters are optional status information.
         }
         return map;
+    }
+
+    async queryDataPlaneStatus(): Promise<GatewayDataPlaneStatus | null> {
+        const res = await this.run(
+            this.composeArgs("exec", "-T", GATEWAY_COMPOSE_SERVICE, "curl", "-fsS", "http://localhost:2019/impila/status"),
+        );
+        if (res.error || res.code !== 0) {
+            return null;
+        }
+        try {
+            return parseGatewayDataPlaneStatus(JSON.parse(res.stdout.trim() || "null") as unknown);
+        } catch {
+            return null;
+        }
     }
 
     async probe(ip: string, port: number, healthPath: string, timeoutMs: number, hostHeader?: string): Promise<GatewayTargetHealth> {

@@ -16,7 +16,23 @@ export const GATEWAY_CONFIG_DIR = "caddy";
 export const GATEWAY_CONFIG_FILE = "caddy.json";
 export const GATEWAY_ACME_ROOT_FILE = "acme-root.pem";
 export const GATEWAY_ACME_ROOT_PATH = "/etc/caddy/acme-root.pem";
-export const GATEWAY_DEFAULT_IMAGE = "caddy:2.11.9-alpine";
+export const GATEWAY_CUSTOM_IMAGE_REPO = "ghcr.io/kele23/impila-gateway";
+export const GATEWAY_DEFAULT_IMAGE = GATEWAY_CUSTOM_IMAGE_REPO + ":latest";
+/** Upstream Caddy image kept for local-only deployments without shared routes. */
+export const GATEWAY_UPSTREAM_IMAGE = "caddy:2.11.9-alpine";
+
+/** Base port used for the internal loopback listener of entry routes. */
+export const GATEWAY_INTERNAL_PORT_BASE = 21000;
+/** Admin API port reserved by Caddy inside the gateway container. */
+export const GATEWAY_ADMIN_PORT = 2019;
+
+/** Default limits emitted in the apps.impila Caddy app configuration. */
+export const GATEWAY_DATA_DEFAULT_LIMITS = {
+    max_streams_per_peer: 256,
+    max_streams_per_route: 128,
+    connection_idle_ms: 120000,
+    handshake_timeout_ms: 3000,
+} as const;
 
 /** Host ports tried first for the shared hostname listeners. */
 export const GATEWAY_DEFAULT_HTTP_PORT = 80;
@@ -57,6 +73,28 @@ export const GATEWAY_DEFAULT_TLS_MODE: GatewayTlsMode = "none";
 
 export const GATEWAY_ROUTE_KINDS = ["stack", "endpoint"] as const;
 export type GatewayRouteKind = (typeof GATEWAY_ROUTE_KINDS)[number];
+
+/** True when the image reference points at the custom Impila gateway image. */
+export function isImpilaGatewayImage(value: unknown): boolean {
+    if (typeof value !== "string") {
+        return false;
+    }
+    const image = value.trim().toLowerCase();
+    if (image === GATEWAY_CUSTOM_IMAGE_REPO) {
+        return true;
+    }
+    if (image.startsWith(GATEWAY_CUSTOM_IMAGE_REPO + "@sha256:")) {
+        return /^[0-9a-f]{64}$/.test(image.slice((GATEWAY_CUSTOM_IMAGE_REPO + "@sha256:").length));
+    }
+    if (image.startsWith(GATEWAY_CUSTOM_IMAGE_REPO + ":")) {
+        const tag = image.slice((GATEWAY_CUSTOM_IMAGE_REPO + ":").length);
+        if (tag.includes("@")) {
+            return false;
+        }
+        return /^[a-z0-9_][a-z0-9_.-]{0,127}$/.test(tag);
+    }
+    return false;
+}
 
 export const GATEWAY_MAX_UPSTREAMS = 32;
 export const GATEWAY_MAX_UPSTREAM_ADDRESS_LENGTH = 255;
@@ -154,6 +192,7 @@ export interface GatewayStatus {
     routes: GatewayRouteStatus[];
     services: GatewayServicePorts[];
     error: string | null;
+    dataPlane?: GatewayDataPlaneStatus | null;
 }
 
 /** Node-wide gateway state used by the gateway admin page and MCP overview. */
@@ -162,6 +201,7 @@ export interface GatewayOverview {
     gateway: GatewayStackStatus;
     routes: GatewayRouteStatus[];
     error: string | null;
+    dataPlane?: GatewayDataPlaneStatus | null;
 }
 
 export interface GatewaySettings {
@@ -180,6 +220,59 @@ export interface GatewaySettings {
     acmeDisableTlsAlpn: boolean;
     /** Resolvers configured for the gateway container (IP addresses only). */
     dnsServers: string[];
+    /** Published host port for the peer data plane QUIC listener; null means auto-allocate. */
+    dataUdpPort: number | null;
+    /** Published host port for the peer data plane WebSocket listener; null means auto-allocate. */
+    dataWsPort: number | null;
+}
+
+/** Credential issued by a node identity that authorizes one gateway data plane key pair. */
+export interface GatewayCredential {
+    version: 1;
+    nodeId: string;
+    gatewayEdPublicKey: string;
+    gatewayXPublicKey: string;
+    notBefore: string;
+    expiresAt: string;
+    signature: string;
+}
+
+/** Descriptor advertised by a peer in its tunnel info frame. */
+export interface GatewayPeerDescriptor {
+    credential: GatewayCredential;
+    udpPort: number;
+    wsPort: number;
+}
+
+export interface GatewayPeerConnection {
+    nodeId: string;
+    mode: "quic" | "ws" | null;
+    state: string;
+    activeStreams: number;
+    lastError: string | null;
+}
+
+export interface GatewayDataPlaneStatus {
+    nodeId: string;
+    version: string;
+    ready: boolean;
+    peers: GatewayPeerConnection[];
+    routes: { id: string; activeStreams: number }[];
+    activeStreams: number;
+}
+
+/** Canonical string signed by the node identity Ed25519 key to issue a gateway credential. */
+export function gatewayCredentialSigningString(
+    credential: Pick<GatewayCredential, "nodeId" | "gatewayEdPublicKey" | "gatewayXPublicKey" | "notBefore" | "expiresAt">,
+): string {
+    return [
+        "impila-gateway-credential-v1",
+        credential.nodeId,
+        credential.gatewayEdPublicKey,
+        credential.gatewayXPublicKey,
+        credential.notBefore,
+        credential.expiresAt,
+    ].join("|");
 }
 
 /** Marker written in the managed gateway stack directory. */
@@ -201,6 +294,8 @@ export function defaultGatewaySettings(): GatewaySettings {
         acmeTrustedRootPem: null,
         acmeDisableTlsAlpn: false,
         dnsServers: [],
+        dataUdpPort: null,
+        dataWsPort: null,
     };
 }
 
