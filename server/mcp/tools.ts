@@ -508,6 +508,19 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         },
     },
     {
+        name: "gateway_status",
+        nodeAware: true,
+        scope: "read",
+        description:
+            "Show the managed Impila gateway status for a stack: gateway stack presence/ports, compose services, balancing routes, target addresses and health, and last errors. Requires stack view access.",
+        inputSchema: { stack: stackSchema },
+        annotations: READ,
+        run: async (runtime, _principal, args) => {
+            const status = await runtime.gateway.getStatus(args.stack);
+            return { ok: true, status };
+        },
+    },
+    {
         name: "stack_save",
         nodeAware: true,
         scope: "write",
@@ -761,6 +774,79 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         run: async (runtime, _principal, args) => {
             await deleteSnapshotSchedule(runtime, { stackName: args.stack });
             return { ok: true };
+        },
+    },
+    {
+        name: "gateway_save_route",
+        nodeAware: true,
+        scope: "write",
+        description:
+            "Create or update the balancing route of a stack service: ingress hostnames or a dedicated gateway port, target port, health check path/interval/timeout, algorithm (least_conn/round_robin), TLS mode (none/external/acme) and enabled flag. One route per stack+service. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443. Requires stack manage access.",
+        inputSchema: {
+            stack: stackSchema,
+            id: z.string().min(1).max(80).optional().describe("Route id for an update; omit to create a new route."),
+            service: z.string().min(1).max(128).optional().describe("Compose service name (required when creating)."),
+            targetPort: z
+                .number()
+                .int()
+                .min(1)
+                .max(65535)
+                .optional()
+                .describe("Container port of the service to balance (required when creating)."),
+            ingressMode: z.enum(["hostname", "port"]).optional().describe("Ingress mode: explicit hostnames or a dedicated gateway port."),
+            hostnames: z.array(z.string().min(1).max(253)).max(32).optional().describe("Explicit hostnames for hostname ingress."),
+            listenPort: z
+                .number()
+                .int()
+                .min(1)
+                .max(65535)
+                .nullable()
+                .optional()
+                .describe("Dedicated gateway port for port ingress; omit to allocate from the gateway pool."),
+            healthPath: z.string().min(1).max(512).optional().describe("HTTP health check path (default '/')."),
+            healthIntervalMs: z
+                .number()
+                .int()
+                .min(1000)
+                .max(300000)
+                .optional()
+                .describe("Active health check interval in milliseconds (default 5000)."),
+            healthTimeoutMs: z
+                .number()
+                .int()
+                .min(500)
+                .max(60000)
+                .optional()
+                .describe("Active health check timeout in milliseconds (default 2000)."),
+            algorithm: z.enum(["least_conn", "round_robin"]).optional().describe("Load balancing algorithm (default least_conn)."),
+            tlsMode: z
+                .enum(["none", "external", "acme"])
+                .optional()
+                .describe("TLS mode; acme is only for hostname ingress with gateway ports 80/443."),
+            enabled: z.boolean().optional().describe("Whether the route is active (default true)."),
+        },
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            const route = await runtime.gateway.saveRoute(args);
+            const status = await runtime.gateway.getStatus(args.stack);
+            notifyStackList(runtime);
+            return { ok: true, route, status };
+        },
+    },
+    {
+        name: "gateway_delete_route",
+        nodeAware: true,
+        scope: "write",
+        description: "Delete a balancing route from a stack, releasing its hostnames or dedicated port. Requires stack manage access.",
+        inputSchema: {
+            stack: stackSchema,
+            id: z.string().min(1).max(80).describe("Route id to delete (from gateway_status)."),
+        },
+        annotations: OVERWRITE,
+        run: async (runtime, _principal, args) => {
+            const route = await runtime.gateway.deleteRoute(args.id, args.stack);
+            const status = await runtime.gateway.getStatus(args.stack);
+            return { ok: true, route, status };
         },
     },
     {
@@ -1075,6 +1161,9 @@ export const MCP_TOOLS: McpToolDefinition[] = [
 ];
 
 const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
+    gateway_status: "view",
+    gateway_save_route: "manage",
+    gateway_delete_route: "manage",
     stack_get: "view",
     stack_services_status: "view",
     stack_logs: "view",

@@ -28,6 +28,21 @@ still reserves its hostnames or port) and removes it from the running gateway;
 deleting it releases the hostnames/port. Routes are removed automatically when the
 stack directory is deleted.
 
+## MCP automation
+
+API tokens with the right scopes can manage balancing routes through the Impila MCP
+endpoint (`/mcp` on the Impila port):
+
+- `gateway_status` (`stack`): read the gateway state, services, routes and targets
+  (needs `read` scope + stack view access).
+- `gateway_save_route` (`stack`, plus route fields or `{ id, enabled }` for updates):
+  create/update a route (needs `write` scope + stack manage access).
+- `gateway_delete_route` (`stack`, `id`): delete a route (needs `write` scope + stack
+  manage access).
+
+All three accept the optional `node` argument to target a paired node when the token
+has access to it. See `docs/MCP.md` for the argument reference.
+
 ## How it works
 
 - **Managed gateway stack.** Impila creates a normal stack named `impila-gateway` in

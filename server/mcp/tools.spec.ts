@@ -134,11 +134,12 @@ function makeRuntime(overrides: Record<string, unknown> = {}) {
             delete: vi.fn(),
         },
         terminalService: { getTerminal: vi.fn() },
+        gateway: { getStatus: vi.fn(), saveRoute: vi.fn(), deleteRoute: vi.fn() },
         authz,
         accessControl,
         ...overrides,
     };
-    return { runtime: runtime as unknown as Runtime, mcpAudit, sendStackList: runtime.sendStackList as ReturnType<typeof vi.fn> };
+    return { runtime: runtime as unknown as Runtime, mcpAudit, sendStackList: runtime.sendStackList as ReturnType<typeof vi.fn>, authz };
 }
 
 function realFileRuntime() {
@@ -275,6 +276,7 @@ describe("MCP tool registration", () => {
             "stack_snapshot_list",
             "stack_snapshot_schedule_get",
             "stack_snapshot_runs",
+            "gateway_status",
         ];
         const writeOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "write").map((tool) => tool.name);
         const adminOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "admin").map((tool) => tool.name);
@@ -296,6 +298,8 @@ describe("MCP tool registration", () => {
             "stack_snapshot_create",
             "stack_snapshot_schedule_set",
             "stack_snapshot_schedule_delete",
+            "gateway_save_route",
+            "gateway_delete_route",
         ]);
         expect(adminOnlyNames).toEqual([
             "stack_move",
@@ -1971,5 +1975,59 @@ describe("ops MCP tools", () => {
             client.callTool({ name: "ops_self_update_run", arguments: { action: "destroy" } }),
         );
         expect(invalid.isError).toBe(true);
+    });
+});
+
+describe("gateway MCP tools", () => {
+    it("exposes gateway tools with stack access checks and executes status/save/delete", async () => {
+        const gateway = {
+            getStatus: vi.fn(async () => ({ stack: "demo", routes: [] })),
+            saveRoute: vi.fn(async (args: Record<string, unknown>) => ({ id: "route-1", ...args })),
+            deleteRoute: vi.fn(async () => ({ id: "route-1", stack: "demo" })),
+        };
+        const { runtime, sendStackList, authz } = makeRuntime({ gateway });
+
+        const status = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "gateway_status", arguments: { stack: "demo" } }),
+        );
+        expect(parseText(status)).toEqual({ ok: true, status: { stack: "demo", routes: [] } });
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "view");
+        expect(gateway.getStatus).toHaveBeenCalledWith("demo");
+
+        const input = {
+            stack: "demo",
+            service: "web",
+            targetPort: 3000,
+            ingressMode: "hostname",
+            hostnames: ["app.example.com"],
+            healthPath: "/health",
+            algorithm: "least_conn",
+            tlsMode: "none",
+            enabled: true,
+        };
+        const saved = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "gateway_save_route", arguments: input }),
+        );
+        expect(gateway.saveRoute).toHaveBeenCalledWith(expect.objectContaining(input));
+        expect(sendStackList).toHaveBeenCalledTimes(1);
+        expect(authz.requireStackAccess).toHaveBeenCalledWith(7, "", "demo", "manage");
+        expect(parseText(saved)).toMatchObject({ ok: true, route: { id: "route-1", stack: "demo" } });
+
+        const deleted = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "gateway_delete_route", arguments: { stack: "demo", id: "route-1" } }),
+        );
+        expect(gateway.deleteRoute).toHaveBeenCalledWith("route-1", "demo");
+        expect(parseText(deleted)).toMatchObject({ ok: true, route: { id: "route-1", stack: "demo" } });
+
+        const invalid = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "gateway_save_route", arguments: {} }),
+        );
+        expect(invalid.isError).toBe(true);
+        expect(mcpToolScopeForPeer("gateway_status")).toBe("read");
+        expect(mcpToolScopeForPeer("gateway_save_route")).toBe("write");
+        expect(await executeMcpToolForPeer(runtime, "gateway_status", { stack: "demo" })).toMatchObject({
+            ok: true,
+            status: { stack: "demo" },
+        });
     });
 });
