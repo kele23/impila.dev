@@ -440,7 +440,7 @@ describe("listSnapshotTargets", () => {
 
         const targets = await listSnapshotTargets(harness.typed, { stackName: "web" });
         expect(targets).toEqual([
-            { id: "local", kind: "local", label: "This node", online: true },
+            { id: "local", kind: "local", label: "This node", online: true, location: backupDir },
             { id: "node-a", kind: "peer", label: "Alpha", online: true },
             { id: "node-z", kind: "peer", label: "Zeta", online: false },
         ]);
@@ -495,7 +495,7 @@ describe("createStackSnapshot", () => {
         expect(summary.warnings.some((warning) => warning.includes("External volume 'shared'"))).toBe(true);
         expect(summary.warnings.some((warning) => warning.includes("Volume 'missing'"))).toBe(true);
         expect(summary.warnings.some((warning) => warning.includes("anonymous volume"))).toBe(true);
-        expect(summary.warnings.some((warning) => warning.includes("inside the stack directory"))).toBe(true);
+        expect(summary.warnings.some((warning) => warning.includes("inside the stack directory"))).toBe(false);
         expect(stack.stop).not.toHaveBeenCalled();
         expect(stack.start).not.toHaveBeenCalled();
         expect(spawnMock).not.toHaveBeenCalled();
@@ -531,6 +531,30 @@ describe("createStackSnapshot", () => {
 
         const listed = await listStackSnapshots(harness.typed, { stackName: "web" });
         expect(listed).toEqual([summary]);
+    });
+
+    it("does not warn for a bind mount inside the stack directory", async () => {
+        const harness = makeHarness();
+        const stackDir = path.join(stacksDir, "wireguard");
+        await fsAsync.mkdir(path.join(stackDir, "config"), { recursive: true });
+        await fsAsync.writeFile(path.join(stackDir, "compose.yaml"), "services:\n  wireguard:\n    image: wg\n");
+        const stack = makeFakeStack("wireguard", stackDir);
+        harness.stacks.set("wireguard", stack);
+        installDocker({
+            configs: [
+                {
+                    cwd: stackDir,
+                    config: { name: "wireguard", services: { wireguard: { volumes: ["./config:/config"] } } },
+                },
+            ],
+        });
+        spawnMock.mockImplementation((() => {
+            throw new Error("helper must not be spawned without captured volumes");
+        }) as never);
+
+        const summary = await createStackSnapshot(harness.typed, sink, { userId: 1, endpoint: "" }, { stackName: "wireguard" });
+        expect(summary.volumes).toEqual([]);
+        expect(summary.warnings).toEqual([]);
     });
 
     it("stops a running stack, aborts the partial snapshot and restarts on upload failure", async () => {

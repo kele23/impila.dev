@@ -426,13 +426,7 @@ function warningForBindMount(serviceName: string, source: string, stackPath: str
     const root = path.resolve(stackPath);
     const resolved = path.resolve(root, source);
     if (resolved === root || resolved.startsWith(root + path.sep)) {
-        warnings.add(
-            "Bind mount '" +
-                source +
-                "' in service '" +
-                serviceName +
-                "' is inside the stack directory and is included with the stack files",
-        );
+        // Inside the stack directory, the bind mount source is already captured with the stack files.
         return;
     }
     warnings.add("Bind mount '" + source + "' in service '" + serviceName + "' is outside the stack directory and was not included");
@@ -1492,7 +1486,9 @@ async function verifySnapshotPart(
 
 export async function listSnapshotTargets(runtime: Runtime, input: { stackName: unknown }): Promise<SnapshotTargetInfo[]> {
     validateSnapshotStackName(input.stackName);
-    const targets: SnapshotTargetInfo[] = [{ id: "local", kind: "local", label: "This node", online: true }];
+    const targets: SnapshotTargetInfo[] = [
+        { id: "local", kind: "local", label: "This node", online: true, location: runtime.config.backupDir },
+    ];
     const peers = runtime.peers.list().map((row) => ({
         id: row.node_id,
         kind: "peer" as const,

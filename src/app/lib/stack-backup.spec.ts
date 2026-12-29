@@ -19,9 +19,10 @@ import {
     listSnapshotStatus,
     scheduleToInput,
     setSnapshotSchedule,
+    upsertSnapshotSummary,
     validateScheduleDraft,
 } from "./stack-backup";
-import type { SnapshotRun, SnapshotSchedule, SnapshotStackStatus } from "./stack-backup";
+import type { SnapshotRun, SnapshotSchedule, SnapshotStackStatus, SnapshotSummary } from "./stack-backup";
 
 function run(overrides: Partial<SnapshotRun> = {}): SnapshotRun {
     return {
@@ -273,5 +274,33 @@ describe("backup schedule helpers", () => {
         expect(isSnapshotJobForStack({ ok: false, job, endpoint: "" }, "demo", "")).toBe(false);
         expect(isSnapshotJobForStack({ ok: true, endpoint: "" }, "demo", "")).toBe(false);
         expect(isSnapshotJobForStack(null, "demo", "")).toBe(false);
+    });
+});
+
+describe("backup snapshot list helpers", () => {
+    const base: SnapshotSummary = {
+        snapshotId: "20261227T000000Z-abc",
+        stackName: "demo",
+        createdAt: "2026-12-27T00:00:00.000Z",
+        sizeBytes: 1024,
+        nodeId: "node-a",
+        impilaVersion: "1.2.3",
+        consistency: "stopped",
+        warnings: [],
+        volumes: [],
+    };
+
+    it("inserts a newly created snapshot without duplicating an existing entry", () => {
+        const created: SnapshotSummary = {
+            ...base,
+            snapshotId: "20261228T000000Z-def",
+            createdAt: "2026-12-28T00:00:00.000Z",
+        };
+        const inserted = upsertSnapshotSummary([base], created);
+        expect(inserted.map((item) => item.snapshotId)).toEqual([created.snapshotId, base.snapshotId]);
+
+        const replaced = upsertSnapshotSummary(inserted, { ...base, warnings: ["kept"] });
+        expect(replaced.map((item) => item.snapshotId)).toEqual([base.snapshotId, created.snapshotId]);
+        expect(replaced[0].warnings).toEqual(["kept"]);
     });
 });
