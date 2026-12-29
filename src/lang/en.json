@@ -494,6 +494,7 @@
             "label": "Stack sections",
             "services": "Services",
             "logs": "Logs",
+            "ops": "Ops",
             "liveUpdated": "Live updated {seconds}s ago",
             "liveUpdatedNow": "Live updated just now"
         },
@@ -1405,7 +1406,7 @@
     "ops": {
         "menu": "Ops",
         "title": "Ops",
-        "subtitle": "Alerts, update policies, resource hygiene and node inventory.",
+        "subtitle": "Machine health, ports, alerts and cleanup for this node and its paired nodes.",
         "adminOnly": {
             "title": "Administrator access required",
             "description": "Ops automation and settings are limited to administrators."
@@ -1419,12 +1420,33 @@
             "retry": "Retry",
             "saving": "Saving…"
         },
+        "machine": {
+            "title": "Machines",
+            "description": "Select a machine to scope its capacity, ports and automation.",
+            "nodesLink": "Manage nodes",
+            "loading": "Loading machines…",
+            "empty": "No machines reported yet.",
+            "selectorLabel": "Select machine",
+            "selectLabel": "Select machine {name}",
+            "localBadge": "Local",
+            "selected": "Selected",
+            "localOnlyTitle": "Local machine only",
+            "localOnlyDescription": "Alerts, update policies, resource hygiene and activity are configured on the local machine. Select it to continue.",
+            "selectLocal": "Select local machine",
+            "stats": {
+                "stacks": "Stacks",
+                "stacksValue": "{running}/{total} running",
+                "load": "Load 1m",
+                "memory": "Memory",
+                "disk": "Disk"
+            }
+        },
         "tabs": {
             "label": "Ops sections",
             "alerts": "Alerts",
             "policies": "Policies",
             "hygiene": "Hygiene",
-            "inventory": "Inventory",
+            "inventory": "Machine",
             "ports": "Ports",
             "activity": "Activity"
         },
@@ -1527,8 +1549,12 @@
         },
         "policies": {
             "title": "Update policies",
-            "description": "Per-stack rules for noticing and applying image updates.",
-            "emptyDescription": "No update policies configured. Add a policy for a stack to notify on updates, take pre-update snapshots and roll back failed updates.",
+            "description": "Per-stack update rules live in each stack workspace. Review them here and run a global update check.",
+            "emptyDescription": "No update policies configured. Open a stack workspace and use the Ops tab to add one.",
+            "openStacks": "Open stacks",
+            "openWorkspace": "Open workspace",
+            "optionsLabel": "Options for {stack}",
+            "optionsNone": "No safeguards enabled",
             "stackName": "Stack name",
             "stackNamePlaceholder": "e.g. my-app",
             "stackNameHint": "Matches an existing stack name: letters, digits, dot, underscore or dash.",
@@ -1560,6 +1586,30 @@
             "runStatus": "Update check finished: {status}.",
             "runFinished": "Update check finished."
         },
+        "stack": {
+            "loading": "Loading…",
+            "policyTitle": "Update policy",
+            "policyDescription": "Control whether this stack is checked for image updates, notified or updated automatically, and how failures are handled.",
+            "policyEmpty": "No update policy for this stack yet.",
+            "policyAdd": "Add update policy",
+            "policySave": "Save policy",
+            "policySaved": "Update policy saved.",
+            "policyRemoveConfirmTitle": "Remove update policy?",
+            "policyRemoveConfirmMessage": "Remove the update policy for {stack}?",
+            "policyRemoved": "Update policy removed.",
+            "localOnlyPolicy": "Update policies are managed on the local machine. Open this stack from the local machine to configure its policy.",
+            "localOnlyActivity": "Ops runs are recorded on the local machine. Open this stack from the local machine to see its activity.",
+            "portsTitle": "Published ports",
+            "portsDescription": "Host ports, live bindings, conflicts and ingress hostnames declared by this stack on the selected machine.",
+            "portsOpenAll": "Open port map",
+            "portsNoNode": "No port inventory is available for this machine.",
+            "portsEmpty": "No published host ports reported for this stack.",
+            "portsUnsupported": "This machine does not report a port inventory.",
+            "portsOffline": "The port inventory is unavailable while this machine is offline.",
+            "activityTitle": "Recent activity",
+            "activityDescription": "Update, heal and rollback runs recorded for this stack.",
+            "activityEmpty": "No ops runs recorded for this stack yet."
+        },
         "hygiene": {
             "title": "Resource hygiene",
             "description": "Prune unused Docker resources when disk space runs low.",
@@ -1589,8 +1639,8 @@
             "runFinished": "Prune finished."
         },
         "inventory": {
-            "title": "Inventory",
-            "description": "Capacity and stack counts for this node and paired nodes.",
+            "title": "Machine overview",
+            "description": "Capacity, load and stack counts for the selected machine.",
             "refresh": "Refresh inventory",
             "empty": "No nodes reported",
             "emptyDescription": "Inventory appears once this node or a paired node responds.",
@@ -1619,7 +1669,7 @@
         },
         "ports": {
             "title": "Ports",
-            "description": "Host ports published by managed stacks on this node and paired nodes.",
+            "description": "Host ports published by managed stacks on the selected machine.",
             "summary": "Stacks: {stacks} · Ports: {ports} · Ingress: {ingress}",
             "conflictCount": "{count} conflicting port | {count} conflicting ports",
             "ingressTitle": "Ingress hosts",
@@ -1654,7 +1704,7 @@
         },
         "activity": {
             "title": "Activity",
-            "description": "Recent ops runs recorded on this node.",
+            "description": "Recent ops runs recorded on the local machine.",
             "limit": "Number of ops runs to show",
             "limitOption": "{count} runs",
             "empty": "No ops runs yet",

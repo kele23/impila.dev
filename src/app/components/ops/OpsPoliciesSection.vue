@@ -21,105 +21,40 @@
                 </div>
             </div>
 
-            <ul class="ops-hints">
-                <li>{{ t("ops.policies.modeHint") }}</li>
-                <li>{{ t("ops.policies.preBackupHint") }}</li>
-                <li>{{ t("ops.policies.rollbackHint") }}</li>
-                <li>{{ t("ops.policies.healHint") }}</li>
-            </ul>
-
-            <p v-if="policyNames.length === 0" class="ops-inline-empty" data-cy="ops-policies-empty">
-                {{ t("ops.policies.emptyDescription") }}
-            </p>
+            <div v-if="policyNames.length === 0" class="ops-inline-empty" data-cy="ops-policies-empty">
+                <p>{{ t("ops.policies.emptyDescription") }}</p>
+                <RouterLink to="/stacks" class="btn btn-secondary btn-sm" data-cy="ops-policies-open-stacks">
+                    <Icon name="layers" :size="14" />
+                    <span>{{ t("ops.policies.openStacks") }}</span>
+                </RouterLink>
+            </div>
             <ul v-else class="ops-policy-list">
                 <li v-for="name in policyNames" :key="name" class="ops-policy-row" :data-policy="name" data-cy="ops-policy-row">
                     <div class="ops-policy-head">
-                        <span class="ops-stack-name mono">{{ name }}</span>
-                        <BaseBadge :tone="modeTone(policies[name].mode)" dot>{{ modeLabel(policies[name].mode) }}</BaseBadge>
-                        <BaseButton
-                            size="sm"
-                            variant="ghost"
-                            icon="trash"
-                            :disabled="busy"
-                            :aria-label="t('ops.policies.removeLabel', { stack: name })"
-                            data-cy="ops-policy-remove"
-                            @click="removePolicy(name)"
+                        <div class="ops-policy-id">
+                            <span class="ops-stack-name mono">{{ name }}</span>
+                            <BaseBadge :tone="modeTone(config.policies[name].mode)" dot>
+                                {{ modeLabel(config.policies[name].mode) }}
+                            </BaseBadge>
+                        </div>
+                        <RouterLink
+                            :to="{ name: 'stack-detail', params: { name }, query: { tab: 'ops' } }"
+                            class="btn btn-secondary btn-sm"
+                            data-cy="ops-policy-open"
+                            @click="selectLocalEndpoint"
                         >
-                            {{ t("ops.policies.remove") }}
-                        </BaseButton>
+                            <Icon name="arrow-right" :size="14" />
+                            <span>{{ t("ops.policies.openWorkspace") }}</span>
+                        </RouterLink>
                     </div>
-                    <div class="ops-policy-fields">
-                        <BaseField :label="t('ops.policies.mode')">
-                            <BaseSelect
-                                :model-value="policies[name].mode"
-                                :options="modeOptions"
-                                :disabled="busy"
-                                :aria-label="t('ops.policies.modeFor', { stack: name })"
-                                @update:model-value="setPolicyMode(name, $event)"
-                            />
-                        </BaseField>
-                        <label class="ops-check ops-check-sm" :title="t('ops.policies.preBackupHint')">
-                            <input v-model="policies[name].preBackup" type="checkbox" :disabled="busy" />
-                            <span>{{ t("ops.policies.preBackup") }}</span>
-                        </label>
-                        <label class="ops-check ops-check-sm" :title="t('ops.policies.rollbackHint')">
-                            <input v-model="policies[name].rollback" type="checkbox" :disabled="busy" />
-                            <span>{{ t("ops.policies.rollback") }}</span>
-                        </label>
-                        <label class="ops-check ops-check-sm" :title="t('ops.policies.healHint')">
-                            <input v-model="policies[name].heal" type="checkbox" :disabled="busy" />
-                            <span>{{ t("ops.policies.heal") }}</span>
-                        </label>
-                    </div>
+                    <ul class="ops-policy-options" :aria-label="t('ops.policies.optionsLabel', { stack: name })">
+                        <li v-for="option in enabledOptions(config.policies[name])" :key="option" class="ops-policy-option">
+                            <Icon name="check" :size="12" />
+                            <span>{{ option }}</span>
+                        </li>
+                    </ul>
                 </li>
             </ul>
-
-            <form class="ops-policy-add" novalidate @submit.prevent="addPolicyRow">
-                <BaseField
-                    id="ops-policy-add-name"
-                    :label="t('ops.policies.stackName')"
-                    :hint="t('ops.policies.stackNameHint')"
-                    :error="addError"
-                >
-                    <BaseInput
-                        id="ops-policy-add-name"
-                        v-model="addName"
-                        mono
-                        :placeholder="t('ops.policies.stackNamePlaceholder')"
-                        :disabled="busy"
-                        :invalid="Boolean(addError)"
-                        autocomplete="off"
-                        spellcheck="false"
-                        data-cy="ops-policy-add-name"
-                    />
-                </BaseField>
-                <BaseField :label="t('ops.policies.mode')">
-                    <BaseSelect
-                        :model-value="addPolicy.mode"
-                        :options="modeOptions"
-                        :disabled="busy"
-                        :aria-label="t('ops.policies.mode')"
-                        @update:model-value="setAddMode"
-                    />
-                </BaseField>
-                <div class="ops-add-checks">
-                    <label class="ops-check ops-check-sm" :title="t('ops.policies.preBackupHint')">
-                        <input v-model="addPolicy.preBackup" type="checkbox" :disabled="busy" />
-                        <span>{{ t("ops.policies.preBackup") }}</span>
-                    </label>
-                    <label class="ops-check ops-check-sm" :title="t('ops.policies.rollbackHint')">
-                        <input v-model="addPolicy.rollback" type="checkbox" :disabled="busy" />
-                        <span>{{ t("ops.policies.rollback") }}</span>
-                    </label>
-                    <label class="ops-check ops-check-sm" :title="t('ops.policies.healHint')">
-                        <input v-model="addPolicy.heal" type="checkbox" :disabled="busy" />
-                        <span>{{ t("ops.policies.heal") }}</span>
-                    </label>
-                </div>
-                <BaseButton type="submit" variant="secondary" icon="plus" :disabled="busy" data-cy="ops-policy-add">
-                    {{ t("ops.policies.add") }}
-                </BaseButton>
-            </form>
 
             <p v-if="actionError" class="ops-error" role="alert" data-cy="ops-policies-action-error">
                 <Icon name="alert" :size="14" />
@@ -129,39 +64,22 @@
                 <Icon name="check" :size="14" />
                 <span>{{ runMessage }}</span>
             </p>
-            <div class="ops-actions">
-                <BaseButton
-                    type="button"
-                    variant="primary"
-                    icon="save"
-                    :loading="saving"
-                    :disabled="busy"
-                    data-cy="ops-policies-save"
-                    @click="save"
-                >
-                    {{ saving ? t("ops.actions.saving") : t("ops.policies.save") }}
-                </BaseButton>
-                <span class="ops-actions-hint">{{ t("ops.policies.saveHint") }}</span>
-            </div>
         </BaseCard>
     </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref } from "vue";
+import { RouterLink } from "vue-router";
 import BaseBadge from "../ui/BaseBadge.vue";
 import BaseButton from "../ui/BaseButton.vue";
 import BaseCard from "../ui/BaseCard.vue";
-import BaseField from "../ui/BaseField.vue";
-import BaseInput from "../ui/BaseInput.vue";
-import BaseSelect from "../ui/BaseSelect.vue";
 import Icon from "../ui/Icon.vue";
 import { translateMessage, useI18n } from "../../lib/i18n";
-import { OPS_POLICY_MODES, OPS_STACK_NAME_RE, defaultStackOpsPolicy, opsConfigToInput, runOpsTask, setOpsConfig } from "../../lib/ops";
+import { runOpsTask } from "../../lib/ops";
 import type { OpsConfigPublic, OpsPolicyMode, StackOpsPolicy } from "../../lib/ops";
-import type { SelectOption } from "../../lib/types";
 import { confirm } from "../../stores/confirm";
-import { toastSuccess } from "../../stores/toasts";
+import { setCurrentEndpoint } from "../../stores/nodes";
 
 const props = defineProps<{
     config: OpsConfigPublic;
@@ -169,60 +87,17 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    (e: "saved", config: OpsConfigPublic): void;
     (e: "ran"): void;
 }>();
 
 const { t } = useI18n();
 
-const policies = ref<Record<string, StackOpsPolicy>>({});
-const addName = ref("");
-const addPolicy = ref<StackOpsPolicy>(defaultStackOpsPolicy());
-const addError = ref("");
-const saving = ref(false);
 const running = ref(false);
 const actionError = ref("");
 const runMessage = ref("");
 
-const busy = computed(() => props.disabled || saving.value);
-
-const policyNames = computed(() => Object.keys(policies.value).sort((a, b) => a.localeCompare(b)));
-
-const modeOptions = computed<SelectOption[]>(() =>
-    OPS_POLICY_MODES.map((mode) => ({
-        value: mode,
-        label: t("ops.policies.mode" + mode.charAt(0).toUpperCase() + mode.slice(1)),
-    })),
-);
-
-function syncPolicies(): void {
-    policies.value = Object.fromEntries(Object.entries(props.config.policies).map(([name, policy]) => [name, { ...policy }]));
-    addError.value = "";
-    actionError.value = "";
-}
-
-watch(() => props.config, syncPolicies, { immediate: true });
-
-function isPolicyMode(value: string): value is OpsPolicyMode {
-    return value === "off" || value === "notify" || value === "update";
-}
-
-function setPolicyMode(name: string, value: string): void {
-    if (!isPolicyMode(value)) {
-        return;
-    }
-    const policy = policies.value[name];
-    if (!policy) {
-        return;
-    }
-    policy.mode = value;
-}
-
-function setAddMode(value: string): void {
-    if (isPolicyMode(value)) {
-        addPolicy.value.mode = value;
-    }
-}
+const busy = computed(() => props.disabled || running.value);
+const policyNames = computed(() => Object.keys(props.config.policies).sort((a, b) => a.localeCompare(b)));
 
 function modeLabel(mode: OpsPolicyMode): string {
     if (mode === "off") {
@@ -244,67 +119,27 @@ function modeTone(mode: OpsPolicyMode): "neutral" | "accent" | "ok" {
     return "neutral";
 }
 
-function addPolicyRow(): void {
-    if (busy.value) {
-        return;
+function enabledOptions(policy: StackOpsPolicy): string[] {
+    const options: string[] = [];
+    if (policy.preBackup) {
+        options.push(t("ops.policies.preBackup"));
     }
-    const name = addName.value.trim();
-    if (!name) {
-        addError.value = t("ops.errors.stackNameRequired");
-        return;
+    if (policy.rollback) {
+        options.push(t("ops.policies.rollback"));
     }
-    if (!OPS_STACK_NAME_RE.test(name)) {
-        addError.value = t("ops.errors.stackName");
-        return;
+    if (policy.heal) {
+        options.push(t("ops.policies.heal"));
     }
-    if (policies.value[name]) {
-        addError.value = t("ops.errors.policyExists");
-        return;
-    }
-    policies.value = { ...policies.value, [name]: { ...addPolicy.value } };
-    addName.value = "";
-    addPolicy.value = defaultStackOpsPolicy();
-    addError.value = "";
+    return options.length > 0 ? options : [t("ops.policies.optionsNone")];
 }
 
-async function removePolicy(name: string): Promise<void> {
-    if (busy.value) {
-        return;
-    }
-    const confirmed = await confirm({
-        title: t("ops.policies.removeConfirmTitle"),
-        message: t("ops.policies.removeConfirmMessage", { stack: name }),
-        confirmLabel: t("ops.policies.removeConfirmButton"),
-        danger: true,
-    });
-    if (!confirmed) {
-        return;
-    }
-    const next = { ...policies.value };
-    delete next[name];
-    policies.value = next;
+/** Policies apply to the local machine; make sure the workspace opens that node. */
+function selectLocalEndpoint(): void {
+    setCurrentEndpoint("");
 }
 
 function errorText(res: { msg?: string; msgi18n?: boolean }, fallbackKey: string): string {
     return translateMessage(res.msg, res.msgi18n === true) || t(fallbackKey);
-}
-
-async function save(): Promise<void> {
-    if (busy.value) {
-        return;
-    }
-    saving.value = true;
-    actionError.value = "";
-    const input = opsConfigToInput(props.config);
-    input.policies = Object.fromEntries(Object.entries(policies.value).map(([name, policy]) => [name, { ...policy }]));
-    const res = await setOpsConfig(input);
-    saving.value = false;
-    if (!res.ok || !res.config) {
-        actionError.value = errorText(res, "ops.errors.saveConfig");
-        return;
-    }
-    emit("saved", res.config);
-    toastSuccess(t("ops.policies.saved"));
 }
 
 function runStatusLabel(status: string): string {
@@ -315,7 +150,7 @@ function runStatusLabel(status: string): string {
 }
 
 async function runUpdateCheck(): Promise<void> {
-    if (busy.value || running.value) {
+    if (busy.value) {
         return;
     }
     const confirmed = await confirm({
@@ -372,22 +207,13 @@ async function runUpdateCheck(): Promise<void> {
     flex-wrap: wrap;
 }
 
-.ops-hints {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    margin: 10px 0 12px;
-    padding: 9px 11px 9px 26px;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--radius-panel);
-    background: var(--raised);
-    color: var(--muted);
-    font-size: 11.5px;
-    line-height: 1.45;
-}
-
 .ops-inline-empty {
-    margin: 0 0 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin: 12px 0 0;
     padding: 10px 12px;
     border: 1px dashed var(--line);
     border-radius: var(--radius-panel);
@@ -395,11 +221,18 @@ async function runUpdateCheck(): Promise<void> {
     font-size: 12px;
 }
 
+.ops-inline-empty p {
+    margin: 0;
+    flex: 1;
+    min-width: 180px;
+    line-height: 1.45;
+}
+
 .ops-policy-list {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin: 0 0 12px;
+    margin: 12px 0 0;
     padding: 0;
     list-style: none;
 }
@@ -417,8 +250,17 @@ async function runUpdateCheck(): Promise<void> {
 .ops-policy-head {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
+}
+
+.ops-policy-id {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    min-width: 0;
 }
 
 .ops-stack-name {
@@ -427,54 +269,21 @@ async function runUpdateCheck(): Promise<void> {
     overflow-wrap: anywhere;
 }
 
-.ops-policy-head > :last-child {
-    margin-left: auto;
-}
-
-.ops-policy-fields {
-    display: grid;
-    grid-template-columns: minmax(150px, 200px) repeat(3, minmax(120px, 1fr));
-    align-items: center;
-    gap: 8px 14px;
-}
-
-.ops-check {
-    display: flex;
-    align-items: center;
-    gap: 7px;
-    min-width: 0;
-    color: var(--ink);
-    font-size: 12px;
-    line-height: 1.35;
-    cursor: pointer;
-}
-
-.ops-check input {
-    flex: none;
-    accent-color: var(--accent);
-}
-
-.ops-policy-add {
-    display: grid;
-    grid-template-columns: minmax(180px, 1.6fr) minmax(140px, 1fr) auto;
-    align-items: end;
-    gap: 10px 12px;
-    padding: 10px 12px;
-    border: 1px dashed var(--line);
-    border-radius: var(--radius-panel);
-}
-
-.ops-add-checks {
+.ops-policy-options {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 14px;
-    grid-column: 1 / 3;
+    gap: 6px 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
-.ops-policy-add > .btn {
-    grid-column: 3;
-    grid-row: 1 / 2;
-    justify-self: end;
+.ops-policy-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--muted);
+    font-size: 11.5px;
 }
 
 .ops-error {
@@ -501,38 +310,5 @@ async function runUpdateCheck(): Promise<void> {
     background: var(--ok-soft);
     color: var(--ok);
     font-size: 12px;
-}
-
-.ops-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 12px;
-}
-
-.ops-actions-hint {
-    color: var(--muted);
-    font-size: 11px;
-}
-
-@media (max-width: 767px) {
-    .ops-policy-fields {
-        grid-template-columns: 1fr;
-    }
-
-    .ops-policy-add {
-        grid-template-columns: 1fr;
-    }
-
-    .ops-add-checks {
-        grid-column: 1;
-    }
-
-    .ops-policy-add > .btn {
-        grid-column: 1;
-        grid-row: auto;
-        justify-self: stretch;
-    }
 }
 </style>

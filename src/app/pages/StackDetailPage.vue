@@ -88,6 +88,7 @@
                                 </div>
                                 <StackLogsTab v-if="activeTab === 'logs'" :stack="stack" />
                                 <StackTerminalTab v-if="activeTab === 'terminal'" :stack="stack" />
+                                <StackOpsTab v-if="activeTab === 'ops' && isAdmin" :stack="stack" :endpoint="endpoint" />
                             </div>
                         </template>
                         <div v-else class="m-content">
@@ -280,6 +281,7 @@
                             </div>
                             <StackLogsTab v-if="activeTab === 'logs'" :stack="stack" />
                             <StackTerminalTab v-if="activeTab === 'terminal'" :stack="stack" />
+                            <StackOpsTab v-if="activeTab === 'ops' && isAdmin" :stack="stack" :endpoint="endpoint" />
                         </div>
                         <!--
                             DOCKED TERMINAL SLOT (lead integration): render
@@ -371,6 +373,7 @@ import Icon from "../components/ui/Icon.vue";
 import StackComposeTab from "../components/stacks/StackComposeTab.vue";
 import StackLogsTab from "../components/stacks/StackLogsTab.vue";
 import StackOperationPanel from "../components/stacks/StackOperationPanel.vue";
+import StackOpsTab from "../components/stacks/StackOpsTab.vue";
 import StackOverflowMenu from "../components/stacks/StackOverflowMenu.vue";
 import StackServicesTab from "../components/stacks/StackServicesTab.vue";
 import StackStatusChip from "../components/stacks/StackStatusChip.vue";
@@ -393,7 +396,7 @@ import {
 import type { LocalComposeInput } from "../components/stacks/stackWorkspace";
 import type { BaseRes, MyAccessRes, ServiceStatusMap, StackInfo, TabItem } from "../lib/types";
 
-type TabKey = "services" | "compose" | "logs" | "terminal";
+type TabKey = "services" | "compose" | "logs" | "terminal" | "ops";
 type ServiceActionKind = "start" | "stop" | "restart";
 
 interface ReadOperationBufferRes extends BaseRes {
@@ -434,7 +437,7 @@ const backupOpen = ref(false);
 const activeTab = computed<TabKey>(() => {
     const raw = route.query.tab;
     const value = Array.isArray(raw) ? raw[0] : raw;
-    if (value === "compose" || value === "logs" || value === "terminal" || value === "services") {
+    if (value === "compose" || value === "logs" || value === "terminal" || value === "services" || value === "ops") {
         return value;
     }
     return "services";
@@ -482,6 +485,13 @@ const tabs = computed<TabItem[]>(() => {
             icon: "terminal",
         },
     ];
+    if (isAdmin.value) {
+        all.push({
+            key: "ops",
+            label: t("stacks.tabs.ops"),
+            icon: "sliders",
+        });
+    }
     return canOperate.value ? all : all.filter((tab) => tab.key !== "terminal");
 });
 

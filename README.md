@@ -59,7 +59,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - Schedule daily or weekly backups per stack in your timezone with retention (last N plus daily/weekly/monthly buckets), run history and live progress; backup status is shown on the stack list and stack page.
 - Restore always creates a new stack (never overwrites the original) and verifies every part while extracting.
 - Move stacks between nodes with their named volumes (when both nodes support migration v2), optionally keeping the source as a clone, or drain the local node stack by stack. Host-port conflicts on the target are checked first: moves that would collide with a running stack are blocked until the published port is remapped (literal ports in compose or single-variable host ports through the target stack `.env`, validated on the target with source-resolved values), and drain can apply per-stack remaps from its dry-run. Duplicate Traefik/Caddy hostnames are reported as non-blocking warnings, and a failed move-v2 restarts a source it stopped only when the target definitively did not start (if the target state is uncertain the source is left stopped and the error says so).
-- Ops page: webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes), per-stack update/heal policies with pre-update snapshots and rollback, opt-in prune hygiene, local/peer capacity inventory and a cluster-wide host-port map (Ops > Ports) with live-observed container ports, ingress hostnames and duplicate-host warnings.
+- Ops page: choose the local or a paired machine to inspect its capacity, host-port map with live-observed container ports, ingress hostnames and duplicate-host warnings, and to manage webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes), the update policy overview and opt-in prune hygiene. Stack-scoped update policies, published ports and ops activity live in the stack workspace's Ops tab; local-only settings are clearly gated when a peer is selected.
 
 ## Screenshots
 
@@ -67,7 +67,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 
 ![impila dashboard](./docs/screenshots/dashboard.png)
 
-**Stack workspace** - services, live terminal and the compose editor.
+**Stack workspace** - services, live terminal, the compose editor and per-stack ops (update policy, published ports, activity).
 
 ![impila stack services](./docs/screenshots/stack-services.png)
 

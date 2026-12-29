@@ -65,8 +65,30 @@
                     <Icon name="alert" :size="14" />
                     <span>{{ configError }}</span>
                 </div>
+                <OpsMachineStrip
+                    :nodes="inventory"
+                    :selected-node-id="resolvedSelectedNodeId"
+                    :loading="inventoryLoading"
+                    :error="inventoryError"
+                    :disabled="offline"
+                    @select="selectNode"
+                    @refresh="loadInventory"
+                />
                 <BaseTabs :model-value="activeTab" :tabs="tabs" :label="t('ops.tabs.label')" @update:model-value="setTab" />
-                <div class="ops-tab-panel">
+                <section v-if="requiresLocalMachine && !isLocalSelected" class="ops-card card" data-cy="ops-local-only">
+                    <BaseEmptyState
+                        icon="server"
+                        :title="t('ops.machine.localOnlyTitle')"
+                        :description="t('ops.machine.localOnlyDescription')"
+                    >
+                        <template #action>
+                            <BaseButton variant="secondary" icon="arrow-left" data-cy="ops-select-local" @click="selectLocalMachine">
+                                {{ t("ops.machine.selectLocal") }}
+                            </BaseButton>
+                        </template>
+                    </BaseEmptyState>
+                </section>
+                <div v-else class="ops-tab-panel">
                     <OpsAlertsSection
                         v-if="activeTab === 'alerts'"
                         :config="config"
@@ -79,13 +101,7 @@
                         @refresh-events="loadEvents"
                         @update:limit="setEventsLimit"
                     />
-                    <OpsPoliciesSection
-                        v-else-if="activeTab === 'policies'"
-                        :config="config"
-                        :disabled="offline"
-                        @saved="onConfigSaved"
-                        @ran="onTaskRan"
-                    />
+                    <OpsPoliciesSection v-else-if="activeTab === 'policies'" :config="config" :disabled="offline" @ran="onTaskRan" />
                     <OpsHygieneSection
                         v-else-if="activeTab === 'hygiene'"
                         :config="config"
@@ -95,7 +111,7 @@
                     />
                     <OpsInventorySection
                         v-else-if="activeTab === 'inventory'"
-                        :inventory="inventory"
+                        :inventory="selectedInventory"
                         :loading="inventoryLoading"
                         :error="inventoryError"
                         :disabled="offline"
@@ -103,12 +119,10 @@
                     />
                     <OpsPortsSection
                         v-else-if="activeTab === 'ports'"
-                        :nodes="ports"
+                        :nodes="selectedPorts"
                         :loading="portsLoading"
                         :error="portsError"
                         :disabled="offline"
-                        :focus-node="focusNode"
-                        @clear-focus="clearFocusNode"
                         @refresh="loadPorts"
                     />
                     <OpsActivitySection
@@ -137,6 +151,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
+import type { LocationQuery } from "vue-router";
 import BaseButton from "../components/ui/BaseButton.vue";
 import BaseEmptyState from "../components/ui/BaseEmptyState.vue";
 import BaseSpinner from "../components/ui/BaseSpinner.vue";
@@ -146,6 +161,7 @@ import OpsActivitySection from "../components/ops/OpsActivitySection.vue";
 import OpsAlertsSection from "../components/ops/OpsAlertsSection.vue";
 import OpsHygieneSection from "../components/ops/OpsHygieneSection.vue";
 import OpsInventorySection from "../components/ops/OpsInventorySection.vue";
+import OpsMachineStrip from "../components/ops/OpsMachineStrip.vue";
 import OpsPoliciesSection from "../components/ops/OpsPoliciesSection.vue";
 import OpsPortsSection from "../components/ops/OpsPortsSection.vue";
 import { translateMessage, useI18n } from "../lib/i18n";
@@ -163,6 +179,9 @@ const router = useRouter();
 
 type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity";
 
+/** Tabs whose settings and history belong to the local machine only. */
+const LOCAL_ONLY_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "activity"]);
+
 function isOpsTabValue(value: unknown): value is OpsTab {
     return (
         value === "alerts" ||
@@ -174,16 +193,18 @@ function isOpsTabValue(value: unknown): value is OpsTab {
     );
 }
 
-const activeTab = computed<OpsTab>(() => {
-    const raw = route.query.tab;
-    const value = Array.isArray(raw) ? raw[0] : raw;
-    return isOpsTabValue(value) ? value : "alerts";
-});
-const focusNode = computed(() => {
+function queryNodeId(): string {
     const raw = route.query.node;
     const value = Array.isArray(raw) ? raw[0] : raw;
     return typeof value === "string" ? value : "";
+}
+
+const activeTab = computed<OpsTab>(() => {
+    const raw = route.query.tab;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return isOpsTabValue(value) ? value : "inventory";
 });
+const focusNode = computed(queryNodeId);
 const isAdmin = computed(() => session.role === "admin");
 const offline = computed(() => !connection.connected);
 
@@ -209,7 +230,21 @@ const ports = ref<OpsPortsNode[]>([]);
 const portsLoading = ref(false);
 const portsError = ref("");
 
+const selectedNodeId = ref(focusNode.value);
 const refreshing = ref(false);
+
+const selectedNode = computed(() => inventory.value.find((node) => node.nodeId === selectedNodeId.value) ?? null);
+const resolvedSelectedNodeId = computed(() => selectedNode.value?.nodeId ?? selectedNodeId.value);
+const isLocalSelected = computed(() => !selectedNode.value || selectedNode.value.status === "local");
+const requiresLocalMachine = computed(() => LOCAL_ONLY_TABS.has(activeTab.value));
+const selectedInventory = computed(() => (selectedNode.value ? [selectedNode.value] : inventory.value));
+const selectedPorts = computed(() => {
+    const node = selectedNode.value;
+    if (!node) {
+        return ports.value;
+    }
+    return ports.value.filter((item) => item.nodeId === node.nodeId);
+});
 
 let configRequest = 0;
 let eventsRequest = 0;
@@ -218,11 +253,11 @@ let inventoryRequest = 0;
 let portsRequest = 0;
 
 const tabs = computed<TabItem[]>(() => [
+    { key: "inventory", label: t("ops.tabs.inventory"), icon: "server" },
+    { key: "ports", label: t("ops.tabs.ports"), icon: "list" },
     { key: "alerts", label: t("ops.tabs.alerts"), icon: "alert" },
     { key: "policies", label: t("ops.tabs.policies"), icon: "sliders" },
     { key: "hygiene", label: t("ops.tabs.hygiene"), icon: "boxes" },
-    { key: "inventory", label: t("ops.tabs.inventory"), icon: "server" },
-    { key: "ports", label: t("ops.tabs.ports"), icon: "list" },
     { key: "activity", label: t("ops.tabs.activity"), icon: "activity" },
 ]);
 
@@ -234,31 +269,68 @@ function isOpsTab(value: string): value is OpsTab {
     return isOpsTabValue(value);
 }
 
+function syncSelectedNode(): void {
+    const preferred = focusNode.value;
+    if (preferred && inventory.value.some((node) => node.nodeId === preferred)) {
+        selectedNodeId.value = preferred;
+        return;
+    }
+    if (selectedNodeId.value && inventory.value.some((node) => node.nodeId === selectedNodeId.value)) {
+        return;
+    }
+    const local = inventory.value.find((node) => node.status === "local");
+    selectedNodeId.value = local?.nodeId ?? inventory.value[0]?.nodeId ?? "";
+}
+
+function replaceQuery(mutate: (query: LocationQuery) => void): void {
+    const query: LocationQuery = { ...route.query };
+    mutate(query);
+    void router.replace({ query });
+}
+
+function selectNode(nodeId: string): void {
+    if (!nodeId) {
+        return;
+    }
+    selectedNodeId.value = nodeId;
+    if (route.query.node === nodeId) {
+        return;
+    }
+    replaceQuery((query) => {
+        query.node = nodeId;
+    });
+}
+
+function selectLocalMachine(): void {
+    const local = inventory.value.find((node) => node.status === "local");
+    if (local) {
+        selectNode(local.nodeId);
+        return;
+    }
+    selectedNodeId.value = "";
+    replaceQuery((query) => {
+        delete query.node;
+    });
+}
+
 function setTab(value: string): void {
     if (!isOpsTab(value)) {
         return;
     }
-    const query = { ...route.query };
-    if (value === "alerts") {
-        delete query.tab;
-    } else {
-        query.tab = value;
-    }
-    if (value === "ports") {
-        if (focusNode.value) {
-            query.node = focusNode.value;
+    replaceQuery((query) => {
+        if (value === "inventory") {
+            delete query.tab;
+        } else {
+            query.tab = value;
         }
-    } else {
-        delete query.node;
-    }
-    void router.replace({ query });
+    });
 }
 
-function clearFocusNode(): void {
-    const query = { ...route.query };
-    delete query.node;
-    void router.replace({ query });
-}
+watch(focusNode, (nodeId) => {
+    if (nodeId && inventory.value.some((node) => node.nodeId === nodeId)) {
+        selectedNodeId.value = nodeId;
+    }
+});
 
 async function loadConfig(): Promise<void> {
     if (!isAdmin.value || offline.value) {
@@ -334,6 +406,7 @@ async function loadInventory(): Promise<void> {
         return;
     }
     inventory.value = res.inventory ?? [];
+    syncSelectedNode();
 }
 
 async function loadPorts(): Promise<void> {
