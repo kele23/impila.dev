@@ -209,7 +209,7 @@ describe("gateway settings helpers", () => {
     it("builds settings form state from overview settings or defaults", () => {
         expect(defaultGatewaySettingsFormState(null)).toEqual({
             enabled: true,
-            image: "caddy:2.11.9-alpine",
+            image: "ghcr.io/kele23/impila-gateway:latest",
             acmeDirectory: "",
             acmeTrustedRootPem: "",
             acmeDisableTlsAlpn: false,
@@ -226,6 +226,8 @@ describe("gateway settings helpers", () => {
                 acmeTrustedRootPem: "-----BEGIN CERTIFICATE-----\nabc",
                 acmeDisableTlsAlpn: true,
                 dnsServers: ["1.1.1.1", "9.9.9.9"],
+                dataUdpPort: null,
+                dataWsPort: null,
             }),
         ).toEqual({
             enabled: false,

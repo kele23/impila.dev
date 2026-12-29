@@ -1,4 +1,5 @@
 import type { PeerRow } from "../db/repositories";
+import type { GatewayPeerDescriptor } from "../../common/gateway";
 import type { Runtime } from "../runtime";
 import { hasScope, type ApiScope } from "../services/api-tokens";
 import type { NodeIdentityService } from "../services/node-identity";
@@ -30,6 +31,7 @@ import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
 import { nodeOpsHandlers } from "../ws/handlers/ops";
 import { nodePortsHandlers } from "../ws/handlers/ops-ports";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
+import { verifyGatewayPeerDescriptor } from "./crypto";
 import { PeerSession } from "./session";
 import { requiredPeerScope } from "./scopes";
 import { normalizeWebSocketClose } from "./transport";
@@ -136,6 +138,7 @@ export class PeerManager {
     private readonly pendingPushSessions = new Set<ClientSession>();
     private nextRequestId = 1;
     private localNodeIdCache = "";
+    private gatewayDescriptor: GatewayPeerDescriptor | null = null;
     private started = false;
     private disposed = false;
     private pushTimer?: ReturnType<typeof setTimeout>;
@@ -163,6 +166,9 @@ export class PeerManager {
         }
         this.started = true;
         this.localNodeIdCache = this.identity.getLocalInfo().nodeId;
+        void this.refreshLocalGatewayInfo().catch((error) => {
+            log.debug("peer", "Failed to refresh local gateway descriptor: " + (error instanceof Error ? error.message : String(error)));
+        });
         for (const row of this.peerService.list()) {
             const state = this.getOrCreateState(row);
             this.scheduleDial(state, 0);
@@ -863,6 +869,7 @@ export class PeerManager {
                 "Ignoring invalid remote capabilities from " + peerNodeId + ": " + (error instanceof Error ? error.message : String(error)),
             );
         }
+        this.applyRemoteGatewayDescriptor(peerNodeId, frame.gateway);
         if (typeof frame.name === "string") {
             try {
                 const remoteName = validatePeerName(frame.name);
@@ -1176,9 +1183,73 @@ export class PeerManager {
                 version: this.runtime.packageVersion,
                 url: local.url,
                 capabilities: [...PEER_CAPABILITIES],
+                ...(this.gatewayDescriptor ? { gateway: this.gatewayDescriptor } : {}),
             });
         } catch (error) {
             log.error("peer", "Failed to send peer info: " + (error instanceof Error ? error.message : String(error)));
+        }
+    }
+
+    /**
+     * Recompute the local gateway data plane descriptor and push a fresh info
+     * frame to every ready peer when it changed (rotation or port allocation).
+     */
+    async refreshLocalGatewayInfo(): Promise<void> {
+        const gateway = this.runtime.gateway;
+        if (!gateway || typeof gateway.getLocalGatewayDescriptor !== "function") {
+            return;
+        }
+        let descriptor: GatewayPeerDescriptor | null = null;
+        try {
+            descriptor = await gateway.getLocalGatewayDescriptor();
+        } catch (error) {
+            log.debug("peer", "Failed to compute local gateway descriptor: " + (error instanceof Error ? error.message : String(error)));
+            return;
+        }
+        if (this.disposed) {
+            return;
+        }
+        if (JSON.stringify(descriptor) === JSON.stringify(this.gatewayDescriptor)) {
+            return;
+        }
+        this.gatewayDescriptor = descriptor;
+        for (const state of this.states.values()) {
+            if (state.ready) {
+                this.sendInfoFrame(state.ready);
+            }
+        }
+    }
+
+    private applyRemoteGatewayDescriptor(peerNodeId: string, raw: unknown): void {
+        const row = this.peerService.get(peerNodeId);
+        if (!row) {
+            return;
+        }
+        let descriptor: GatewayPeerDescriptor | null = null;
+        if (raw !== undefined && raw !== null) {
+            const verified = verifyGatewayPeerDescriptor(raw, {
+                expectedNodeId: peerNodeId,
+                identityEdPublicKey: row.ed_public_key,
+            });
+            if (verified.ok) {
+                descriptor = verified.descriptor;
+            } else {
+                log.debug("peer", "Ignoring invalid gateway descriptor from " + peerNodeId + ": " + (verified.reason ?? "invalid"));
+            }
+        }
+        try {
+            const updated = this.peerService.applyRemoteGatewayDescriptor(peerNodeId, descriptor);
+            if (updated) {
+                const state = this.states.get(peerNodeId);
+                if (state) {
+                    state.peer = updated;
+                }
+            }
+        } catch (error) {
+            log.warn(
+                "peer",
+                "Ignoring gateway descriptor from " + peerNodeId + ": " + (error instanceof Error ? error.message : String(error)),
+            );
         }
     }
 

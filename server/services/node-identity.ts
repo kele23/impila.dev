@@ -1,10 +1,41 @@
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
+import type { GatewayCredential, GatewayPeerDescriptor, GatewaySettings } from "../../common/gateway";
 import type { NodeIdentityRepository, NodeIdentityRow } from "../db/repositories";
-import { fingerprintOf, generateNodeKeys, type LocalPeerIdentity } from "../peer/crypto";
+import { fingerprintOf, generateNodeKeys, issueGatewayCredential, verifyGatewayCredential, type LocalPeerIdentity } from "../peer/crypto";
 import type { LocalNodeInfo } from "./peers";
 
 export const MAX_NODE_NAME_LENGTH = 64;
+export const GATEWAY_CREDENTIAL_VALIDITY_MS = 30 * 24 * 60 * 60 * 1000;
+export const GATEWAY_CREDENTIAL_ROTATE_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
+export const GATEWAY_CREDENTIAL_NOT_BEFORE_SKEW_MS = 5 * 60 * 1000;
+
+/** Server-internal view of the local gateway data plane identity (includes private keys). */
+export interface GatewayIdentity {
+    nodeId: string;
+    edPrivateKey: string;
+    edPublicKey: string;
+    xPrivateKey: string;
+    xPublicKey: string;
+    credential: GatewayCredential;
+    notBefore: string;
+    expiresAt: string;
+}
+
+/** Build the peer-facing descriptor advertised when the gateway data plane is usable. */
+export function localGatewayDescriptor(
+    identity: GatewayIdentity,
+    settings: Pick<GatewaySettings, "enabled" | "dataUdpPort" | "dataWsPort">,
+): GatewayPeerDescriptor | null {
+    if (!settings.enabled || settings.dataUdpPort === null || settings.dataWsPort === null) {
+        return null;
+    }
+    return {
+        credential: identity.credential,
+        udpPort: settings.dataUdpPort,
+        wsPort: settings.dataWsPort,
+    };
+}
 
 /**
  * Normalize an http(s) base URL: no credentials, query or fragment, trailing
@@ -110,5 +141,100 @@ export class NodeIdentityService {
         const normalized = normalizeBaseUrl(url);
         const row = this.getIdentity();
         this.repo.update(row.id, { url: normalized, updatedAt: new Date().toISOString() });
+    }
+
+    /**
+     * Return the gateway data plane identity, creating its key pair and credential
+     * on first use and re-signing the credential shortly before it expires.
+     * Server-internal only: private keys never leave the server.
+     */
+    getOrCreateGatewayIdentity(now: number = Date.now()): GatewayIdentity {
+        const row = this.getIdentity();
+        let gatewayEdPrivateKey = row.gateway_ed_private_key;
+        let gatewayEdPublicKey = row.gateway_ed_public_key;
+        let gatewayXPrivateKey = row.gateway_x_private_key;
+        let gatewayXPublicKey = row.gateway_x_public_key;
+        let notBefore = row.gateway_credential_not_before;
+        let expiresAt = row.gateway_credential_expires_at;
+        let dirty = false;
+        if (!gatewayEdPrivateKey || !gatewayEdPublicKey || !gatewayXPrivateKey || !gatewayXPublicKey) {
+            const keys = generateNodeKeys();
+            gatewayEdPrivateKey = keys.edPrivateKey;
+            gatewayEdPublicKey = keys.edPublicKey;
+            gatewayXPrivateKey = keys.xPrivateKey;
+            gatewayXPublicKey = keys.xPublicKey;
+            dirty = true;
+        }
+        const buildCredential = () =>
+            issueGatewayCredential({
+                nodeId: row.node_id,
+                gatewayEdPublicKey: gatewayEdPublicKey as string,
+                gatewayXPublicKey: gatewayXPublicKey as string,
+                identityEdPrivateKey: row.ed_private_key,
+                notBefore: notBefore as string,
+                expiresAt: expiresAt as string,
+            });
+        const needsRotation = (): boolean => {
+            if (dirty || !notBefore || !expiresAt) {
+                return true;
+            }
+            const notBeforeMs = Date.parse(notBefore);
+            const expiresAtMs = Date.parse(expiresAt);
+            if (!Number.isFinite(notBeforeMs) || !Number.isFinite(expiresAtMs)) {
+                return true;
+            }
+            if (notBeforeMs > now + GATEWAY_CREDENTIAL_NOT_BEFORE_SKEW_MS) {
+                return true;
+            }
+            return expiresAtMs - now < GATEWAY_CREDENTIAL_ROTATE_BEFORE_MS;
+        };
+        let credential: GatewayCredential | null = null;
+        if (!needsRotation()) {
+            try {
+                const candidate = buildCredential();
+                if (
+                    verifyGatewayCredential(candidate, row.ed_public_key, {
+                        expectedNodeId: row.node_id,
+                        now,
+                    }).ok
+                ) {
+                    credential = candidate;
+                }
+            } catch {
+                credential = null;
+            }
+        }
+        if (!credential) {
+            notBefore = new Date(now - GATEWAY_CREDENTIAL_NOT_BEFORE_SKEW_MS).toISOString();
+            expiresAt = new Date(now + GATEWAY_CREDENTIAL_VALIDITY_MS).toISOString();
+            dirty = true;
+            credential = buildCredential();
+        }
+        if (dirty) {
+            this.repo.updateGatewayIdentity(row.id, {
+                gatewayEdPrivateKey: gatewayEdPrivateKey as string,
+                gatewayEdPublicKey: gatewayEdPublicKey as string,
+                gatewayXPrivateKey: gatewayXPrivateKey as string,
+                gatewayXPublicKey: gatewayXPublicKey as string,
+                gatewayCredentialNotBefore: notBefore as string,
+                gatewayCredentialExpiresAt: expiresAt as string,
+                updatedAt: new Date(now).toISOString(),
+            });
+        }
+        return {
+            nodeId: row.node_id,
+            edPrivateKey: gatewayEdPrivateKey as string,
+            edPublicKey: gatewayEdPublicKey as string,
+            xPrivateKey: gatewayXPrivateKey as string,
+            xPublicKey: gatewayXPublicKey as string,
+            credential,
+            notBefore: notBefore as string,
+            expiresAt: expiresAt as string,
+        };
+    }
+
+    /** Internal callers: current gateway data plane identity (creates/rotates as needed). */
+    getGatewayIdentity(now: number = Date.now()): GatewayIdentity {
+        return this.getOrCreateGatewayIdentity(now);
     }
 }

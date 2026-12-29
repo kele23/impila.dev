@@ -439,4 +439,19 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 11,
+        name: "gateway-data-plane",
+        up(db: DatabaseSync) {
+            db.exec(`
+                ALTER TABLE node_identity ADD COLUMN gateway_ed_private_key TEXT;
+                ALTER TABLE node_identity ADD COLUMN gateway_ed_public_key TEXT;
+                ALTER TABLE node_identity ADD COLUMN gateway_x_private_key TEXT;
+                ALTER TABLE node_identity ADD COLUMN gateway_x_public_key TEXT;
+                ALTER TABLE node_identity ADD COLUMN gateway_credential_not_before TEXT;
+                ALTER TABLE node_identity ADD COLUMN gateway_credential_expires_at TEXT;
+                ALTER TABLE peer ADD COLUMN gateway_data TEXT;
+            `);
+        },
+    },
 ];

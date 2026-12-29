@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ed25519, x25519 } from "@noble/curves/ed25519.js";
+import { gatewayCredentialSigningString, type GatewayCredential } from "../../common/gateway";
 import {
     computePairingSas,
     decryptPairingPayload,
@@ -11,8 +12,12 @@ import {
     generatePairCode,
     generatePairSecret,
     hashCredential,
+    issueGatewayCredential,
     normalizePairCode,
+    parseGatewayPeerDescriptorShape,
     timingSafeStringEqual,
+    verifyGatewayCredential,
+    verifyGatewayPeerDescriptor,
 } from "./crypto";
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/;
@@ -180,5 +185,120 @@ describe("timingSafeStringEqual", () => {
         expect(timingSafeStringEqual("", "")).toBe(true);
         expect(timingSafeStringEqual("same", "diff")).toBe(false);
         expect(timingSafeStringEqual("short", "longer")).toBe(false);
+    });
+});
+
+describe("gateway credentials", () => {
+    const node = generateNodeKeys();
+    const gateway = generateNodeKeys();
+    const nodeId = "node-11111111-1111-4111-8111-111111111111";
+    const notBefore = "2026-12-29T19:55:00.000Z";
+    const expiresAt = "2027-01-28T20:00:00.000Z";
+    const now = Date.parse("2026-12-29T20:00:00.000Z");
+    const credential = issueGatewayCredential({
+        nodeId,
+        gatewayEdPublicKey: gateway.edPublicKey,
+        gatewayXPublicKey: gateway.xPublicKey,
+        identityEdPrivateKey: node.edPrivateKey,
+        notBefore,
+        expiresAt,
+    });
+
+    it("signs the documented canonical string", () => {
+        expect(gatewayCredentialSigningString(credential)).toBe(
+            "impila-gateway-credential-v1|" +
+                nodeId +
+                "|" +
+                gateway.edPublicKey +
+                "|" +
+                gateway.xPublicKey +
+                "|" +
+                notBefore +
+                "|" +
+                expiresAt,
+        );
+        expect(credential).toMatchObject({
+            version: 1,
+            nodeId,
+            gatewayEdPublicKey: gateway.edPublicKey,
+            gatewayXPublicKey: gateway.xPublicKey,
+            notBefore,
+            expiresAt,
+        });
+        expect(decodeBase64Url(credential.signature)).toHaveLength(64);
+        expect(credential.signature).toMatch(BASE64URL);
+    });
+
+    it("verifies valid credentials with five minutes of clock leeway", () => {
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { expectedNodeId: nodeId, now }).ok).toBe(true);
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { now: Date.parse(notBefore) }).ok).toBe(true);
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { now: Date.parse(notBefore) - 5 * 60 * 1000 }).ok).toBe(true);
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { now: Date.parse(notBefore) - 5 * 60 * 1000 - 1 }).ok).toBe(false);
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { now: Date.parse(expiresAt) + 5 * 60 * 1000 }).ok).toBe(true);
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { now: Date.parse(expiresAt) + 5 * 60 * 1000 + 1 }).ok).toBe(false);
+    });
+
+    it("rejects tampered, mismatched and malformed credentials", () => {
+        const tampered: GatewayCredential = { ...credential, expiresAt: "2027-01-29T20:00:00.000Z" };
+        expect(verifyGatewayCredential(tampered, node.edPublicKey, { now }).ok).toBe(false);
+        expect(
+            verifyGatewayCredential({ ...credential, gatewayXPublicKey: generateNodeKeys().xPublicKey }, node.edPublicKey, { now }).ok,
+        ).toBe(false);
+        expect(verifyGatewayCredential(credential, node.edPublicKey, { expectedNodeId: "other-node", now }).ok).toBe(false);
+        expect(verifyGatewayCredential(credential, generateNodeKeys().edPublicKey, { now }).ok).toBe(false);
+        expect(verifyGatewayCredential({ ...credential, version: 2 }, node.edPublicKey, { now }).ok).toBe(false);
+        expect(verifyGatewayCredential({ ...credential, signature: credential.signature + "=" }, node.edPublicKey, { now }).ok).toBe(false);
+        expect(verifyGatewayCredential({ ...credential, notBefore: "not-a-time" }, node.edPublicKey, { now }).ok).toBe(false);
+        expect(verifyGatewayCredential({ ...credential, notBefore: "2026-12-29 19:55:00" }, node.edPublicKey, { now }).ok).toBe(false);
+        expect(verifyGatewayCredential(null, node.edPublicKey, { now }).ok).toBe(false);
+        expect(verifyGatewayCredential(credential, "not-a-key", { now }).ok).toBe(false);
+        expect(() =>
+            issueGatewayCredential({
+                nodeId,
+                gatewayEdPublicKey: "bad",
+                gatewayXPublicKey: gateway.xPublicKey,
+                identityEdPrivateKey: node.edPrivateKey,
+                notBefore,
+                expiresAt,
+            }),
+        ).toThrow(/Ed25519 public key/);
+        expect(() =>
+            issueGatewayCredential({
+                nodeId,
+                gatewayEdPublicKey: gateway.edPublicKey,
+                gatewayXPublicKey: gateway.xPublicKey,
+                identityEdPrivateKey: node.edPrivateKey,
+                notBefore: expiresAt,
+                expiresAt: notBefore,
+            }),
+        ).toThrow(/after its start/);
+    });
+
+    it("validates gateway peer descriptors and their ports", () => {
+        const descriptor = { credential, udpPort: 8443, wsPort: 8444 };
+        expect(verifyGatewayPeerDescriptor(descriptor, { expectedNodeId: nodeId, identityEdPublicKey: node.edPublicKey, now })).toEqual({
+            descriptor,
+            ok: true,
+        });
+        expect(
+            verifyGatewayPeerDescriptor(
+                { ...descriptor, udpPort: 0 },
+                { expectedNodeId: nodeId, identityEdPublicKey: node.edPublicKey, now },
+            ).ok,
+        ).toBe(false);
+        expect(
+            verifyGatewayPeerDescriptor(
+                { ...descriptor, wsPort: 65536 },
+                { expectedNodeId: nodeId, identityEdPublicKey: node.edPublicKey, now },
+            ).ok,
+        ).toBe(false);
+        expect(
+            verifyGatewayPeerDescriptor(
+                { ...descriptor, wsPort: 1.5 },
+                { expectedNodeId: nodeId, identityEdPublicKey: node.edPublicKey, now },
+            ).ok,
+        ).toBe(false);
+        expect(parseGatewayPeerDescriptorShape({ ...descriptor, credential: { ...credential, extra: true } })).toEqual(descriptor);
+        expect(parseGatewayPeerDescriptorShape({ ...descriptor, credential: { ...credential, version: 2 } })).toBeNull();
     });
 });

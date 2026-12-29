@@ -144,6 +144,12 @@ export interface NodeIdentityRow {
     ed_public_key: string;
     x_private_key: string;
     x_public_key: string;
+    gateway_ed_private_key: string | null;
+    gateway_ed_public_key: string | null;
+    gateway_x_private_key: string | null;
+    gateway_x_public_key: string | null;
+    gateway_credential_not_before: string | null;
+    gateway_credential_expires_at: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -162,6 +168,7 @@ export interface PeerRow {
     pairing_sas: string | null;
     last_seen_at: string | null;
     capabilities: string;
+    gateway_data: string | null;
     created_at: string;
     updated_at: string;
 }
@@ -570,6 +577,39 @@ export class NodeIdentityRepository {
         params.push(id);
         this.db.run("UPDATE node_identity SET " + sets.join(", ") + " WHERE id = ?", params);
     }
+
+    /** Persist gateway data plane keys and the validity window of their credential. */
+    updateGatewayIdentity(
+        id: number,
+        patch: {
+            gatewayEdPrivateKey?: string;
+            gatewayEdPublicKey?: string;
+            gatewayXPrivateKey?: string;
+            gatewayXPublicKey?: string;
+            gatewayCredentialNotBefore?: string;
+            gatewayCredentialExpiresAt?: string;
+            updatedAt: string;
+        },
+    ): void {
+        const sets = ["updated_at = ?"];
+        const params: DbParams = [patch.updatedAt];
+        const columns: Array<[keyof typeof patch, string]> = [
+            ["gatewayEdPrivateKey", "gateway_ed_private_key"],
+            ["gatewayEdPublicKey", "gateway_ed_public_key"],
+            ["gatewayXPrivateKey", "gateway_x_private_key"],
+            ["gatewayXPublicKey", "gateway_x_public_key"],
+            ["gatewayCredentialNotBefore", "gateway_credential_not_before"],
+            ["gatewayCredentialExpiresAt", "gateway_credential_expires_at"],
+        ];
+        for (const [key, column] of columns) {
+            if (patch[key] !== undefined) {
+                sets.push(column + " = ?");
+                params.push(patch[key]);
+            }
+        }
+        params.push(id);
+        this.db.run("UPDATE node_identity SET " + sets.join(", ") + " WHERE id = ?", params);
+    }
 }
 
 export class PeerRepository {
@@ -596,12 +636,13 @@ export class PeerRepository {
         pairingSas?: string | null;
         lastSeenAt?: string | null;
         capabilities?: string;
+        gatewayData?: string | null;
         createdAt: string;
         updatedAt: string;
     }): PeerRow {
         this.db.run(
-            "INSERT INTO peer (node_id, name, url, addresses, ed_public_key, x_public_key, scopes, remote_version, remote_name, pairing_sas, last_seen_at, capabilities, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO peer (node_id, name, url, addresses, ed_public_key, x_public_key, scopes, remote_version, remote_name, pairing_sas, last_seen_at, capabilities, gateway_data, created_at, updated_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 row.nodeId,
                 row.name,
@@ -615,6 +656,7 @@ export class PeerRepository {
                 row.pairingSas ?? null,
                 row.lastSeenAt ?? null,
                 row.capabilities ?? "[]",
+                row.gatewayData ?? null,
                 row.createdAt,
                 row.updatedAt,
             ],
@@ -636,6 +678,7 @@ export class PeerRepository {
             pairingSas?: string | null;
             lastSeenAt?: string | null;
             capabilities?: string;
+            gatewayData?: string | null;
             updatedAt: string;
         },
     ): void {
@@ -684,6 +727,10 @@ export class PeerRepository {
         if (patch.capabilities !== undefined) {
             sets.push("capabilities = ?");
             params.push(patch.capabilities);
+        }
+        if (patch.gatewayData !== undefined) {
+            sets.push("gateway_data = ?");
+            params.push(patch.gatewayData);
         }
         params.push(nodeId);
         this.db.run("UPDATE peer SET " + sets.join(", ") + " WHERE node_id = ?", params);

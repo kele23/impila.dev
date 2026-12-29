@@ -77,7 +77,7 @@ describe("greenfield node:sqlite database", () => {
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(10);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -132,7 +132,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(10);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
         second.close();
     });
 
@@ -169,7 +169,7 @@ describe("greenfield node:sqlite database", () => {
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(10);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
         db.close();
     });
 
@@ -225,7 +225,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(10);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
         db.close();
     });
 
@@ -265,7 +265,7 @@ describe("greenfield node:sqlite database", () => {
                 "ops_run",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(10);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(11);
         db.close();
     });
 });
@@ -318,6 +318,21 @@ describe("repositories", () => {
         expect(updatedIdentity.url).toBe("http://local:5001");
         expect(updatedIdentity.name).toBe("Renamed");
         expect(updatedIdentity.updated_at).toBe("2026-01-01T00:02:00.000Z");
+        expect(updatedIdentity.gateway_ed_private_key).toBeNull();
+        identities.updateGatewayIdentity(identity.id, {
+            gatewayEdPrivateKey: "gw-ed-private",
+            gatewayEdPublicKey: "gw-ed-public",
+            gatewayXPrivateKey: "gw-x-private",
+            gatewayXPublicKey: "gw-x-public",
+            gatewayCredentialNotBefore: "2026-01-01T00:00:00.000Z",
+            gatewayCredentialExpiresAt: "2026-01-31T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:03:00.000Z",
+        });
+        const gatewayIdentity = identities.get()!;
+        expect(gatewayIdentity.gateway_ed_private_key).toBe("gw-ed-private");
+        expect(gatewayIdentity.gateway_x_public_key).toBe("gw-x-public");
+        expect(gatewayIdentity.gateway_credential_expires_at).toBe("2026-01-31T00:00:00.000Z");
+        expect(gatewayIdentity.ed_private_key).toBe("ed-private");
 
         // Peers keep JSON columns as text; partial updates preserve other columns.
         const peer = peers.insert({
@@ -336,6 +351,7 @@ describe("repositories", () => {
         expect(peer.remote_name).toBeNull();
         expect(peer.pairing_sas).toBeNull();
         expect(peer.capabilities).toBe("[]");
+        expect(peer.gateway_data).toBeNull();
         expect(peers.findByNodeId("node-remote")?.name).toBe("Remote");
         peers.update("node-remote", {
             name: "Remote 2",
@@ -349,6 +365,7 @@ describe("repositories", () => {
             pairingSas: "ABCD-EFGH",
             lastSeenAt: "2026-01-01T00:02:00.000Z",
             capabilities: JSON.stringify(["snapshot-store", "move-v2"]),
+            gatewayData: JSON.stringify({ credential: { version: 1 }, udpPort: 8443, wsPort: 8444 }),
             updatedAt: "2026-01-01T00:02:00.000Z",
         });
         const updatedPeer = peers.findByNodeId("node-remote")!;
@@ -363,6 +380,7 @@ describe("repositories", () => {
         expect(updatedPeer.pairing_sas).toBe("ABCD-EFGH");
         expect(updatedPeer.last_seen_at).toBe("2026-01-01T00:02:00.000Z");
         expect(updatedPeer.capabilities).toBe(JSON.stringify(["snapshot-store", "move-v2"]));
+        expect(updatedPeer.gateway_data).toBe(JSON.stringify({ credential: { version: 1 }, udpPort: 8443, wsPort: 8444 }));
         expect(updatedPeer.created_at).toBe("2026-01-01T00:00:00.000Z");
         expect(updatedPeer.updated_at).toBe("2026-01-01T00:02:00.000Z");
         peers.update("node-remote", { pairingSas: "WXYZ-1234", updatedAt: "2026-01-01T00:03:00.000Z" });

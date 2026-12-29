@@ -4,8 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
 import { NodeIdentityRepository } from "../db/repositories";
-import { fingerprintOf } from "../peer/crypto";
-import { NodeIdentityService, normalizeBaseUrl } from "./node-identity";
+import { fingerprintOf, generateNodeKeys, verifyGatewayCredential } from "../peer/crypto";
+import { localGatewayDescriptor, NodeIdentityService, normalizeBaseUrl } from "./node-identity";
 
 const tempDirs: string[] = [];
 const databases: Database[] = [];
@@ -116,6 +116,90 @@ describe("NodeIdentityService", () => {
             expect(() => service.setUrl(invalid)).toThrow();
         }
         expect(service.getLocalInfo().url).toBe("http://node.example/prefix");
+    });
+
+    it("lazily creates, persists and verifies the gateway identity", () => {
+        const db = openTemp();
+        const repo = new NodeIdentityRepository(db);
+        const service = new NodeIdentityService(repo);
+        const row = service.getIdentity();
+        const now = Date.parse("2026-12-29T20:00:00.000Z");
+
+        const gateway = service.getOrCreateGatewayIdentity(now);
+        expect(gateway.nodeId).toBe(row.node_id);
+        for (const key of [gateway.edPrivateKey, gateway.edPublicKey, gateway.xPrivateKey, gateway.xPublicKey]) {
+            expectBase64UrlKey(key);
+        }
+        expect(gateway.notBefore).toBe(new Date(now - 5 * 60 * 1000).toISOString());
+        expect(gateway.expiresAt).toBe(new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString());
+        expect(gateway.credential).toMatchObject({
+            version: 1,
+            nodeId: row.node_id,
+            gatewayEdPublicKey: gateway.edPublicKey,
+            gatewayXPublicKey: gateway.xPublicKey,
+            notBefore: gateway.notBefore,
+            expiresAt: gateway.expiresAt,
+        });
+        expect(verifyGatewayCredential(gateway.credential, row.ed_public_key, { expectedNodeId: row.node_id, now }).ok).toBe(true);
+
+        const stored = repo.get()!;
+        expect(stored.gateway_ed_private_key).toBe(gateway.edPrivateKey);
+        expect(stored.gateway_x_public_key).toBe(gateway.xPublicKey);
+        expect(stored.gateway_credential_expires_at).toBe(gateway.expiresAt);
+        // Repeated calls reuse the stored keys and deterministic credential.
+        expect(service.getGatewayIdentity(now)).toEqual(gateway);
+        expect(service.getOrCreateGatewayIdentity(now).credential).toEqual(gateway.credential);
+        // The browser-facing local info never exposes gateway private keys.
+        expect(JSON.stringify(service.getLocalInfo())).not.toContain(gateway.edPrivateKey);
+        expect(JSON.stringify(service.getLocalInfo())).not.toContain(gateway.xPrivateKey);
+
+        // A descriptor is advertised only when the data plane is enabled and allocated.
+        expect(localGatewayDescriptor(gateway, { enabled: true, dataUdpPort: null, dataWsPort: null })).toBeNull();
+        expect(localGatewayDescriptor(gateway, { enabled: false, dataUdpPort: 8443, dataWsPort: 8444 })).toBeNull();
+        expect(localGatewayDescriptor(gateway, { enabled: true, dataUdpPort: 8443, dataWsPort: 8444 })).toEqual({
+            credential: gateway.credential,
+            udpPort: 8443,
+            wsPort: 8444,
+        });
+    });
+
+    it("rotates the gateway credential shortly before expiry while keeping its keys", () => {
+        const db = openTemp();
+        const repo = new NodeIdentityRepository(db);
+        const service = new NodeIdentityService(repo);
+        const row = service.getIdentity();
+        const start = Date.parse("2026-12-29T20:00:00.000Z");
+        const initial = service.getOrCreateGatewayIdentity(start);
+        const expiresAt = Date.parse(initial.expiresAt);
+
+        // More than 7 days left: nothing rotates.
+        const early = service.getOrCreateGatewayIdentity(expiresAt - 8 * 24 * 60 * 60 * 1000);
+        expect(early.expiresAt).toBe(initial.expiresAt);
+        expect(early.credential).toEqual(initial.credential);
+        expect(early.edPrivateKey).toBe(initial.edPrivateKey);
+
+        // Less than 7 days left: the credential is re-signed with a fresh window.
+        const rotateAt = expiresAt - 6 * 24 * 60 * 60 * 1000;
+        const rotated = service.getOrCreateGatewayIdentity(rotateAt);
+        expect(rotated.edPrivateKey).toBe(initial.edPrivateKey);
+        expect(rotated.xPrivateKey).toBe(initial.xPrivateKey);
+        expect(rotated.expiresAt).toBe(new Date(rotateAt + 30 * 24 * 60 * 60 * 1000).toISOString());
+        expect(rotated.credential.signature).not.toBe(initial.credential.signature);
+        expect(verifyGatewayCredential(rotated.credential, row.ed_public_key, { expectedNodeId: row.node_id, now: rotateAt }).ok).toBe(
+            true,
+        );
+        expect(
+            verifyGatewayCredential(initial.credential, row.ed_public_key, {
+                expectedNodeId: row.node_id,
+                now: expiresAt + 5 * 60 * 1000 + 1,
+            }).ok,
+        ).toBe(false);
+        expect(repo.get()!.gateway_credential_expires_at).toBe(rotated.expiresAt);
+        // Another node identity key cannot validate the credential.
+        const other = generateNodeKeys();
+        expect(verifyGatewayCredential(rotated.credential, other.edPublicKey, { expectedNodeId: row.node_id, now: rotateAt }).ok).toBe(
+            false,
+        );
     });
 });
 

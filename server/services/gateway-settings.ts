@@ -109,6 +109,12 @@ export function normalizeGatewaySettings(raw: unknown): GatewaySettings {
     if (raw.httpsPort === null || isGatewayPort(raw.httpsPort)) {
         result.httpsPort = raw.httpsPort;
     }
+    if (raw.dataUdpPort === null || isGatewayPort(raw.dataUdpPort)) {
+        result.dataUdpPort = raw.dataUdpPort;
+    }
+    if (raw.dataWsPort === null || isGatewayPort(raw.dataWsPort)) {
+        result.dataWsPort = raw.dataWsPort;
+    }
     if (Array.isArray(raw.portPool)) {
         const pool: number[] = [];
         for (const value of raw.portPool) {
@@ -123,6 +129,26 @@ export function normalizeGatewaySettings(raw: unknown): GatewaySettings {
         result.httpsPort = defaults.httpsPort;
     }
     result.portPool = result.portPool.filter((port) => port !== result.httpPort && port !== result.httpsPort);
+    const reserved = new Set<number>();
+    if (result.httpPort !== null) {
+        reserved.add(result.httpPort);
+    }
+    if (result.httpsPort !== null) {
+        reserved.add(result.httpsPort);
+    }
+    for (const port of result.portPool) {
+        reserved.add(port);
+    }
+    if (result.dataUdpPort !== null && reserved.has(result.dataUdpPort)) {
+        result.dataUdpPort = null;
+    }
+    if (result.dataWsPort !== null && reserved.has(result.dataWsPort)) {
+        result.dataWsPort = null;
+    }
+    if (result.dataUdpPort !== null && result.dataUdpPort === result.dataWsPort) {
+        result.dataUdpPort = null;
+        result.dataWsPort = null;
+    }
     const acmeDirectory = normalizeAcmeDirectoryValue(raw.acmeDirectory);
     if (acmeDirectory !== undefined) {
         result.acmeDirectory = acmeDirectory;
@@ -160,7 +186,7 @@ export function parseGatewaySettingsPatch(raw: unknown): Partial<GatewaySettings
     }
     for (const key of Object.keys(raw)) {
         if (!SETTINGS_PATCH_KEYS.has(key)) {
-            if (key === "httpPort" || key === "httpsPort" || key === "portPool") {
+            if (key === "httpPort" || key === "httpsPort" || key === "portPool" || key === "dataUdpPort" || key === "dataWsPort") {
                 throw new ValidationError("Gateway ports are allocated automatically and cannot be changed");
             }
             throw new ValidationError("Unknown gateway setting: " + key);

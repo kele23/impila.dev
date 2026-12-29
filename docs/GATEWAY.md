@@ -6,9 +6,11 @@ hosted on another paired node). Balancing is opt-in per stack service or endpoin
 enabling a route adds it to a per-node managed Caddy stack that Impila creates and
 reconciles.
 
-v1 balances replicas on one node. Multi-node entry balancing, shared TLS
-certificates and balancer-aware moves are planned follow-ups (see `plans/gateway.md`
-and `plans/gateway-tls.md`).
+v1 balances replicas on one node. The custom Impila gateway image ships the
+multi-node data-plane module (phase 2a: peer credentials, QUIC/WebSocket data
+connections, the Caddy `impila_peer` transport and `/impila/status`); symmetric
+multi-node entry, shared TLS certificates and balancer-aware moves are the next
+phases (see `plans/gateway.md` and `plans/gateway-tls.md`).
 
 ## Enabling balancing
 
@@ -72,8 +74,12 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   `impila.kind=gateway` labels. It is visible in the stack list with a
   "Managed by Impila" badge. Its compose file, files and lifecycle operations are
   protected from user changes; the reconciler owns it.
-- **Image.** v1 uses the official `caddy:2.11.9-alpine` image. A custom Impila
-  gateway image with the data-plane module is planned for the multi-node phase.
+- **Image.** The default image is the custom Impila gateway image
+  `ghcr.io/kele23/impila-gateway:latest` (Caddy 2.11.9 built with the `impila`
+  app, the `impila_peer` transport and the data-plane module). The upstream
+  `caddy:2.11.9-alpine` image remains valid for local-only routes; shared/entry
+  routes require the Impila gateway image. The image can be changed in the gateway
+  settings; the pin is per node.
 - **Discovery.** Impila lists running containers of the route's compose service
   using the compose working-directory and service labels, picks the network shared
   by the replicas and updates the upstream list. It ignores stopped/one-shot
@@ -97,6 +103,21 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   no anonymous path returning 2xx (for example an app that answers 401 on `/`), so
   Caddy does not mark a working upstream unhealthy; such routes rely on normal
   request failures and are reported with target health `unknown`.
+- **Data plane (phase 2a).** With the custom image Impila writes an `impila` Caddy
+  app into `caddy.json` when a route is shared with peers (phase 2b activates the
+  actual entry routes). The app carries the node id, a node-identity-signed gateway
+  credential (Ed25519/X25519 public keys, nodeId, validity window; keys stay in the
+  node identity row and the read-only config), the peer descriptors exchanged in the
+  peer tunnel info frame (`gateway-data-v1` / `gateway-data-ws-v1` capabilities),
+  the local loopback route listeners and the peer ACL per route. Peers connect over
+  QUIC (`impila-data/1`, mutual TLS with credential-bearing Ed25519 certificates)
+  on `dataUdpPort` and fall back to TLS-over-WebSocket + smux on `/peer-data` over
+  `dataWsPort` when UDP is blocked. Caddy's admin API additionally exposes
+  `GET /impila/status` on localhost inside the container (connection mode/state,
+  active streams per peer and route); Impila polls it through `docker compose exec`
+  and shows the parsed state as `dataPlane` in the gateway status/overview.
+  Streams open with a route id only; the target rejects unknown routes and peers not
+  listed for the route. No user traffic travels over the control peer tunnel.
 
 ## Ports and conflicts
 
@@ -124,8 +145,8 @@ TLS is per route (v1, single node):
   `acmeDirectory` and `acmeTrustedRootPem` (and optionally disable TLS-ALPN) to use a
   private CA such as step-ca. The trusted root PEM is written to
   `caddy/acme-root.pem` in the gateway stack and mounted read-only into the
-  container. Multiple entry nodes and shared certificate storage (B4) are a phase
-  2c feature.
+  container. Multiple entry nodes and shared certificate storage (B4) are phase
+  2b/2c features.
 - Port-mode routes accept only `none` and `external` in v1. `static` (bring your own
   certificate) is rejected until phase 2c.
 
@@ -133,15 +154,17 @@ TLS is per route (v1, single node):
 
 - The gateway runs on one node. Stack routes balance local replicas; endpoint routes
   proxy to explicit addresses (including endpoints hosted on paired mesh nodes)
-  over the network. Remote entry routing over peer tunnels, route announcements and
-  symmetric multi-node entry are not implemented yet.
+  over the network. The data-plane module and credentials are in place, but route
+  announcements, joining a shared route and symmetric entry are phase 2b; shared
+  certificate storage is phase 2c.
 - No autoscaling: balancing distributes traffic across existing replicas, it does
   not spawn or remove replicas.
 - No sticky sessions or session affinity. Applications keeping sessions in memory
   need a shared session store or external affinity.
 - The health status shown for each target is a gateway-side probe plus Caddy
-  request/failure counters, not Caddy's internal active health state; the custom
-  gateway module will expose the exact state in the multi-node phase.
+  request/failure counters, not Caddy's internal active health state. The custom
+  module's `/impila/status` currently reports data-plane connections and active
+  streams; per-upstream Caddy health state is shown as before.
 - Gateway route hostnames are not yet included in the Ops ingress inventory (the
   gateway stack's published ports are part of the regular port inventory).
 - Route hostnames/ports are checked against Traefik/Caddy labels and the local port
@@ -154,10 +177,12 @@ The managed gateway uses the `gateway` setting (type `gateway`):
 ```json
 {
     "enabled": true,
-    "image": "caddy:2.11.9-alpine",
+    "image": "ghcr.io/kele23/impila-gateway:latest",
     "httpPort": 80,
     "httpsPort": 443,
     "portPool": [8000, 8001, 8002, 8003, 8004, 8005, 8006, 8007],
+    "dataUdpPort": 8008,
+    "dataWsPort": 8009,
     "acmeDirectory": null,
     "acmeTrustedRootPem": null,
     "acmeDisableTlsAlpn": false,
@@ -165,8 +190,11 @@ The managed gateway uses the `gateway` setting (type `gateway`):
 }
 ```
 
-`httpPort`/`httpsPort`/`portPool` are allocated when the gateway stack is first
-created and then kept; they are read-only in the UI and rejected by the settings API.
+`httpPort`/`httpsPort`/`portPool`/`dataUdpPort`/`dataWsPort` are allocated when the
+gateway stack is first created and then kept; they are read-only in the UI and
+rejected by the settings API. The data ports are published as UDP/TCP so paired
+gateways can reach the QUIC and WebSocket listeners; the advertised host of a peer is
+its Impila URL hostname.
 `enabled: false` turns the feature off: existing routes stay stored but the gateway is
 left untouched; new saves are rejected. Settings are edited from the Gateway page or
 `gateway_save_settings`. `dnsServers` are added to the gateway container (needed when

@@ -1,5 +1,6 @@
 import type { PeerRepository, PeerRow } from "../db/repositories";
-import { fingerprintOf } from "../peer/crypto";
+import type { GatewayPeerDescriptor } from "../../common/gateway";
+import { fingerprintOf, parseGatewayPeerDescriptorShape } from "../peer/crypto";
 import { API_SCOPES, type ApiScope } from "./api-tokens";
 import type { AuthzService } from "./authz";
 import type { Runtime } from "../runtime";
@@ -12,12 +13,18 @@ export const PEER_CAPABILITY_MOVE_V2 = "move-v2";
 export const PEER_CAPABILITY_PORT_INVENTORY = "port-inventory-v1";
 /** Capability advertised by peers that run the managed gateway RPC surface. */
 export const PEER_CAPABILITY_GATEWAY = "gateway-v1";
+/** Capability advertised by peers that expose the gateway data plane over QUIC. */
+export const PEER_CAPABILITY_GATEWAY_DATA = "gateway-data-v1";
+/** Capability advertised by peers that expose the gateway data plane WebSocket fallback. */
+export const PEER_CAPABILITY_GATEWAY_DATA_WS = "gateway-data-ws-v1";
 /** Local capabilities advertised in the tunnel info frame. */
 export const PEER_CAPABILITIES: string[] = [
     "snapshot-store",
     PEER_CAPABILITY_MOVE_V2,
     PEER_CAPABILITY_PORT_INVENTORY,
     PEER_CAPABILITY_GATEWAY,
+    PEER_CAPABILITY_GATEWAY_DATA,
+    PEER_CAPABILITY_GATEWAY_DATA_WS,
 ];
 
 export interface PeerInfo {
@@ -150,6 +157,18 @@ export function parseStoredPeerCapabilities(raw: string): string[] {
         return normalizePeerCapabilities(JSON.parse(raw) as unknown);
     } catch {
         return [];
+    }
+}
+
+/** Parse the JSON text stored in peer.gateway_data, tolerating missing or corrupt rows. */
+export function parseStoredGatewayDescriptor(raw: string | null | undefined): GatewayPeerDescriptor | null {
+    if (typeof raw !== "string" || raw.length === 0) {
+        return null;
+    }
+    try {
+        return parseGatewayPeerDescriptorShape(JSON.parse(raw) as unknown);
+    } catch {
+        return null;
     }
 }
 
@@ -321,6 +340,22 @@ export class PeerService {
         const normalized = normalizePeerCapabilities(capabilities);
         this.repo.update(nodeId, {
             capabilities: JSON.stringify(normalized),
+            updatedAt: new Date().toISOString(),
+        });
+        return this.repo.findByNodeId(nodeId);
+    }
+
+    /**
+     * Store the gateway data plane descriptor advertised by the remote node in its
+     * tunnel info frame. A null descriptor clears any previously stored descriptor.
+     */
+    applyRemoteGatewayDescriptor(nodeId: string, descriptor: GatewayPeerDescriptor | null): PeerRow | undefined {
+        const existing = this.repo.findByNodeId(nodeId);
+        if (!existing) {
+            return undefined;
+        }
+        this.repo.update(nodeId, {
+            gatewayData: descriptor ? JSON.stringify(descriptor) : null,
             updatedAt: new Date().toISOString(),
         });
         return this.repo.findByNodeId(nodeId);
