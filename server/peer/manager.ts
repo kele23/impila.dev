@@ -26,6 +26,7 @@ import { snapshotHandlers } from "../ws/handlers/snapshots";
 import { migrationHandlers } from "../ws/handlers/migration";
 import { terminalHandlers } from "../ws/handlers/terminals";
 import { nodeInventoryHandlers } from "../ws/handlers/ops-inventory";
+import { nodeOpsHandlers } from "../ws/handlers/ops";
 import { nodePortsHandlers } from "../ws/handlers/ops-ports";
 import { executeMcpToolForPeer, mcpToolScopeForPeer } from "../mcp/tools";
 import { PeerSession } from "./session";
@@ -723,7 +724,8 @@ export class PeerManager {
             migrationHandlers[event] ??
             terminalHandlers[event] ??
             nodeInventoryHandlers[event] ??
-            nodePortsHandlers[event];
+            nodePortsHandlers[event] ??
+            nodeOpsHandlers[event];
         if (!handler) {
             sendAck([{ ok: false, msg: "Event not allowed over peer tunnel: " + event }]);
             return;

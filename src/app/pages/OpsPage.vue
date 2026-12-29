@@ -36,120 +36,115 @@
                 <span>{{ t("ops.offline") }}</span>
             </div>
 
-            <section v-if="configLoading && !config" class="ops-card card">
-                <div class="ops-loading" role="status" data-cy="ops-loading">
-                    <BaseSpinner size="sm" />
-                    <span>{{ t("ops.loading") }}</span>
-                </div>
-            </section>
-
-            <section v-else-if="configError && !config" class="ops-card card">
-                <div class="ops-error" role="alert" data-cy="ops-config-error">
-                    <Icon name="alert" :size="14" />
-                    <span class="ops-error-text">{{ configError }}</span>
-                    <BaseButton
-                        size="sm"
-                        variant="secondary"
-                        icon="rotate"
-                        :disabled="offline"
-                        data-cy="ops-config-retry"
-                        @click="loadConfig"
-                    >
-                        {{ t("ops.retry") }}
-                    </BaseButton>
-                </div>
-            </section>
-
-            <template v-else-if="config">
-                <div v-if="configError" class="ops-offline" role="alert">
-                    <Icon name="alert" :size="14" />
-                    <span>{{ configError }}</span>
-                </div>
-                <OpsMachineStrip
-                    :nodes="inventory"
-                    :selected-node-id="resolvedSelectedNodeId"
+            <OpsMachineStrip
+                :nodes="inventory"
+                :selected-node-id="resolvedSelectedNodeId"
+                :loading="inventoryLoading"
+                :error="inventoryError"
+                :disabled="offline"
+                @select="selectNode"
+                @refresh="loadInventory"
+            />
+            <BaseTabs :model-value="activeTab" :tabs="tabs" :label="t('ops.tabs.label')" @update:model-value="setTab" />
+            <div class="ops-tab-panel">
+                <template v-if="requiresConfig">
+                    <section v-if="configLoading && !config" class="ops-card card">
+                        <div class="ops-loading" role="status" data-cy="ops-loading">
+                            <BaseSpinner size="sm" />
+                            <span>{{ t("ops.loading") }}</span>
+                        </div>
+                    </section>
+                    <section v-else-if="configError && !config" class="ops-card card">
+                        <div class="ops-error" role="alert" data-cy="ops-config-error">
+                            <Icon name="alert" :size="14" />
+                            <span class="ops-error-text">{{ configError }}</span>
+                            <BaseButton
+                                size="sm"
+                                variant="secondary"
+                                icon="rotate"
+                                :disabled="offline"
+                                data-cy="ops-config-retry"
+                                @click="loadConfig"
+                            >
+                                {{ t("ops.retry") }}
+                            </BaseButton>
+                        </div>
+                    </section>
+                    <template v-else-if="config">
+                        <div v-if="configError" class="ops-offline" role="alert">
+                            <Icon name="alert" :size="14" />
+                            <span>{{ configError }}</span>
+                        </div>
+                        <OpsAlertsSection
+                            v-if="activeTab === 'alerts'"
+                            :config="config"
+                            :events="events"
+                            :loading="eventsLoading"
+                            :error="eventsError"
+                            :limit="eventsLimit"
+                            :disabled="offline"
+                            :endpoint="selectedEndpoint"
+                            @saved="onConfigSaved"
+                            @refresh-events="loadEvents"
+                            @update:limit="setEventsLimit"
+                        />
+                        <OpsPoliciesSection
+                            v-else-if="activeTab === 'policies'"
+                            :config="config"
+                            :disabled="offline"
+                            :endpoint="selectedEndpoint"
+                            @ran="onTaskRan"
+                        />
+                        <OpsHygieneSection
+                            v-else-if="activeTab === 'hygiene'"
+                            :config="config"
+                            :disabled="offline"
+                            :endpoint="selectedEndpoint"
+                            @saved="onConfigSaved"
+                            @ran="onTaskRan"
+                        />
+                        <OpsSelfUpdateSection
+                            v-else-if="activeTab === 'selfUpdate'"
+                            :config="config"
+                            :disabled="offline"
+                            :endpoint="selectedEndpoint"
+                            @saved="onConfigSaved"
+                        />
+                    </template>
+                    <section v-else class="ops-card card">
+                        <div class="ops-loading" role="status">
+                            <BaseSpinner size="sm" />
+                            <span>{{ t("ops.loading") }}</span>
+                        </div>
+                    </section>
+                </template>
+                <OpsInventorySection
+                    v-else-if="activeTab === 'inventory'"
+                    :inventory="selectedInventory"
                     :loading="inventoryLoading"
                     :error="inventoryError"
                     :disabled="offline"
-                    @select="selectNode"
                     @refresh="loadInventory"
                 />
-                <BaseTabs :model-value="activeTab" :tabs="tabs" :label="t('ops.tabs.label')" @update:model-value="setTab" />
-                <section v-if="requiresLocalMachine && !isLocalSelected" class="ops-card card" data-cy="ops-local-only">
-                    <BaseEmptyState
-                        icon="server"
-                        :title="t('ops.machine.localOnlyTitle')"
-                        :description="t('ops.machine.localOnlyDescription')"
-                    >
-                        <template #action>
-                            <BaseButton variant="secondary" icon="arrow-left" data-cy="ops-select-local" @click="selectLocalMachine">
-                                {{ t("ops.machine.selectLocal") }}
-                            </BaseButton>
-                        </template>
-                    </BaseEmptyState>
-                </section>
-                <div v-else class="ops-tab-panel">
-                    <OpsAlertsSection
-                        v-if="activeTab === 'alerts'"
-                        :config="config"
-                        :events="events"
-                        :loading="eventsLoading"
-                        :error="eventsError"
-                        :limit="eventsLimit"
-                        :disabled="offline"
-                        @saved="onConfigSaved"
-                        @refresh-events="loadEvents"
-                        @update:limit="setEventsLimit"
-                    />
-                    <OpsPoliciesSection v-else-if="activeTab === 'policies'" :config="config" :disabled="offline" @ran="onTaskRan" />
-                    <OpsHygieneSection
-                        v-else-if="activeTab === 'hygiene'"
-                        :config="config"
-                        :disabled="offline"
-                        @saved="onConfigSaved"
-                        @ran="onTaskRan"
-                    />
-                    <OpsSelfUpdateSection
-                        v-else-if="activeTab === 'selfUpdate'"
-                        :config="config"
-                        :disabled="offline"
-                        @saved="onConfigSaved"
-                    />
-                    <OpsInventorySection
-                        v-else-if="activeTab === 'inventory'"
-                        :inventory="selectedInventory"
-                        :loading="inventoryLoading"
-                        :error="inventoryError"
-                        :disabled="offline"
-                        @refresh="loadInventory"
-                    />
-                    <OpsPortsSection
-                        v-else-if="activeTab === 'ports'"
-                        :nodes="selectedPorts"
-                        :loading="portsLoading"
-                        :error="portsError"
-                        :disabled="offline"
-                        @refresh="loadPorts"
-                    />
-                    <OpsActivitySection
-                        v-else-if="activeTab === 'activity'"
-                        :runs="runs"
-                        :loading="runsLoading"
-                        :error="runsError"
-                        :limit="runsLimit"
-                        :disabled="offline"
-                        @refresh="loadRuns"
-                        @update:limit="setRunsLimit"
-                    />
-                </div>
-            </template>
-
-            <section v-else class="ops-card card">
-                <div class="ops-loading" role="status">
-                    <BaseSpinner size="sm" />
-                    <span>{{ t("ops.loading") }}</span>
-                </div>
-            </section>
+                <OpsPortsSection
+                    v-else-if="activeTab === 'ports'"
+                    :nodes="selectedPorts"
+                    :loading="portsLoading"
+                    :error="portsError"
+                    :disabled="offline"
+                    @refresh="loadPorts"
+                />
+                <OpsActivitySection
+                    v-else-if="activeTab === 'activity'"
+                    :runs="runs"
+                    :loading="runsLoading"
+                    :error="runsError"
+                    :limit="runsLimit"
+                    :disabled="offline"
+                    @refresh="loadRuns"
+                    @update:limit="setRunsLimit"
+                />
+            </div>
         </template>
     </div>
 </template>
@@ -159,7 +154,6 @@ import { computed, ref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import type { LocationQuery } from "vue-router";
 import BaseButton from "../components/ui/BaseButton.vue";
-import BaseEmptyState from "../components/ui/BaseEmptyState.vue";
 import BaseSpinner from "../components/ui/BaseSpinner.vue";
 import BaseTabs from "../components/ui/BaseTabs.vue";
 import Icon from "../components/ui/Icon.vue";
@@ -186,8 +180,8 @@ const router = useRouter();
 
 type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity" | "selfUpdate";
 
-/** Tabs whose settings and history belong to the local machine only. */
-const LOCAL_ONLY_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "activity", "selfUpdate"]);
+/** Tabs that edit node-local Ops settings and therefore need getOpsConfig. */
+const CONFIG_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "selfUpdate"]);
 
 function isOpsTabValue(value: unknown): value is OpsTab {
     return (
@@ -212,6 +206,7 @@ const activeTab = computed<OpsTab>(() => {
     const value = Array.isArray(raw) ? raw[0] : raw;
     return isOpsTabValue(value) ? value : "inventory";
 });
+const requiresConfig = computed(() => CONFIG_TABS.has(activeTab.value));
 const focusNode = computed(queryNodeId);
 const isAdmin = computed(() => session.role === "admin");
 const offline = computed(() => !connection.connected);
@@ -243,8 +238,14 @@ const refreshing = ref(false);
 
 const selectedNode = computed(() => inventory.value.find((node) => node.nodeId === selectedNodeId.value) ?? null);
 const resolvedSelectedNodeId = computed(() => selectedNode.value?.nodeId ?? selectedNodeId.value);
-const isLocalSelected = computed(() => !selectedNode.value || selectedNode.value.status === "local");
-const requiresLocalMachine = computed(() => LOCAL_ONLY_TABS.has(activeTab.value));
+/** Agent endpoint for node-local Ops calls: "" targets this node, a peer id targets that node. */
+const selectedEndpoint = computed(() => {
+    const node = selectedNode.value;
+    if (!node || node.status === "local") {
+        return "";
+    }
+    return node.nodeId;
+});
 const selectedInventory = computed(() => (selectedNode.value ? [selectedNode.value] : inventory.value));
 const selectedPorts = computed(() => {
     const node = selectedNode.value;
@@ -310,18 +311,6 @@ function selectNode(nodeId: string): void {
     });
 }
 
-function selectLocalMachine(): void {
-    const local = inventory.value.find((node) => node.status === "local");
-    if (local) {
-        selectNode(local.nodeId);
-        return;
-    }
-    selectedNodeId.value = "";
-    replaceQuery((query) => {
-        delete query.node;
-    });
-}
-
 function setTab(value: string): void {
     if (!isOpsTab(value)) {
         return;
@@ -347,7 +336,7 @@ async function loadConfig(): Promise<void> {
     }
     const current = ++configRequest;
     configLoading.value = true;
-    const res = await getOpsConfig();
+    const res = await getOpsConfig(selectedEndpoint.value);
     if (current !== configRequest) {
         return;
     }
@@ -367,7 +356,7 @@ async function loadEvents(): Promise<void> {
     const current = ++eventsRequest;
     eventsLoading.value = true;
     eventsError.value = "";
-    const res = await listAlertEvents({ limit: eventsLimit.value });
+    const res = await listAlertEvents({ limit: eventsLimit.value }, selectedEndpoint.value);
     if (current !== eventsRequest) {
         return;
     }
@@ -386,7 +375,7 @@ async function loadRuns(): Promise<void> {
     const current = ++runsRequest;
     runsLoading.value = true;
     runsError.value = "";
-    const res = await listOpsRuns({ limit: runsLimit.value });
+    const res = await listOpsRuns({ limit: runsLimit.value }, selectedEndpoint.value);
     if (current !== runsRequest) {
         return;
     }
@@ -465,6 +454,21 @@ function onTaskRan(): void {
     void loadRuns();
     void loadEvents();
 }
+
+watch(selectedEndpoint, () => {
+    config.value = null;
+    configError.value = "";
+    events.value = [];
+    eventsError.value = "";
+    runs.value = [];
+    runsError.value = "";
+    if (!isAdmin.value || offline.value) {
+        return;
+    }
+    void loadConfig();
+    void loadEvents();
+    void loadRuns();
+});
 
 watch(
     () => [session.role, connection.connected] as const,

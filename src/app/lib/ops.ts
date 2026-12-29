@@ -1,4 +1,4 @@
-import { emitTopAck } from "./socket";
+import { agentAck, emitTopAck } from "./socket";
 import type { BaseRes } from "./types";
 
 /** Standard ceiling for ops settings, event, run and inventory requests. */
@@ -346,8 +346,16 @@ function listPayload(query: OpsListQuery): Record<string, unknown> {
     return payload;
 }
 
-async function configRequest(event: string, ...args: unknown[]): Promise<OpsConfigRes> {
-    const res = await withOpsTimeout(emitTopAck<OpsConfigRes>(event, ...args));
+/**
+ * Route node-local Ops events. The local node stays on the top-level channel;
+ * paired nodes are addressed by node id over the agent channel.
+ */
+function opsAck<T extends BaseRes>(endpoint: string, event: string, ...args: unknown[]): Promise<T> {
+    return endpoint ? agentAck<T>(endpoint, event, ...args) : emitTopAck<T>(event, ...args);
+}
+
+async function configRequest(event: string, endpoint: string, ...args: unknown[]): Promise<OpsConfigRes> {
+    const res = await withOpsTimeout(opsAck<OpsConfigRes>(endpoint, event, ...args));
     if (!res.ok) {
         return res;
     }
@@ -357,32 +365,32 @@ async function configRequest(event: string, ...args: unknown[]): Promise<OpsConf
     return res;
 }
 
-export function getOpsConfig(): Promise<OpsConfigRes> {
-    return configRequest("getOpsConfig");
+export function getOpsConfig(endpoint = ""): Promise<OpsConfigRes> {
+    return configRequest("getOpsConfig", endpoint);
 }
 
-export function setOpsConfig(config: OpsConfigInput): Promise<OpsConfigRes> {
-    return configRequest("setOpsConfig", config);
+export function setOpsConfig(config: OpsConfigInput, endpoint = ""): Promise<OpsConfigRes> {
+    return configRequest("setOpsConfig", endpoint, config);
 }
 
-export async function listAlertEvents(query: OpsListQuery = {}): Promise<OpsAlertEventsRes> {
-    const res = await withOpsTimeout(emitTopAck<OpsAlertEventsRes>("listAlertEvents", listPayload(query)));
+export async function listAlertEvents(query: OpsListQuery = {}, endpoint = ""): Promise<OpsAlertEventsRes> {
+    const res = await withOpsTimeout(opsAck<OpsAlertEventsRes>(endpoint, "listAlertEvents", listPayload(query)));
     if (!res.ok) {
         return res;
     }
     return { ...res, events: Array.isArray(res.events) ? res.events : [] };
 }
 
-export async function listOpsRuns(query: OpsListQuery = {}): Promise<OpsRunsRes> {
-    const res = await withOpsTimeout(emitTopAck<OpsRunsRes>("listOpsRuns", listPayload(query)));
+export async function listOpsRuns(query: OpsListQuery = {}, endpoint = ""): Promise<OpsRunsRes> {
+    const res = await withOpsTimeout(opsAck<OpsRunsRes>(endpoint, "listOpsRuns", listPayload(query)));
     if (!res.ok) {
         return res;
     }
     return { ...res, runs: Array.isArray(res.runs) ? res.runs : [] };
 }
 
-export async function testAlertChannel(): Promise<TestAlertChannelRes> {
-    const res = await withOpsTimeout(emitTopAck<TestAlertChannelRes>("testAlertChannel"));
+export async function testAlertChannel(endpoint = ""): Promise<TestAlertChannelRes> {
+    const res = await withOpsTimeout(opsAck<TestAlertChannelRes>(endpoint, "testAlertChannel"));
     if (!res.ok) {
         return res;
     }
@@ -395,8 +403,8 @@ export async function testAlertChannel(): Promise<TestAlertChannelRes> {
     return out;
 }
 
-export async function runOpsTask(input: OpsTaskInput): Promise<OpsRunTaskRes> {
-    const res = await withOpsTimeout(emitTopAck<OpsRunTaskRes>("runOpsTask", { task: input.task }), OPS_TASK_TIMEOUT_MS);
+export async function runOpsTask(input: OpsTaskInput, endpoint = ""): Promise<OpsRunTaskRes> {
+    const res = await withOpsTimeout(opsAck<OpsRunTaskRes>(endpoint, "runOpsTask", { task: input.task }), OPS_TASK_TIMEOUT_MS);
     if (!res.ok) {
         return res;
     }
@@ -404,12 +412,12 @@ export async function runOpsTask(input: OpsTaskInput): Promise<OpsRunTaskRes> {
     return { ...res, task, run: res.run ?? null };
 }
 
-export async function getSelfUpdateStatus(): Promise<SelfUpdateStatusRes> {
-    return withOpsTimeout(emitTopAck<SelfUpdateStatusRes>("getSelfUpdateStatus"));
+export async function getSelfUpdateStatus(endpoint = ""): Promise<SelfUpdateStatusRes> {
+    return withOpsTimeout(opsAck<SelfUpdateStatusRes>(endpoint, "getSelfUpdateStatus"));
 }
 
-export async function runSelfUpdate(action: SelfUpdateAction): Promise<RunSelfUpdateRes> {
-    const res = await withOpsTimeout(emitTopAck<RunSelfUpdateRes>("runSelfUpdate", { action }), OPS_TASK_TIMEOUT_MS);
+export async function runSelfUpdate(action: SelfUpdateAction, endpoint = ""): Promise<RunSelfUpdateRes> {
+    const res = await withOpsTimeout(opsAck<RunSelfUpdateRes>(endpoint, "runSelfUpdate", { action }), OPS_TASK_TIMEOUT_MS);
     if (!res.ok) {
         return res;
     }

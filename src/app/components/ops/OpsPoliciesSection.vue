@@ -41,7 +41,7 @@
                             :to="{ name: 'stack-detail', params: { name }, query: { tab: 'ops' } }"
                             class="btn btn-secondary btn-sm"
                             data-cy="ops-policy-open"
-                            @click="selectLocalEndpoint"
+                            @click="selectEndpoint"
                         >
                             <Icon name="arrow-right" :size="14" />
                             <span>{{ t("ops.policies.openWorkspace") }}</span>
@@ -84,6 +84,7 @@ import { setCurrentEndpoint } from "../../stores/nodes";
 const props = defineProps<{
     config: OpsConfigPublic;
     disabled: boolean;
+    endpoint: string;
 }>();
 
 const emit = defineEmits<{
@@ -133,9 +134,9 @@ function enabledOptions(policy: StackOpsPolicy): string[] {
     return options.length > 0 ? options : [t("ops.policies.optionsNone")];
 }
 
-/** Policies apply to the local machine; make sure the workspace opens that node. */
-function selectLocalEndpoint(): void {
-    setCurrentEndpoint("");
+/** Open the stack workspace on the node whose policies are shown. */
+function selectEndpoint(): void {
+    setCurrentEndpoint(props.endpoint);
 }
 
 function errorText(res: { msg?: string; msgi18n?: boolean }, fallbackKey: string): string {
@@ -164,7 +165,7 @@ async function runUpdateCheck(): Promise<void> {
     running.value = true;
     actionError.value = "";
     runMessage.value = "";
-    const res = await runOpsTask({ task: "update-check" });
+    const res = await runOpsTask({ task: "update-check" }, props.endpoint);
     running.value = false;
     if (!res.ok) {
         actionError.value = errorText(res, "ops.errors.task");

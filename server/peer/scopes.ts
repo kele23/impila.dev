@@ -54,6 +54,15 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     nodeInventory: "admin",
     // Host port bindings include stack and service names, so they require admin.
     nodePorts: "admin",
+    // Node-local Ops settings and actions on a paired node.
+    getOpsConfig: "admin",
+    setOpsConfig: "admin",
+    listAlertEvents: "admin",
+    listOpsRuns: "admin",
+    testAlertChannel: "admin",
+    runOpsTask: "admin",
+    getSelfUpdateStatus: "admin",
+    runSelfUpdate: "admin",
 
     // snapshots (agent events)
     snapshotTargets: "read",

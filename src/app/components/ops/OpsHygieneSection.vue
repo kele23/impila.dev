@@ -130,6 +130,7 @@ import { toastSuccess } from "../../stores/toasts";
 const props = defineProps<{
     config: OpsConfigPublic;
     disabled: boolean;
+    endpoint: string;
 }>();
 
 const emit = defineEmits<{
@@ -218,7 +219,7 @@ async function save(): Promise<void> {
     };
     saving.value = true;
     actionError.value = "";
-    const res = await setOpsConfig(input);
+    const res = await setOpsConfig(input, props.endpoint);
     saving.value = false;
     if (!res.ok || !res.config) {
         actionError.value = errorText(res, "ops.errors.saveConfig");
@@ -252,7 +253,7 @@ async function runPrune(): Promise<void> {
     running.value = true;
     actionError.value = "";
     runMessage.value = "";
-    const res = await runOpsTask({ task: "prune" });
+    const res = await runOpsTask({ task: "prune" }, props.endpoint);
     running.value = false;
     if (!res.ok) {
         actionError.value = errorText(res, "ops.errors.task");

@@ -147,16 +147,26 @@ const runSelfUpdate: RpcHandler = async (ctx, args, reply) => {
     }
 };
 
-/** Top-level ops events; the dispatcher keeps every one of them admin-only. */
-export const opsHandlers: Record<string, RpcHandler> = {
+/**
+ * Node-local ops events also reachable as agent events, so an admin can target
+ * a paired node (the peer must grant the admin scope). Kept separate from
+ * getOpsInventory/getOpsPorts, which aggregate the whole cluster and would
+ * recurse if forwarded over a peer tunnel.
+ */
+export const nodeOpsHandlers: Record<string, RpcHandler> = {
     getOpsConfig,
     setOpsConfig: setOpsConfigHandler,
     listAlertEvents: listAlertEventsHandler,
     listOpsRuns: listOpsRunsHandler,
     testAlertChannel,
     runOpsTask,
-    getOpsInventory: getOpsInventoryHandler,
-    getOpsPorts: getOpsPortsHandler,
     getSelfUpdateStatus,
     runSelfUpdate,
+};
+
+/** Top-level ops events; the dispatcher keeps every one of them admin-only. */
+export const opsHandlers: Record<string, RpcHandler> = {
+    ...nodeOpsHandlers,
+    getOpsInventory: getOpsInventoryHandler,
+    getOpsPorts: getOpsPortsHandler,
 };
