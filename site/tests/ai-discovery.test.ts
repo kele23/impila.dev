@@ -1,7 +1,10 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { containsBannedBranding } from "../src/lib/content-guard";
 
+const siteRoot = fileURLToPath(new URL("../", import.meta.url));
 const publicDir = fileURLToPath(new URL("../public/", import.meta.url));
 
 function readPublic(name: string): string {
@@ -23,6 +26,50 @@ const AI_CRAWLERS = [
   "meta-externalagent",
   "Amazonbot",
 ];
+
+const GUIDE_URLS = [
+  "https://impila.dev/guides/",
+  "https://impila.dev/guides/home-dns-server-caddy/",
+  "https://impila.dev/guides/docker-compose-mcp/",
+  "https://impila.dev/guides/manage-multiple-docker-hosts/",
+  "https://impila.dev/guides/rootless-docker/",
+  "https://impila.dev/guides/backup-docker-compose-stacks/",
+];
+
+const LAST_MOD = "2026-12-29";
+
+const TEXT_EXTENSIONS = new Set([
+  ".astro",
+  ".css",
+  ".html",
+  ".json",
+  ".md",
+  ".mjs",
+  ".svg",
+  ".ts",
+  ".txt",
+  ".vue",
+  ".xml",
+  ".yaml",
+  ".yml",
+]);
+
+const SKIP_DIRS = new Set(["node_modules", ".astro", "dist"]);
+
+function textFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    const full = path.join(dir, entry);
+    const stats = statSync(full);
+    if (stats.isDirectory()) {
+      if (SKIP_DIRS.has(entry)) continue;
+      files.push(...textFiles(full));
+    } else if (stats.isFile() && TEXT_EXTENSIONS.has(path.extname(entry))) {
+      files.push(full);
+    }
+  }
+  return files;
+}
 
 describe("AI discovery public files", () => {
   it("serves an llms.txt summary with key facts and links", () => {
@@ -47,10 +94,12 @@ describe("AI discovery public files", () => {
       "https://impila.dev/compare/",
       "https://impila.dev/faq/",
       "https://impila.dev/demo/",
+      "https://impila.dev/llms-full.txt",
       "https://github.com/kele23/impila.dev",
       "https://github.com/kele23/impila.dev/blob/main/docs/MCP.md",
       "https://github.com/kele23/impila.dev/blob/main/docs/PEERING.md",
       "https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md",
+      ...GUIDE_URLS,
     ]) {
       expect(llms).toContain(url);
     }
@@ -59,7 +108,7 @@ describe("AI discovery public files", () => {
     expect(llms).toContain("docker compose up -d");
     expect(llms).toContain("https://impila.dev/llms.txt");
     expect(llms).not.toMatch(/\bImpila\b/);
-    expect(llms.trimEnd().endsWith("Written by an AI agent on behalf of @kele23.")).toBe(true);
+    expect(containsBannedBranding(llms)).toBe(false);
     expect(llms.trimEnd().split("\n").length).toBeLessThanOrEqual(150);
   });
 
@@ -74,7 +123,7 @@ describe("AI discovery public files", () => {
     expect(robots).toMatch(/^Sitemap: https:\/\/impila\.dev\/sitemap\.xml$/m);
   });
 
-  it("lists the new content pages in sitemap.xml", () => {
+  it("lists content and guide pages in sitemap.xml with lastmod", () => {
     const sitemap = readPublic("sitemap.xml");
 
     for (const loc of [
@@ -82,8 +131,55 @@ describe("AI discovery public files", () => {
       "https://impila.dev/demo/",
       "https://impila.dev/compare/",
       "https://impila.dev/faq/",
+      ...GUIDE_URLS,
     ]) {
       expect(sitemap).toContain(`<loc>${loc}</loc>`);
+    }
+
+    const urls = sitemap.match(/<url>[\s\S]*?<\/url>/g) ?? [];
+    expect(urls.length).toBeGreaterThanOrEqual(10);
+    for (const url of urls) {
+      expect(url).toContain(`<lastmod>${LAST_MOD}</lastmod>`);
+      expect(url).toMatch(/<changefreq>weekly<\/changefreq>|<changefreq>monthly<\/changefreq>/);
+      expect(url).toMatch(/<priority>[01]\.\d<\/priority>/);
+    }
+
+    expect(sitemap).not.toContain("llms.txt");
+    expect(sitemap).not.toContain("llms-full.txt");
+  });
+
+  it("contains no removed attribution or harness branding in site sources", () => {
+    const checked = [
+      path.join(siteRoot, "src", "components", "SiteFooter.astro"),
+      path.join(siteRoot, "README.md"),
+      path.join(publicDir, "llms.txt"),
+    ];
+    for (const file of checked) {
+      expect(existsSync(file)).toBe(true);
+    }
+
+    const files = textFiles(siteRoot);
+    expect(files.some((file) => file.endsWith("SiteFooter.astro"))).toBe(true);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      expect(
+        containsBannedBranding(text),
+        `${path.relative(siteRoot, file)} contains a removed branding phrase`,
+      ).toBe(false);
+    }
+  });
+
+  it("contains no removed branding in built output when dist exists", () => {
+    const dist = path.join(siteRoot, "dist");
+    if (!existsSync(dist)) return;
+
+    const files = textFiles(dist).filter((file) => !file.endsWith("pnpm-lock.yaml"));
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      expect(
+        containsBannedBranding(text),
+        `${path.relative(siteRoot, file)} contains a removed branding phrase`,
+      ).toBe(false);
     }
   });
 });

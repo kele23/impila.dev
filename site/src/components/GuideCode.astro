@@ -1,0 +1,42 @@
+---
+import Icon from "./Icon.astro";
+
+interface Props {
+  label?: string;
+  code: string;
+  wrap?: boolean;
+}
+
+const { label = "shell", code, wrap = false } = Astro.props;
+---
+<div class:list={["guide-code", { "guide-code--wrap": wrap }]}>
+  <div class="guide-code__bar">
+    <span class="guide-code__label">{label}</span>
+    <button class="copy-btn" type="button" data-guide-copy aria-label={`Copy ${label}`}>
+      <Icon name="copy" /><span data-guide-copy-label aria-live="polite">Copy</span>
+    </button>
+  </div>
+  <pre class="guide-code__pre"><code>{code}</code></pre>
+</div>
+
+<script>
+  const buttons = document.querySelectorAll<HTMLButtonElement>("[data-guide-copy]");
+  let copyTimer: number | undefined;
+  for (const button of buttons) {
+    button.addEventListener("click", async () => {
+      const pre = button.closest(".guide-code")?.querySelector("pre");
+      const label = button.querySelector<HTMLElement>("[data-guide-copy-label]");
+      if (!pre || !label) return;
+      try {
+        await navigator.clipboard.writeText(pre.innerText.trimEnd());
+        label.textContent = "Copied";
+      } catch {
+        label.textContent = "Copy failed";
+      }
+      window.clearTimeout(copyTimer);
+      copyTimer = window.setTimeout(() => {
+        label.textContent = "Copy";
+      }, 2000);
+    });
+  }
+</script>

@@ -269,5 +269,3 @@ simultaneously on the same host: published ports collide and the volumes diverge
 
 Related: [Rootless Docker (recommended)](../README.md#rootless-docker-recommended),
 [Peer mesh](./PEERING.md), [MCP](./MCP.md).
-
-Written by an AI agent on behalf of @kele23

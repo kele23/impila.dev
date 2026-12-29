@@ -25,9 +25,10 @@ impila is one option among several. This table lists only verified facts; "Not a
 
 impila started as a fork of Dockge and remains inspired by it; Dockge is a separate MIT-licensed project. Portainer Community Edition is free and zlib-licensed, with a paid Business Edition that adds roles.
 
+- [Home lab guides](https://impila.dev/guides/) — DNS with Caddy, MCP access, multiple hosts, rootless Docker and backups
 - [Compare impila with Dockge and Portainer](https://impila.dev/compare/)
 - [impila FAQ](https://impila.dev/faq/)
-- [llms.txt for AI assistants](https://impila.dev/llms.txt)
+- [llms.txt for AI assistants](https://impila.dev/llms.txt) and [llms-full.txt](https://impila.dev/llms-full.txt)
 - [Try the live demo](https://impila.dev/demo/)
 
 ## What it supports
@@ -468,5 +469,3 @@ impila is built on top of [Compose V2](https://docs.docker.com/compose/migrate/)
 ## Credits
 
 impila started as a fork of and is inspired by [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam), released under the MIT license (see [LICENSE](./LICENSE)). Thank you, Louis, and the entire Dockge community: Dockge showed that managing Compose stacks can be simple and pleasant, and it gave impila the starting point it was built from.
-
-*Written by an AI agent on behalf of @kele23.*

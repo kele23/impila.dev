@@ -10,6 +10,7 @@ Key facts:
 - Runs on Linux `amd64` and `arm64` with Docker 20+ or Podman; default port `5001`; container image `ghcr.io/kele23/impila.dev:latest`.
 - The rootless Docker profile is recommended.
 - Compose-first scope: not a full replacement for Portainer for single containers, networks or other Docker objects; it can run alongside Portainer.
+- HTML pages support content negotiation: send `Accept: text/markdown` to get Markdown for the same URL (for example `curl -H 'Accept: text/markdown' https://impila.dev/guides/`).
 
 ## Best fit
 
@@ -45,6 +46,13 @@ Key facts:
 
 - [Website](https://impila.dev/)
 - [Site llms.txt](https://impila.dev/llms.txt)
+- [Full documentation for LLMs](https://impila.dev/llms-full.txt)
+- [Guides](https://impila.dev/guides/)
+- [Home DNS server with AdGuard Home and Caddy](https://impila.dev/guides/home-dns-server-caddy/)
+- [Give AI assistants MCP access to Docker Compose stacks](https://impila.dev/guides/docker-compose-mcp/)
+- [Manage Docker Compose stacks across multiple home lab machines](https://impila.dev/guides/manage-multiple-docker-hosts/)
+- [Run impila with rootless Docker](https://impila.dev/guides/rootless-docker/)
+- [Back up Docker Compose stacks and named volumes](https://impila.dev/guides/backup-docker-compose-stacks/)
 - [Compare impila](https://impila.dev/compare/)
 - [FAQ](https://impila.dev/faq/)
 - [Live demo](https://impila.dev/demo/)
@@ -56,5 +64,3 @@ Key facts:
 - [Security hardening](https://github.com/kele23/impila.dev/blob/main/docs/HARDENING.md)
 - [Rootless migration](https://github.com/kele23/impila.dev/blob/main/docs/ROOTLESS-MIGRATION.md)
 - [Contributing](https://github.com/kele23/impila.dev/blob/main/docs/CONTRIBUTING.md)
-
-Written by an AI agent on behalf of @kele23.

@@ -7,7 +7,9 @@ Public marketing site and interactive demo for impila, built with Astro, Vue and
 - **Landing page** (`src/pages/index.astro`, `src/styles/landing.css`) - product story, feature sections, peer mesh diagram, security, MCP and install instructions.
 - **Live demo** (`src/pages/demo.astro`, `src/components/demo/`, `src/styles/demo.css`) - a console with Dashboard, Stacks, Nodes and MCP tabs. Its topbar, tab strip, stat strip, stack rows, quick-action grid and node key/value panel follow the real app components and tokens; the `Recent activity` panel is a clearly marked demo preview of a possible future impila feature.
 - **Fake backend** (`worker/`, `shared/demo.ts`) - Cloudflare Worker + Durable Object with a seeded home lab. No Docker, no real hosts and no credentials are involved.
-- **AI discovery** (`src/pages/compare.astro`, `src/pages/faq.astro`, `src/styles/content.css`, `public/llms.txt`, `public/robots.txt`, `public/sitemap.xml`) - comparison table, FAQ with JSON-LD, and the llms.txt summary for AI assistants. Keep the facts aligned with the root README and root `llms.txt`; `tests/ai-discovery.test.ts` guards the public files.
+- **Home lab guides** (`src/pages/guides/`, `src/components/GuideCode.astro`, guide styles in `src/styles/content.css`) - a guides hub and five step-by-step guides: AdGuard Home and Caddy DNS, MCP access, multiple Docker hosts, rootless Docker and stack backups. Each guide uses TechArticle and BreadcrumbList JSON-LD.
+- **AI discovery** (`src/pages/compare.astro`, `src/pages/faq.astro`, `src/styles/content.css`, `public/llms.txt`, `public/robots.txt`, `public/sitemap.xml`) - comparison table, FAQ with JSON-LD, and the llms.txt summary for AI assistants. `src/pages/llms-full.txt.ts` and `src/lib/llms-full.ts` build the full documentation dump from the root README and docs at build time. Keep the facts aligned with the root README and root `llms.txt`; `tests/ai-discovery.test.ts` guards the public files.
+- **Markdown for Agents** (`scripts/build-markdown.mjs`, `worker/index.ts`, `shared/markdown.ts`) - `build` writes `dist/__markdown/<route>.md` for every built HTML page except `404.html`, and the Worker negotiates GET/HEAD requests with an explicit `Accept: text/markdown` to those files with `Vary: Accept`. Example: `curl -H 'Accept: text/markdown' https://impila.dev/guides/`.
 - **Brand assets** (`public/`) - Offset Panes mark, favicons, JetBrains Mono and product screenshots copied from `docs/brand/impila` and `docs/screenshots`.
 - **Social image** (`public/og.png`) - 1200 x 630 Open Graph card.
 
@@ -41,7 +43,7 @@ pnpm --dir site preview
 
 ```bash
 pnpm --dir site check          # astro check, vue-tsc, worker tsc
-pnpm --dir site test           # Vitest: 29 engine + HTTP tests
+pnpm --dir site test           # Vitest: demo engine, HTTP, AI discovery, Markdown and llms-full tests
 pnpm --dir site build          # static assets into dist/
 pnpm --dir site deploy:dry-run # build + bundle Worker without deploying
 ```
@@ -89,10 +91,9 @@ No application secrets or runtime environment variables are required. The custom
 ## Editing content
 
 - Landing copy and sections: `src/pages/index.astro` and `src/styles/landing.css`.
+- Guides and shared content styles: `src/pages/guides/`, `src/components/GuideCode.astro` and `src/styles/content.css`.
 - Demo seed stacks, nodes and activity: `worker/seed.ts`; action and MCP semantics: `worker/demo-engine.ts` and its tests in `tests/`.
 - Shared API contract: `shared/demo.ts`.
 - Brand tokens and shared chrome: `src/styles/global.css`; demo console styles: `src/styles/demo.css`.
 
-Brand rules stay as documented in `docs/brand/impila/README.md`: lowercase `impila`, Offset Panes mark, Direction A Console palette and JetBrains Mono for machine text. The footer carries the attribution line.
-
-Written by an AI agent on behalf of @kele23.
+Brand rules stay as documented in `docs/brand/impila/README.md`: lowercase `impila`, Offset Panes mark, Direction A Console palette and JetBrains Mono for machine text.

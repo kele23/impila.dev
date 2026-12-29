@@ -1,0 +1,301 @@
+---
+import BaseLayout from "../../layouts/BaseLayout.astro";
+import GuideCode from "../../components/GuideCode.astro";
+import Icon from "../../components/Icon.astro";
+import SiteFooter from "../../components/SiteFooter.astro";
+import SiteHeader from "../../components/SiteHeader.astro";
+import "../../styles/landing.css";
+import "../../styles/content.css";
+
+const path = "/guides/backup-docker-compose-stacks/";
+const title = "Back up Docker Compose stacks and named volumes";
+const description =
+  "Create verified impila snapshots of Compose stack files and named Docker volumes, schedule daily or weekly backups with retention, and restore into a new stack for a safe drill.";
+const updated = "2026-12-29";
+
+const articleLd = {
+  "@context": "https://schema.org",
+  "@type": "TechArticle",
+  headline: title,
+  description,
+  inLanguage: "en",
+  datePublished: updated,
+  dateModified: updated,
+  mainEntityOfPage: { "@type": "WebPage", "@id": `https://impila.dev${path}` },
+  image: "https://impila.dev/og.png",
+  author: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+  publisher: { "@type": "Organization", name: "impila", url: "https://impila.dev/" },
+};
+
+const breadcrumbLd = {
+  "@context": "https://schema.org",
+  "@type": "BreadcrumbList",
+  itemListElement: [
+    { "@type": "ListItem", position: 1, name: "impila", item: "https://impila.dev/" },
+    { "@type": "ListItem", position: 2, name: "Guides", item: "https://impila.dev/guides/" },
+    { "@type": "ListItem", position: 3, name: "Back up Docker Compose stacks and named volumes", item: `https://impila.dev${path}` },
+  ],
+};
+
+const jsonLd = [articleLd, breadcrumbLd];
+
+const snapshotLayout = `<backupRoot>/<stackName>/<snapshotId>/
+  manifest.json                 written last; its presence means the snapshot is complete
+  stack/...                     copy of the stack directory (files only, no symlinks)
+  volumes/<volumeKey>.tar.gz    one gzip-compressed tar per declared named volume`;
+
+const testCompose = `services:
+  demo:
+    image: alpine:3.20
+    command: ["sh", "-c", "echo hello > /data/hello.txt && sleep 3600"]
+    volumes:
+      - demo-data:/data
+
+volumes:
+  demo-data:`;
+---
+<BaseLayout
+  title={`${title} — impila`}
+  description={description}
+  path={path}
+  type="article"
+  jsonLd={jsonLd}
+>
+  <SiteHeader />
+  <main id="main">
+    <section class="hero page-hero guide-hero">
+      <div class="hero__bg" aria-hidden="true">
+        <div class="hero__grid"></div>
+        <div class="hero__glow"></div>
+      </div>
+      <div class="container hero__inner">
+        <nav class="breadcrumb" aria-label="Breadcrumb">
+          <ol>
+            <li><a href="/">Home</a></li>
+            <li><a href="/guides/">Guides</a></li>
+            <li aria-current="page">Back up stacks and volumes</li>
+          </ol>
+        </nav>
+        <p class="eyebrow hero__eyebrow">Home lab guide · Data protection</p>
+        <h1 class="hero__title">{title}</h1>
+        <p class="hero__lede">impila's snapshots capture a Compose stack directory together with its named Docker volumes, verify checksums on restore and never overwrite a live stack. Here is what is included, how to schedule it and how to run a restore drill.</p>
+        <p class="hero__meta">
+          <span><Icon name="clock" /> Updated {updated}</span>
+          <span><Icon name="layers" /> Stack files + named volumes</span>
+          <span><Icon name="refresh" /> New-stack restore</span>
+        </p>
+      </div>
+    </section>
+
+    <div class="guide">
+      <div class="container guide__inner">
+        <article class="guide-body">
+          <aside class="tldr" aria-labelledby="tldr-title">
+            <p class="tldr__label">TL;DR</p>
+            <h2 id="tldr-title">Snapshot the stack and its named volumes, then test a restore.</h2>
+            <p>Open a stack in impila, choose <strong>Backup &amp; restore…</strong>, pick a backup location and create a snapshot. Schedule daily or weekly runs with retention in the same dialog. Restores always create a new stack; the original is left untouched.</p>
+            <ul class="tldr__list">
+              <li><Icon name="check" /> <span>The stack is stopped briefly while its files and declared named volumes are captured, then restarted if it was running.</span></li>
+              <li><Icon name="check" /> <span>Snapshots can live in the local backup store or on a paired node. Peer stores require the admin peer scope.</span></li>
+              <li><Icon name="check" /> <span>External volumes, bind mounts outside the stack directory, anonymous volumes, images and networks are not captured. Snapshots are not encrypted at rest and there are no live or hot captures.</span></li>
+            </ul>
+            <div class="tldr__links">
+              <a class="text-link" href="#create">Create a backup <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#schedule">Schedule <Icon name="arrow-right" /></a>
+              <a class="text-link" href="#drill">Run a restore drill <Icon name="arrow-right" /></a>
+            </div>
+          </aside>
+
+          <section class="guide-section" id="captures">
+            <h2>What a stack snapshot captures</h2>
+            <p>A snapshot is a self-describing directory with a manifest, a byte-for-byte copy of the stack directory and one archive per declared named volume. The manifest lists every part with its size and SHA-256 checksum, the resolved Compose project and volume names, and any warnings.</p>
+            <GuideCode label="snapshot layout" code={snapshotLayout} />
+            <div class="guide-table-wrap">
+              <table class="guide-table">
+                <caption>Compose is the source of truth: impila resolves the stack's volumes with <code>docker compose config --format json</code>.</caption>
+                <thead>
+                  <tr><th scope="col">Included</th><th scope="col">Not included</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td>Every regular file and directory inside the stack directory; symlinks and special files are rejected, not followed.</td><td>Bind mounts outside the stack directory and anonymous volumes.</td></tr>
+                  <tr><td>Every named volume declared in the resolved Compose configuration.</td><td>Volumes declared <code>external: true</code>; they are skipped and reported as warnings.</td></tr>
+                  <tr><td>Bind mounts inside the stack directory, captured with the directory.</td><td>Read-only bind mounts outside the stack (for example <code>/lib/modules</code>) and tmpfs mounts, skipped without a warning.</td></tr>
+                  <tr><td>Volume contents, including tar metadata such as owner, mode and mtime.</td><td>Images, networks, containers and container state. Stack-file permissions, ownership, mtime and empty directories are not preserved.</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <p>When a declared named volume does not exist yet on the node, the snapshot skips it with a warning; nothing is created during capture. Missing warnings can also flag excluded external volumes or bind mounts. Review them in the snapshot result and in the run history.</p>
+            <p>Capturing a named volume uses a short-lived helper container on the node's Docker engine (the running impila image by default, overridable with <code>IMPILA_SNAPSHOT_HELPER_IMAGE</code>). The helper runs with no network and the single volume mounted at <code>/data</code>, so it works with rootful and rootless Docker and while impila itself runs in a container.</p>
+          </section>
+
+          <section class="guide-section" id="store">
+            <h2>Where snapshots are stored</h2>
+            <p>Each node has a backup store directory, by default <code>&lt;dataDir&gt;/backups</code> and overridable with <code>IMPILA_BACKUP_DIR</code>. With impila's default container data directory that is <code>/app/data/backups</code> inside the container; if you mount <code>./data:/app/data</code>, the host copy is <code>./data/backups</code>. Choose a location with enough free space.</p>
+            <ul>
+              <li><strong>Local store:</strong> the node that owns the stack writes directly to its own backup directory.</li>
+              <li><strong>Paired-node store:</strong> the owning node streams the snapshot to a paired node's store over the encrypted peer tunnel, requiring the <strong>admin</strong> peer scope. Snapshots are namespaced by the owning node so nodes can share a store without seeing each other's snapshots.</li>
+            </ul>
+            <p>Before stopping the stack, impila checks that the store is writable and has enough free space; it fails fast below the 64 MiB threshold and refuses chunk writes when free space drops below 16 MiB. Snapshots are plain files on the store node, so treat the backup directory with the same care as the data directory: there is no encryption at rest yet. There is also no S3 or object-storage backend.</p>
+          </section>
+
+          <section class="guide-section" id="create">
+            <h2>Create a backup in impila</h2>
+            <ol class="guide-steps">
+              <li>
+                <h3>Open the stack's backup dialog</h3>
+                <p>In impila open the stack and choose <strong>Backup &amp; restore…</strong>. The dialog lists the stack's snapshots and the available backup locations.</p>
+              </li>
+              <li>
+                <h3>Choose a backup location</h3>
+                <p>Under <strong>Backup location</strong>, pick <strong>This node</strong> or an online paired node. Peers that are offline cannot receive a snapshot. The dialog shows where the snapshot files will be saved.</p>
+              </li>
+              <li>
+                <h3>Create the snapshot</h3>
+                <p>Click <strong>Create backup</strong> and keep the dialog open until it finishes. The stack is briefly stopped while its files and named volumes are captured, then started again if it was running before. Progress phases include stopping, capturing, uploading, finalizing and restarting.</p>
+              </li>
+              <li>
+                <h3>Review the result</h3>
+                <p>The snapshot appears under <strong>Snapshots</strong> with its volumes and any warnings. A backup that completed with warnings is still created; the warnings list what was not included, such as an <code>external: true</code> volume.</p>
+              </li>
+            </ol>
+            <p>The stack list and stack detail show a backup status badge (for example <strong>Backed up</strong>, <strong>No backups</strong> or <strong>Backup failed</strong>). A failed capture aborts the partial snapshot, restarts the source stack best-effort and reports what was left behind; no manifest is left for an incomplete snapshot.</p>
+          </section>
+
+          <section class="guide-section" id="schedule">
+            <h2>Schedule daily or weekly backups with retention</h2>
+            <p>The same <strong>Backup &amp; restore…</strong> dialog contains <strong>Backup schedule</strong>. A stack has at most one schedule, and it runs on the node that owns the stack.</p>
+            <ul>
+              <li><strong>Schedule enabled:</strong> turn it off to pause automatic backups without deleting the schedule.</li>
+              <li><strong>Frequency:</strong> <em>Daily</em> or <em>Weekly</em>. Weekly schedules also ask for the day of the week.</li>
+              <li><strong>Time:</strong> the local time to run, between 00:00 and 23:59, in the selected time zone.</li>
+              <li><strong>Time zone:</strong> an IANA time zone. Schedules follow daylight-saving changes: a local time that does not exist on a spring-forward day is skipped to the next valid day, and an ambiguous fall-back time runs at the earlier instant.</li>
+              <li><strong>Backup location:</strong> the local store or a paired node's store. Known peers stay selectable while offline, but the target must be reachable when the run executes.</li>
+              <li><strong>Retention:</strong> keep last N snapshots, plus the newest snapshot of each of the last N days, weeks (Monday start) and months in the schedule time zone. The newest snapshot overall is always kept.</li>
+            </ul>
+            <p>Click <strong>Save schedule</strong>. The scheduler checks for work every 30 seconds and catches up at startup; several missed intervals still run once. Retention runs after each successful scheduled snapshot, deleting oldest-first. Manual backups do not trigger retention. <strong>Backup history</strong> records manual and scheduled runs with status, size, duration and retention results.</p>
+            <p>Deleting a stack, or moving it off the node, removes its schedule and run rows. If Ops alerts are configured, backup-failed and backup-stale events can notify you through the configured webhook; see <a href="https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md" target="_blank" rel="noreferrer">docs/BACKUP.md</a>.</p>
+          </section>
+
+          <section class="guide-section" id="restore">
+            <h2>Restore always creates a new stack</h2>
+            <p>Restore is deliberately non-destructive. It verifies the manifest and every part's size and SHA-256 while streaming, writes the target stack directory and creates named volumes resolved for the target project. Existing stacks and volumes are never overwritten.</p>
+            <ol class="guide-steps">
+              <li>
+                <h3>Pick a snapshot</h3>
+                <p>Open the stack's <strong>Backup &amp; restore…</strong> dialog, find the snapshot under <strong>Snapshots</strong> and click <strong>Restore</strong>.</p>
+              </li>
+              <li>
+                <h3>Name the new stack</h3>
+                <p>Enter a <strong>New stack name</strong> using lowercase letters, numbers, <code>-</code> and <code>_</code> only. It must not already exist on that node. The original stack and its data are left untouched.</p>
+              </li>
+              <li>
+                <h3>Choose whether to start it</h3>
+                <p><strong>Start after restore</strong> is off by default, so the restored stack is created stopped. Turn it on if you are ready to run it immediately.</p>
+              </li>
+              <li>
+                <h3>Confirm</h3>
+                <p>Click <strong>Restore stack</strong>. The original stack is not modified. A restore fails instead of overwriting if a target volume already exists, and it rejects a manifest volume that maps to an <code>external: true</code> target volume.</p>
+              </li>
+            </ol>
+            <p>Tags are copied from the source stack when it still exists. A failed restore removes the created target volumes, stops and removes partial services and deletes the target directory; the source stack is never touched.</p>
+          </section>
+
+          <section class="guide-section" id="drill">
+            <h2>Run a restore drill with a test stack</h2>
+            <p>A backup is only useful if it restores. Use a throwaway stack to verify the full path before relying on it for something important.</p>
+            <ol class="guide-steps">
+              <li>
+                <h3>Create a test stack</h3>
+                <p>Create a stack named <code>backup-demo</code> with this <code>compose.yaml</code> and deploy it. It writes a file into a named volume and then sleeps.</p>
+                <GuideCode label="compose.yaml" code={testCompose} />
+              </li>
+              <li>
+                <h3>Back it up</h3>
+                <p>Open <strong>Backup &amp; restore…</strong>, choose a location and click <strong>Create backup</strong>. Wait for the snapshot to appear under <strong>Snapshots</strong>.</p>
+              </li>
+              <li>
+                <h3>Restore into a new stack</h3>
+                <p>Click <strong>Restore</strong> on the snapshot, name the new stack <code>backup-demo-restored</code> and click <strong>Restore stack</strong>. Leave <strong>Start after restore</strong> off for now, then start the restored stack from the stack list.</p>
+              </li>
+              <li>
+                <h3>Check the data</h3>
+                <p>Open the restored stack, start a terminal in its service with the <code>sh</code> shell and run:</p>
+                <GuideCode label="service shell" code={`cat /data/hello.txt`} />
+                <p>The command should print <code>hello</code>. The original <code>backup-demo</code> stack and volume are untouched.</p>
+              </li>
+              <li>
+                <h3>Clean up</h3>
+                <p>Delete the two test stacks and their snapshots when you are done. Deleting a stack removes its schedule and run rows; deleting snapshots is a separate, confirmed action.</p>
+              </li>
+            </ol>
+            <div class="guide-callout guide-callout--note">
+              <Icon name="refresh" />
+              <div class="guide-callout__body">
+                <p class="guide-callout__title">Keep drills small and repeatable</p>
+                <p>Run a restore drill after changing a stack's volumes, upgrading impila or changing the backup store. Restoring a snapshot requires enough free space on the target store and node for the stack files and volumes.</p>
+              </div>
+            </div>
+          </section>
+
+          <section class="guide-section" id="automation">
+            <h2>Automate snapshots with MCP and WebSocket tools</h2>
+            <p>The same operations are available to MCP clients and to browser actions. MCP tools are node-aware: pass a peer's node ID as <code>node</code> to address that node. The snapshot tools and their scopes are:</p>
+            <ul>
+              <li><code>stack_snapshot_list</code> (read) and <code>stack_snapshot_runs</code> (read) — list snapshots and run history.</li>
+              <li><code>stack_snapshot_create</code> (write) — create a snapshot on a local or paired store.</li>
+              <li><code>stack_snapshot_schedule_get</code> (read), <code>stack_snapshot_schedule_set</code> (write) and <code>stack_snapshot_schedule_delete</code> (write) — manage the schedule.</li>
+              <li><code>stack_snapshot_restore</code> (admin) and <code>stack_snapshot_delete</code> (admin) — restore into a new stack or delete a snapshot.</li>
+            </ul>
+            <p>Browser actions use the WebSocket events <code>snapshotTargets</code>, <code>createStackSnapshot</code>, <code>listStackSnapshots</code>, <code>restoreStackSnapshot</code> and <code>deleteStackSnapshot</code>, plus schedule events such as <code>getSnapshotSchedule</code>, <code>setSnapshotSchedule</code>, <code>deleteSnapshotSchedule</code>, <code>listSnapshotRuns</code> and <code>listSnapshotStatus</code>. The owning node emits <code>snapshotJob</code> progress events while a manual or scheduled snapshot runs.</p>
+            <p>Node-relayed snapshot create and restore calls use a 30-minute remote timeout; other relayed calls keep the existing 150-second timeout. See the <a href="/guides/docker-compose-mcp/">MCP access guide</a> for token setup and the <a href="https://github.com/kele23/impila.dev/blob/main/docs/MCP.md" target="_blank" rel="noreferrer">MCP reference</a> for full arguments.</p>
+          </section>
+
+          <section class="guide-section" id="limits">
+            <h2>Limits and what is out of scope</h2>
+            <ul>
+              <li><strong>Stopped captures only:</strong> there is no live or hot snapshot mode. The stack is stopped for the duration of the capture.</li>
+              <li><strong>No encryption at rest:</strong> snapshots are plain files on the store node. Transport between nodes is encrypted by the peer tunnel.</li>
+              <li><strong>No continuous backup or point-in-time recovery:</strong> there are no application-specific hooks and no VM, Kubernetes or S3/object-storage backend.</li>
+              <li><strong>No total snapshot size cap:</strong> free-space checks apply, but there is no fixed maximum snapshot size, and interrupted uploads are not resumable.</li>
+              <li><strong>Excluded data:</strong> external named volumes, bind mounts outside the stack directory and anonymous volumes are not captured. Make sure that data has its own backup.</li>
+              <li><strong>Store sensitivity:</strong> anyone with host access to the backup directory has access to the volume data.</li>
+            </ul>
+            <p>The full design, API surface, scheduling rules and phase notes are in <a href="https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md" target="_blank" rel="noreferrer">docs/BACKUP.md</a>.</p>
+          </section>
+
+          <section class="guide-section" id="reference">
+            <h2>Reference</h2>
+            <ul class="guide-refs">
+              <li><a href="https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md" target="_blank" rel="noreferrer">Snapshots, backups, migration and ops <Icon name="external" /></a></li>
+              <li><a href="https://github.com/kele23/impila.dev/blob/main/docs/MCP.md" target="_blank" rel="noreferrer">MCP server reference <Icon name="external" /></a></li>
+              <li><a href="/guides/docker-compose-mcp/">Give AI assistants MCP access <Icon name="arrow-right" /></a></li>
+              <li><a href="/guides/manage-multiple-docker-hosts/">Manage multiple Docker hosts <Icon name="arrow-right" /></a></li>
+              <li><a href="/guides/rootless-docker/">Run impila with rootless Docker <Icon name="arrow-right" /></a></li>
+            </ul>
+          </section>
+        </article>
+      </div>
+    </div>
+
+    <section class="content-section">
+      <div class="container">
+        <div class="content-cta">
+          <div class="content-cta__copy">
+            <h2>Back up your first stack</h2>
+            <p>Install impila, open a stack and create a snapshot. The backup modal shows the snapshot, any excluded items and the schedule in one place.</p>
+          </div>
+          <div class="content-cta__actions">
+            <a class="btn btn--primary" href="/#install">Install impila <Icon name="arrow-right" /></a>
+            <a class="btn btn--ghost" href="/demo/">Open the live demo</a>
+          </div>
+        </div>
+        <div class="content-links">
+          <a class="text-link" href="/guides/">All home lab guides <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/guides/manage-multiple-docker-hosts/">Multiple Docker hosts guide <Icon name="arrow-right" /></a>
+          <a class="text-link" href="/faq/">Read the FAQ <Icon name="arrow-right" /></a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <SiteFooter />
+</BaseLayout>
