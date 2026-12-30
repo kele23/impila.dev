@@ -1,5 +1,7 @@
 import { isIP } from "node:net";
 import {
+    GATEWAY_DEFAULT_IMAGE,
+    GATEWAY_LEGACY_DEFAULT_IMAGE,
     GATEWAY_MAX_TRUSTED_PROXIES,
     defaultGatewaySettings,
     isGatewayPort,
@@ -130,8 +132,17 @@ export function normalizeGatewaySettings(raw: unknown): GatewaySettings {
     if (typeof raw.enabled === "boolean") {
         result.enabled = raw.enabled;
     }
-    if (typeof raw.image === "string" && IMAGE_RE.test(raw.image.trim())) {
-        result.image = raw.image.trim();
+    const rawImage = typeof raw.image === "string" && IMAGE_RE.test(raw.image.trim()) ? raw.image.trim() : null;
+    const rawImageMode = raw.imageMode === "default" || raw.imageMode === "custom" ? raw.imageMode : null;
+    const customImage =
+        rawImageMode === "custom" ||
+        (rawImageMode === null && rawImage !== null && rawImage !== defaults.image && rawImage !== GATEWAY_LEGACY_DEFAULT_IMAGE);
+    if (customImage && rawImage !== null) {
+        result.image = rawImage;
+        result.imageMode = "custom";
+    } else {
+        result.image = defaults.image;
+        result.imageMode = "default";
     }
     if (raw.httpPort === null || isGatewayPort(raw.httpPort)) {
         result.httpPort = raw.httpPort;
@@ -260,6 +271,7 @@ export function parseGatewaySettingsPatch(raw: unknown): Partial<GatewaySettings
             throw new ValidationError("image must be a valid container image reference");
         }
         patch.image = raw.image.trim();
+        patch.imageMode = patch.image === GATEWAY_DEFAULT_IMAGE ? "default" : "custom";
     }
     if (raw.acmeDirectory !== undefined) {
         const directory = normalizeAcmeDirectoryValue(raw.acmeDirectory);

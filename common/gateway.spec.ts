@@ -1,12 +1,17 @@
 import { describe, expect, it } from "vitest";
+import packageJSON from "../package.json";
 import {
+    defaultGatewayImage,
     defaultGatewaySettings,
     defaultGatewayTlsMode,
     formatGatewayUpstreamAddress,
+    GATEWAY_CONFIG_SCHEMA_VERSION,
     GATEWAY_CUSTOM_IMAGE_REPO,
     GATEWAY_DEFAULT_IMAGE,
+    GATEWAY_MODULE_MIN_VERSION,
     GATEWAY_UPSTREAM_IMAGE,
     gatewayAnnouncementsAgree,
+    gatewayCompatibilityError,
     gatewayCredentialSigningString,
     gatewayIngressCompatible,
     gatewayUpstreamKey,
@@ -105,7 +110,14 @@ describe("gateway shared helpers", () => {
     });
 
     it("recognizes the custom Impila gateway image", () => {
-        expect(GATEWAY_DEFAULT_IMAGE).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":latest");
+        const stable = /^\d+\.\d+\.\d+$/.test(packageJSON.version);
+        expect(GATEWAY_DEFAULT_IMAGE).toBe(
+            stable ? GATEWAY_CUSTOM_IMAGE_REPO + ":" + packageJSON.version : GATEWAY_CUSTOM_IMAGE_REPO + ":latest",
+        );
+        expect(defaultGatewayImage("1.6.0")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":1.6.0");
+        expect(defaultGatewayImage("v1.6.0")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":1.6.0");
+        expect(defaultGatewayImage("1.6.0-nightly-20260101000000")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":latest");
+        expect(defaultGatewayImage("1.6.0-beta.1")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":latest");
         expect(GATEWAY_UPSTREAM_IMAGE).toBe("caddy:2.11.9-alpine");
         expect(isImpilaGatewayImage(GATEWAY_DEFAULT_IMAGE)).toBe(true);
         expect(isImpilaGatewayImage(" ghcr.io/kele23/impila-gateway:v1.2.3 ")).toBe(true);
@@ -121,12 +133,28 @@ describe("gateway shared helpers", () => {
 
     it("defaults to the custom image with unallocated data ports", () => {
         expect(defaultGatewaySettings()).toMatchObject({
-            image: GATEWAY_CUSTOM_IMAGE_REPO + ":latest",
+            image: GATEWAY_DEFAULT_IMAGE,
+            imageMode: "default",
             hstsEnabled: true,
             trustedProxies: [],
             dataUdpPort: null,
             dataWsPort: null,
         });
+    });
+
+    it("checks the gateway module config schema and version handshake", () => {
+        expect(gatewayCompatibilityError({ schemaVersion: GATEWAY_CONFIG_SCHEMA_VERSION, version: GATEWAY_MODULE_MIN_VERSION })).toBeNull();
+        expect(gatewayCompatibilityError({ version: "0.1.0" })).toBeNull();
+        expect(gatewayCompatibilityError({ schemaVersion: 1, version: "1" })).toBeNull();
+        expect(gatewayCompatibilityError({ schemaVersion: 2, version: "0.1.0" })).toMatch(
+            /schema version 2 is not compatible.*requires schema version 1/,
+        );
+        expect(gatewayCompatibilityError({ schemaVersion: 1, version: "0.0.9" })).toMatch(
+            /version 0\.0\.9 is older than the minimum supported version 0\.1\.0/,
+        );
+        expect(gatewayCompatibilityError({ schemaVersion: 2, version: "0.1.0" }, { image: GATEWAY_CUSTOM_IMAGE_REPO + ":9.9.9" })).toMatch(
+            /ghcr\.io\/kele23\/impila-gateway:9\.9\.9/,
+        );
     });
 
     it("normalizes trusted proxy addresses and CIDR ranges", () => {

@@ -33,7 +33,7 @@ import {
     summarizeGatewayRouteParticipants,
     validateGatewayJoinRouteFormState,
 } from "./gateway-admin";
-import type { GatewayRemoteRoute, GatewayRouteParticipant, GatewayWarning } from "../../../common/gateway";
+import { GATEWAY_DEFAULT_IMAGE, type GatewayRemoteRoute, type GatewayRouteParticipant, type GatewayWarning } from "../../../common/gateway";
 
 describe("gateway upstream input helpers", () => {
     it("parses newline and comma separated upstreams, canonicalizes and dedupes them", () => {
@@ -296,7 +296,7 @@ describe("gateway settings helpers", () => {
     it("builds settings form state from overview settings or defaults", () => {
         expect(defaultGatewaySettingsFormState(null)).toEqual({
             enabled: true,
-            image: "ghcr.io/kele23/impila-gateway:latest",
+            image: GATEWAY_DEFAULT_IMAGE,
             acmeDirectory: "",
             acmeTrustedRootPem: "",
             acmeDisableTlsAlpn: false,

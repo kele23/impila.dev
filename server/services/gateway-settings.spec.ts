@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultGatewaySettings } from "../../common/gateway";
+import { defaultGatewaySettings, GATEWAY_DEFAULT_IMAGE, GATEWAY_LEGACY_DEFAULT_IMAGE } from "../../common/gateway";
 import { normalizeGatewaySettings, parseGatewaySettingsPatch } from "./gateway-settings";
 
 describe("normalizeGatewaySettings", () => {
@@ -22,6 +22,7 @@ describe("normalizeGatewaySettings", () => {
         expect(normalized).toEqual({
             enabled: false,
             image: "ghcr.io/kele23/impila-gateway:1.2.3",
+            imageMode: "custom",
             httpPort: 8080,
             httpsPort: 8443,
             portPool: [9000, 9001],
@@ -50,6 +51,26 @@ describe("normalizeGatewaySettings", () => {
         expect(normalizeGatewaySettings({ dataUdpPort: 9001, dataWsPort: 9001 })).toMatchObject({
             dataUdpPort: null,
             dataWsPort: null,
+        });
+    });
+
+    it("pins the default image and migrates the legacy floating default", () => {
+        expect(normalizeGatewaySettings(undefined).image).toBe(GATEWAY_DEFAULT_IMAGE);
+        expect(normalizeGatewaySettings({ image: GATEWAY_LEGACY_DEFAULT_IMAGE })).toMatchObject({
+            image: GATEWAY_DEFAULT_IMAGE,
+            imageMode: "default",
+        });
+        expect(normalizeGatewaySettings({ image: GATEWAY_LEGACY_DEFAULT_IMAGE, imageMode: "custom" })).toMatchObject({
+            image: GATEWAY_LEGACY_DEFAULT_IMAGE,
+            imageMode: "custom",
+        });
+        expect(normalizeGatewaySettings({ image: "ghcr.io/kele23/impila-gateway:1.4.2" })).toMatchObject({
+            image: "ghcr.io/kele23/impila-gateway:1.4.2",
+            imageMode: "custom",
+        });
+        expect(normalizeGatewaySettings({ image: "caddy:2.11.9-alpine" })).toMatchObject({
+            image: "caddy:2.11.9-alpine",
+            imageMode: "custom",
         });
     });
 
@@ -116,6 +137,7 @@ describe("parseGatewaySettingsPatch", () => {
         ).toEqual({
             enabled: false,
             image: "caddy:2.11.9-alpine",
+            imageMode: "custom",
             acmeDirectory: "https://ca.home:9000/acme/acme/directory",
             acmeTrustedRootPem: pem,
             acmeDisableTlsAlpn: true,
@@ -126,6 +148,14 @@ describe("parseGatewaySettingsPatch", () => {
         expect(parseGatewaySettingsPatch({ acmeDirectory: null, acmeTrustedRootPem: "" })).toEqual({
             acmeDirectory: null,
             acmeTrustedRootPem: null,
+        });
+        expect(parseGatewaySettingsPatch({ image: GATEWAY_DEFAULT_IMAGE })).toEqual({
+            image: GATEWAY_DEFAULT_IMAGE,
+            imageMode: "default",
+        });
+        expect(parseGatewaySettingsPatch({ image: GATEWAY_LEGACY_DEFAULT_IMAGE })).toEqual({
+            image: GATEWAY_LEGACY_DEFAULT_IMAGE,
+            imageMode: "custom",
         });
     });
 

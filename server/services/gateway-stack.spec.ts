@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
     GATEWAY_ACME_ROOT_FILE,
     GATEWAY_COMPOSE_SERVICE,
+    GATEWAY_DEFAULT_IMAGE,
     GATEWAY_DEFAULT_PORT_POOL_SIZE,
     GATEWAY_KIND,
     GATEWAY_STACK_NAME,
@@ -204,6 +205,7 @@ describe("parseGatewayDataPlaneStatus", () => {
             active_streams: 6,
         });
         expect(status).toEqual({
+            schemaVersion: 1,
             nodeId: "node-a",
             version: "0.1.0",
             ready: true,
@@ -212,6 +214,7 @@ describe("parseGatewayDataPlaneStatus", () => {
             activeStreams: 6,
         });
         expect(parseGatewayDataPlaneStatus({ node_id: "node-a", version: "1", ready: false, active_streams: 0 })).toEqual({
+            schemaVersion: 1,
             nodeId: "node-a",
             version: "1",
             ready: false,
@@ -224,7 +227,7 @@ describe("parseGatewayDataPlaneStatus", () => {
     it("returns null for malformed payloads", () => {
         expect(parseGatewayDataPlaneStatus(null)).toBeNull();
         expect(parseGatewayDataPlaneStatus("nope")).toBeNull();
-        expect(parseGatewayDataPlaneStatus({ schema_version: 2, node_id: "a", version: "1", ready: true, active_streams: 0 })).toBeNull();
+        expect(parseGatewayDataPlaneStatus({ schema_version: "2", node_id: "a", version: "1", ready: true, active_streams: 0 })).toBeNull();
         expect(parseGatewayDataPlaneStatus({ node_id: "a", version: "1", ready: true, active_streams: "x" })).toBeNull();
         expect(
             parseGatewayDataPlaneStatus({
@@ -245,6 +248,12 @@ describe("parseGatewayDataPlaneStatus", () => {
             }),
         ).toBeNull();
     });
+
+    it("keeps a reported schema mismatch for the compatibility check", () => {
+        expect(
+            parseGatewayDataPlaneStatus({ schema_version: 2, node_id: "a", version: "0.2.0", ready: true, active_streams: 0 }),
+        ).toMatchObject({ schemaVersion: 2, nodeId: "a", version: "0.2.0" });
+    });
 });
 
 describe("GatewayStack", () => {
@@ -257,7 +266,7 @@ describe("GatewayStack", () => {
         expect(stack.writeCompose(settings, "2.0.0")).toBe(false);
         expect(stack.hasStack()).toBe(true);
         expect(readManagedStackMarker(stack.stackDir)).toMatchObject({ managed: true, kind: "gateway", version: "2.0.0" });
-        expect(stack.readCompose()).toContain("ghcr.io/kele23/impila-gateway:latest");
+        expect(stack.readCompose()).toContain(GATEWAY_DEFAULT_IMAGE);
         expect(stack.readConfig()).toBeNull();
         expect(stack.writeConfig("{}\n")).toBe(true);
         expect(stack.writeConfig("{}\n")).toBe(false);
@@ -319,6 +328,7 @@ describe("GatewayStack", () => {
         await stack.reload();
         expect(await stack.queryUpstreams()).toEqual(new Map([["10.0.0.5:3000", { requests: 4, fails: 1 }]]));
         expect(await stack.queryDataPlaneStatus()).toEqual({
+            schemaVersion: 1,
             nodeId: "node-a",
             version: "0.1.0",
             ready: true,

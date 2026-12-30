@@ -3,6 +3,7 @@ import {
     GATEWAY_CERTSTORE_CACHE_DIR,
     GATEWAY_CERTSTORE_LOCK_TTL_MS,
     GATEWAY_CERTSTORE_REQUEST_TIMEOUT_MS,
+    GATEWAY_CONFIG_SCHEMA_VERSION,
     GATEWAY_CONTAINER_STATIC_DIR,
     GATEWAY_DATA_DEFAULT_LIMITS,
     GATEWAY_HEALTH_FAILS,
@@ -213,7 +214,7 @@ export interface CaddyImpilaLimits {
 }
 
 export interface CaddyImpilaApp {
-    schema_version: 1;
+    schema_version: typeof GATEWAY_CONFIG_SCHEMA_VERSION;
     node_id: string;
     credential: GatewayCredential;
     keys: { ed_private_key: string; x_private_key: string };
@@ -458,7 +459,7 @@ function buildImpilaApp(impila: GatewayConfigImpila, entries: { item: GatewayCon
         })
         .sort((a, b) => a.id.localeCompare(b.id));
     return {
-        schema_version: 1,
+        schema_version: GATEWAY_CONFIG_SCHEMA_VERSION,
         node_id: impila.nodeId,
         credential: impila.credential,
         keys: { ed_private_key: impila.edPrivateKey, x_private_key: impila.xPrivateKey },

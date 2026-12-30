@@ -7,6 +7,7 @@ import {
     GATEWAY_COMPOSE_SERVICE,
     GATEWAY_CONFIG_DIR,
     GATEWAY_CONFIG_FILE,
+    GATEWAY_CONFIG_SCHEMA_VERSION,
     GATEWAY_DEFAULT_PORT_POOL_SIZE,
     GATEWAY_KIND,
     GATEWAY_KIND_LABEL,
@@ -234,7 +235,7 @@ export function parseGatewayDataPlaneStatus(value: unknown): GatewayDataPlaneSta
     if (!isRecord(value)) {
         return null;
     }
-    if (value.schema_version !== undefined && value.schema_version !== 1) {
+    if (value.schema_version !== undefined && (typeof value.schema_version !== "number" || !Number.isInteger(value.schema_version))) {
         return null;
     }
     if (
@@ -284,6 +285,7 @@ export function parseGatewayDataPlaneStatus(value: unknown): GatewayDataPlaneSta
         routes.push({ id: entry.id, activeStreams: entry.active_streams });
     }
     return {
+        schemaVersion: typeof value.schema_version === "number" ? value.schema_version : GATEWAY_CONFIG_SCHEMA_VERSION,
         nodeId: value.node_id,
         version: value.version,
         ready: value.ready,

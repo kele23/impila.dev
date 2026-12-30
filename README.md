@@ -399,6 +399,8 @@ pnpm start      # run the production server: node .output/server/index.mjs
 
 The Docker image is self-contained in `docker/Dockerfile` (multi-stage: Node 24 base with the Docker CLI and console tooling, a Go healthcheck binary, the `pnpm install` + `pnpm build` stage, and a release stage that copies `.output/` and starts `node .output/server/index.mjs` with `HOST=0.0.0.0` and `PORT=5001`). Build it with `docker build -f docker/Dockerfile -t ghcr.io/kele23/impila.dev:latest .` (or `pnpm run build:image-local`), then run `docker compose up -d`; or build and run from source with `docker compose -f compose.build.yaml up -d --build`. Images for `linux/amd64` and `linux/arm64` are published to `ghcr.io/kele23/impila.dev` by `.github/workflows/docker.yml` on `main` and `v*` tags.
 
+The managed gateway image in `gateway/Dockerfile` (Caddy 2.11.9 plus the Impila modules) is published to `ghcr.io/kele23/impila-gateway` by `.github/workflows/gateway-image.yml` on `main` and `v*`/semver release tags. Impila pins the default gateway image to the matching Impila release tag and checks the gateway module's config schema/version handshake at startup; see [docs/GATEWAY.md](./docs/GATEWAY.md) for overrides and the upgrade path, and [docs/CONTRIBUTING.md](./docs/CONTRIBUTING.md) for Docker-based Go module commands.
+
 Backend notes:
 
 - The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.

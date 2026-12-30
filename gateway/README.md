@@ -22,6 +22,17 @@ go vet ./...
 gofmt -l .
 ```
 
+Without Go installed on the host, run the same checks with the Docker toolchain
+used by `gateway/Dockerfile` (Go 1.26):
+
+```sh
+docker run --rm -v "$PWD/gateway:/src/gateway" -w /src/gateway golang:1.26-alpine sh -c '
+  test -z "$(gofmt -l .)" &&
+  go vet ./... &&
+  go test ./...
+'
+```
+
 The real ACME issuance test (`internal/certstore/TestPebbleRealIssuance`) is
 skipped unless a Pebble binary is available at `PEBBLE_BIN` or
 `/tmp/gateway-spike-certs/pebble`; it is also skipped with `-short`. To run it
@@ -49,6 +60,9 @@ The runtime image is Alpine with `ca-certificates` and `curl`, the binary at
 
 `apps.impila` is strict JSON (unknown fields are rejected by Caddy). All
 fields are required except `peers`, `routes` and `limits`.
+The supported `schema_version` is 1; any other value is rejected during provision
+(including `caddy validate`). `GET /impila/status` reports `schema_version` and the
+module `version`; Impila checks both against its release handshake on startup.
 
 ```json
 {

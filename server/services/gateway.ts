@@ -4,7 +4,6 @@ import * as path from "node:path";
 import {
     GATEWAY_ACME_ROOT_PATH,
     GATEWAY_CERTSTORE_PATH,
-    GATEWAY_CUSTOM_IMAGE_REPO,
     GATEWAY_DEFAULT_ALGORITHM,
     GATEWAY_DEFAULT_HEALTH_INTERVAL_MS,
     GATEWAY_DEFAULT_HEALTH_PATH,
@@ -16,6 +15,8 @@ import {
     GATEWAY_MIN_HEALTH_INTERVAL_MS,
     GATEWAY_MIN_HEALTH_TIMEOUT_MS,
     GATEWAY_STACK_NAME,
+    defaultGatewayImage,
+    gatewayCompatibilityError,
     gatewayIngressCompatible,
     gatewayUpstreamKey,
     defaultGatewayTlsMode,
@@ -423,10 +424,60 @@ export class GatewayService {
         }, this.resyncIntervalMs);
         this.resyncTimer.unref?.();
         try {
-            await this.enqueue(() => this.reconcileInternal("startup"));
+            await this.enqueue(async () => {
+                await this.checkRunningGatewayCompatibility();
+                await this.reconcileInternal("startup");
+            });
         } catch (error) {
             log.error("gateway", "Startup reconcile failed: " + messageOf(error));
         }
+    }
+
+    /** Fail clearly when the running gateway module reports an incompatible schema/version. */
+    private async checkRunningGatewayCompatibility(): Promise<void> {
+        const settings = await getGatewaySettings(this.settingsService);
+        if (!settings.enabled || !isImpilaGatewayImage(settings.image)) {
+            return;
+        }
+        let container: GatewayContainerInfo | null = null;
+        try {
+            container = await this.runtime.getContainer();
+        } catch (error) {
+            log.debug("gateway", "Failed to inspect the managed gateway during startup: " + messageOf(error));
+            return;
+        }
+        if (!container?.running) {
+            return;
+        }
+        const { compatibilityError } = await this.queryCompatibleDataPlaneStatus(settings);
+        if (compatibilityError) {
+            this.gatewayError = compatibilityError;
+            throw new Error(compatibilityError);
+        }
+    }
+
+    /** Read /impila/status and report schema/version mismatches instead of treating them as unavailable. */
+    private async queryCompatibleDataPlaneStatus(
+        settings: GatewaySettings,
+    ): Promise<{ status: GatewayDataPlaneStatus | null; compatibilityError: string | null }> {
+        if (!isImpilaGatewayImage(settings.image)) {
+            return { status: null, compatibilityError: null };
+        }
+        let status: GatewayDataPlaneStatus | null = null;
+        try {
+            status = await this.runtime.queryDataPlaneStatus();
+        } catch (error) {
+            log.debug("gateway", "Failed to read gateway data plane status: " + messageOf(error));
+            return { status: null, compatibilityError: null };
+        }
+        if (!status) {
+            return { status: null, compatibilityError: null };
+        }
+        const compatibilityError = gatewayCompatibilityError(status, { image: defaultGatewayImage(this.version) });
+        if (compatibilityError) {
+            return { status: null, compatibilityError };
+        }
+        return { status, compatibilityError: null };
     }
 
     async stop(): Promise<void> {
@@ -910,8 +961,8 @@ export class GatewayService {
             if (enabledRoutes.some((route) => this.routeHasEntry(route)) && !isImpilaGatewayImage(planned.image)) {
                 throw new ValidationError(
                     "Shared gateway routes require the Impila gateway image (" +
-                        GATEWAY_CUSTOM_IMAGE_REPO +
-                        ":latest); update the gateway image setting first",
+                        defaultGatewayImage(this.version) +
+                        "); update the gateway image setting first",
                 );
             }
             if (JSON.stringify(planned) !== JSON.stringify(currentSettings)) {
@@ -1025,9 +1076,22 @@ export class GatewayService {
                 if (previousConfig !== null) {
                     this.runtime.writeConfig(previousConfig);
                 }
-                throw new Error("Caddy rejected the generated gateway configuration: " + tail(output, 400));
+                const detail = tail(output, 400);
+                if (/schema_version/i.test(output)) {
+                    throw new Error(
+                        "Gateway module config schema mismatch: " +
+                            detail +
+                            ". Set the gateway image to " +
+                            defaultGatewayImage(this.version) +
+                            " in Gateway settings to match this Impila release, or upgrade Impila. See docs/GATEWAY.md.",
+                    );
+                }
+                throw new Error("Caddy rejected the generated gateway configuration: " + detail);
             };
-            if (container?.running) {
+            // Validate with the running container only when it already uses the
+            // target image; otherwise validate the target image with a one-off
+            // container so an image-tag upgrade is not blocked by an older module.
+            if (container?.running === true && container.image === planned.image) {
                 if (configChanged || rootChanged || staticFilesChanged) {
                     const validation = await this.runtime.validateConfig(true, planned.image);
                     if (!validation.ok) {
@@ -1068,6 +1132,10 @@ export class GatewayService {
             const running = await this.runtime.getContainer();
             if (!running?.running) {
                 throw new Error("The managed gateway container is not running after compose up");
+            }
+            const compatibility = await this.queryCompatibleDataPlaneStatus(planned);
+            if (compatibility.compatibilityError) {
+                throw new Error(compatibility.compatibilityError);
             }
             const currentNetworks = await this.runtime.getContainerNetworks(running.id);
             const currentSet = new Set(currentNetworks);
@@ -1770,19 +1838,15 @@ export class GatewayService {
         let container: GatewayContainerInfo | null = null;
         let counters = new Map<string, GatewayUpstreamCounters>();
         let dataPlane: GatewayDataPlaneStatus | null = null;
+        let compatibilityError: string | null = null;
         let containerError: string | null = null;
         try {
             container = await this.runtime.getContainer();
             if (container?.running) {
                 counters = await this.runtime.queryUpstreams();
-                if (isImpilaGatewayImage(settings.image)) {
-                    try {
-                        dataPlane = await this.runtime.queryDataPlaneStatus();
-                    } catch (error) {
-                        log.debug("gateway", "Failed to read gateway data plane status: " + messageOf(error));
-                        dataPlane = null;
-                    }
-                }
+                const probe = await this.queryCompatibleDataPlaneStatus(settings);
+                dataPlane = probe.status;
+                compatibilityError = probe.compatibilityError;
             }
         } catch (error) {
             containerError = messageOf(error);
@@ -1867,7 +1931,7 @@ export class GatewayService {
             gateway,
             routes: statusRoutes,
             services,
-            error: this.gatewayError ?? statusError ?? containerError,
+            error: this.gatewayError ?? compatibilityError ?? statusError ?? containerError,
             dataPlane,
         };
     }
@@ -1890,8 +1954,8 @@ export class GatewayService {
             if (hasEntryRoutes) {
                 throw new ValidationError(
                     "Shared gateway routes require the Impila gateway image (" +
-                        GATEWAY_CUSTOM_IMAGE_REPO +
-                        ":latest); keep the custom gateway image",
+                        defaultGatewayImage(this.version) +
+                        "); keep the custom gateway image",
                 );
             }
         }
@@ -1916,23 +1980,20 @@ export class GatewayService {
         counterByKey: Map<string, GatewayUpstreamCounters>;
         gateway: GatewayStackStatus;
         dataPlane: GatewayDataPlaneStatus | null;
+        compatibilityError: string | null;
     }> {
         let container: GatewayContainerInfo | null = null;
         let counters = new Map<string, GatewayUpstreamCounters>();
         let dataPlane: GatewayDataPlaneStatus | null = null;
+        let compatibilityError: string | null = null;
         let containerError: string | null = null;
         try {
             container = await this.runtime.getContainer();
             if (container?.running) {
                 counters = await this.runtime.queryUpstreams();
-                if (isImpilaGatewayImage(settings.image)) {
-                    try {
-                        dataPlane = await this.runtime.queryDataPlaneStatus();
-                    } catch (error) {
-                        log.debug("gateway", "Failed to read gateway data plane status: " + messageOf(error));
-                        dataPlane = null;
-                    }
-                }
+                const probe = await this.queryCompatibleDataPlaneStatus(settings);
+                dataPlane = probe.status;
+                compatibilityError = probe.compatibilityError;
             }
         } catch (error) {
             containerError = messageOf(error);
@@ -1952,7 +2013,7 @@ export class GatewayService {
         for (const [address, value] of counters) {
             counterByKey.set(gatewayUpstreamKey(address), value);
         }
-        return { container, containerError, counterByKey, gateway, dataPlane };
+        return { container, containerError, counterByKey, gateway, dataPlane, compatibilityError };
     }
 
     private async buildRouteStatus(
@@ -2090,7 +2151,7 @@ export class GatewayService {
             settings,
             gateway: base.gateway,
             routes: statusRoutes,
-            error: this.gatewayError ?? base.containerError,
+            error: this.gatewayError ?? base.compatibilityError ?? base.containerError,
             dataPlane: base.dataPlane,
             remoteRoutes: this.getAnnouncements()?.getRemoteRoutes(routes) ?? [],
             warnings,
