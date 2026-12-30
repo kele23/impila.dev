@@ -5,6 +5,7 @@ import {
     findIngressConflicts,
     findPortConflicts,
     hasActiveIngressConflict,
+    isPublicIngressEntry,
     normalizeIngressHost,
     hasActiveConflict,
     isWildcardHostIp,
@@ -16,6 +17,8 @@ import {
     suggestHostPort,
     validateRemapHostPort,
     type PortBinding,
+    type PortIngressEntry,
+    type PortIngressSource,
     type PortInventoryEntry,
 } from "./ports";
 
@@ -40,10 +43,10 @@ function ingress(
     service: string,
     host: string,
     running = true,
-    source: "traefik" | "caddy" = "traefik",
+    source: PortIngressSource = "traefik",
     nodeId?: string,
-): { stackName: string; service: string; host: string; source: "traefik" | "caddy"; running: boolean; nodeId?: string } {
-    const value: { stackName: string; service: string; host: string; source: "traefik" | "caddy"; running: boolean; nodeId?: string } = {
+): { stackName: string; service: string; host: string; source: PortIngressSource; running: boolean; nodeId?: string } {
+    const value: { stackName: string; service: string; host: string; source: PortIngressSource; running: boolean; nodeId?: string } = {
         stackName,
         service,
         host,
@@ -326,5 +329,40 @@ describe("conflict rules", () => {
         expect(bySource).toHaveLength(2);
         expect(bySource.map((row) => row.source).sort()).toEqual(["caddy", "traefik"]);
         expect(bySource.every((row) => row.conflicts.length === 1)).toBe(true);
+    });
+
+    it("includes gateway route ingress in conflicts and ignores internal backend routes", () => {
+        const conflicts = findIngressConflicts(
+            [ingress("app", "web", "example.com", true, "gateway", "node-a")],
+            [
+                ingress("media", "jellyfin", "example.com", true, "traefik", "node-b"),
+                ingress("app", "web", "example.com", true, "gateway", "node-a"),
+            ],
+        );
+        expect(conflicts).toEqual([
+            {
+                stackName: "app",
+                nodeId: "node-a",
+                service: "web",
+                host: "example.com",
+                source: "gateway",
+                conflicts: [{ stackName: "media", nodeId: "node-b", service: "jellyfin", host: "example.com", running: true }],
+            },
+        ]);
+        const backend: PortIngressEntry = {
+            stackName: "app",
+            service: "web",
+            host: "example.com",
+            source: "gateway",
+            running: true,
+            nodeId: "node-a",
+            gatewayRouteId: "route-backend",
+            gatewayRouteRole: "backend",
+            gatewayRouteKind: "stack",
+        };
+        expect(isPublicIngressEntry(backend)).toBe(false);
+        expect(isPublicIngressEntry({ source: "gateway", gatewayRouteRole: "entry" })).toBe(true);
+        expect(findIngressConflicts([backend], [ingress("media", "web", "example.com", true, "traefik", "node-b")])).toEqual([]);
+        expect(findIngressConflicts([ingress("media", "web", "example.com", true, "traefik", "node-b")], [backend])).toEqual([]);
     });
 });

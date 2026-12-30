@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PortBinding, PortInventoryEntry } from "../../common/ports";
+import { findIngressConflicts, type PortBinding, type PortInventoryEntry } from "../../common/ports";
 import { RUNNING, UNKNOWN } from "../../common/util-common";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
@@ -97,7 +97,15 @@ type PeerHandler = (nodeId: string, event: string, args: unknown[]) => Promise<R
 
 const unexpectedPeerHandler: PeerHandler = async () => ({ ok: false, msg: "unexpected event" });
 
-function makeHarness(options: { stacksDir?: string; stacks?: FakeStack[]; peers?: PeerRow[]; statuses?: Record<string, string> } = {}) {
+function makeHarness(
+    options: {
+        stacksDir?: string;
+        stacks?: FakeStack[];
+        peers?: PeerRow[];
+        statuses?: Record<string, string>;
+        gatewayRoutes?: unknown[];
+    } = {},
+) {
     const stacksDir = options.stacksDir ?? "/virtual/stacks";
     const stacks = new Map<string, FakeStack>();
     for (const stack of options.stacks ?? []) {
@@ -129,6 +137,9 @@ function makeHarness(options: { stacksDir?: string; stacks?: FakeStack[]; peers?
                 events.push({ nodeId, event, args });
                 void peerHandler(nodeId, event, args).then((reply) => onReply([reply]));
             }),
+        },
+        gatewayRoutes: {
+            list: () => options.gatewayRoutes ?? [],
         },
         authz: {
             requireStackAccess: vi.fn(),
@@ -640,6 +651,155 @@ describe("live port discovery and ingress inventory", () => {
                 nodeId: "node-a",
             },
         ]);
+    });
+
+    it("adds public gateway route hostnames alongside compose ingress", async () => {
+        const web = makeStack("web", "/virtual/stacks/web", RUNNING);
+        const harness = makeHarness({
+            stacks: [web],
+            gatewayRoutes: [
+                {
+                    id: "route-local",
+                    enabled: 1,
+                    kind: "stack",
+                    role: "local",
+                    stack: "web",
+                    service: "app",
+                    ingress_mode: "hostname",
+                    hostnames: '["app.example.com"]',
+                },
+                {
+                    id: "route-entry",
+                    enabled: 0,
+                    kind: "stack",
+                    role: "entry",
+                    stack: "remote",
+                    service: "api",
+                    ingress_mode: "hostname",
+                    hostnames: '["remote.example.com"]',
+                },
+                {
+                    id: "route-upstream",
+                    enabled: 1,
+                    kind: "endpoint",
+                    role: "local",
+                    stack: "",
+                    service: "nas",
+                    ingress_mode: "hostname",
+                    hostnames: '["nas.example.com"]',
+                },
+                {
+                    id: "route-backend",
+                    enabled: true,
+                    kind: "stack",
+                    role: "backend",
+                    stack: "web",
+                    service: "app",
+                    ingress_mode: "hostname",
+                    hostnames: '["app.example.com"]',
+                },
+                {
+                    id: "route-port",
+                    enabled: true,
+                    kind: "stack",
+                    role: "local",
+                    stack: "web",
+                    service: "app",
+                    ingress_mode: "port",
+                    hostnames: "[]",
+                },
+            ],
+        });
+        runCommandMock.mockImplementation(async (_file, args, options) => {
+            if (args[0] === "ps") {
+                return { stdout: "", stderr: "", code: 0, signal: null };
+            }
+            if (options?.cwd === web.path) {
+                return composeResult({ services: { app: { labels: { caddy: "app.example.com" } } } });
+            }
+            return failedResult();
+        });
+        const snapshot = await getLocalPortInventory(harness.typed);
+        expect(snapshot.ingress).toEqual([
+            {
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "caddy",
+                running: true,
+                nodeId: "node-a",
+            },
+            {
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-local",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "stack",
+                nodeId: "node-a",
+            },
+            {
+                stackName: "remote",
+                service: "api",
+                host: "remote.example.com",
+                source: "gateway",
+                running: false,
+                gatewayRouteId: "route-entry",
+                gatewayRouteRole: "entry",
+                gatewayRouteKind: "stack",
+                nodeId: "node-a",
+            },
+            {
+                stackName: "(gateway)",
+                service: "nas",
+                host: "nas.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-upstream",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "endpoint",
+                nodeId: "node-a",
+            },
+        ]);
+        // Same-stack compose and gateway declarations are separate rows but never conflict.
+        expect(findIngressConflicts(snapshot.ingress, snapshot.ingress)).toEqual([]);
+    });
+
+    it("still reports gateway ingress without stack discovery and tolerates gateway storage failures", async () => {
+        const route = {
+            id: "route-local",
+            enabled: true,
+            kind: "stack",
+            role: "local",
+            stack: "web",
+            service: "app",
+            ingress_mode: "hostname",
+            hostnames: '["app.example.com"]',
+        };
+        const noStacks = makeHarness({ gatewayRoutes: [route] });
+        (noStacks.runtime.stackService as unknown as { getStackList?: unknown }).getStackList = undefined;
+        const first = await getLocalPortInventory(noStacks.typed);
+        expect(first.ingress).toEqual([
+            {
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-local",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "stack",
+                nodeId: "node-a",
+            },
+        ]);
+        const broken = makeHarness();
+        (broken.runtime.gatewayRoutes as unknown as { list: () => unknown }).list = () => {
+            throw new Error("gateway storage unavailable");
+        };
+        const second = await getLocalPortInventory(broken.typed);
+        expect(second.ingress).toEqual([]);
     });
 });
 
@@ -1504,6 +1664,79 @@ describe("ops payload enrichment and peer tolerance", () => {
         ]);
         expect(nodes[2].ingress).toEqual([]);
     });
+
+    it("merges gateway ingress from peers and drops internal or malformed gateway rows", async () => {
+        const harness = makeHarness({
+            peers: [peerRow("peer-gw", "Gw", undefined, ["port-inventory-v1"])],
+            statuses: { "peer-gw": "online" },
+        });
+        harness.setPeerHandler(async (_nodeId, event) => {
+            if (event !== "nodePorts") {
+                return { ok: false, msg: "unexpected event" };
+            }
+            return {
+                ok: true,
+                ports: {
+                    nodeId: "peer-gw",
+                    entries: [],
+                    warnings: [],
+                    ingress: [
+                        {
+                            stackName: "web",
+                            service: "app",
+                            host: "App.Example.com.",
+                            source: "gateway",
+                            running: true,
+                            gatewayRouteId: "r1",
+                            gatewayRouteRole: "entry",
+                            gatewayRouteKind: "stack",
+                        },
+                        {
+                            stackName: "web",
+                            service: "db",
+                            host: "db.example.com",
+                            source: "gateway",
+                            running: true,
+                            gatewayRouteId: "r2",
+                            gatewayRouteRole: "backend",
+                            gatewayRouteKind: "stack",
+                        },
+                        {
+                            stackName: "web",
+                            service: "app",
+                            host: "bad.example.com",
+                            source: "gateway",
+                            running: true,
+                            gatewayRouteRole: "nonsense",
+                        },
+                        { stackName: "web", service: "app", host: "legacy.example.com", source: "caddy", running: true },
+                    ],
+                },
+            };
+        });
+        const nodes = await getOpsPorts(harness.typed);
+        expect(nodes[1].ingress).toEqual([
+            {
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                running: true,
+                nodeId: "peer-gw",
+                gatewayRouteId: "r1",
+                gatewayRouteRole: "entry",
+                gatewayRouteKind: "stack",
+            },
+            {
+                stackName: "web",
+                service: "app",
+                host: "legacy.example.com",
+                source: "caddy",
+                running: true,
+                nodeId: "peer-gw",
+            },
+        ]);
+    });
 });
 
 describe("previewMoveStackPorts ingress conflicts", () => {
@@ -1589,6 +1822,92 @@ describe("previewMoveStackPorts ingress conflicts", () => {
         expect(harness.events.map((event) => [event.nodeId, event.event, event.args])).toEqual([
             ["peer-src", "nodePorts", [{ fresh: true }]],
             ["peer-dst", "nodePorts", [{ fresh: true }]],
+        ]);
+    });
+
+    it("includes gateway route hostnames in ingress conflicts and ignores backend routes", async () => {
+        const harness = makeHarness({
+            peers: [
+                peerRow("peer-src", "Src", undefined, ["port-inventory-v1"]),
+                peerRow("peer-dst", "Dst", undefined, ["port-inventory-v1"]),
+            ],
+            statuses: { "peer-src": "online", "peer-dst": "online" },
+        });
+        harness.setPeerHandler(async (nodeId, event) => {
+            if (event !== "nodePorts") {
+                return { ok: false, msg: "unexpected event" };
+            }
+            if (nodeId === "peer-src") {
+                return {
+                    ok: true,
+                    ports: {
+                        nodeId: "peer-src",
+                        entries: [],
+                        warnings: [],
+                        ingress: [
+                            {
+                                stackName: "web",
+                                service: "app",
+                                host: "app.example.com",
+                                source: "gateway",
+                                running: true,
+                                gatewayRouteId: "route-src",
+                                gatewayRouteRole: "entry",
+                                gatewayRouteKind: "stack",
+                            },
+                        ],
+                    },
+                };
+            }
+            return {
+                ok: true,
+                ports: {
+                    nodeId: "peer-dst",
+                    entries: [],
+                    warnings: [],
+                    ingress: [
+                        {
+                            stackName: "other",
+                            service: "api",
+                            host: "app.example.com",
+                            source: "gateway",
+                            running: true,
+                            gatewayRouteId: "route-dst",
+                            gatewayRouteRole: "local",
+                            gatewayRouteKind: "stack",
+                        },
+                        {
+                            stackName: "internal",
+                            service: "db",
+                            host: "app.example.com",
+                            source: "gateway",
+                            running: true,
+                            gatewayRouteId: "route-backend",
+                            gatewayRouteRole: "backend",
+                            gatewayRouteKind: "stack",
+                        },
+                        { stackName: "legacy", service: "web", host: "app.example.com", source: "caddy", running: false },
+                    ],
+                },
+            };
+        });
+        const preview = await previewMoveStackPorts(harness.typed, 7, {
+            stackName: "web",
+            source: "peer-src",
+            target: "peer-dst",
+        });
+        expect(preview.ingressConflicts).toEqual([
+            {
+                stackName: "web",
+                nodeId: "peer-src",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                conflicts: [
+                    { stackName: "other", service: "api", host: "app.example.com", running: true, nodeId: "peer-dst" },
+                    { stackName: "legacy", service: "web", host: "app.example.com", running: false, nodeId: "peer-dst" },
+                ],
+            },
         ]);
     });
 });

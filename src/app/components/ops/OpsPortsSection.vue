@@ -165,7 +165,7 @@
                                 <div class="ports-stack-title">
                                     <Icon name="link" :size="13" class="ports-stack-icon" />
                                     <h4 :id="'ops-ports-ingress-stack-' + nodeIndex + '-' + stackIndex" class="ports-stack-name mono">
-                                        {{ stack.stackName }}
+                                        {{ ingressStackLabel(stack.stackName) }}
                                     </h4>
                                 </div>
                                 <BaseBadge :tone="stack.running ? 'ok' : 'neutral'" dot>
@@ -188,8 +188,16 @@
                                         data-cy="ops-ports-ingress-entry"
                                     >
                                         <div class="ports-ingress-main">
-                                            <BaseBadge tone="neutral" mono>{{ row.entry.source }}</BaseBadge>
+                                            <BaseBadge
+                                                :tone="row.entry.source === 'gateway' ? 'accent' : 'neutral'"
+                                                :mono="row.entry.source !== 'gateway'"
+                                            >
+                                                {{ row.sourceLabel }}
+                                            </BaseBadge>
                                             <span class="ports-address mono">{{ row.entry.host }}</span>
+                                            <span v-if="row.contextLabel" class="ports-ingress-context" :title="row.routeTitle">
+                                                {{ row.contextLabel }}
+                                            </span>
                                             <BaseBadge v-if="row.conflict" tone="warn">
                                                 {{ t("ops.ports.duplicateHostBadge") }}
                                             </BaseBadge>
@@ -248,6 +256,8 @@ import {
     findIngressConflictsForEntry,
     findNodeIngressConflicts,
     formatHostIpLabel,
+    GATEWAY_ENDPOINT_STACK_NAME,
+    gatewayIngressContextKey,
     groupIngressByStack,
     groupInventoryByStack,
     ingressEntriesWithNodeId,
@@ -306,6 +316,9 @@ interface IngressRow {
     entry: PortIngressEntry;
     conflict: boolean;
     targets: IngressConflictTarget[];
+    sourceLabel: string;
+    contextLabel: string;
+    routeTitle?: string;
 }
 
 interface IngressServiceGroup {
@@ -352,11 +365,16 @@ function buildNodeView(node: OpsPortsNode, allNodes: readonly OpsPortsNode[]): N
             service: service.service,
             rows: service.entries.map((entry) => {
                 const targets = findIngressConflictsForEntry(entry, ingressConflicts).flatMap((conflict) => conflict.conflicts);
+                const contextKey = gatewayIngressContextKey(entry);
+                const routeTitle = entry.gatewayRouteId ? t("ops.ports.ingressGatewayRoute", { id: entry.gatewayRouteId }) : undefined;
                 return {
                     key: [entry.nodeId ?? "", entry.stackName, entry.service, entry.host, entry.source].join("|"),
                     entry,
                     conflict: targets.length > 0,
                     targets,
+                    sourceLabel: entry.source === "gateway" ? t("ops.ports.ingressSourceGateway") : entry.source,
+                    contextLabel: contextKey ? t(contextKey) : "",
+                    routeTitle,
                 };
             }),
         })),
@@ -386,6 +404,10 @@ const nodeViews = computed(() => {
 });
 
 const emptyNodeView: NodeView = { groups: [], stacks: 0, conflicts: 0, ingressGroups: [], ingressCount: 0 };
+
+function ingressStackLabel(stackName: string): string {
+    return stackName === GATEWAY_ENDPOINT_STACK_NAME ? t("ops.ports.ingressGatewayEndpointStack") : stackName;
+}
 
 function nodeViewFor(node: OpsPortsNode): NodeView {
     return nodeViews.value.get(node.nodeId) ?? emptyNodeView;
@@ -818,6 +840,12 @@ function showNodeNote(node: OpsPortsNode): boolean {
     gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
+}
+
+.ports-ingress-context {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
 }
 
 .ports-ingress-targets {

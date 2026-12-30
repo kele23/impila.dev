@@ -60,16 +60,31 @@ export interface PortConflict {
     suggestedPort?: string;
 }
 
-/** One ingress hostname declared by a compose service through proxy labels. */
+/** Where a public ingress hostname comes from. */
+export type PortIngressSource = "traefik" | "caddy" | "gateway";
+
+/**
+ * Synthetic stack name used for gateway endpoint (custom upstream) ingress rows:
+ * endpoint routes have no owning stack, and stack names cannot start with "(".
+ */
+export const GATEWAY_ENDPOINT_STACK_NAME = "(gateway)";
+
+/** One ingress hostname declared by a compose service or a managed gateway route. */
 export interface PortIngressEntry {
     stackName: string;
     service: string;
     /** Lower-case hostname without a trailing dot. */
     host: string;
-    source: "traefik" | "caddy";
+    source: PortIngressSource;
     running: boolean;
     /** Node that owns the stack (distinguishes same-named stacks on different nodes). */
     nodeId?: string;
+    /** Gateway route id, present when source is "gateway". */
+    gatewayRouteId?: string;
+    /** Gateway route role, present when source is "gateway". Backend routes are not public ingress. */
+    gatewayRouteRole?: "local" | "entry" | "backend";
+    /** Gateway route kind, present when source is "gateway". */
+    gatewayRouteKind?: "stack" | "endpoint";
 }
 
 export interface IngressConflictTarget {
@@ -88,7 +103,7 @@ export interface IngressConflict {
     nodeId?: string;
     service: string;
     host: string;
-    source: "traefik" | "caddy";
+    source: PortIngressSource;
     conflicts: IngressConflictTarget[];
 }
 
@@ -512,6 +527,14 @@ export function normalizeIngressHost(value: unknown): string {
     return value.trim().toLowerCase().replace(/\.$/, "");
 }
 
+/**
+ * True when an ingress entry represents public ingress. Gateway backend routes are
+ * internal (served only to paired entry gateways) and never participate as public ingress.
+ */
+export function isPublicIngressEntry(entry: Pick<PortIngressEntry, "source" | "gatewayRouteRole">): boolean {
+    return !(entry.source === "gateway" && entry.gatewayRouteRole === "backend");
+}
+
 /** True when an ingress conflict involves at least one running target stack. */
 export function hasActiveIngressConflict(conflicts: readonly IngressConflict[]): boolean {
     return conflicts.some((conflict) => conflict.conflicts.some((target) => target.running));
@@ -528,6 +551,9 @@ export function findIngressConflicts(
     options: { excludeStack?: string; excludeNodeId?: string } = {},
 ): IngressConflict[] {
     const targets = occupied.filter((entry) => {
+        if (!isPublicIngressEntry(entry)) {
+            return false;
+        }
         if (entry.nodeId !== undefined) {
             return true;
         }
@@ -538,6 +564,9 @@ export function findIngressConflicts(
     });
     const consolidated = new Map<string, IngressConflict>();
     for (const entry of source) {
+        if (!isPublicIngressEntry(entry)) {
+            continue;
+        }
         const host = normalizeIngressHost(entry.host);
         if (!host) {
             continue;

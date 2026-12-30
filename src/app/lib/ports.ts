@@ -28,12 +28,14 @@ export type {
     PortConflict,
     PortConflictTarget,
     PortIngressEntry,
+    PortIngressSource,
     PortInventoryEntry,
     PortInventoryWarning,
     PortProtocol,
     PortRemapEntry,
     PortRemapMap,
 } from "../../../common/ports";
+export { GATEWAY_ENDPOINT_STACK_NAME } from "../../../common/ports";
 
 /** Standard ceiling for port inventory and move preflight requests. */
 export const PORTS_REQUEST_TIMEOUT_MS = 180 * 1000;
@@ -290,8 +292,8 @@ export function portInventoryWarningLine(
     return warning.stackName ? formatStackLine(warning.stackName, warning.message) : warning.message;
 }
 
-function normalizeIngressSource(value: unknown): "traefik" | "caddy" | null {
-    return value === "traefik" || value === "caddy" ? value : null;
+function normalizeIngressSource(value: unknown): "traefik" | "caddy" | "gateway" | null {
+    return value === "traefik" || value === "caddy" || value === "gateway" ? value : null;
 }
 
 /** Normalize one proxy ingress hostname entry; null when required fields are unusable. */
@@ -312,7 +314,35 @@ export function normalizeIngressEntry(raw: unknown): PortIngressEntry | null {
     if (nodeId) {
         entry.nodeId = nodeId;
     }
+    if (source === "gateway") {
+        const gatewayRouteRole = record.gatewayRouteRole;
+        if (gatewayRouteRole === "backend") {
+            return null;
+        }
+        const gatewayRouteId = trimmedString(record.gatewayRouteId);
+        if (gatewayRouteId) {
+            entry.gatewayRouteId = gatewayRouteId;
+        }
+        if (gatewayRouteRole === "local" || gatewayRouteRole === "entry" || gatewayRouteRole === "backend") {
+            entry.gatewayRouteRole = gatewayRouteRole;
+        }
+        const gatewayRouteKind = record.gatewayRouteKind;
+        if (gatewayRouteKind === "stack" || gatewayRouteKind === "endpoint") {
+            entry.gatewayRouteKind = gatewayRouteKind;
+        }
+    }
     return entry;
+}
+
+/** i18n key describing the gateway route context of an ingress entry, or null for compose ingress. */
+export function gatewayIngressContextKey(entry: Pick<PortIngressEntry, "source" | "gatewayRouteRole" | "gatewayRouteKind">): string | null {
+    if (entry.source !== "gateway") {
+        return null;
+    }
+    if (entry.gatewayRouteKind === "endpoint") {
+        return "ops.ports.ingressGatewayEndpoint";
+    }
+    return entry.gatewayRouteRole === "entry" ? "ops.ports.ingressGatewayEntry" : "ops.ports.ingressGatewayLocal";
 }
 
 /** Normalize an array of ingress entries, skipping malformed rows. */

@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { GATEWAY_ENDPOINT_STACK_NAME } from "../../common/ports";
 import {
     extractIngressFromComposeConfig,
     extractIngressFromComposeText,
+    extractIngressFromGatewayRoutes,
     isValidIngressHost,
     parseCaddyLabelHosts,
     parseTraefikRuleHosts,
@@ -201,5 +203,166 @@ describe("ingress entry node identity", () => {
         expect(extractIngressFromComposeText(text, {}, { stackName: "web", nodeId: "node-b" })).toEqual([
             { stackName: "web", service: "app", host: "example.com", source: "caddy", running: false, nodeId: "node-b" },
         ]);
+    });
+});
+
+describe("gateway route ingress extraction", () => {
+    it("extracts public local/entry and endpoint hostname routes with route attribution", () => {
+        const rows = [
+            {
+                id: "route-local",
+                enabled: 1,
+                kind: "stack",
+                role: "local",
+                stack: "web",
+                service: "app",
+                ingress_mode: "hostname",
+                hostnames: JSON.stringify(["App.Example.com.", "www.example.com", "app.example.com"]),
+            },
+            {
+                id: "route-entry",
+                enabled: 0,
+                kind: "stack",
+                role: "entry",
+                stack: "remote",
+                service: "api",
+                ingress_mode: "hostname",
+                hostnames: '["remote.example.com"]',
+            },
+            {
+                id: "route-upstream",
+                enabled: 1,
+                kind: "endpoint",
+                role: "local",
+                stack: "",
+                service: "nas",
+                ingress_mode: "hostname",
+                hostnames: ["nas.example.com"],
+            },
+        ];
+        expect(extractIngressFromGatewayRoutes(rows, { nodeId: "node-a" })).toEqual([
+            {
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-local",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "stack",
+                nodeId: "node-a",
+            },
+            {
+                stackName: "web",
+                service: "app",
+                host: "www.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-local",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "stack",
+                nodeId: "node-a",
+            },
+            {
+                stackName: "remote",
+                service: "api",
+                host: "remote.example.com",
+                source: "gateway",
+                running: false,
+                gatewayRouteId: "route-entry",
+                gatewayRouteRole: "entry",
+                gatewayRouteKind: "stack",
+                nodeId: "node-a",
+            },
+            {
+                stackName: GATEWAY_ENDPOINT_STACK_NAME,
+                service: "nas",
+                host: "nas.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-upstream",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "endpoint",
+                nodeId: "node-a",
+            },
+        ]);
+    });
+
+    it("excludes backend and port routes and ignores malformed rows or hostnames", () => {
+        const rows = [
+            {
+                id: "route-backend",
+                enabled: true,
+                kind: "stack",
+                role: "backend",
+                stack: "web",
+                service: "db",
+                ingress_mode: "hostname",
+                hostnames: '["db.example.com"]',
+            },
+            {
+                id: "route-port",
+                enabled: true,
+                kind: "stack",
+                role: "local",
+                stack: "web",
+                service: "app",
+                ingress_mode: "port",
+                hostnames: "[]",
+            },
+            {
+                id: "route-missing-stack",
+                enabled: true,
+                kind: "stack",
+                role: "local",
+                stack: "",
+                service: "orphan",
+                ingress_mode: "hostname",
+                hostnames: '["orphan.example.com"]',
+            },
+            {
+                id: "",
+                enabled: true,
+                kind: "stack",
+                service: "nameless",
+                ingress_mode: "hostname",
+                hostnames: '["nameless.example.com"]',
+            },
+            {
+                id: "route-bad-json",
+                enabled: true,
+                kind: "stack",
+                stack: "web",
+                service: "app",
+                ingress_mode: "hostname",
+                hostnames: "[bad",
+            },
+            {
+                id: "route-bad-hosts",
+                enabled: true,
+                kind: "stack",
+                stack: "web",
+                service: "app",
+                ingress_mode: "hostname",
+                hostnames: ["bad host", 7],
+            },
+            null,
+        ];
+        expect(extractIngressFromGatewayRoutes(rows)).toEqual([
+            {
+                stackName: GATEWAY_ENDPOINT_STACK_NAME,
+                service: "orphan",
+                host: "orphan.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "route-missing-stack",
+                gatewayRouteRole: "local",
+                gatewayRouteKind: "stack",
+            },
+        ]);
+        expect(extractIngressFromGatewayRoutes(undefined)).toEqual([]);
+        expect(
+            extractIngressFromGatewayRoutes([{ id: "x", enabled: true, service: "s", ingress_mode: "hostname", hostnames: [] }]),
+        ).toEqual([]);
     });
 });

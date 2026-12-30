@@ -858,7 +858,29 @@ describe("drainNode", () => {
                     ports: {
                         nodeId: "node-b",
                         entries: [],
-                        ingress: [{ stackName: "existing", service: "proxy", host: "web.example.com", source: "traefik", running: true }],
+                        ingress: [
+                            { stackName: "existing", service: "proxy", host: "web.example.com", source: "traefik", running: true },
+                            {
+                                stackName: "gwroute",
+                                service: "app",
+                                host: "web.example.com",
+                                source: "gateway",
+                                running: true,
+                                gatewayRouteId: "route-1",
+                                gatewayRouteRole: "entry",
+                                gatewayRouteKind: "stack",
+                            },
+                            {
+                                stackName: "internal",
+                                service: "app",
+                                host: "web.example.com",
+                                source: "gateway",
+                                running: true,
+                                gatewayRouteId: "route-backend",
+                                gatewayRouteRole: "backend",
+                                gatewayRouteKind: "stack",
+                            },
+                        ],
                         warnings: [],
                     },
                 };
@@ -879,13 +901,17 @@ describe("drainNode", () => {
                 service: "app",
                 host: "web.example.com",
                 source: "traefik",
-                conflicts: [{ stackName: "existing", nodeId: "node-b", service: "proxy", host: "web.example.com", running: true }],
+                conflicts: [
+                    { stackName: "existing", nodeId: "node-b", service: "proxy", host: "web.example.com", running: true },
+                    { stackName: "gwroute", nodeId: "node-b", service: "app", host: "web.example.com", running: true },
+                ],
             },
         ]);
         expect(result.stacks[1]).toMatchObject({ stackName: "b", status: "planned", conflicts: [] });
         expect(result.stacks[1].ingressConflicts?.[0].conflicts).toEqual(
             expect.arrayContaining([
                 { stackName: "existing", nodeId: "node-b", service: "proxy", host: "web.example.com", running: true },
+                { stackName: "gwroute", nodeId: "node-b", service: "app", host: "web.example.com", running: true },
                 { stackName: "a", nodeId: "local", service: "app", host: "web.example.com", running: true },
             ]),
         );

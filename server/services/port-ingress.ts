@@ -1,5 +1,6 @@
 import { parseDocument } from "yaml";
-import { normalizeIngressHost, type PortIngressEntry } from "../../common/ports";
+import { isGatewayRouteRole, type GatewayRouteKind, type GatewayRouteRole } from "../../common/gateway";
+import { GATEWAY_ENDPOINT_STACK_NAME, normalizeIngressHost, type PortIngressEntry } from "../../common/ports";
 
 const MAX_INGRESS_SERVICES = 2048;
 const MAX_LABELS_PER_SERVICE = 4096;
@@ -299,4 +300,89 @@ export function extractIngressFromComposeText(
         return [];
     }
     return extractIngressFromServices(value.services, options, (text) => expandComposeLabelValue(text, env));
+}
+
+/**
+ * Extract public ingress entries from managed gateway route rows. Only hostname
+ * routes with role "local" or "entry" are public: backend routes have no public
+ * listener and are skipped so they never produce false public conflicts. A disabled
+ * route keeps its reserved hostnames with running: false. Endpoint routes (custom
+ * upstreams) have no stack and are grouped under GATEWAY_ENDPOINT_STACK_NAME.
+ */
+export function extractIngressFromGatewayRoutes(rows: unknown, options: { nodeId?: string } = {}): PortIngressEntry[] {
+    if (!Array.isArray(rows)) {
+        return [];
+    }
+    const entries: PortIngressEntry[] = [];
+    const seen = new Set<string>();
+    for (const raw of rows) {
+        if (!isPlainObject(raw)) {
+            continue;
+        }
+        const id = typeof raw.id === "string" ? raw.id.trim() : "";
+        if (id.length === 0 || id.length > 256) {
+            continue;
+        }
+        const role: GatewayRouteRole = isGatewayRouteRole(raw.role) ? raw.role : "local";
+        if (role === "backend") {
+            continue;
+        }
+        if (raw.ingress_mode !== "hostname") {
+            continue;
+        }
+        const kind: GatewayRouteKind = raw.kind === "endpoint" ? "endpoint" : "stack";
+        const service = typeof raw.service === "string" ? raw.service.trim() : "";
+        if (service.length === 0 || service.length > 256) {
+            continue;
+        }
+        const rawStack = typeof raw.stack === "string" ? raw.stack.trim() : "";
+        const stackName = kind === "endpoint" || rawStack.length === 0 ? GATEWAY_ENDPOINT_STACK_NAME : rawStack;
+        if (stackName.length > 256) {
+            continue;
+        }
+        let hostnames: unknown = raw.hostnames;
+        if (typeof hostnames === "string") {
+            try {
+                hostnames = JSON.parse(hostnames);
+            } catch {
+                hostnames = [];
+            }
+        }
+        if (!Array.isArray(hostnames)) {
+            continue;
+        }
+        // Stored SQLite rows carry enabled as 0/1 (mapped to booleans by
+        // gatewayRouteFromRow); accept both forms so inventory rows read directly
+        // from the repository report the right running/declared state.
+        const running = raw.enabled === true || raw.enabled === 1;
+        for (const rawHost of hostnames) {
+            if (typeof rawHost !== "string") {
+                continue;
+            }
+            const host = normalizeIngressHost(rawHost);
+            if (!isValidIngressHost(host)) {
+                continue;
+            }
+            const key = (options.nodeId ?? "") + "\u0000" + stackName + "\u0000" + service + "\u0000" + host + "\u0000" + id;
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+            const entry: PortIngressEntry = {
+                stackName,
+                service,
+                host,
+                source: "gateway",
+                running,
+                gatewayRouteId: id,
+                gatewayRouteRole: role,
+                gatewayRouteKind: kind,
+            };
+            if (options.nodeId !== undefined && options.nodeId.length > 0) {
+                entry.nodeId = options.nodeId;
+            }
+            entries.push(entry);
+        }
+    }
+    return entries;
 }
