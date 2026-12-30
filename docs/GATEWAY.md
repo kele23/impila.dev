@@ -299,16 +299,40 @@ TLS is configured per route:
   local node plus online store members; `shared` is true when more than one node
   holds a copy. Overview `warnings` add `certificate-expiring` (expires within 7
   days) and `certificate-expired`.
-- **Security and limitations.** Store values, including leaf private keys and ACME
-  account keys, live unencrypted in Impila's SQLite database under the data
-  directory and replicate over the existing encrypted peer tunnel. Leaf private keys
-  necessarily exist on every member gateway; revoking a peer does not retract keys
-  already replicated; reissue affected certificates after a security incident.
-  `rw_test_*` keys stay forbidden. DNS-01 provider modules are not included (HTTP-01
-  / TLS-ALPN or static certificates only), DNS records are not managed by Impila,
-  and HSTS / trusted-proxy configuration is not emitted yet. The bearer token is
-  only as protected as the read-only `caddy.json` mount and the data directory
-  permissions.
+- **Encryption at rest.** `cert_store.value` is encrypted with AES-256-GCM (12-byte
+  random nonce per write, 16-byte auth tag; versioned binary envelope `IMPILACS` +
+  version `1` + nonce + ciphertext + tag, AAD bound to the record key). The 32-byte
+  key lives outside SQLite at `<dataDir>/gateway-certstore.key`, mode `0600`,
+  created atomically on first use (owner-only; never logged). Values are decrypted
+  on read and for the overview inventory; peers and the internal gateway API keep
+  exchanging plaintext values inside the existing encrypted peer tunnel / bearer
+  API, and each node encrypts locally with its own key before persisting. Tombstones
+  remain empty/unencrypted; versions, writers, locks, ACLs and pruning semantics are
+  unchanged. Legacy plaintext rows are re-encrypted on startup and lazily on first
+  read with their version/writer/updated_at preserved. Corrupt or undecryptable
+  rows are skipped with a value-free warning so reads and the overview do not crash.
+  If the key file is missing while encrypted rows exist, Impila does **not** generate
+  a replacement: non-gateway startup continues, certificate-store operations fail
+  closed with a clear error (internal API `503 store_unavailable`), and the key file
+  must be restored from backup. If no encrypted rows exist, the key is created on
+  first use.
+- **Backups and recovery.** Any backup of the Impila data directory (or SQLite
+  database) must include `<dataDir>/gateway-certstore.key` alongside `dockge.db`; a
+  database backup without the key cannot decrypt `cert_store` values. Protect the
+  key file as a secret and restore it at the same path. Losing the key means losing
+  the stored ACME/static keys, so re-provision or reissue affected certificates.
+- **Security and limitations.** Leaf private keys necessarily exist on every member
+  gateway; revoking a peer does not retract keys already replicated; reissue affected
+  certificates after a security incident. The key file sits on the same host and
+  filesystem as the SQLite database: host root or anyone who can read the data
+  directory can read both the database and the key, so `0600` only isolates other
+  OS users and at-rest protection ends once the host/key is compromised. Gateway
+  containers still receive leaf private keys (rendered into `caddy.json` / static
+  cert mounts) as before. The bearer token is only as protected as the read-only
+  `caddy.json` mount and the data directory permissions. `rw_test_*` keys stay
+  forbidden. DNS-01 provider modules are not included (HTTP-01 / TLS-ALPN or static
+  certificates only), DNS records are not managed by Impila, and HSTS /
+  trusted-proxy configuration is not emitted yet.
 
 ## Limits in v1
 

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,12 +11,16 @@ import {
     buildCertStoreAclContext,
     buildCertificateInventory,
     certificateExpiryWarnings,
+    CERT_STORE_KEY_BYTES,
+    CERT_STORE_KEY_FILE_MODE,
     CertStoreLockedError,
     CertStoreLockLostError,
     CertStoreService,
+    certStoreKeyFilePath,
     certStoreKeyAllowed,
     certStoreListKeyAllowed,
     certStoreListPrefixAllowed,
+    hasCertStoreEncryptionMagic,
     isValidCertLockName,
     isValidCertStoreKey,
     normalizeCertStorePrefix,
@@ -100,6 +104,7 @@ function peerRow(nodeId: string): PeerRow {
 
 interface FakeNode {
     id: string;
+    dir: string;
     db: Database;
     storeRepo: CertStoreRepository;
     lockRepo: CertLockRepository;
@@ -180,6 +185,7 @@ class FakeCluster {
         const lockRepo = new CertLockRepository(db);
         const node = {
             id,
+            dir,
             db,
             storeRepo,
             lockRepo,
@@ -192,6 +198,7 @@ class FakeCluster {
         node.service = new CertStoreService({
             storeRepo,
             lockRepo,
+            dataDir: dir,
             nodeId: id,
             peers: {
                 list: () =>
@@ -815,6 +822,207 @@ describe("certificate inventory", () => {
                 expect.objectContaining({ code: "certificate-expired" }),
             ]);
             expect(certificateExpiryWarnings(shortInventory, notAfterMs - 30 * 86400000)).toEqual([]);
+        } finally {
+            cluster.dispose();
+        }
+    });
+});
+
+function storedRowBytes(node: FakeNode, key: string): Buffer {
+    const row = node.db.get<{ value: Uint8Array }>("SELECT value FROM cert_store WHERE key = ?", [key]);
+    if (!row) {
+        throw new Error("missing cert_store row for " + key);
+    }
+    return Buffer.from(row.value);
+}
+
+function storedDatabaseBytes(node: FakeNode): Buffer {
+    const chunks: Buffer[] = [];
+    for (const file of [node.db.sqlitePath, node.db.sqlitePath + "-wal"]) {
+        if (existsSync(file)) {
+            chunks.push(readFileSync(file));
+        }
+    }
+    return Buffer.concat(chunks);
+}
+
+describe("certificate store encryption at rest", () => {
+    it("stores encrypted values in SQLite, creates a 0600 key file, loads/deletes, and keeps inventory parsing", async () => {
+        const { cluster, node, service } = singleService();
+        try {
+            const keyPath = certStoreKeyFilePath(node.dir);
+            expect(existsSync(keyPath)).toBe(false);
+
+            const cert = makeCert(["app.example.com"]);
+            await service.saveStaticCertificate("route-1", cert.certificatePem, cert.privateKeyPem);
+
+            expect(existsSync(keyPath)).toBe(true);
+            expect(statSync(keyPath).mode & 0o777).toBe(CERT_STORE_KEY_FILE_MODE);
+            expect(readFileSync(keyPath).byteLength).toBe(CERT_STORE_KEY_BYTES);
+
+            const privateKeyKey = staticCertificateStoreKeys("route-1").privateKeyKey;
+            const stored = storedRowBytes(node, privateKeyKey);
+            expect(hasCertStoreEncryptionMagic(stored)).toBe(true);
+            expect(stored.includes(Buffer.from("BEGIN PRIVATE KEY"))).toBe(false);
+            expect(stored.includes(Buffer.from(cert.privateKeyPem))).toBe(false);
+            const databaseBytes = storedDatabaseBytes(node);
+            expect(databaseBytes.includes(Buffer.from("BEGIN PRIVATE KEY"))).toBe(false);
+            expect(databaseBytes.includes(Buffer.from(cert.privateKeyPem))).toBe(false);
+
+            const loaded = await service.loadStaticCertificate("route-1");
+            expect(loaded).toEqual({ certificatePem: cert.certificatePem, privateKeyPem: cert.privateKeyPem });
+            expect(await service.stat(privateKeyKey)).toMatchObject({
+                size: Buffer.byteLength(cert.privateKeyPem),
+                isTerminal: true,
+            });
+            expect(service.getInventory()).toEqual([expect.objectContaining({ source: "static", hostnames: ["app.example.com"] })]);
+
+            await service.deleteStaticCertificates("route-1");
+            expect(await service.loadStaticCertificate("route-1")).toBeNull();
+            const tombstone = node.storeRepo.get(privateKeyKey);
+            expect(tombstone?.tombstone).toBe(1);
+            expect(tombstone?.value.byteLength).toBe(0);
+        } finally {
+            cluster.dispose();
+        }
+    });
+
+    it("replicates plaintext over the peer wire format and encrypts with each node's own key", async () => {
+        const cluster = new FakeCluster();
+        try {
+            const a = cluster.addNode("node-a");
+            const b = cluster.addNode("node-b");
+            cluster.connectAll();
+            const key = "acme/issuer/users/alice/private.key";
+            const secret = "-----BEGIN PRIVATE KEY-----\nsecret-key-material\n-----END PRIVATE KEY-----\n";
+            await a.service.store(key, Buffer.from(secret));
+
+            const wire = a.service.getForPeer(key);
+            expect(wire.ok).toBe(true);
+            expect(wire.found).toBe(true);
+            expect(wire.entry?.value).toBe(Buffer.from(secret).toString("base64url"));
+            expect((await b.service.load(key))?.toString()).toBe(secret);
+
+            const aStored = storedRowBytes(a, key);
+            const bStored = storedRowBytes(b, key);
+            expect(hasCertStoreEncryptionMagic(aStored)).toBe(true);
+            expect(hasCertStoreEncryptionMagic(bStored)).toBe(true);
+            expect(aStored.includes(Buffer.from(secret))).toBe(false);
+            expect(bStored.includes(Buffer.from(secret))).toBe(false);
+            expect(aStored.equals(bStored)).toBe(false);
+            expect(readFileSync(certStoreKeyFilePath(a.dir)).equals(readFileSync(certStoreKeyFilePath(b.dir)))).toBe(false);
+        } finally {
+            cluster.dispose();
+        }
+    });
+
+    it("migrates legacy plaintext rows on startup and on read while preserving version/writer/timestamp", async () => {
+        const cluster = new FakeCluster();
+        try {
+            const node = cluster.addNode("node-a");
+            const startupKey = "acme/issuer/legacy/startup";
+            node.storeRepo.upsert({
+                key: startupKey,
+                value: Buffer.from("legacy-startup-secret"),
+                version: 42,
+                writer: "node-old",
+                updatedAt: 1234,
+                tombstone: false,
+            });
+            node.service.start();
+            node.service.stop();
+            const startupRow = node.storeRepo.get(startupKey);
+            expect(startupRow).toBeDefined();
+            const startupStored = storedRowBytes(node, startupKey);
+            expect(hasCertStoreEncryptionMagic(startupStored)).toBe(true);
+            expect(startupStored.includes(Buffer.from("legacy-startup-secret"))).toBe(false);
+            expect(startupRow).toMatchObject({ version: 42, writer: "node-old", updated_at: 1234, tombstone: 0 });
+            expect((await node.service.load(startupKey))?.toString()).toBe("legacy-startup-secret");
+
+            const lazyKey = "acme/issuer/legacy/lazy";
+            node.storeRepo.upsert({
+                key: lazyKey,
+                value: Buffer.from("legacy-lazy-secret"),
+                version: 7,
+                writer: "node-lazy",
+                updatedAt: 5678,
+                tombstone: false,
+            });
+            expect((await node.service.load(lazyKey))?.toString()).toBe("legacy-lazy-secret");
+            const lazyStored = storedRowBytes(node, lazyKey);
+            expect(hasCertStoreEncryptionMagic(lazyStored)).toBe(true);
+            expect(lazyStored.includes(Buffer.from("legacy-lazy-secret"))).toBe(false);
+            expect(node.storeRepo.get(lazyKey)).toMatchObject({ version: 7, writer: "node-lazy", updated_at: 5678, tombstone: 0 });
+        } finally {
+            cluster.dispose();
+        }
+    });
+
+    it("skips corrupt or undecryptable rows without crashing reads or inventory", async () => {
+        const cluster = new FakeCluster();
+        try {
+            const node = cluster.addNode("node-a");
+            const key = "certificates/issuer/app.example.com/app.example.com.crt";
+            await node.service.store(key, Buffer.from("ciphertext-source"));
+            const row = node.storeRepo.get(key);
+            if (!row) {
+                throw new Error("missing row");
+            }
+            const tampered = Buffer.from(row.value);
+            tampered[tampered.length - 1] = tampered[tampered.length - 1] ^ 0xff;
+            node.storeRepo.upsert({
+                key,
+                value: tampered,
+                version: row.version,
+                writer: row.writer,
+                updatedAt: row.updated_at,
+                tombstone: false,
+            });
+
+            expect(await node.service.load(key)).toBeNull();
+            expect(await node.service.stat(key)).toBeNull();
+            expect(() => node.service.getInventory()).not.toThrow();
+            expect(node.service.getInventory()).toEqual([]);
+        } finally {
+            cluster.dispose();
+        }
+    });
+
+    it("fails closed when the key file is missing while encrypted rows exist, keeps locks working, and recovers when restored", async () => {
+        const { cluster, node, service } = singleService();
+        try {
+            const key = "acme/issuer/users/alice/private.key";
+            const secret = "missing-key-secret";
+            await service.store(key, Buffer.from(secret));
+            const keyPath = certStoreKeyFilePath(node.dir);
+            const savedKey = readFileSync(keyPath);
+            const encryptedBefore = storedRowBytes(node, key);
+            rmSync(keyPath);
+
+            const restarted = new CertStoreService({
+                storeRepo: node.storeRepo,
+                lockRepo: node.lockRepo,
+                dataDir: node.dir,
+                nodeId: "node-a",
+            });
+            expect(() => restarted.start()).not.toThrow();
+            restarted.stop();
+            expect(existsSync(keyPath)).toBe(false);
+            await expect(restarted.load(key)).rejects.toThrow(/key file is missing/i);
+            await expect(restarted.store("acme/issuer/new/key", Buffer.from("new"))).rejects.toThrow(/key file is missing/i);
+            expect(existsSync(keyPath)).toBe(false);
+            expect(storedRowBytes(node, key).equals(encryptedBefore)).toBe(true);
+            expect(restarted.getInventory()).toEqual([]);
+
+            expect(await restarted.acquireLock("issue_lock", 1000)).toEqual({ ttlMs: 1000 });
+            expect(await restarted.renewLock("issue_lock", 1000)).toEqual({ ttlMs: 1000 });
+            await restarted.releaseLock("issue_lock");
+            expect(node.lockRepo.get("issue_lock")).toBeUndefined();
+
+            writeFileSync(keyPath, savedKey, { mode: CERT_STORE_KEY_FILE_MODE });
+            expect((await restarted.load(key))?.toString()).toBe(secret);
+            await restarted.store("acme/issuer/new/key", Buffer.from("new"));
+            expect((await restarted.load("acme/issuer/new/key"))?.toString()).toBe("new");
         } finally {
             cluster.dispose();
         }

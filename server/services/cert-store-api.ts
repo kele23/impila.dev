@@ -7,6 +7,7 @@ import {
     isValidCertStoreKey,
     CertStoreLockLostError,
     CertStoreLockedError,
+    CertStoreEncryptionError,
     CertStoreValidationError,
     type CertStoreAclContext,
     type CertStoreService,
@@ -191,6 +192,10 @@ async function dispatch(body: Record<string, unknown>, deps: CertStoreApiDeps): 
         }
         if (error instanceof CertStoreLockLostError) {
             return errorResponse(409, "lost");
+        }
+        if (error instanceof CertStoreEncryptionError) {
+            log.warn("certstore", "Certificate store unavailable: " + error.message);
+            return errorResponse(503, "store_unavailable");
         }
         if (error instanceof CertStoreValidationError) {
             return errorResponse(400, "bad_request");

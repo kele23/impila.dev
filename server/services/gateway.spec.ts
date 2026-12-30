@@ -347,6 +347,7 @@ function createHarness(
     const certStore = new CertStoreService({
         storeRepo: new CertStoreRepository(db),
         lockRepo: new CertLockRepository(db),
+        dataDir: root,
         nodeId: () => identity.getLocalInfo().nodeId,
     });
     const settingsFake = new FakeSettings();
