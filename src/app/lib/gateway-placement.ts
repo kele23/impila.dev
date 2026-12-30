@@ -158,6 +158,7 @@ export interface GatewayPlacementPreviewRes extends BaseRes {
 export interface GatewayPlacementExecuteRes extends BaseRes {
     code?: string;
     reasons?: PlacementRefusalReason[];
+    rollback?: string;
     stackName?: string;
     source?: { nodeId: string; name: string };
     target?: { nodeId: string; name: string; score: number; rank: number };
@@ -204,6 +205,13 @@ export interface PlacementHealthRow {
     service: string;
     replicas: number | null;
     alternativeHealthyTargets: number | null;
+}
+
+export interface PlacementErrorView {
+    titleKey: string;
+    rollback: string | null;
+    reasons: PlacementRefusalReason[];
+    auditRunId: number | null;
 }
 
 export interface PlacementRunDetailSummary {
@@ -648,6 +656,41 @@ export function formatPlacementScore(score: number | null): string {
         return "—";
     }
     return score.toFixed(3);
+}
+
+/**
+ * View model for a failed/refused placement execute reply. Refusals and busy errors
+ * never ran a move and therefore never show a rollback; failed moves prefer the
+ * server-provided rollback summary and only fall back to message classification for
+ * older servers. The audit run id is surfaced for every execute outcome when present.
+ */
+export function placementErrorView(res: GatewayPlacementErrorRes): PlacementErrorView {
+    const code = typeof res.code === "string" ? res.code : "";
+    const titleKey =
+        code === "placement-refused"
+            ? "ops.placement.executeRefusedTitle"
+            : code === "busy"
+              ? "ops.placement.executeBusyTitle"
+              : "ops.placement.executeFailedTitle";
+    let rollback: string | null = null;
+    if (code === "placement-failed") {
+        if (typeof res.rollback === "string" && res.rollback.length > 0) {
+            rollback = res.rollback;
+        } else if (typeof res.msg === "string" && res.msg.length > 0) {
+            rollback = placementRollbackFromMessage(res.msg);
+        }
+    }
+    return {
+        titleKey,
+        rollback,
+        reasons: Array.isArray(res.reasons) ? res.reasons : [],
+        auditRunId: typeof res.auditRunId === "number" ? res.auditRunId : null,
+    };
+}
+
+/** Settings save is blocked while another save or placement execution is running. */
+export function placementFormBusy(state: { disabled: boolean; saving: boolean; executing: boolean }): boolean {
+    return state.disabled || state.saving || state.executing;
 }
 
 /** Mirror the server's rollback summary classification for move/placement errors. */

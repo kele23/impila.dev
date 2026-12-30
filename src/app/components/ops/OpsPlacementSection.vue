@@ -200,7 +200,14 @@
                     </span>
                 </div>
             </template>
-            <PlacementExecutionNotice :result="executeResult" :error="executeError" :reasons="executeReasons" :rollback="executeRollback" />
+            <PlacementExecutionNotice
+                :result="executeResult"
+                :error="executeError"
+                :error-title-key="executeErrorTitleKey"
+                :reasons="executeReasons"
+                :rollback="executeRollback"
+                :audit-run-id="executeAuditRunId"
+            />
         </BaseCard>
 
         <BaseCard v-else padding="md" data-cy="ops-placement-remote-note">
@@ -313,7 +320,8 @@ import {
     PLACEMENT_RUN_KIND,
     executeGatewayPlacement,
     placementConfigToForm,
-    placementRollbackFromMessage,
+    placementErrorView,
+    placementFormBusy,
     placementRollbackKey,
     placementRunDetailSummary,
     previewGatewayPlacement,
@@ -352,10 +360,11 @@ const localSelected = computed(() => props.endpoint === "");
 const form = ref<PlacementFormValues>(placementConfigToForm(props.config.placement));
 const showErrors = ref(false);
 const saving = ref(false);
+const executing = ref(false);
 const saveError = ref("");
 
 const validation = computed(() => validatePlacementForm(form.value));
-const busy = computed(() => props.disabled || saving.value);
+const busy = computed(() => placementFormBusy({ disabled: props.disabled, saving: saving.value, executing: executing.value }));
 
 watch(
     () => props.config,
@@ -385,8 +394,10 @@ function clearPlan(): void {
     plan.value = null;
     executeResult.value = null;
     executeError.value = "";
+    executeErrorTitleKey.value = "ops.placement.executeFailedTitle";
     executeReasons.value = [];
     executeRollback.value = null;
+    executeAuditRunId.value = null;
 }
 
 async function save(): Promise<void> {
@@ -469,8 +480,10 @@ async function runPreview(): Promise<void> {
     previewError.value = "";
     executeResult.value = null;
     executeError.value = "";
+    executeErrorTitleKey.value = "ops.placement.executeFailedTitle";
     executeReasons.value = [];
     executeRollback.value = null;
+    executeAuditRunId.value = null;
     const res = await previewGatewayPlacement(stackName);
     if (request !== previewRequest) {
         return;
@@ -484,11 +497,12 @@ async function runPreview(): Promise<void> {
     plan.value = res.placement;
 }
 
-const executing = ref(false);
 const executeResult = ref<GatewayPlacementExecuteRes | null>(null);
 const executeError = ref("");
+const executeErrorTitleKey = ref("ops.placement.executeFailedTitle");
 const executeReasons = ref<PlacementRefusalReason[]>([]);
 const executeRollback = ref<string | null>(null);
+const executeAuditRunId = ref<number | null>(null);
 
 async function confirmExecute(): Promise<void> {
     if (executing.value || previewLoading.value || !plan.value || !plan.value.executable || !plan.value.selected) {
@@ -512,8 +526,10 @@ async function confirmExecute(): Promise<void> {
     executing.value = true;
     executeResult.value = null;
     executeError.value = "";
+    executeErrorTitleKey.value = "ops.placement.executeFailedTitle";
     executeReasons.value = [];
     executeRollback.value = null;
+    executeAuditRunId.value = null;
     const res = await executeGatewayPlacement(stackName);
     executing.value = false;
     void loadHistory();
@@ -524,9 +540,12 @@ async function confirmExecute(): Promise<void> {
         void loadStacks();
         return;
     }
+    const view = placementErrorView(res);
     executeError.value = res.code === "busy" ? t("ops.placement.errors.busy") : errorText(res, "ops.placement.errors.executeFailed");
-    executeReasons.value = Array.isArray(res.reasons) ? res.reasons : [];
-    executeRollback.value = typeof res.msg === "string" && res.msg.length > 0 ? placementRollbackFromMessage(res.msg) : null;
+    executeErrorTitleKey.value = view.titleKey;
+    executeReasons.value = view.reasons;
+    executeRollback.value = view.rollback;
+    executeAuditRunId.value = view.auditRunId;
 }
 
 const runs = ref<OpsRun[]>([]);

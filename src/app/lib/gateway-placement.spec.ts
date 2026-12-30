@@ -15,6 +15,8 @@ import {
     formatPlacementScore,
     normalizePlacementPlan,
     placementConfigToForm,
+    placementErrorView,
+    placementFormBusy,
     placementHealthRows,
     placementMetricLabelKey,
     placementPreviewSummary,
@@ -173,6 +175,23 @@ describe("placement RPC wrappers", () => {
         emitTopAck.mockResolvedValueOnce({ ok: false, msg: "Placement is disabled", code: "placement-disabled", reasons });
         const preview = await previewGatewayPlacement("web");
         expect(preview).toMatchObject({ ok: false, msg: "Placement is disabled", code: "placement-disabled", reasons });
+
+        emitTopAck.mockResolvedValueOnce({
+            ok: false,
+            msg: "Move failed. The source stack was restored.",
+            code: "placement-failed",
+            rollback: "restored",
+            auditRunId: 5,
+            reasons: reasons,
+        });
+        const failed = await executeGatewayPlacement("web");
+        expect(failed).toMatchObject({
+            ok: false,
+            code: "placement-failed",
+            rollback: "restored",
+            auditRunId: 5,
+            reasons,
+        });
 
         emitTopAck.mockResolvedValueOnce({ ok: false, msg: "Another placement is in progress", code: "busy" });
         const execute = await executeGatewayPlacement("web");
@@ -508,6 +527,68 @@ describe("placement plan normalization and rendering helpers", () => {
     });
 });
 
+describe("placement error view", () => {
+    it("classifies failed moves and prefers the server-provided rollback", () => {
+        const reasons = [{ code: "placement-failed", message: "Move failed" }];
+        expect(
+            placementErrorView({
+                ok: false,
+                code: "placement-failed",
+                msg: "Move failed. The source stack was restored.",
+                rollback: "uncertain",
+                auditRunId: 5,
+                reasons,
+            }),
+        ).toEqual({
+            titleKey: "ops.placement.executeFailedTitle",
+            rollback: "uncertain",
+            reasons,
+            auditRunId: 5,
+        });
+    });
+
+    it("falls back to message classification only for failed moves without a server rollback", () => {
+        expect(placementErrorView({ ok: false, code: "placement-failed", msg: "Move failed. Rollback also failed: boom" })).toMatchObject({
+            titleKey: "ops.placement.executeFailedTitle",
+            rollback: "rollback-failed",
+            reasons: [],
+            auditRunId: null,
+        });
+    });
+
+    it("never shows a rollback for refusals, busy or non-move errors and gives them their own titles", () => {
+        const reasons = [{ code: "placement-disabled", message: "Placement is disabled" }];
+        expect(
+            placementErrorView({
+                ok: false,
+                code: "placement-refused",
+                msg: "Placement refused. The source stack was restored.",
+                reasons,
+                auditRunId: 8,
+            }),
+        ).toEqual({
+            titleKey: "ops.placement.executeRefusedTitle",
+            rollback: null,
+            reasons,
+            auditRunId: 8,
+        });
+        expect(placementErrorView({ ok: false, code: "busy", msg: "Another placement is in progress" })).toEqual({
+            titleKey: "ops.placement.executeBusyTitle",
+            rollback: null,
+            reasons: [],
+            auditRunId: null,
+        });
+        expect(placementErrorView({ ok: false, msg: "Validation failed. The source stack was restored." }).rollback).toBeNull();
+    });
+
+    it("blocks settings save while another save or execution is running", () => {
+        expect(placementFormBusy({ disabled: false, saving: false, executing: false })).toBe(false);
+        expect(placementFormBusy({ disabled: false, saving: false, executing: true })).toBe(true);
+        expect(placementFormBusy({ disabled: false, saving: true, executing: false })).toBe(true);
+        expect(placementFormBusy({ disabled: true, saving: false, executing: false })).toBe(true);
+    });
+});
+
 describe("placement i18n coverage", () => {
     const en = JSON.parse(readFileSync(new URL("../../lang/en.json", import.meta.url), "utf8")) as Record<string, unknown>;
 
@@ -576,6 +657,8 @@ describe("placement i18n coverage", () => {
             "ops.placement.executeSuccessMove",
             "ops.placement.executeSucceeded",
             "ops.placement.executeFailedTitle",
+            "ops.placement.executeRefusedTitle",
+            "ops.placement.executeBusyTitle",
             "ops.placement.auditRun",
             "ops.placement.selectedTarget",
             "ops.placement.noTarget",

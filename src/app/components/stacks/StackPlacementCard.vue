@@ -58,7 +58,14 @@
                     </span>
                 </div>
             </template>
-            <PlacementExecutionNotice :result="executeResult" :error="executeError" :reasons="executeReasons" :rollback="executeRollback" />
+            <PlacementExecutionNotice
+                :result="executeResult"
+                :error="executeError"
+                :error-title-key="executeErrorTitleKey"
+                :reasons="executeReasons"
+                :rollback="executeRollback"
+                :audit-run-id="executeAuditRunId"
+            />
         </BaseCard>
     </div>
 </template>
@@ -73,7 +80,7 @@ import Icon from "../ui/Icon.vue";
 import PlacementExecutionNotice from "../ops/PlacementExecutionNotice.vue";
 import PlacementPlanDetails from "../ops/PlacementPlanDetails.vue";
 import { translateMessage, useI18n } from "../../lib/i18n";
-import { executeGatewayPlacement, placementRollbackFromMessage, previewGatewayPlacement } from "../../lib/gateway-placement";
+import { executeGatewayPlacement, placementErrorView, previewGatewayPlacement } from "../../lib/gateway-placement";
 import type { GatewayPlacementExecuteRes, GatewayPlacementPlan, PlacementRefusalReason } from "../../lib/gateway-placement";
 import { connection } from "../../lib/socket";
 import { confirm } from "../../stores/confirm";
@@ -98,8 +105,10 @@ let previewRequest = 0;
 const executing = ref(false);
 const executeResult = ref<GatewayPlacementExecuteRes | null>(null);
 const executeError = ref("");
+const executeErrorTitleKey = ref("ops.placement.executeFailedTitle");
 const executeReasons = ref<PlacementRefusalReason[]>([]);
 const executeRollback = ref<string | null>(null);
+const executeAuditRunId = ref<number | null>(null);
 
 function errorText(res: { msg?: string; msgi18n?: boolean }, fallbackKey: string): string {
     return translateMessage(res.msg, res.msgi18n === true) || t(fallbackKey);
@@ -112,8 +121,10 @@ function clearPlan(): void {
     plan.value = null;
     executeResult.value = null;
     executeError.value = "";
+    executeErrorTitleKey.value = "ops.placement.executeFailedTitle";
     executeReasons.value = [];
     executeRollback.value = null;
+    executeAuditRunId.value = null;
 }
 
 async function runPreview(): Promise<void> {
@@ -157,8 +168,10 @@ async function confirmExecute(): Promise<void> {
     executing.value = true;
     executeResult.value = null;
     executeError.value = "";
+    executeErrorTitleKey.value = "ops.placement.executeFailedTitle";
     executeReasons.value = [];
     executeRollback.value = null;
+    executeAuditRunId.value = null;
     const res = await executeGatewayPlacement(props.stackName);
     executing.value = false;
     if (res.ok && res.stackName) {
@@ -168,10 +181,12 @@ async function confirmExecute(): Promise<void> {
         emit("placed");
         return;
     }
+    const view = placementErrorView(res);
     executeError.value = res.code === "busy" ? t("ops.placement.errors.busy") : errorText(res, "ops.placement.errors.executeFailed");
-    executeReasons.value = Array.isArray(res.reasons) ? res.reasons : [];
-    executeRollback.value = typeof res.msg === "string" && res.msg.length > 0 ? placementRollbackFromMessage(res.msg) : null;
-    emit("placed");
+    executeErrorTitleKey.value = view.titleKey;
+    executeReasons.value = view.reasons;
+    executeRollback.value = view.rollback;
+    executeAuditRunId.value = view.auditRunId;
 }
 
 watch(

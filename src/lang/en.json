@@ -2373,6 +2373,8 @@
             "executeSuccessMove": "Move mode: {mode}",
             "executeSucceeded": "Placement of {stack} completed.",
             "executeFailedTitle": "Placement failed",
+            "executeRefusedTitle": "Placement refused",
+            "executeBusyTitle": "Placement already in progress",
             "auditRun": "Audit run #{id}",
             "selectedTarget": "Selected destination: {name} ({node}) · rank {rank}, score {score}",
             "noTarget": "No eligible destination",

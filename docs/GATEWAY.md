@@ -805,12 +805,15 @@ admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
   result (stack marker, per-service marker and eligibility, guard reasons, live
   replicas and alternative healthy targets), route impact (gateway-aware flag,
   retracted/announced flags, per-route role/ingress/moved), warnings, and every
-  candidate ordered by rank then score with exclusion reasons, threshold facts
-  (value/limit/pass-fail), port/ingress conflict counts and warnings. Execute is
-  enabled only for an executable plan; concurrent executions surface the server
-  `busy` error. Success shows the destination, rank/score, move mode and audit run
-  id; failures show the server error plus a rollback summary derived from the error
-  (`restored`, `rollback-failed`, `uncertain` or `reported-in-error`).
+  candidate with eligible candidates first by rank and excluded candidates
+  alphabetically, each with exclusion reasons, threshold facts (value/limit/pass-fail),
+  port/ingress conflict counts and warnings. Execute is enabled only for an executable
+  plan; concurrent executions surface the server `busy` error. Success shows the
+  destination, rank/score, move mode and audit run id; failures show the server error,
+  the server-provided rollback summary (falling back to error-message classification for
+  older servers: `restored`, `rollback-failed`, `uncertain` or `reported-in-error`) and
+  the audit run id. Refusals and busy errors show their own title and never show a
+  rollback because no move ran.
   Preview, execute and placement history run from this node as the source: when a
   paired machine is selected the panel says to switch to **This node**, while that
   machine's placement settings remain editable.
@@ -1074,8 +1077,10 @@ is listed at the end.
     `placement-failed` (or `gateway-move-failed` for a manual move) alert, and a
     failed/rollback audit run. Where possible also force a rollback failure and check
     the `rollback-failed` summary.
-14. Re-run a placement immediately twice to confirm the second concurrent request
-    returns the busy error and no duplicate work or alerts occur.
+14. Start two simultaneous `executeGatewayPlacement` WS calls for the same stack (for
+    example via a scripted pair of connections) and confirm the second returns the
+    `busy` error before any work and no duplicate work or alerts occur. A sequential UI
+    rerun does not exercise `busy` because the UI disables concurrent clicks.
 
 ### Automated verification in this PR (no live nodes)
 

@@ -24,8 +24,11 @@
     <div v-else-if="error" class="pen pen-err" role="alert" data-cy="placement-execute-error">
         <Icon name="alert" :size="15" />
         <div class="pen-body">
-            <p class="pen-title">{{ t("ops.placement.executeFailedTitle") }}</p>
+            <p class="pen-title" data-cy="placement-execute-error-title">{{ t(errorTitleKey || "ops.placement.executeFailedTitle") }}</p>
             <p class="pen-line" data-cy="placement-execute-error-text">{{ error }}</p>
+            <p v-if="auditRunId !== null && auditRunId !== undefined" class="pen-line" data-cy="placement-execute-error-audit">
+                {{ t("ops.placement.auditRun", { id: auditRunId }) }}
+            </p>
             <p v-if="rollback" class="pen-line" data-cy="placement-rollback">
                 {{ t("ops.placement.rollbackLabel", { rollback: rollbackLabel(rollback) }) }}
             </p>
@@ -49,8 +52,10 @@ import type { GatewayPlacementExecuteRes, PlacementRefusalReason } from "../../l
 defineProps<{
     result: GatewayPlacementExecuteRes | null;
     error: string;
+    errorTitleKey?: string;
     reasons: PlacementRefusalReason[];
     rollback: string | null;
+    auditRunId?: number | null;
 }>();
 
 const { t } = useI18n();
