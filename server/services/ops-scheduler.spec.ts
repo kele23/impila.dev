@@ -7,11 +7,13 @@ const alertMocks = vi.hoisted(() => ({ runOpsAlertEvaluation: vi.fn() }));
 const configMocks = vi.hoisted(() => ({ getOpsConfig: vi.fn() }));
 const policyMocks = vi.hoisted(() => ({ runOpsPolicyTick: vi.fn() }));
 const hygieneMocks = vi.hoisted(() => ({ runOpsHygiene: vi.fn() }));
+const autoSleepMocks = vi.hoisted(() => ({ runOpsAutoSleep: vi.fn() }));
 
 vi.mock("./ops-alerts", () => alertMocks);
 vi.mock("./ops-config", () => configMocks);
 vi.mock("./ops-policies", () => policyMocks);
 vi.mock("./ops-hygiene", () => hygieneMocks);
+vi.mock("./ops-auto-sleep", () => autoSleepMocks);
 
 const runtime = {} as unknown as Runtime;
 
@@ -22,6 +24,7 @@ function makeConfig(
         selfUpdateEnabled?: boolean;
         selfUpdateAutoApply?: boolean;
         selfUpdateIntervalMinutes?: number;
+        autoSleepEnabled?: boolean;
     } = {},
 ): OpsConfig {
     return {
@@ -78,6 +81,10 @@ function makeConfig(
             maxStacks: 50,
             maxRunningStacks: 25,
         },
+        autoSleep: {
+            enabled: overrides.autoSleepEnabled ?? false,
+            idleMinutes: 60,
+        },
     };
 }
 
@@ -99,6 +106,7 @@ beforeEach(() => {
     alertMocks.runOpsAlertEvaluation.mockResolvedValue(undefined);
     policyMocks.runOpsPolicyTick.mockResolvedValue(undefined);
     hygieneMocks.runOpsHygiene.mockResolvedValue(null);
+    autoSleepMocks.runOpsAutoSleep.mockResolvedValue(undefined);
     configMocks.getOpsConfig.mockResolvedValue(makeConfig());
 });
 
@@ -296,6 +304,41 @@ describe("ops scheduler", () => {
         expect(selfUpdate.check).toHaveBeenCalledTimes(1);
         await scheduler.tick(at(305 * MINUTE));
         expect(selfUpdate.check).toHaveBeenCalledTimes(2);
+    });
+
+    it("runs auto-sleep only when enabled, every 5 minutes with its own in-flight guard", async () => {
+        configMocks.getOpsConfig.mockResolvedValue(makeConfig({ autoSleepEnabled: true, checkIntervalMinutes: 5, intervalHours: 1 }));
+        let resolveSleep!: () => void;
+        const pending = new Promise<void>((resolve) => {
+            resolveSleep = resolve;
+        });
+        autoSleepMocks.runOpsAutoSleep.mockReturnValueOnce(pending);
+        const scheduler = new OpsScheduler(runtime);
+        const firstTick = scheduler.tick(T0);
+        await flush();
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(1);
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledWith(runtime, T0);
+        // Still in flight: the next tick must not start another sample.
+        await scheduler.tick(at(5 * MINUTE));
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(1);
+        // Other subsystems kept running while auto-sleep was pending.
+        expect(alertMocks.runOpsAlertEvaluation).toHaveBeenCalledTimes(2);
+        expect(policyMocks.runOpsPolicyTick).toHaveBeenCalledTimes(2);
+
+        resolveSleep();
+        await firstTick;
+        await scheduler.tick(at(5 * MINUTE + 1));
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(2);
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenLastCalledWith(runtime, at(5 * MINUTE + 1));
+        await scheduler.tick(at(10 * MINUTE));
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(2);
+        await scheduler.tick(at(10 * MINUTE + 1));
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(3);
+
+        // Disabled: no samples even when the interval elapses.
+        configMocks.getOpsConfig.mockResolvedValue(makeConfig({ autoSleepEnabled: false }));
+        await scheduler.tick(at(20 * MINUTE));
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(3);
     });
 
     it("starts a 60s unref interval, runs the first tick immediately and stops cleanly", async () => {

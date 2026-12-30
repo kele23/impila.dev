@@ -888,6 +888,12 @@ admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
   module's `/impila/status` currently reports data-plane connections and active
   streams, and `/impila/inflight` reports active HTTP requests per route; per-upstream
   Caddy health state is shown as before.
+- Ops auto-sleep stops idle stacks without retracting their gateway routes. A sleeping
+  gateway-routed stack keeps its route rows and target upstreams, so requests reach the
+  gateway but fail until the stack is started again (there is no wake-on-request proxy).
+  Auto-sleep skips routed stacks with active in-flight requests, active streams or growing
+  upstream request counters, and fails closed when the in-flight, data-plane or counter
+  signal is unavailable.
 - Route hostnames/ports are checked against Traefik/Caddy labels and the local port
   inventory. The inventory includes listening sockets of host processes that no
   managed stack owns (scanned through a short-lived `--network host` container with

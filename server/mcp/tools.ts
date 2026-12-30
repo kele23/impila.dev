@@ -1164,7 +1164,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_get",
         scope: "admin",
         description:
-            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, container log rotation (disabled by default), update, self-update and gateway placement threshold settings.",
+            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, container log rotation (disabled by default), update, self-update, gateway placement threshold settings and auto-sleep settings (disabled by default; per-stack policies opt in with autoSleep).",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {
@@ -1176,7 +1176,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_set",
         scope: "admin",
         description:
-            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies, hygiene, container log rotation (enabled false by default, maxSize 1m..100g, maxFiles 1..50), update, self-update and gateway placement threshold settings (placement.enabled defaults to false). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
+            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies (including the autoSleep opt-in), hygiene, container log rotation (enabled false by default, maxSize 1m..100g, maxFiles 1..50), update, self-update, gateway placement threshold settings (placement.enabled defaults to false) and auto-sleep (autoSleep.enabled false by default, idleMinutes 5..10080). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
         inputSchema: {
             config: z
                 .record(z.string(), z.unknown())

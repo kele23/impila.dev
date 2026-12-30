@@ -28,6 +28,11 @@ export function acquireStackLocks(names: string[]): () => void {
     };
 }
 
+/** True while any caller holds the named stack lock (for example an update, move or snapshot). */
+export function isStackLocked(name: string): boolean {
+    return activeStackLocks.has(name);
+}
+
 export async function withStackLocks<T>(names: string[], fn: () => Promise<T>): Promise<T> {
     const release = acquireStackLocks(names);
     try {

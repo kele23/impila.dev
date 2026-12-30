@@ -131,6 +131,9 @@ function enabledOptions(policy: StackOpsPolicy): string[] {
     if (policy.heal) {
         options.push(t("ops.policies.heal"));
     }
+    if (policy.autoSleep) {
+        options.push(t("ops.policies.autoSleep"));
+    }
     return options.length > 0 ? options : [t("ops.policies.optionsNone")];
 }
 

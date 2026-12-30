@@ -2165,6 +2165,55 @@ describe("GatewayService gateway-aware move primitives", () => {
         expect(lost.waitedMs).toBeLessThan(150);
     });
 
+    it("reports stack gateway traffic for auto-sleep and fails closed on missing signals", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        const dataPlane: GatewayDataPlaneStatus = {
+            nodeId: "node-a",
+            version: "test",
+            ready: true,
+            peers: [],
+            routes: [{ id: route.id, activeStreams: 2 }],
+            activeStreams: 2,
+        };
+        h.runtime.dataPlane = dataPlane;
+        h.runtime.inflight = new Map([[route.id, 3]]);
+        h.runtime.counters.set("10.0.0.5:3000", { requests: 9, fails: 0 });
+        await expect(h.service.getStackTraffic("app")).resolves.toMatchObject({
+            routed: true,
+            routes: [route.id],
+            activeRequests: 3,
+            activeStreams: 2,
+            requests: 9,
+            available: true,
+            reason: null,
+        });
+        await expect(h.service.getStackTraffic("other")).resolves.toMatchObject({
+            routed: false,
+            routes: [],
+            requests: 0,
+            available: true,
+        });
+
+        h.runtime.inflight = null;
+        const noInflight = await h.service.getStackTraffic("app");
+        expect(noInflight).toMatchObject({ available: false });
+        expect(noInflight.reason).toMatch(/in-flight request counts are unavailable/);
+
+        h.runtime.inflight = new Map([[route.id, 0]]);
+        h.runtime.dataPlane = null;
+        const noDataPlane = await h.service.getStackTraffic("app");
+        expect(noDataPlane).toMatchObject({ available: false });
+        expect(noDataPlane.reason).toMatch(/data-plane stream status is unavailable/);
+
+        h.runtime.dataPlane = dataPlane;
+        h.runtime.counters.clear();
+        const noCounters = await h.service.getStackTraffic("app");
+        expect(noCounters).toMatchObject({ available: false, requests: null });
+        expect(noCounters.reason).toMatch(/request counter unavailable/);
+    });
+
     it("deploys a moved route disabled-first and enables it only after the destination health gate", async () => {
         const peerManager = fakePeerManager({ "node-peer": "online" });
         const h = createHarness({ peerManager: peerManager.manager });

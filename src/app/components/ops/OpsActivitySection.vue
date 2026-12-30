@@ -108,7 +108,7 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 
-const RUN_KINDS = new Set(["prune", "update-check", "update", "heal", "rollback", "placement", "self-update"]);
+const RUN_KINDS = new Set(["prune", "update-check", "update", "heal", "rollback", "placement", "self-update", "auto-sleep"]);
 const KNOWN_RUN_STATUSES = new Set([
     "success",
     "failed",

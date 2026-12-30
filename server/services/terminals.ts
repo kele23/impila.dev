@@ -1,9 +1,15 @@
 import * as os from "node:os";
+import * as path from "node:path";
 import * as pty from "@homebridge/node-pty-prebuilt-multiarch";
 import { sync as commandExistsSync } from "command-exists";
 import { LimitQueue } from "../utils/limit-queue";
 import { log } from "../log";
 import { PROGRESS_TERMINAL_ROWS, TERMINAL_COLS, TERMINAL_ROWS } from "../../common/util-common";
+
+function normalizeTerminalPath(value: string): string {
+    const resolved = path.resolve(value);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+}
 
 /**
  * Transport-neutral view of a connected client for terminal streaming.
@@ -116,6 +122,11 @@ export class Terminal {
 
     get startedAt() {
         return this._startedAt;
+    }
+
+    /** Working directory the terminal process was started in. */
+    get workingDirectory(): string {
+        return this.cwd;
     }
 
     /** Human readable command line, shown above the terminal in the UI. */
@@ -454,6 +465,21 @@ export class TerminalService {
     /** Get a running and non-exited terminal */
     getTerminal(name: string): Terminal | undefined {
         return this.terminalMap.get(name);
+    }
+
+    /**
+     * True while any active terminal (compose operation, container shell or log
+     * viewer) runs inside the given stack directory. Auto-sleep uses this to
+     * avoid stopping a stack a user is currently interacting with.
+     */
+    hasActiveTerminalForPath(dir: string): boolean {
+        const target = normalizeTerminalPath(dir);
+        for (const terminal of this.terminalMap.values()) {
+            if (normalizeTerminalPath(terminal.workingDirectory) === target) {
+                return true;
+            }
+        }
+        return false;
     }
 
     getOrCreateTerminal(name: string, file: string, args: string | string[], cwd: string): Terminal {

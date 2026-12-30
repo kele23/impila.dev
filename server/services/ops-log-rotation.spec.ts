@@ -72,6 +72,7 @@ function makeConfig(logRotation: Partial<OpsLogRotationConfig> = {}): OpsConfig 
             maxStacks: 50,
             maxRunningStacks: 25,
         },
+        autoSleep: { enabled: false, idleMinutes: 60 },
     };
 }
 

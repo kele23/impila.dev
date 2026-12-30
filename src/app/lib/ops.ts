@@ -1,6 +1,7 @@
 import { agentAck, emitTopAck } from "./socket";
 import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type { BaseRes } from "./types";
+import { OPS_AUTO_SLEEP_DEFAULT_IDLE_MINUTES } from "../../../common/ops-auto-sleep";
 
 /** Standard ceiling for ops settings, event, run and inventory requests. */
 export const OPS_REQUEST_TIMEOUT_MS = 30 * 1000;
@@ -72,6 +73,7 @@ export interface StackOpsPolicy {
     preBackup: boolean;
     rollback: boolean;
     heal: boolean;
+    autoSleep: boolean;
 }
 
 export interface OpsHygieneConfig {
@@ -112,6 +114,17 @@ export interface OpsPlacementConfig {
     maxRunningStacks: number;
 }
 
+/** Auto-sleep settings; disabled by default and only stop opted-in stacks. */
+export interface OpsAutoSleepConfig {
+    enabled: boolean;
+    idleMinutes: number;
+}
+
+export const OPS_AUTO_SLEEP_DEFAULTS: OpsAutoSleepConfig = {
+    enabled: false,
+    idleMinutes: OPS_AUTO_SLEEP_DEFAULT_IDLE_MINUTES,
+};
+
 /** Placement defaults; placement stays disabled until an admin enables it. */
 export const OPS_PLACEMENT_DEFAULTS: OpsPlacementConfig = {
     enabled: false,
@@ -130,6 +143,7 @@ export interface OpsConfig {
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
+    autoSleep: OpsAutoSleepConfig;
 }
 
 export interface OpsWebhookPublic {
@@ -172,6 +186,7 @@ export interface OpsConfigPublic {
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
+    autoSleep: OpsAutoSleepConfig;
 }
 
 /** Webhook input accepted by setOpsConfig: omit `secret` to keep the stored one, "" clears it. */
@@ -218,6 +233,7 @@ export interface OpsConfigInput {
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
+    autoSleep: OpsAutoSleepConfig;
 }
 
 export interface SelfUpdateResult {
@@ -497,6 +513,7 @@ export function opsConfigToInput(config: OpsConfigPublic): OpsConfigInput {
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
         placement: { ...config.placement },
+        autoSleep: { ...config.autoSleep },
     };
 }
 
@@ -507,6 +524,7 @@ export function defaultStackOpsPolicy(): StackOpsPolicy {
         preBackup: true,
         rollback: true,
         heal: false,
+        autoSleep: false,
     };
 }
 

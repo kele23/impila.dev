@@ -59,7 +59,7 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
             cooldownMinutes: 30,
         },
         policies: {
-            demo: { mode: "update", preBackup: true, rollback: true, heal: false },
+            demo: { mode: "update", preBackup: true, rollback: true, heal: false, autoSleep: true },
         },
         hygiene: {
             enabled: true,
@@ -88,6 +88,10 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+        },
+        autoSleep: {
+            enabled: false,
+            idleMinutes: 60,
         },
         ...overrides,
     };
@@ -276,14 +280,18 @@ describe("ops RPC wrappers", () => {
         expect(input.selfUpdate.preBackup).toBe(true);
         expect(input.placement).toEqual(config.placement);
         expect(input.placement).not.toBe(config.placement);
+        expect(input.autoSleep).toEqual(config.autoSleep);
+        expect(input.autoSleep).not.toBe(config.autoSleep);
         input.policies.demo.mode = "off";
         input.alerts.thresholds.staleBackupHours = 1;
         input.placement.enabled = true;
         input.logRotation.enabled = true;
+        input.autoSleep.enabled = true;
         expect(config.policies.demo.mode).toBe("update");
         expect(config.alerts.thresholds.staleBackupHours).toBe(24);
         expect(config.placement.enabled).toBe(false);
         expect(config.logRotation.enabled).toBe(false);
+        expect(config.autoSleep.enabled).toBe(false);
     });
 
     it("accepts an explicit empty secret for clearing the stored secret", () => {
@@ -612,7 +620,7 @@ describe("ops RPC wrappers", () => {
     it("returns fresh default policies", () => {
         const first = defaultStackOpsPolicy();
         const second = defaultStackOpsPolicy();
-        expect(first).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
+        expect(first).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: false });
         first.mode = "off";
         expect(second.mode).toBe("notify");
     });
