@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import yaml from "yaml";
@@ -366,6 +366,11 @@ describe("GatewayStack static certificates and compose options", () => {
             expect(statSync(keyPath).mode & 0o777).toBe(0o600);
         }
         expect(stack.writeStaticCertificates([{ routeId: "route-1", certificatePem: "CERT", privateKeyPem: "KEY" }])).toBe(false);
+        if (process.platform !== "win32") {
+            chmodSync(certPath, 0o644);
+            expect(stack.writeStaticCertificates([{ routeId: "route-1", certificatePem: "CERT", privateKeyPem: "KEY" }])).toBe(true);
+            expect(statSync(certPath).mode & 0o777).toBe(0o600);
+        }
 
         expect(stack.writeStaticCertificates([...files, { routeId: "route-2", certificatePem: "CERT2", privateKeyPem: "KEY2" }])).toBe(
             true,

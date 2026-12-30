@@ -351,7 +351,8 @@ function writeIfChanged(file: string, content: string): boolean {
 
 function writeIfChanged0600(file: string, content: string): boolean {
     try {
-        if (readFileSync(file, "utf8") === content && (statSync(file).mode & 0o777) === 0o600) {
+        const privateMode = process.platform === "win32" || (statSync(file).mode & 0o777) === 0o600;
+        if (readFileSync(file, "utf8") === content && privateMode) {
             return false;
         }
     } catch {
