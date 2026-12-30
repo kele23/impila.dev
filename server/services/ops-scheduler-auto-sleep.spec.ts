@@ -16,6 +16,7 @@ vi.mock("./ops-alerts", () => ({
 vi.mock("./ops-policies", () => ({ runOpsPolicyTick: vi.fn(async () => undefined) }));
 vi.mock("./ops-hygiene", () => ({ runOpsHygiene: vi.fn(async () => null) }));
 vi.mock("./ops-log-rotation-sync", () => ({ syncLogRotationOverrides: vi.fn(async () => undefined) }));
+vi.mock("./ops-auto-placement", () => ({ runOpsAutoPlacement: vi.fn(async () => ({})) }));
 vi.mock("./docker", () => ({ getDockerStats: vi.fn() }));
 
 const getOpsConfigMock = vi.mocked(getOpsConfig);
@@ -70,6 +71,7 @@ function makeConfig(enabled: boolean, idleMinutes = 5): OpsConfig {
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         },
         autoSleep: { enabled, idleMinutes },
     };

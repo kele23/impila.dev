@@ -24,8 +24,9 @@ route announcements, joining a hostname route announced by a paired node,
 symmetric entry across every node that joined the same route id with the same
 hostname set, the replicated shared certificate store (B4), BYO static
 certificates and gateway-aware drain/move (see "Gateway-aware drain and move"
-below) and opt-in placement with preview/execute and Ops audit/rollback (see
-"Opt-in placement" below).
+below), opt-in placement with preview/execute and Ops audit/rollback, and
+optional automatic rebalancing (see "Opt-in placement" and "Automatic placement"
+below).
 
 ## Publishing a service
 
@@ -707,6 +708,14 @@ integer 0-1000000 (0 refuses every placement because the incoming stack is count
 Stored corrupt values fall back to these defaults (placement disabled); runtime
 settings that fail validation are refused with `invalid-settings`.
 
+The same `placement` section carries the opt-in automatic placement policy under
+`placement.auto` (disabled by default; inert unless `placement.enabled` is also
+true): `enabled` (boolean, default `false`), `intervalMinutes` (integer
+5-1440, default 15), `cooldownMinutes` (integer 5-10080, default 60) and
+`maxMovesPerRun` (integer 1-10, default 1). Section and field validation is the
+same strict WS/MCP validation as the thresholds; corrupt stored values fall back
+to the defaults field by field.
+
 ### Candidate selection
 
 The source is always the local node and is excluded from candidates. For every paired
@@ -768,8 +777,9 @@ Admin-only WS events `previewGatewayPlacement` and `executeGatewayPlacement` acc
 ### Limits in phase 3c
 
 - Local-source placement only; remote-source placement and moving routes between arbitrary
-  peers remain out of scope. Planned/scheduled automatic placement belongs to a later Ops
-  PR; phase 3d adds the admin UI/Ops surfacing and alerts described in the next section.
+  peers remain out of scope. Phase 3d adds the admin UI/Ops surfacing and alerts
+  described in the next section; optional automatic placement is described under
+  "Automatic placement".
 - Placement is stricter than manual drain/move: any port conflict (even with a stopped
   target stack) or ingress conflict excludes a candidate, and port remaps are not part of
   placement (use manual drain/move with `portRemap`).
@@ -796,9 +806,14 @@ admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
   unchanged. Fields: enable toggle (default off), max CPU load per core, max memory
   used percent, min disk free percent, max stacks and max running stacks. The client
   validates the same bounds as the server and shows per-field errors; server
-  validation remains authoritative. A limits-and-safety note explains that placement
-  moves whole stacks, is stricter than manual move/drain, never runs automatically,
-  and that live facts can change between preview and execute.
+  validation remains authoritative. The same panel includes the **Automatic
+  rebalancing** controls (enable toggle, interval, cooldown, max moves per pass, a
+  manual "Run automatic pass now" action and the last automatic run status from
+  history) with notes explaining the trigger, opt-in marker, safety checks and move
+  impact. A limits-and-safety note explains that placement moves whole stacks, is
+  stricter than manual move/drain, that automatic rebalancing is a separate opt-in
+  setting that stays off by default, and that live facts can change between preview
+  and execute.
 - **Preview/execute**: pick a local stack from the node's stack list, call
   `previewGatewayPlacement`, then `executeGatewayPlacement` after a confirmation
   dialog. The panel renders the full plan: readiness status, refusal reasons, guard
@@ -856,8 +871,10 @@ admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
 ### Limits in phase 3d
 
 - Placement preview/execute and placement history are local-source only. A paired
-  machine's placement settings can be edited from Ops, but executing from it requires
-  being on the source node because the placement WS events are top-level admin events.
+  machine's placement settings (including automatic placement) can be edited from
+  Ops, but executing from it requires being on the source node because the placement
+  WS events are top-level admin events. Automatic placement runs independently on
+  each node against its own local stacks and Ops settings.
 - The UI does not poll for placement results and does not auto-refresh plans; re-run
   preview after settings or live facts change. Execute always recomputes the plan
   server-side.
@@ -868,6 +885,112 @@ admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
   rollback history.
 - Two-node live acceptance is documented below and was not executed on the
   development host used for phase 3d (no Docker daemon or Go toolchain).
+
+## Automatic placement
+
+Automatic placement/rebalancing is an opt-in extension of phase 3c/3d. It is
+disabled by default and only acts while both `placement.enabled` and
+`placement.auto.enabled` are true. Each node runs its own pass for its own local
+stacks and its own node-local Ops settings; paired nodes' settings are never read
+or applied by this node's pass, and a pass only ever uses the local node as the
+source.
+
+### Trigger
+
+The scheduler evaluates automatic placement every `placement.auto.intervalMinutes`
+(default 15; first due tick runs at startup) in an independent tick with its own
+in-flight guard. Sampling happens only while both gates are enabled; while
+disabled the tick only clears the in-memory cooldown state. A pass first reads the
+local node's Ops inventory and evaluates the same admission thresholds as manual
+placement using the conservative incoming-stack projection:
+
+- CPU: `load1 / cpus > maxCpuLoadPerCore`
+- memory: `memoryUsedPercent > maxMemoryUsedPercent`
+- disk: `diskFreePercent < minDiskFreePercent`
+- stacks: `stacks + 1 > maxStacks`
+- running stacks: `runningStacks + 1 > maxRunningStacks`
+
+Automatic placement triggers only when at least one of those checks fails on the
+local node. A node under every threshold never evaluates or moves anything, and a
+remote peer being over threshold does not trigger a pass on this node. Missing or
+malformed local inventory facts (or an unavailable inventory read) fail closed.
+
+### Stack eligibility and destination choice
+
+Only local managed stacks whose every service carries the movable marker (the
+phase 3a opt-in) are considered; the same guard with live health/replica facts,
+destination thresholds, peer scopes/capabilities, target stack and gateway route
+checks, port/ingress conflicts and permission checks as manual placement apply.
+Automatic placement has no browser session: destination create-permission checks
+are skipped because an admin explicitly enabled the policy, while every capacity,
+capability, scope, target and gateway fact still fails closed.
+
+For each candidate stack the engine recomputes the same plan as preview and uses
+the same deterministic candidate ranking (it does not reimplement scoring). A
+destination is accepted only when it clearly improves headroom: the selected
+candidate's pre-move weighted pressure must be strictly lower than the source's,
+and its pressure after adding the incoming stack (conservatively +1 stack and +1
+running stack) must still be strictly lower than the source's pre-move pressure.
+This prevents moving onto a node that would become at least as pressured as the
+source and avoids ping-pong between peers.
+
+### Safety, locks and cooldown
+
+A pass fails closed on missing/stale inventory facts, missing live guard facts,
+missing peer capabilities/scopes/inventory, old peers without compatible
+capabilities, and stacks with an active operation: a held stack lock (update/heal,
+snapshot, move, drain, log-rotation apply or auto-sleep), the per-stack placement
+lock, an active compose operation or an active terminal on the stack directory.
+Stacks are checked before planning and again right before execution. Each move
+recomputes the plan under the placement lock and re-runs the threshold trigger and
+destination-improvement check immediately before calling the gateway-aware move.
+
+Per-stack cooldowns (`cooldownMinutes`, default 60) suppress repeated automatic
+moves of the same stack, and each pass performs at most `maxMovesPerRun` placement
+executions (default 1, max 10), evaluates at most 10 stacks and stops after a
+60-second wall-clock budget. Cooldown state is in memory and is cleared on Impila
+restart, whenever placement or automatic placement is disabled, and whenever the
+stored placement config changes. Manual placement/execute stays available and
+shares the same per-stack placement lock, audit, rollback and alert paths, so a
+manual move cannot race an automatic one.
+
+### Execution, audit, alerts and API/UI
+
+Automatic execution delegates to the same phase 3c/3b internals as manual execute:
+the plan is recomputed, the per-stack placement lock is held, the gateway-aware
+move handles route retraction/drain, destination health gate, announcements and
+rollback, and every outcome is recorded as an Ops `placement` run and alert. The
+bounded JSON audit detail marks `trigger: "automatic"` (manual runs use
+`trigger: "manual"`); failure/refusal alerts use the existing
+`placement-failed`/`placement-refused` kinds, per-stack dedupe keys and
+cooldown window, now carrying `trigger` in the payload. A pass that finds no
+threshold pressure, no eligible stack or no safe destination records no run and
+no alert.
+
+Admins can run one pass on demand with the existing step-up-protected
+`runOpsTask` WS event / MCP `ops_run_task` task `placement-auto`
+(`run: null`; each stack outcome is recorded as a placement run). Configuration
+round-trips through `getOpsConfig`/`setOpsConfig` and
+`ops_config_get`/`ops_config_set` under `placement.auto`. The Ops Placement
+tab exposes the automatic controls, a "Run automatic pass now" action on the local
+machine, the last automatic run status from placement history and an
+"Automatic" badge on automatic history rows.
+
+### Limits
+
+- Automatic placement is local-source only and per node. It cannot drive another
+  node's scheduler and does not migrate configuration between nodes.
+- Inventory has no historical cache: "stale" facts are detected as missing,
+  malformed, offline/unreachable peers or unavailable live facts, all of which
+  fail closed.
+- Automatic moves are still stricter than manual drain/move (no port remaps,
+  conflicts exclude a candidate) and depend on the same live facts; a crash during
+  the delegated move keeps the phase 3b caveats and rollback summary.
+- Cooldown state is in memory only; after a restart the first pass may move a
+  stack again if it is still over threshold and a safe destination exists.
+- Live two-node automatic placement was not exercised on the development host
+  (no Docker daemon or Go toolchain); coverage is by fake-based Vitest suites and
+  the manual acceptance checklist below.
 
 ## Limits in v1
 
@@ -1089,15 +1212,39 @@ is listed at the end.
     `busy` error before any work and no duplicate work or alerts occur. A sequential UI
     rerun does not exercise `busy` because the UI disables concurrent clicks.
 
+### Automatic placement
+
+15. Leave automatic placement disabled (default) and confirm the scheduler never
+    samples or moves anything and that toggling it off clears cooldowns. Enable
+    placement and automatic placement on A, set `maxMovesPerRun` to 1, and confirm
+    settings round-trip through the Ops Placement tab and `ops_config_get`/
+    `ops_config_set`; check invalid intervals/cooldowns/max moves show field errors.
+16. With A under every threshold, confirm ticking the scheduler or running
+    `ops_run_task` task `placement-auto` (or "Run automatic pass now") moves nothing
+    and records no run/alert. Put A over one threshold (for example lower the CPU or
+    stack limit), keep a marked stack eligible and a better-ranked peer available:
+    confirm at most `maxMovesPerRun` stacks move, the run detail has
+    `trigger: "automatic"`, history shows the Automatic badge, and a second pass
+    inside `cooldownMinutes` skips the same stack. Confirm a destination whose
+    pressure would not stay below A's is refused, and that a held stack/placement
+    lock, active compose operation, unmarked stack, missing live health facts or old/
+    unscoped peer fails closed with no move.
+17. Force an automatic move failure (for example destination health gate) and
+    confirm rollback, a `placement-failed` alert with `trigger: "automatic"`,
+    bounded audit detail without secrets and the cooldown applied. Confirm that
+    manual execute still works and cannot race an automatic move for the same stack.
+
 ### Automated verification in this PR (no live nodes)
 
 - `pnpm test` (new client placement form/normalization/summary/rollback/i18n specs;
-  server alert, placement-run and gateway-aware move specs), `pnpm lint`,
-  `pnpm check-ts`, `pnpm fmt:check` and `pnpm build` were run in the worktree.
+  server alert, placement-run, automatic placement service/scheduler/config specs
+  and gateway-aware move specs), `pnpm lint`, `pnpm check-ts`, `pnpm fmt:check`
+  and `pnpm build` were run in the worktree.
 - **Not verified here (pending two live nodes):** real Docker Compose moves, route
   retraction and in-flight drain through the Go gateway, destination health-gate
-  rollback with live containers, webhook delivery to a real endpoint, and end-to-end
-  traffic continuity across nodes.
+  rollback with live containers, webhook delivery to a real endpoint, automatic
+  placement across live nodes (fakes only on this host, no Docker/Go), and
+  end-to-end traffic continuity across nodes.
 
 ### Pass checklist
 
@@ -1110,3 +1257,7 @@ is listed at the end.
 - [ ] No traffic loss during a successful placement or gateway-aware move.
 - [ ] Alerts dedupe per stack/kind within the suppression window and contain no
       secrets.
+- [ ] Automatic placement stays off by default, triggers only when the local node is
+      over threshold, respects cooldown/per-pass limits and locks, skips destinations
+      that do not improve headroom, and audits/rolls back/refuses with automatic
+      trigger details.

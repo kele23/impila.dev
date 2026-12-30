@@ -71,6 +71,7 @@ function makeConfig(logRotation: Partial<OpsLogRotationConfig> = {}): OpsConfig 
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         },
         autoSleep: { enabled: false, idleMinutes: 60 },
     };

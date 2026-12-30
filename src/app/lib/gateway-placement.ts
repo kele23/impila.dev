@@ -2,6 +2,14 @@ import { emitTopAck } from "./socket";
 import { OPS_PLACEMENT_DEFAULTS, withOpsTimeout } from "./ops";
 import type { OpsPlacementConfig } from "./ops";
 import type { BaseRes } from "./types";
+import {
+    OPS_PLACEMENT_AUTO_MAX_COOLDOWN_MINUTES,
+    OPS_PLACEMENT_AUTO_MAX_INTERVAL_MINUTES,
+    OPS_PLACEMENT_AUTO_MAX_MAX_MOVES_PER_RUN,
+    OPS_PLACEMENT_AUTO_MIN_COOLDOWN_MINUTES,
+    OPS_PLACEMENT_AUTO_MIN_INTERVAL_MINUTES,
+    OPS_PLACEMENT_AUTO_MIN_MAX_MOVES_PER_RUN,
+} from "../../../common/ops-placement-auto";
 
 /** Placement preview reads peer inventories and can wait on several peers. */
 export const PLACEMENT_PREVIEW_TIMEOUT_MS = 120 * 1000;
@@ -181,9 +189,13 @@ export interface PlacementFormValues {
     minDiskFreePercent: string;
     maxStacks: string;
     maxRunningStacks: string;
+    autoEnabled: boolean;
+    autoIntervalMinutes: string;
+    autoCooldownMinutes: string;
+    autoMaxMovesPerRun: string;
 }
 
-export type PlacementField = Exclude<keyof PlacementFormValues, "enabled">;
+export type PlacementField = Exclude<keyof PlacementFormValues, "enabled" | "autoEnabled">;
 
 export interface PlacementFormValidation {
     values: OpsPlacementConfig | null;
@@ -216,6 +228,8 @@ export interface PlacementErrorView {
 
 export interface PlacementRunDetailSummary {
     outcome: string | null;
+    trigger: string | null;
+    automatic: boolean;
     targetNodeId: string | null;
     targetName: string | null;
     error: string | null;
@@ -260,6 +274,7 @@ function asRecordArray(value: unknown): Record<string, unknown>[] {
 /** Default form values from stored placement settings. */
 export function placementConfigToForm(config: OpsPlacementConfig | null | undefined): PlacementFormValues {
     const source = config ?? OPS_PLACEMENT_DEFAULTS;
+    const auto = source.auto ?? OPS_PLACEMENT_DEFAULTS.auto;
     return {
         enabled: source.enabled === true,
         maxCpuLoadPerCore: String(source.maxCpuLoadPerCore),
@@ -267,6 +282,10 @@ export function placementConfigToForm(config: OpsPlacementConfig | null | undefi
         minDiskFreePercent: String(source.minDiskFreePercent),
         maxStacks: String(source.maxStacks),
         maxRunningStacks: String(source.maxRunningStacks),
+        autoEnabled: auto.enabled === true,
+        autoIntervalMinutes: String(auto.intervalMinutes),
+        autoCooldownMinutes: String(auto.cooldownMinutes),
+        autoMaxMovesPerRun: String(auto.maxMovesPerRun),
     };
 }
 
@@ -314,7 +333,41 @@ export function validatePlacementForm(form: PlacementFormValues): PlacementFormV
     if (running === null || running < 0 || running > 1_000_000) {
         errors.maxRunningStacks = "maxRunningStacks";
     }
-    if (Object.keys(errors).length > 0 || cpu === null || memory === null || disk === null || stacks === null || running === null) {
+    const autoInterval = parseInteger(form.autoIntervalMinutes);
+    if (
+        autoInterval === null ||
+        autoInterval < OPS_PLACEMENT_AUTO_MIN_INTERVAL_MINUTES ||
+        autoInterval > OPS_PLACEMENT_AUTO_MAX_INTERVAL_MINUTES
+    ) {
+        errors.autoIntervalMinutes = "autoIntervalMinutes";
+    }
+    const autoCooldown = parseInteger(form.autoCooldownMinutes);
+    if (
+        autoCooldown === null ||
+        autoCooldown < OPS_PLACEMENT_AUTO_MIN_COOLDOWN_MINUTES ||
+        autoCooldown > OPS_PLACEMENT_AUTO_MAX_COOLDOWN_MINUTES
+    ) {
+        errors.autoCooldownMinutes = "autoCooldownMinutes";
+    }
+    const autoMaxMoves = parseInteger(form.autoMaxMovesPerRun);
+    if (
+        autoMaxMoves === null ||
+        autoMaxMoves < OPS_PLACEMENT_AUTO_MIN_MAX_MOVES_PER_RUN ||
+        autoMaxMoves > OPS_PLACEMENT_AUTO_MAX_MAX_MOVES_PER_RUN
+    ) {
+        errors.autoMaxMovesPerRun = "autoMaxMovesPerRun";
+    }
+    if (
+        Object.keys(errors).length > 0 ||
+        cpu === null ||
+        memory === null ||
+        disk === null ||
+        stacks === null ||
+        running === null ||
+        autoInterval === null ||
+        autoCooldown === null ||
+        autoMaxMoves === null
+    ) {
         return { values: null, errors };
     }
     return {
@@ -325,6 +378,12 @@ export function validatePlacementForm(form: PlacementFormValues): PlacementFormV
             minDiskFreePercent: disk,
             maxStacks: stacks,
             maxRunningStacks: running,
+            auto: {
+                enabled: form.autoEnabled === true,
+                intervalMinutes: autoInterval,
+                cooldownMinutes: autoCooldown,
+                maxMovesPerRun: autoMaxMoves,
+            },
         },
         errors,
     };
@@ -488,6 +547,7 @@ function normalizeCandidate(raw: Record<string, unknown>): PlacementCandidate {
 
 function normalizePlacementSettings(raw: unknown): OpsPlacementConfig {
     const record = isRecord(raw) ? raw : {};
+    const autoRaw = isRecord(record.auto) ? record.auto : {};
     return {
         enabled: record.enabled === true,
         maxCpuLoadPerCore: asFinite(record.maxCpuLoadPerCore, OPS_PLACEMENT_DEFAULTS.maxCpuLoadPerCore),
@@ -495,6 +555,12 @@ function normalizePlacementSettings(raw: unknown): OpsPlacementConfig {
         minDiskFreePercent: asFinite(record.minDiskFreePercent, OPS_PLACEMENT_DEFAULTS.minDiskFreePercent),
         maxStacks: asFinite(record.maxStacks, OPS_PLACEMENT_DEFAULTS.maxStacks),
         maxRunningStacks: asFinite(record.maxRunningStacks, OPS_PLACEMENT_DEFAULTS.maxRunningStacks),
+        auto: {
+            enabled: autoRaw.enabled === true,
+            intervalMinutes: asFinite(autoRaw.intervalMinutes, OPS_PLACEMENT_DEFAULTS.auto.intervalMinutes),
+            cooldownMinutes: asFinite(autoRaw.cooldownMinutes, OPS_PLACEMENT_DEFAULTS.auto.cooldownMinutes),
+            maxMovesPerRun: asFinite(autoRaw.maxMovesPerRun, OPS_PLACEMENT_DEFAULTS.auto.maxMovesPerRun),
+        },
     };
 }
 
@@ -720,6 +786,8 @@ export function placementRunDetailSummary(detail: string | null | undefined): Pl
     const raw = typeof detail === "string" && detail.length > 0 ? detail : null;
     const empty: PlacementRunDetailSummary = {
         outcome: null,
+        trigger: null,
+        automatic: false,
         targetNodeId: null,
         targetName: null,
         error: null,
@@ -746,6 +814,8 @@ export function placementRunDetailSummary(detail: string | null | undefined): Pl
         .filter((code): code is string => code !== null);
     return {
         outcome: asText(parsed.outcome),
+        trigger: asText(parsed.trigger),
+        automatic: parsed.trigger === "automatic",
         targetNodeId: asText(target.nodeId),
         targetName: asText(target.name),
         error: asText(parsed.error),

@@ -7,6 +7,7 @@ import { listOpsRuns } from "../../services/ops-runs";
 import { getOpsInventory } from "../../services/ops-inventory";
 import { getOpsPorts } from "../../services/port-inventory";
 import { runOpsPolicyTick } from "../../services/ops-policies";
+import { runOpsAutoPlacement } from "../../services/ops-auto-placement";
 import { runOpsHygiene } from "../../services/ops-hygiene";
 import { getOpsLogRotationStatus, runOpsLogRotation } from "../../services/ops-log-rotation";
 import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../../services/gateway-placement-run";
@@ -120,11 +121,16 @@ const runOpsTask: RpcHandler = async (ctx, args, reply) => {
             throw new ValidationError("Task options must be an object");
         }
         const task = (options as Record<string, unknown>).task;
-        if (task !== "update-check" && task !== "prune" && task !== "log-rotation") {
-            throw new ValidationError("Task must be update-check, prune or log-rotation");
+        if (task !== "update-check" && task !== "prune" && task !== "log-rotation" && task !== "placement-auto") {
+            throw new ValidationError("Task must be update-check, prune, log-rotation or placement-auto");
         }
         if (task === "update-check") {
             await runOpsPolicyTick(ctx.runtime, new Date(), { manual: true });
+            reply({ ok: true, task, run: null });
+            return;
+        }
+        if (task === "placement-auto") {
+            await runOpsAutoPlacement(ctx.runtime, new Date());
             reply({ ok: true, task, run: null });
             return;
         }

@@ -75,6 +75,7 @@ function plan(overrides: Partial<GatewayPlacementPlan> = {}): GatewayPlacementPl
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         },
         settingsValid: true,
         enabled: true,
@@ -137,6 +138,10 @@ function form(overrides: Partial<PlacementFormValues> = {}): PlacementFormValues
         minDiskFreePercent: "15",
         maxStacks: "50",
         maxRunningStacks: "25",
+        autoEnabled: false,
+        autoIntervalMinutes: "15",
+        autoCooldownMinutes: "60",
+        autoMaxMovesPerRun: "1",
         ...overrides,
     };
 }
@@ -235,6 +240,10 @@ describe("placement settings form validation", () => {
             minDiskFreePercent: "15",
             maxStacks: "50",
             maxRunningStacks: "25",
+            autoEnabled: false,
+            autoIntervalMinutes: "15",
+            autoCooldownMinutes: "60",
+            autoMaxMovesPerRun: "1",
         });
         expect(
             placementConfigToForm({
@@ -244,6 +253,7 @@ describe("placement settings form validation", () => {
                 minDiskFreePercent: 20,
                 maxStacks: 10,
                 maxRunningStacks: 0,
+                auto: { enabled: true, intervalMinutes: 30, cooldownMinutes: 120, maxMovesPerRun: 3 },
             }),
         ).toEqual({
             enabled: true,
@@ -252,6 +262,10 @@ describe("placement settings form validation", () => {
             minDiskFreePercent: "20",
             maxStacks: "10",
             maxRunningStacks: "0",
+            autoEnabled: true,
+            autoIntervalMinutes: "30",
+            autoCooldownMinutes: "120",
+            autoMaxMovesPerRun: "3",
         });
     });
 
@@ -265,6 +279,7 @@ describe("placement settings form validation", () => {
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         });
         expect(validatePlacementForm(form({ enabled: false, maxRunningStacks: "0" })).values?.enabled).toBe(false);
         expect(
@@ -285,6 +300,12 @@ describe("placement settings form validation", () => {
         expect(validatePlacementForm(form({ maxStacks: "1000001" })).errors.maxStacks).toBeTruthy();
         expect(validatePlacementForm(form({ maxRunningStacks: "-1" })).errors.maxRunningStacks).toBeTruthy();
         expect(validatePlacementForm(form({ maxRunningStacks: "" })).errors.maxRunningStacks).toBeTruthy();
+        expect(validatePlacementForm(form({ autoIntervalMinutes: "4" })).errors.autoIntervalMinutes).toBeTruthy();
+        expect(validatePlacementForm(form({ autoIntervalMinutes: "1441" })).errors.autoIntervalMinutes).toBeTruthy();
+        expect(validatePlacementForm(form({ autoCooldownMinutes: "4" })).errors.autoCooldownMinutes).toBeTruthy();
+        expect(validatePlacementForm(form({ autoCooldownMinutes: "10081" })).errors.autoCooldownMinutes).toBeTruthy();
+        expect(validatePlacementForm(form({ autoMaxMovesPerRun: "0" })).errors.autoMaxMovesPerRun).toBeTruthy();
+        expect(validatePlacementForm(form({ autoMaxMovesPerRun: "11" })).errors.autoMaxMovesPerRun).toBeTruthy();
     });
 
     it("returns no parsed values when any field is invalid", () => {
@@ -521,6 +542,11 @@ describe("placement plan normalization and rendering helpers", () => {
             JSON.stringify({ outcome: "refused", selected: null, refusalReasons: [{ code: "guard-ineligible" }] }),
         );
         expect(refusal.refusalCodes).toEqual(["guard-ineligible"]);
+        expect(refusal.automatic).toBe(false);
+        const automatic = placementRunDetailSummary(
+            JSON.stringify({ outcome: "success", trigger: "automatic", target: { nodeId: "node-a", name: "Node A" } }),
+        );
+        expect(automatic).toMatchObject({ trigger: "automatic", automatic: true, targetNodeId: "node-a" });
         expect(placementRunDetailSummary("not json").raw).toBe("not json");
         expect(placementRunDetailSummary("not json").outcome).toBeNull();
         expect(placementRunDetailSummary(null)).toMatchObject({ raw: null, outcome: null, refusalCodes: [] });
@@ -634,6 +660,27 @@ describe("placement i18n coverage", () => {
             "ops.placement.maxStacksHint",
             "ops.placement.maxRunningStacks",
             "ops.placement.maxRunningStacksHint",
+            "ops.placement.autoTitle",
+            "ops.placement.autoEnabled",
+            "ops.placement.autoEnabledHint",
+            "ops.placement.autoIntervalMinutes",
+            "ops.placement.autoIntervalMinutesHint",
+            "ops.placement.autoCooldownMinutes",
+            "ops.placement.autoCooldownMinutesHint",
+            "ops.placement.autoMaxMovesPerRun",
+            "ops.placement.autoMaxMovesPerRunHint",
+            "ops.placement.autoTriggerNote",
+            "ops.placement.autoOptInNote",
+            "ops.placement.autoSafetyNote",
+            "ops.placement.autoImpactNote",
+            "ops.placement.autoLastRun",
+            "ops.placement.autoRun",
+            "ops.placement.autoRunning",
+            "ops.placement.autoRunHint",
+            "ops.placement.autoRunConfirmTitle",
+            "ops.placement.autoRunConfirmMessage",
+            "ops.placement.autoRunConfirmButton",
+            "ops.placement.autoRunSucceeded",
             "ops.placement.limitsTitle",
             "ops.placement.limitsNote",
             "ops.placement.save",
@@ -689,6 +736,7 @@ describe("placement i18n coverage", () => {
             "ops.placement.historyDescription",
             "ops.placement.historyEmpty",
             "ops.placement.historyEmptyDescription",
+            "ops.placement.historyAutomatic",
             "ops.placement.historyTarget",
             "ops.placement.historyOutcome",
             "ops.placement.historyError",
@@ -710,6 +758,10 @@ describe("placement i18n coverage", () => {
             "ops.placement.errors.minDiskFreePercent",
             "ops.placement.errors.maxStacks",
             "ops.placement.errors.maxRunningStacks",
+            "ops.placement.errors.autoIntervalMinutes",
+            "ops.placement.errors.autoCooldownMinutes",
+            "ops.placement.errors.autoMaxMovesPerRun",
+            "ops.placement.errors.autoRun",
             "ops.placement.errors.fixErrors",
             "ops.placement.errors.stackRequired",
             "ops.placement.errors.loadStacks",

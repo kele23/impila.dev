@@ -407,8 +407,10 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   node-offline and container checks on, alert cooldown 360 min; hygiene off (image/build-cache
   prune flags on, orphan volumes off, prune when dataDir free space <= 15 %, every 24 h);
   log rotation off (10m max-size, 3 max-file); update checks every 360 min, start
-  verification delay 10 s, heal cooldown 30 min; auto-sleep off (60 min continuous idle,
-  integer 5-10080 min). Telegram
+  verification delay 10 s, heal cooldown 30 min; gateway placement off (thresholds
+  CPU 0.85, memory 85 %, disk free 15 %, 50 stacks, 25 running stacks) and automatic
+  placement off (interval 15 min, per-stack cooldown 60 min, max 1 move per pass);
+  auto-sleep off (60 min continuous idle, integer 5-10080 min). Telegram
   defaults disabled with no token/chat; email defaults disabled with port 587, STARTTLS, 15 s
   timeout and TLS certificate verification on.
 - **Alerts**: generic webhook delivery (JSON POST with `X-Impila-Event` and optional HMAC-SHA256
@@ -582,18 +584,35 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   default), read-only preview and execute APIs, Ops `placement` audit runs, the Ops
   Placement tab (settings, preview/execute, history), the stack Ops placement card, and
   `placement-refused`/`placement-failed` and `gateway-move-refused`/`gateway-move-failed`
-  webhook alerts; it is manual/API driven, not scheduled, and node bootstrap remains the
-  existing documented setup path.
+  webhook alerts. Automatic placement is an opt-in policy in the same section
+  (`placement.auto`: `enabled` false by default, `intervalMinutes` 5-1440 default 15,
+  `cooldownMinutes` 5-10080 default 60, `maxMovesPerRun` 1-10 default 1). It runs on
+  each node's own scheduler tick for its own local stacks and settings, triggers only
+  when that node's local Ops inventory exceeds the placement thresholds, evaluates only
+  marked/managed local stacks with a valid plan, and moves at most `maxMovesPerRun`
+  stacks per pass to a peer whose weighted pressure stays strictly below the source
+  before and after adding the incoming stack (prevents ping-pong). It fails closed on
+  missing/malformed inventory, missing live guard facts, missing peer scopes/
+  capabilities/inventory, held stack or placement locks, active compose operations or
+  terminals, cooldowns and invalid settings; plans are recomputed and re-checked under
+  the placement lock right before the existing gateway-aware move. Per-stack cooldowns
+  reset on Impila restart, on disable and on placement config changes. Outcomes use the
+  existing `placement` runs and alerts with `trigger: "automatic"` in the bounded
+  detail/payload; passes with nothing to do record/alert nothing. It is exposed in
+  `runOpsTask` task `placement-auto`, `ops_run_task`, and the Ops Placement tab
+  (settings, run-now, last automatic run). Node bootstrap remains the existing
+  documented setup path.
 - **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
-  policies and hygiene at their configured intervals and auto-sleep every 5 min (a disabled
-  gate only clears tracked idle state); the first tick after startup runs each
+  policies and hygiene at their configured intervals, auto-sleep every 5 min (a disabled
+  gate only clears tracked idle state) and automatic placement at its configured interval
+  (disabled gates only clear tracked cooldown state); the first tick after startup runs each
   due subsystem once, then the interval applies; alerts/policy/hygiene/log-rotation-override
-  sync/auto-sleep have independent in-flight guards so a long update run never blocks alerts or
-  hygiene; manual runs are available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
+  sync/auto-sleep/auto-placement have independent in-flight guards so a long update run never
+  blocks alerts or hygiene; manual runs are available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
   `getOpsLogRotationStatus`, `listAlertEvents`, `listOpsRuns`, `testAlertChannel`,
   `runOpsTask`, `getOpsInventory`; admin MCP tools: `ops_config_get`, `ops_config_set`,
   `ops_log_rotation_status`, `ops_events_list`, `ops_runs_list`, `ops_inventory`,
-  `ops_run_task` (tasks `update-check`, `prune`, `log-rotation`). Gateway placement adds admin WS events
+  `ops_run_task` (tasks `update-check`, `prune`, `log-rotation`, `placement-auto`). Gateway placement adds admin WS events
   `previewGatewayPlacement`/`executeGatewayPlacement` and admin MCP tools
   `gateway_placement_preview`/`gateway_placement_execute` (records `placement` runs in
   `ops_run`; preview writes nothing). The admin `/ops` page exposes alerts, policies, hygiene,
@@ -612,6 +631,9 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   container log rotation with an explicit apply/recreate step, disk quotas/alerts.
 - Auto-sleep of idle stacks: opt-in global gate and per-stack policy, activity sampled from
   container stats and gateway traffic, stop only (manual wake, no wake proxy).
+- Automatic placement: opt-in per-node policy over the placement thresholds, scheduler
+  driven with per-stack cooldown and per-pass bounds, fail-closed guards/locks, automatic
+  trigger in audit/alerts and manual run-now.
 - Node bootstrap in one command and capacity inventory/placement for moves and restores; add
   nodes only above a utilisation threshold (cost control).
 - Future selling hooks: metering and quotas build on the same node inventory and resource
@@ -655,8 +677,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
    Backup failure/staleness alert delivery is wired in phase D.
 3. **Phase C (implemented)**: migration v2 (volumes, streaming, verify, clone, node drain).
 4. **Phase D (implemented)**: ops automation (alerts, update policy with backup, prune,
-   inventory, container log rotation, auto-sleep of idle stacks). Scheduled automatic
-   placement remains a follow-up.
+   inventory, container log rotation, auto-sleep of idle stacks, opt-in automatic gateway
+   placement).
 
 Each phase is a separate stacked feature branch/PR; phase A does not change the existing
 stack-move protocol or database schema (the local store path is configuration; snapshot
@@ -680,7 +702,10 @@ and per-channel delivery state) and the key file `<dataDir>/ops-alert-channels.k
   protocol. Node drain starts on the local node; draining a paired node must be requested from
  that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
 - Phase D limitations: alert delivery is notification-only (no ack/escalation or attachments);
-  automatic placement/utilisation thresholds and disk quotas are not automated. Auto-sleep
+  disk quotas are not automated; automatic placement is opt-in, local-source only, uses
+  in-memory cooldowns and moves only marked stacks that pass the gateway placement guard
+  (live two-node acceptance was not run on the development host, which has no Docker/Go).
+  Auto-sleep
   is stop-only with manual wake: sleeping gateway-routed stacks return errors until started,
   idle tracking is in memory and restarts with Impila, and missing/failed container or
   gateway signals fail closed (never sleep). The activity thresholds (1 % CPU and 1 MiB

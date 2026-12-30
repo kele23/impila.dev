@@ -29,8 +29,21 @@ import {
     OPS_AUTO_SLEEP_MIN_IDLE_MINUTES,
     isValidAutoSleepIdleMinutes,
 } from "../../common/ops-auto-sleep";
+import {
+    OPS_PLACEMENT_AUTO_DEFAULTS,
+    OPS_PLACEMENT_AUTO_MAX_COOLDOWN_MINUTES,
+    OPS_PLACEMENT_AUTO_MAX_INTERVAL_MINUTES,
+    OPS_PLACEMENT_AUTO_MAX_MAX_MOVES_PER_RUN,
+    OPS_PLACEMENT_AUTO_MIN_COOLDOWN_MINUTES,
+    OPS_PLACEMENT_AUTO_MIN_INTERVAL_MINUTES,
+    OPS_PLACEMENT_AUTO_MIN_MAX_MOVES_PER_RUN,
+    isValidAutoPlacementCooldownMinutes,
+    isValidAutoPlacementIntervalMinutes,
+    isValidAutoPlacementMaxMovesPerRun,
+} from "../../common/ops-placement-auto";
 import type { AlertChannelService, StoredAlertChannel } from "./alert-channel-store";
 import { setActiveLogRotationConfig } from "./log-rotation-override";
+import { resetAutoPlacementState } from "./ops-auto-placement-state";
 import { resetAutoSleepState } from "./ops-auto-sleep-state";
 import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
 import { SNAPSHOT_STACK_NAME_RE } from "./snapshot-types";
@@ -116,6 +129,7 @@ export function defaultOpsConfig(): OpsConfig {
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { ...OPS_PLACEMENT_AUTO_DEFAULTS },
         },
         autoSleep: {
             enabled: false,
@@ -156,7 +170,7 @@ function cloneConfig(config: OpsConfig): OpsConfig {
         logRotation: { ...config.logRotation },
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
-        placement: { ...config.placement },
+        placement: { ...config.placement, auto: { ...config.placement.auto } },
         autoSleep: { ...config.autoSleep },
     };
 }
@@ -379,6 +393,22 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
         }
         if (isNonNegativeInteger(placement.maxRunningStacks) && placement.maxRunningStacks <= 1_000_000) {
             target.maxRunningStacks = placement.maxRunningStacks;
+        }
+        if (isPlainObject(placement.auto)) {
+            const auto = placement.auto;
+            const autoTarget = target.auto;
+            if (typeof auto.enabled === "boolean") {
+                autoTarget.enabled = auto.enabled;
+            }
+            if (isValidAutoPlacementIntervalMinutes(auto.intervalMinutes)) {
+                autoTarget.intervalMinutes = auto.intervalMinutes;
+            }
+            if (isValidAutoPlacementCooldownMinutes(auto.cooldownMinutes)) {
+                autoTarget.cooldownMinutes = auto.cooldownMinutes;
+            }
+            if (isValidAutoPlacementMaxMovesPerRun(auto.maxMovesPerRun)) {
+                autoTarget.maxMovesPerRun = auto.maxMovesPerRun;
+            }
         }
     }
     if (isPlainObject(raw.autoSleep)) {
@@ -1008,7 +1038,7 @@ function applyPlacementInput(target: OpsConfig, raw: unknown): void {
     const placement = requireObject(raw, "placement");
     rejectUnknownKeys(
         placement,
-        ["enabled", "maxCpuLoadPerCore", "maxMemoryUsedPercent", "minDiskFreePercent", "maxStacks", "maxRunningStacks"],
+        ["enabled", "maxCpuLoadPerCore", "maxMemoryUsedPercent", "minDiskFreePercent", "maxStacks", "maxRunningStacks", "auto"],
         "placement",
     );
     const config: OpsPlacementConfig = target.placement;
@@ -1029,6 +1059,37 @@ function applyPlacementInput(target: OpsConfig, raw: unknown): void {
     }
     if (placement.maxRunningStacks !== undefined) {
         config.maxRunningStacks = requireInteger(placement.maxRunningStacks, "placement.maxRunningStacks", 0, 1_000_000);
+    }
+    if (placement.auto !== undefined) {
+        const auto = requireObject(placement.auto, "placement.auto");
+        rejectUnknownKeys(auto, ["enabled", "intervalMinutes", "cooldownMinutes", "maxMovesPerRun"], "placement.auto");
+        if (auto.enabled !== undefined) {
+            config.auto.enabled = requireBoolean(auto.enabled, "placement.auto.enabled");
+        }
+        if (auto.intervalMinutes !== undefined) {
+            config.auto.intervalMinutes = requireInteger(
+                auto.intervalMinutes,
+                "placement.auto.intervalMinutes",
+                OPS_PLACEMENT_AUTO_MIN_INTERVAL_MINUTES,
+                OPS_PLACEMENT_AUTO_MAX_INTERVAL_MINUTES,
+            );
+        }
+        if (auto.cooldownMinutes !== undefined) {
+            config.auto.cooldownMinutes = requireInteger(
+                auto.cooldownMinutes,
+                "placement.auto.cooldownMinutes",
+                OPS_PLACEMENT_AUTO_MIN_COOLDOWN_MINUTES,
+                OPS_PLACEMENT_AUTO_MAX_COOLDOWN_MINUTES,
+            );
+        }
+        if (auto.maxMovesPerRun !== undefined) {
+            config.auto.maxMovesPerRun = requireInteger(
+                auto.maxMovesPerRun,
+                "placement.auto.maxMovesPerRun",
+                OPS_PLACEMENT_AUTO_MIN_MAX_MOVES_PER_RUN,
+                OPS_PLACEMENT_AUTO_MAX_MAX_MOVES_PER_RUN,
+            );
+        }
     }
 }
 
@@ -1123,6 +1184,7 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "logRotation", "updates", "selfUpdate", "placement", "autoSleep"], "config");
     const next = cloneConfig(await getOpsConfig(runtime));
+    const previousPlacement = JSON.stringify(next.placement);
     if (input.alerts !== undefined) {
         applyAlertsInput(next, input.alerts);
     }
@@ -1160,6 +1222,11 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     // starts every stack from a fresh observation window.
     if (!next.autoSleep.enabled) {
         resetAutoSleepState(runtime);
+    }
+    // Automatic placement cooldowns reset on any placement config change and
+    // whenever automatic placement or placement itself is disabled.
+    if (previousPlacement !== JSON.stringify(next.placement) || !next.placement.enabled || !next.placement.auto.enabled) {
+        resetAutoPlacementState(runtime);
     }
     const rawAlerts = isPlainObject(input.alerts) ? input.alerts : null;
     const channels = alertChannelService(runtime);
