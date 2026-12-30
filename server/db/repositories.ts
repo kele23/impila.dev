@@ -133,6 +133,7 @@ export interface McpAuditRow {
     ok: number;
     error_code: string | null;
     duration_ms: number;
+    details: string | null;
     created_at: string;
 }
 
@@ -1052,12 +1053,23 @@ export class McpAuditRepository {
         ok: boolean;
         errorCode: string | null;
         durationMs: number;
+        details?: string | null;
         createdAt: string;
     }) {
         this.db.run(
-            "INSERT INTO mcp_audit (token_id, user_id, tool, required_scope, ok, error_code, duration_ms, created_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [row.tokenId, row.userId, row.tool, row.requiredScope, row.ok ? 1 : 0, row.errorCode, row.durationMs, row.createdAt],
+            "INSERT INTO mcp_audit (token_id, user_id, tool, required_scope, ok, error_code, duration_ms, details, created_at) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                row.tokenId,
+                row.userId,
+                row.tool,
+                row.requiredScope,
+                row.ok ? 1 : 0,
+                row.errorCode,
+                row.durationMs,
+                row.details ?? null,
+                row.createdAt,
+            ],
         );
     }
 
