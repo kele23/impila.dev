@@ -2217,7 +2217,7 @@ describe("gateway MCP tools", () => {
 });
 
 describe("MCP settings tools", () => {
-    it("returns redacted settings and never exposes secrets or global.env", async () => {
+    it("returns only the readable settings allowlist and never exposes secrets, unknown keys or global.env", async () => {
         const { runtime, mcpAudit } = settingsRuntime({
             trustProxy: true,
             primaryHostname: "impila.example.com",
@@ -2236,6 +2236,7 @@ describe("MCP settings tools", () => {
             passkey: { credentialId: "cred", publicKey: "pk" },
             token: "opaque-token",
             bearer: "some-bearer-value",
+            futureSetting: "future-secret",
         });
 
         const result = await withClient(runtime, principal(["read"]), (client) => client.callTool({ name: "settings_get", arguments: {} }));
@@ -2243,19 +2244,30 @@ describe("MCP settings tools", () => {
         const body = parseText(result) as { ok: boolean; settings: Record<string, unknown> };
         expect(body.ok).toBe(true);
         const settings = body.settings as Record<string, unknown>;
-        expect(settings.trustProxy).toBe(true);
-        expect(settings.primaryHostname).toBe("impila.example.com");
-        expect(settings.disableAuth).toBe(false);
-        expect(settings.globalENV).toBeUndefined();
-        expect(settings.apiToken).toBe("[redacted]");
-        expect(settings.jwtSecret).toBe("[redacted]");
-        expect(settings.passwordHash).toBe("[redacted]");
-        expect(settings.token).toBe("[redacted]");
-        expect(settings.bearer).toBe("[redacted]");
-        expect(settings.passkey).toBe("[redacted]");
-        expect(settings.nested).toEqual({ password: "[redacted]", public: "visible", privateKeyPem: "[redacted]" });
-        expect(settings.certificates).toBe("[redacted]");
-        expect(settings.entries).toEqual([{ certificatePem: "[redacted]", privateKey: "[redacted]" }]);
+        expect(settings).toEqual({
+            trustProxy: true,
+            primaryHostname: "impila.example.com",
+            consoleAllow: true,
+            consoleAudit: false,
+            checkUpdate: true,
+            checkBeta: false,
+        });
+        for (const key of [
+            "disableAuth",
+            "globalENV",
+            "apiToken",
+            "jwtSecret",
+            "passwordHash",
+            "nested",
+            "certificates",
+            "entries",
+            "passkey",
+            "token",
+            "bearer",
+            "futureSetting",
+        ]) {
+            expect(settings[key]).toBeUndefined();
+        }
 
         const serialized = JSON.stringify(body);
         for (const secret of [
@@ -2268,6 +2280,7 @@ describe("MCP settings tools", () => {
             "opaque-token",
             "some-bearer-value",
             "credentialId",
+            "future-secret",
         ]) {
             expect(serialized).not.toContain(secret);
         }
@@ -2276,10 +2289,26 @@ describe("MCP settings tools", () => {
                 tool: "settings_get",
                 requiredScope: "read",
                 ok: true,
-                details: { node: "local", count: expect.any(Number) },
+                details: { node: "local", count: 6 },
             }),
         );
         expect(JSON.stringify(mcpAudit.record.mock.calls)).not.toContain("jwt-secret-value");
+    });
+
+    it("still redacts secret-looking fields inside a readable setting value", async () => {
+        const { runtime } = settingsRuntime({
+            consoleAudit: { enabled: false, password: "hunter2", nested: { token: "opaque-token" } },
+        });
+        const result = await withClient(runtime, principal(["read"]), (client) => client.callTool({ name: "settings_get", arguments: {} }));
+        expect(result.isError).not.toBe(true);
+        const body = parseText(result) as { settings: Record<string, unknown> };
+        expect(body.settings.consoleAudit).toEqual({
+            enabled: false,
+            password: "[redacted]",
+            nested: { token: "[redacted]" },
+        });
+        expect(JSON.stringify(body)).not.toContain("hunter2");
+        expect(JSON.stringify(body)).not.toContain("opaque-token");
     });
 
     it("updates allowlisted settings with admin scope and audits key names only", async () => {
@@ -2365,6 +2394,10 @@ describe("MCP settings tools", () => {
             [{ requireAuth: true }, "forbidden", "Setting cannot be changed through MCP: requireAuth"],
             [{ trustProxy: "yes" }, "validation", "Invalid value for trustProxy: expected a boolean"],
             [{ primaryHostname: "bad host" }, "validation", "Invalid value for primaryHostname: must be a valid hostname"],
+            [{ primaryHostname: "javascript:foo" }, "validation", "Invalid value for primaryHostname: must be a valid hostname"],
+            [{ primaryHostname: "a..b" }, "validation", "Invalid value for primaryHostname: must be a valid hostname"],
+            [{ primaryHostname: "a".repeat(64) + ".example" }, "validation", "Invalid value for primaryHostname: must be a valid hostname"],
+            [{ primaryHostname: "https://example.com" }, "validation", "Invalid value for primaryHostname: must be a valid hostname"],
             [{}, "validation", "No settings provided"],
         ];
         for (const [settings, code, message] of cases) {

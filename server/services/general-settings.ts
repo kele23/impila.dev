@@ -1,4 +1,5 @@
 import { promises as fsAsync } from "node:fs";
+import { isIP } from "node:net";
 import path from "node:path";
 import type { Runtime } from "../runtime";
 import { ValidationError } from "../util";
@@ -20,10 +21,13 @@ export const MCP_SETTINGS_WRITABLE_KEYS = [
 
 export type McpWritableSettingKey = (typeof MCP_SETTINGS_WRITABLE_KEYS)[number];
 
+/** Settings that an MCP read token may see through settings_get. */
+export const MCP_SETTINGS_READABLE_KEYS = MCP_SETTINGS_WRITABLE_KEYS;
+
 const WRITABLE_KEY_SET = new Set<string>(MCP_SETTINGS_WRITABLE_KEYS);
 const PROTECTED_KEY_SET = new Set(["disableAuth", "globalENV"]);
 const PROTECTED_TOKENS = new Set(["auth", "authentication", "authorization", "security", "session", "sessions", "passkey", "passkeys"]);
-const HOSTNAME_RE = /^[A-Za-z0-9](?:[A-Za-z0-9.:-]*[A-Za-z0-9])?$/;
+const HOSTNAME_LABEL_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
 
 /** Thrown when an MCP settings update touches a protected setting. */
 export class SettingsForbiddenError extends ValidationError {
@@ -42,18 +46,38 @@ function isProtectedSettingKey(key: string): boolean {
         .some((token) => PROTECTED_TOKENS.has(token));
 }
 
-function validateSettingValue(key: McpWritableSettingKey, value: unknown): string | null {
-    if (key === "primaryHostname") {
-        if (typeof value !== "string") {
-            return "expected a string";
-        }
-        if (value.length > 253) {
-            return "must be at most 253 characters";
-        }
-        if (value.length > 0 && !HOSTNAME_RE.test(value)) {
+function validatePrimaryHostname(value: unknown): string | null {
+    if (typeof value !== "string") {
+        return "expected a string";
+    }
+    if (value.length === 0) {
+        return null;
+    }
+    if (value.length > 253) {
+        return "must be at most 253 characters";
+    }
+    const unbracketed = value.startsWith("[") && value.endsWith("]") ? value.slice(1, -1) : value;
+    if (isIP(unbracketed)) {
+        return null;
+    }
+    if (value.includes(":")) {
+        return "must be a valid hostname";
+    }
+    if (value.startsWith(".") || value.endsWith(".")) {
+        return "must be a valid hostname";
+    }
+    const labels = value.split(".");
+    for (const label of labels) {
+        if (label.length === 0 || label.length > 63 || !HOSTNAME_LABEL_RE.test(label)) {
             return "must be a valid hostname";
         }
-        return null;
+    }
+    return null;
+}
+
+function validateSettingValue(key: McpWritableSettingKey, value: unknown): string | null {
+    if (key === "primaryHostname") {
+        return validatePrimaryHostname(value);
     }
     if (typeof value !== "boolean") {
         return "expected a boolean";
@@ -108,6 +132,16 @@ export async function applyGeneralSettings(
     }
     const raw = data as Record<string, unknown>;
     const copy: Record<string, unknown> = options.mcp ? validateMcpSettingsPatch(raw) : { ...raw };
+    if (!options.mcp) {
+        for (const key of Object.keys(copy)) {
+            if (WRITABLE_KEY_SET.has(key)) {
+                const error = validateSettingValue(key as McpWritableSettingKey, copy[key]);
+                if (error) {
+                    throw new ValidationError("Invalid value for " + key + ": " + error);
+                }
+            }
+        }
+    }
     const changed = Object.keys(copy).filter((key) => key !== "globalENV");
 
     if (Object.prototype.hasOwnProperty.call(copy, "globalENV")) {
@@ -134,20 +168,22 @@ export async function applyGeneralSettings(
 }
 
 /**
- * Read general settings for MCP with every secret-looking field redacted.
- * global.env is never returned because it may contain arbitrary secrets.
+ * Read general settings for MCP from an explicit readable-key allowlist, with
+ * secret-looking fields redacted as defense in depth. Unknown/future keys and
+ * global.env are never returned because general settings and env files may
+ * contain secrets.
  */
 export async function getMcpGeneralSettings(runtime: Runtime): Promise<Record<string, unknown>> {
     const settings = await runtime.settings.getSettings(GENERAL_SETTINGS_TYPE);
     if (settings === null || typeof settings !== "object" || Array.isArray(settings)) {
         return {};
     }
+    const stored = settings as Record<string, unknown>;
     const safe: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(settings as Record<string, unknown>)) {
-        if (key.toLowerCase() === "globalenv") {
-            continue;
+    for (const key of MCP_SETTINGS_READABLE_KEYS) {
+        if (Object.prototype.hasOwnProperty.call(stored, key)) {
+            safe[key] = stored[key];
         }
-        safe[key] = value;
     }
     return redactSecrets(safe);
 }

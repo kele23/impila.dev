@@ -142,7 +142,7 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_snapshot_runs`         | `stack`, `limit?` (1–100, default 20)                | Snapshot/backup run history for the stack, newest first (manual and scheduled runs with status, size and errors)                                                                                                                                                                     |
 | `stack_snapshot_schedule_get` | `stack`                                              | Get the backup schedule of the stack, or `null` when none is configured                                                                                                                                                                                                              |
 | `gateway_status` | `stack?` | With `stack`: managed gateway state for that stack (gateway stack presence/ports/version, compose services, routes with `role`, `participants`, target addresses and health, last errors; stack view access). Without `stack`: node-wide overview with settings, every stack/custom route with `role` and `participants`, `remoteRoutes` (announced peer routes with role, peer/eligible/conflict/joinable flags), `certificates` (ACME/static certificate inventory with hostnames, issuer, validity window, source, holder nodes and shared flag), `warnings` and `dataPlane` connection state (admin) |
-| `settings_get` | `node?` (local only) | Get this node's general settings (read scope), with secret-looking fields replaced by `[redacted]` recursively. `global.env` is never returned. Settings tools are local-only and rejected over the peer tunnel. |
+| `settings_get` | `node?` (local only) | Get this node's general settings from an explicit readable allowlist (`checkBeta`, `checkUpdate`, `consoleAllow`, `consoleAudit`, `primaryHostname`, `trustProxy`) with secret-looking fields replaced by `[redacted]` as defense in depth. Unknown/future keys and `global.env` are never returned. Settings tools are local-only and rejected over the peer tunnel. |
 
 ### Write scope
 
@@ -196,17 +196,22 @@ step-up, so `settings_update` is restricted to an explicit allowlist and require
 omitted or set to this node's id, any other node id returns `forbidden`, and neither tool is
 relayed over the peer tunnel.
 
-- `settings_get` returns `{ ok: true, settings }`. Secret-looking fields (secret, token,
-  password, key, hash, certificate/PEM, credential and passkey names) are replaced by
+- `settings_get` returns `{ ok: true, settings }` with only the explicit readable-key allowlist
+  (`checkBeta`, `checkUpdate`, `consoleAllow`, `consoleAudit`, `primaryHostname`, `trustProxy`).
+  Unknown/future database keys, `disableAuth` and `global.env` are omitted, so future settings
+  cannot reach read-scoped tokens. As defense in depth, secret-looking fields (secret, token,
+  password, key, hash, certificate/PEM, credential and passkey names) are still replaced by
   `[redacted]` at every nesting level, and PEM/JWT/API-token/hash/credential-URL values are
-  redacted as well. `global.env` contents are omitted entirely.
+  redacted. General settings must never be used to store secrets.
 - `settings_update` accepts a `settings` object patch and returns `{ ok: true, changed, settings }`
   with the redacted settings. Writable keys and types: `checkBeta`, `checkUpdate`,
   `consoleAllow`, `consoleAudit` and `trustProxy` (booleans) and `primaryHostname` (string,
-  empty to reset or a hostname of at most 253 characters). Protected keys such as
-  `disableAuth`, `globalENV`, auth/security/session keys and secret-like names are rejected
-  with `forbidden`; unknown keys and invalid values return `validation`. No key is written
-  unless the whole patch validates.
+  empty to reset or a valid hostname/IP of at most 253 characters with labels of at most 63
+  characters; schemes, ports and malformed labels are rejected). The same validation runs on
+  the browser `setSettings` path. Protected keys such as `disableAuth`, `globalENV`,
+  auth/security/session keys and secret-like names are rejected with `forbidden`; unknown
+  keys and invalid values return `validation`. No key is written unless the whole patch
+  validates.
 - Both tools record `mcp_audit` rows with tool name, scope, ok/error code, duration and actor
   metadata plus a safe settings summary (`node`, changed/attempted setting names or the
   number of returned settings). Setting values, payloads and secrets are never stored; audit
@@ -295,11 +300,14 @@ relayed over the peer tunnel.
   cached. `previewMoveStackPorts`, `stack_move` and `node_drain` dry-run read fresh;
   `ops_ports` uses cached reads. No inventory is stored in SQLite. `ops_ports` and
   `stack_move_preflight` are admin-only like the other ops tools.
-- Settings tools are local-only and rejected over the peer tunnel. `settings_get` redacts
-  secret-looking fields recursively and omits `global.env`; `settings_update` is admin-scoped
-  and accepts only the documented allowlist, rejecting `disableAuth`, `globalENV`, auth/security
-  and secret-like keys. Writes reuse the same general-settings persistence, `global.env` handling
-  and console kill-switch as the browser `setSettings` RPC, and are audited with key names only.
+- Settings tools are local-only and rejected over the peer tunnel. `settings_get` returns only
+  the explicit readable-key allowlist, omits unknown/future keys and `global.env`, and redacts
+  secret-looking fields as defense in depth; general settings must never hold secrets.
+  `settings_update` is admin-scoped and accepts only the documented allowlist, rejecting
+  `disableAuth`, `globalENV`, auth/security and secret-like keys. Both browser and MCP writes
+  share the same persistence, `global.env` handling, console kill-switch and value validation
+  (including strict `primaryHostname` labels), and settings calls are audited with key names
+  only.
 - Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
   HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
   pull images and take snapshots, and prune tasks may remove unused images/build cache and
