@@ -65,7 +65,8 @@ const login: RpcHandler = async (ctx, args, reply) => {
             // supported second factor. Do not lock out accounts with a stale flag.
             log.warn("auth", `Ignoring legacy TOTP flag for user ${data.username}; passkeys are the supported second factor.`);
         }
-        void runtime.afterLogin(session, user).catch((error) => {
+        const issued = runtime.auth.createSessionToken(user, runtime.jwtSecret);
+        void runtime.afterLogin(session, user, issued.sessionId).catch((error) => {
             log.error("server", error);
         });
 
@@ -73,7 +74,7 @@ const login: RpcHandler = async (ctx, args, reply) => {
 
         reply({
             ok: true,
-            token: runtime.auth.createJWT(user, runtime.jwtSecret),
+            token: issued.token,
             user: runtime.users.getSessionUser(user.id),
         });
         return;
@@ -107,7 +108,7 @@ const loginByToken: RpcHandler = async (ctx, args, reply) => {
 
         if (result.user) {
             log.debug("auth", "afterLogin");
-            await runtime.afterLogin(session, result.user);
+            await runtime.afterLogin(session, result.user, result.sessionId);
             log.debug("auth", "afterLogin ok");
 
             log.info("auth", `Successfully logged in user ${result.user.username}. IP=${clientIP}`);
@@ -149,16 +150,20 @@ const changePassword: RpcHandler = async (ctx, args, reply) => {
     try {
         checkLogin(ctx.session);
         const password = (rawPassword ?? {}) as LooseObject;
+        const session = ctx.session as ClientSession;
 
-        const user = ctx.runtime.auth.changePassword(ctx.session.userID as number, password.currentPassword, password.newPassword);
+        const user = ctx.runtime.auth.changePassword(session.userID as number, password.currentPassword, password.newPassword);
         ctx.runtime.stepUp.revokeUser(user.id);
+        ctx.runtime.auth.revokeSessionsForUser(user.id, "password-change");
+        const issued = ctx.runtime.auth.createSessionToken(user, ctx.runtime.jwtSecret);
+        session.authSessionId = issued.sessionId;
 
-        ctx.runtime.disconnectAllSocketClients(user.id, ctx.session.id);
+        ctx.runtime.disconnectAllSocketClients(user.id, session.id);
 
         reply({
             ok: true,
             msg: "Password has been updated successfully.",
-            token: ctx.runtime.auth.createJWT(user, ctx.runtime.jwtSecret),
+            token: issued.token,
             user: ctx.runtime.users.getSessionUser(user.id),
         });
     } catch (e) {
@@ -305,14 +310,17 @@ const composerize: RpcHandler = async (ctx, args, reply) => {
 const resetAllSessions: RpcHandler = async (ctx, args, reply) => {
     try {
         const admin = ctx.runtime.authz.requireAdmin(ctx.session.userID);
+        const session = ctx.session as ClientSession;
         const secret = rotateJwtSecret(ctx.runtime.settingRepo);
         ctx.runtime.jwtSecret = secret;
         const users = revokeAllSessions(ctx.runtime.userRepo);
         ctx.runtime.stepUp.revokeAll();
+        ctx.runtime.auth.revokeAllSessions("session-reset");
         const updated = ctx.runtime.userRepo.findById(admin.id);
-        ctx.runtime.disconnectAllSocketClients(undefined, ctx.session.id);
-        const token = updated ? ctx.runtime.auth.createJWT(updated, secret) : undefined;
-        reply({ ok: true, users, token });
+        const issued = updated ? ctx.runtime.auth.createSessionToken(updated, secret) : undefined;
+        session.authSessionId = issued?.sessionId;
+        ctx.runtime.disconnectAllSocketClients(undefined, session.id);
+        reply({ ok: true, users, token: issued?.token });
     } catch (e) {
         callbackError(e, reply);
     }

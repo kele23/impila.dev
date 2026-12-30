@@ -61,7 +61,7 @@ function setup(now: () => Date = () => new Date()) {
     const user = userRepo.create("alice", "hash");
     const service = new OAuthService(clientRepo, codeRepo, refreshRepo, tokenRepo, userRepo, now);
     const apiTokens = new ApiTokenService(tokenRepo, userRepo, now);
-    return { db, service, apiTokens, user, tokenRepo };
+    return { db, service, apiTokens, user, userRepo, tokenRepo };
 }
 
 function pkce() {
@@ -440,5 +440,83 @@ describe("OAuth refresh tokens and revocation", () => {
                 "ip5",
             ),
         ).toThrow(/exceeds/);
+    });
+});
+
+describe("OAuth tokens and session resets", () => {
+    it("invalidates access, refresh and pending authorization codes on auth_version bumps while PATs survive", async () => {
+        const { service, apiTokens, user, userRepo } = setup();
+        const client = registerPublic(service);
+        const auth = { clientId: client.clientId, clientSecret: null, basic: false };
+        const pat = await apiTokens.create(user.id, { label: "CLI", scopes: ["read"] });
+        expect(await apiTokens.authenticate(pat.token)).not.toBeNull();
+
+        const pending = issueCode(service, client.clientId, user.id);
+        const { code, verifier } = issueCode(service, client.clientId, user.id);
+        const tokens = service.exchangeToken(
+            { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: client.clientId, code_verifier: verifier },
+            auth,
+            BASE,
+            "ip-reset",
+        );
+        expect(await apiTokens.authenticate(tokens.access_token, RESOURCE)).not.toBeNull();
+
+        userRepo.bumpAuthVersion(user.id);
+        expect(await apiTokens.authenticate(tokens.access_token, RESOURCE)).toBeNull();
+        expect(() =>
+            service.exchangeToken(
+                { grant_type: "refresh_token", refresh_token: tokens.refresh_token as string, client_id: client.clientId },
+                auth,
+                BASE,
+                "ip-reset",
+            ),
+        ).toThrow(/revoked/);
+        expect(() =>
+            service.exchangeToken(
+                {
+                    grant_type: "authorization_code",
+                    code: pending.code,
+                    redirect_uri: REDIRECT,
+                    client_id: client.clientId,
+                    code_verifier: pending.verifier,
+                },
+                auth,
+                BASE,
+                "ip-reset",
+            ),
+        ).toThrow(/revoked/);
+        expect(await apiTokens.authenticate(pat.token)).not.toBeNull();
+    });
+
+    it("rejects legacy OAuth rows without a bound auth_version", async () => {
+        const { db, service, apiTokens, user } = setup();
+        const client = registerPublic(service);
+        const auth = { clientId: client.clientId, clientSecret: null, basic: false };
+        const { code, verifier } = issueCode(service, client.clientId, user.id);
+        const tokens = service.exchangeToken(
+            { grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: client.clientId, code_verifier: verifier },
+            auth,
+            BASE,
+            "ip-legacy",
+        );
+        db.run("UPDATE api_token SET auth_version = NULL WHERE kind = 'oauth'");
+        expect(await apiTokens.authenticate(tokens.access_token, RESOURCE)).toBeNull();
+
+        const pending = issueCode(service, client.clientId, user.id);
+        db.run("UPDATE oauth_authorization_code SET auth_version = NULL");
+        expect(() =>
+            service.exchangeToken(
+                {
+                    grant_type: "authorization_code",
+                    code: pending.code,
+                    redirect_uri: REDIRECT,
+                    client_id: client.clientId,
+                    code_verifier: pending.verifier,
+                },
+                auth,
+                BASE,
+                "ip-legacy",
+            ),
+        ).toThrow(/revoked/);
     });
 });

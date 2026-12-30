@@ -678,6 +678,7 @@ export class OAuthService {
             codeChallengeMethod: request.codeChallengeMethod,
             expiresAt: new Date(now.getTime() + OAUTH_CODE_TTL_SECONDS * 1000).toISOString(),
             createdAt: nowIso,
+            authVersion: user.auth_version,
         });
         return {
             redirectUrl: buildAuthorizationRedirect(request.redirectUri, baseUrl, {
@@ -690,6 +691,7 @@ export class OAuthService {
     private issueTokens(
         client: OAuthClientRow,
         userId: number,
+        authVersion: number,
         scopes: ApiScope[],
         resource: string,
         familyId: string,
@@ -710,6 +712,7 @@ export class OAuthService {
             oauthClientId: client.client_id,
             familyId,
             resource,
+            authVersion,
         });
         let refreshToken: string | undefined;
         if (parseStoredStringArray(client.grant_types).includes("refresh_token")) {
@@ -723,6 +726,7 @@ export class OAuthService {
                 resource,
                 expiresAt: new Date(now.getTime() + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000).toISOString(),
                 createdAt,
+                authVersion,
             });
         }
         this.clients.touch(client.client_id, createdAt);
@@ -805,7 +809,10 @@ export class OAuthService {
         if (!user) {
             throw new OAuthError(400, "invalid_grant", "User is not active");
         }
-        return this.issueTokens(client, user.id, scopes, row.resource, randomUUID());
+        if (row.auth_version === null || row.auth_version !== user.auth_version) {
+            throw new OAuthError(400, "invalid_grant", "Authorization code was revoked");
+        }
+        return this.issueTokens(client, user.id, user.auth_version, scopes, row.resource, randomUUID());
     }
 
     private exchangeRefreshToken(params: Record<string, string>, client: OAuthClientRow, baseUrl: string): OAuthTokenResponse {
@@ -842,6 +849,11 @@ export class OAuthService {
         if (!user) {
             throw new OAuthError(400, "invalid_grant", "User is not active");
         }
+        if (row.auth_version === null || row.auth_version !== user.auth_version) {
+            this.refreshTokens.revokeFamily(row.family_id, nowIso);
+            this.tokens.revokeOAuthFamily(row.family_id, nowIso);
+            throw new OAuthError(400, "invalid_grant", "Refresh token was revoked");
+        }
         const originalScopes = parseStoredScopes(row.scopes);
         if (!originalScopes) {
             throw new OAuthError(400, "invalid_grant", "Invalid refresh token scope");
@@ -863,7 +875,7 @@ export class OAuthService {
             this.tokens.revokeOAuthFamily(row.family_id, nowIso);
             throw new OAuthError(400, "invalid_grant", "Refresh token reuse detected");
         }
-        return this.issueTokens(client, user.id, scopes, row.resource, row.family_id);
+        return this.issueTokens(client, user.id, user.auth_version, scopes, row.resource, row.family_id);
     }
 
     revoke(params: Record<string, string>, auth: OAuthClientAuth, ip: string): void {

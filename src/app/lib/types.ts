@@ -90,6 +90,34 @@ export interface CurrentUserRes extends BaseRes {
     user?: SessionUser;
 }
 
+export interface AuthSessionInfo {
+    id: string;
+    userId: number;
+    username: string;
+    role: UserRole;
+    createdAt: string;
+    lastSeenAt: string;
+    expiresAt: string;
+    revokedAt: string | null;
+    revokedReason: string | null;
+    active: boolean;
+    current: boolean;
+}
+
+export interface ListSessionsOptions {
+    all?: boolean;
+    userId?: number;
+    includeRevoked?: boolean;
+}
+
+export interface SessionListRes extends BaseRes {
+    sessions?: AuthSessionInfo[];
+}
+
+export interface RevokeSessionRes extends BaseRes {
+    revoked?: boolean;
+}
+
 export interface UserListRes extends BaseRes {
     users?: SessionUser[];
 }

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
-import { SettingRepository, UserRepository } from "../db/repositories";
+import { AuthSessionRepository, SettingRepository, UserRepository } from "../db/repositories";
 import { AuthService, DEFAULT_SESSION_TTL_SECONDS } from "./auth";
 import { ensureJwtSecret, revokeAllSessions, rotateJwtSecret } from "./session-security";
 
@@ -47,7 +47,7 @@ describe("JWT secret and session rotation", () => {
         const db = openTemp();
         const settings = new SettingRepository(db);
         const users = new UserRepository(db);
-        const auth = new AuthService(users);
+        const auth = new AuthService(users, new AuthSessionRepository(db));
         const user = users.create("admin", "hash");
         const oldSecret = ensureJwtSecret(settings);
         const token = auth.createJWT(user, oldSecret);
@@ -59,7 +59,7 @@ describe("JWT secret and session rotation", () => {
     it("bumps every user's auth_version to revoke all sessions", () => {
         const db = openTemp();
         const users = new UserRepository(db);
-        const auth = new AuthService(users);
+        const auth = new AuthService(users, new AuthSessionRepository(db));
         const secret = "test-secret";
         const alice = users.create("alice", "hash");
         const bob = users.create("bob", "hash");
@@ -78,13 +78,13 @@ describe("JWT expiry", () => {
         const db = openTemp();
         const users = new UserRepository(db);
         const user = users.create("admin", "hash");
-        const auth = new AuthService(users, 3600);
+        const auth = new AuthService(users, new AuthSessionRepository(db), 3600);
         const token = auth.createJWT(user, "secret");
         const decoded = jwt.decode(token) as { iat?: number; exp?: number };
         expect(decoded.exp).toBeDefined();
         expect((decoded.exp as number) - (decoded.iat as number)).toBe(3600);
 
-        const defaultToken = new AuthService(users).createJWT(user, "secret");
+        const defaultToken = new AuthService(users, new AuthSessionRepository(db)).createJWT(user, "secret");
         const defaultDecoded = jwt.decode(defaultToken) as { iat?: number; exp?: number };
         expect((defaultDecoded.exp as number) - (defaultDecoded.iat as number)).toBe(DEFAULT_SESSION_TTL_SECONDS);
     });
@@ -93,7 +93,7 @@ describe("JWT expiry", () => {
         const db = openTemp();
         const users = new UserRepository(db);
         const user = users.create("admin", "hash");
-        const auth = new AuthService(users);
+        const auth = new AuthService(users, new AuthSessionRepository(db));
         const expired = jwt.sign({ uid: user.id, av: user.auth_version, username: user.username }, "secret", { expiresIn: -10 });
         const result = auth.verifyToken(expired, "secret");
         expect(result.reason).toBe("invalid");

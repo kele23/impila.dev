@@ -62,6 +62,10 @@
                     <Icon name="key" :size="16" />
                     <span>{{ t("apiTokens.menu") }}</span>
                 </button>
+                <button type="button" class="sb-item sessions-item" @click="openSessions">
+                    <Icon name="monitor" :size="16" />
+                    <span>{{ t("sessions.menu") }}</span>
+                </button>
             </nav>
             <template v-if="isAdmin">
                 <div class="sb-divider" aria-hidden="true"></div>
@@ -116,6 +120,7 @@
     </aside>
     <ApiTokensModal :open="tokensOpen" @close="tokensOpen = false" />
     <PasskeyModal :open="securityOpen" @close="securityOpen = false" />
+    <SessionsModal :open="sessionsOpen" @close="sessionsOpen = false" />
 </template>
 
 <script setup lang="ts">
@@ -123,6 +128,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { RouterLink, useRoute } from "vue-router";
 import ApiTokensModal from "../account/ApiTokensModal.vue";
 import PasskeyModal from "../account/PasskeyModal.vue";
+import SessionsModal from "../account/SessionsModal.vue";
 import BaseIconButton from "../ui/BaseIconButton.vue";
 import BrandLockup from "../ui/BrandLockup.vue";
 import Icon from "../ui/Icon.vue";
@@ -140,6 +146,7 @@ const route = useRoute();
 const asideEl = ref<HTMLElement | null>(null);
 const tokensOpen = ref(false);
 const securityOpen = ref(false);
+const sessionsOpen = ref(false);
 const isMobile = ref(false);
 
 let media: MediaQueryList | null = null;
@@ -199,9 +206,14 @@ function openSecurity(): void {
     securityOpen.value = true;
 }
 
+function openSessions(): void {
+    emit("close");
+    sessionsOpen.value = true;
+}
+
 function onLogout(): void {
     emit("close");
-    logout();
+    void logout();
 }
 </script>
 

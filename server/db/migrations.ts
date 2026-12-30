@@ -490,4 +490,33 @@ export const migrations: Migration[] = [
             db.exec("ALTER TABLE gateway_route ADD COLUMN role TEXT NOT NULL DEFAULT 'local';");
         },
     },
+    {
+        version: 14,
+        name: "auth-sessions-and-oauth-auth-version",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS auth_session (
+                    id TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    auth_version INTEGER NOT NULL,
+                    created_at TEXT NOT NULL,
+                    last_seen_at TEXT NOT NULL,
+                    expires_at TEXT NOT NULL,
+                    revoked_at TEXT,
+                    revoked_reason TEXT
+                );
+
+                CREATE INDEX IF NOT EXISTS index_auth_session_user ON auth_session(user_id);
+                CREATE INDEX IF NOT EXISTS index_auth_session_expires ON auth_session(expires_at);
+                CREATE INDEX IF NOT EXISTS index_auth_session_revoked ON auth_session(revoked_at);
+
+                -- OAuth tokens/codes are bound to the user's auth_version so a
+                -- credential change or resetAllSessions invalidates them. PATs keep
+                -- auth_version NULL and remain standalone credentials.
+                ALTER TABLE api_token ADD COLUMN auth_version INTEGER;
+                ALTER TABLE oauth_authorization_code ADD COLUMN auth_version INTEGER;
+                ALTER TABLE oauth_refresh_token ADD COLUMN auth_version INTEGER;
+            `);
+        },
+    },
 ];

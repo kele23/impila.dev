@@ -1,7 +1,13 @@
 import readline from "node:readline";
 import { loadConfig } from "../server/config";
 import { Database } from "../server/db/database";
-import { RecoveryCodeRepository, SettingRepository, UserRepository, WebAuthnCredentialRepository } from "../server/db/repositories";
+import {
+    AuthSessionRepository,
+    RecoveryCodeRepository,
+    SettingRepository,
+    UserRepository,
+    WebAuthnCredentialRepository,
+} from "../server/db/repositories";
 import { generatePasswordHash } from "../server/password-hash";
 import { rotateJwtSecret } from "../server/services/session-security";
 import { assertStrongPassword } from "../server/services/auth";
@@ -20,6 +26,7 @@ const userRepo = new UserRepository(database);
 const settingRepo = new SettingRepository(database);
 const credentialRepo = new WebAuthnCredentialRepository(database);
 const recoveryCodeRepo = new RecoveryCodeRepository(database);
+const authSessionRepo = new AuthSessionRepository(database);
 
 export const main = async () => {
     console.log("Connecting the database");
@@ -50,6 +57,7 @@ export const main = async () => {
                     userRepo.updatePassword(user.id, generatePasswordHash(assertStrongPassword(password)));
                     userRepo.setPasswordLoginEnabled(user.id, true);
                     userRepo.bumpAuthVersion(user.id);
+                    authSessionRepo.revokeAllForUser(user.id, new Date().toISOString(), "reset-password-script");
                     // A forgotten passkey must not survive a break-glass password reset.
                     credentialRepo.deleteByUser(user.id);
                     recoveryCodeRepo.deleteByUser(user.id);

@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { Database } from "./database";
 import {
     AlertEventRepository,
+    AuthSessionRepository,
     CertLockRepository,
     CertStoreRepository,
     ConsoleAuditRepository,
@@ -77,11 +78,12 @@ describe("greenfield node:sqlite database", () => {
                 "gateway_route",
                 "cert_store",
                 "cert_lock",
+                "auth_session",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(14);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -107,6 +109,9 @@ describe("greenfield node:sqlite database", () => {
                 "index_gateway_route_stack_service",
                 "index_cert_store_updated_at",
                 "index_cert_lock_expires_at",
+                "index_auth_session_user",
+                "index_auth_session_expires",
+                "index_auth_session_revoked",
             ]),
         );
         expect(indexes).toEqual(
@@ -120,6 +125,12 @@ describe("greenfield node:sqlite database", () => {
                 "index_stack_tag_tag_id",
             ]),
         );
+        const tokenColumns = db.all<{ name: string }>("PRAGMA table_info(api_token)").map((row) => row.name);
+        expect(tokenColumns).toContain("auth_version");
+        const codeColumns = db.all<{ name: string }>("PRAGMA table_info(oauth_authorization_code)").map((row) => row.name);
+        expect(codeColumns).toContain("auth_version");
+        const refreshColumns = db.all<{ name: string }>("PRAGMA table_info(oauth_refresh_token)").map((row) => row.name);
+        expect(refreshColumns).toContain("auth_version");
 
         db.close();
     });
@@ -138,7 +149,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(14);
         second.close();
     });
 
@@ -172,12 +183,13 @@ describe("greenfield node:sqlite database", () => {
                 "gateway_route",
                 "cert_store",
                 "cert_lock",
+                "auth_session",
                 ...MESH_TABLES,
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(14);
         db.close();
     });
 
@@ -222,6 +234,7 @@ describe("greenfield node:sqlite database", () => {
                 "gateway_route",
                 "cert_store",
                 "cert_lock",
+                "auth_session",
                 ...MESH_TABLES,
             ]),
         );
@@ -235,7 +248,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(14);
         db.close();
     });
 
@@ -275,7 +288,7 @@ describe("greenfield node:sqlite database", () => {
                 "ops_run",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(14);
         db.close();
     });
 });
@@ -553,7 +566,7 @@ describe("AuthService", () => {
     it("validates setup, login, JWT, and password changes", async () => {
         const { db } = openTemp();
         const users = new UserRepository(db);
-        const auth = new AuthService(users);
+        const auth = new AuthService(users, new AuthSessionRepository(db));
 
         await expect(auth.setupAdmin("admin", "123")).rejects.toThrow(WEAK_PASSWORD_MESSAGE);
         const admin = await auth.setupAdmin("admin", "testpass1");
