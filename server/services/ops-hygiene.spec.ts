@@ -24,6 +24,19 @@ function makeConfig(hygiene: Partial<OpsHygieneConfig> = {}): OpsConfig {
     return {
         alerts: {
             webhook: { enabled: false, url: "", secret: "" },
+            telegram: { enabled: false, botToken: "", chatId: "", messageThreadId: null },
+            email: {
+                enabled: false,
+                host: "",
+                port: 587,
+                security: "starttls",
+                username: "",
+                password: "",
+                from: "",
+                recipients: [],
+                timeoutSeconds: 15,
+                tlsVerify: true,
+            },
             thresholds: { staleBackupHours: 24, storeMinFreeMb: 1024, diskUsedPercent: 90, nodeOffline: true, containers: true },
             cooldownMinutes: 30,
         },

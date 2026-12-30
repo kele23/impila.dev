@@ -34,6 +34,19 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
     return {
         alerts: {
             webhook: { enabled: true, url: "https://example.com/hook", secretSet: true },
+            telegram: { enabled: true, chatId: "-1001234567890", messageThreadId: 7, botTokenSet: true },
+            email: {
+                enabled: true,
+                host: "smtp.example.com",
+                port: 587,
+                security: "starttls",
+                username: "alerts@example.com",
+                from: "impila@example.com",
+                recipients: ["ops@example.com"],
+                timeoutSeconds: 15,
+                tlsVerify: true,
+                passwordSet: true,
+            },
             thresholds: {
                 staleBackupHours: 24,
                 storeMinFreeMb: 512,
@@ -90,6 +103,15 @@ function alertEvent(overrides: Partial<OpsAlertEvent> = {}): OpsAlertEvent {
         error: null,
         createdAt: "2026-12-27T00:00:00.000Z",
         sentAt: "2026-12-27T00:00:01.000Z",
+        deliveries: [
+            {
+                channel: "webhook",
+                status: "sent",
+                attempts: 1,
+                error: null,
+                sentAt: "2026-12-27T00:00:01.000Z",
+            },
+        ],
         ...overrides,
     };
 }
@@ -221,6 +243,22 @@ describe("ops RPC wrappers", () => {
         expect(input.alerts.webhook).toEqual({ enabled: true, url: "https://example.com/hook" });
         expect("secret" in input.alerts.webhook).toBe(false);
         expect("secretSet" in input.alerts.webhook).toBe(false);
+        expect(input.alerts.telegram).toEqual({ enabled: true, chatId: "-1001234567890", messageThreadId: 7 });
+        expect("botToken" in input.alerts.telegram).toBe(false);
+        expect("botTokenSet" in input.alerts.telegram).toBe(false);
+        expect(input.alerts.email).toEqual({
+            enabled: true,
+            host: "smtp.example.com",
+            port: 587,
+            security: "starttls",
+            username: "alerts@example.com",
+            from: "impila@example.com",
+            recipients: ["ops@example.com"],
+            timeoutSeconds: 15,
+            tlsVerify: true,
+        });
+        expect("password" in input.alerts.email).toBe(false);
+        expect("passwordSet" in input.alerts.email).toBe(false);
         expect(input.policies).toEqual(config.policies);
         expect(input.hygiene).toEqual(config.hygiene);
         expect(input.updates).toEqual(config.updates);
@@ -284,6 +322,27 @@ describe("ops RPC wrappers", () => {
         emitTopAck.mockResolvedValueOnce({ ok: true, delivered: true });
         await expect(testAlertChannel()).resolves.toEqual({ ok: true, delivered: true });
         expect(emitTopAck).toHaveBeenCalledWith("testAlertChannel");
+
+        emitTopAck.mockResolvedValueOnce({
+            ok: true,
+            delivered: false,
+            results: [
+                { channel: "webhook", ok: true },
+                { channel: "telegram", ok: false, error: "Telegram rejected the bot token (HTTP 401)" },
+                { channel: "bogus", ok: false },
+            ],
+            error: "Telegram rejected the bot token (HTTP 401)",
+        });
+        await expect(testAlertChannel("", "telegram")).resolves.toEqual({
+            ok: true,
+            delivered: false,
+            results: [
+                { channel: "webhook", ok: true },
+                { channel: "telegram", ok: false, error: "Telegram rejected the bot token (HTTP 401)" },
+            ],
+            error: "Telegram rejected the bot token (HTTP 401)",
+        });
+        expect(emitTopAck).toHaveBeenLastCalledWith("testAlertChannel", { channel: "telegram" });
 
         emitTopAck.mockResolvedValueOnce({ ok: true, delivered: false, error: "HTTP 500" });
         await expect(testAlertChannel()).resolves.toEqual({ ok: true, delivered: false, error: "HTTP 500" });

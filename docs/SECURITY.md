@@ -34,6 +34,27 @@ limits and lifecycle, and
 [HARDENING.md](./HARDENING.md#session-revocation-and-token-lifetimes) for session and token
 revocation details.
 
+## Ops alert channel secrets
+
+Ops alerts can be delivered through a webhook, Telegram and email/SMTP. Channel configuration is
+admin-only and secrets (webhook signing secret, Telegram bot token, SMTP password) are
+write-only in the API: clients only see `secretSet`/`botTokenSet`/`passwordSet`. Secrets are
+encrypted at rest in SQLite (`ops_alert_channel`) with AES-256-GCM using a random 32-byte key
+in `<dataDir>/ops-alert-channels.key` (mode 0600, shared key-file handling with the gateway
+certificate store). The key file is never regenerated while encrypted rows exist: a missing key
+fails closed and the key must be restored from backup together with the database. Losing both
+requires clearing and re-entering channel secrets; corrupt ciphertext is treated as unset and
+never logged. Legacy plaintext webhook secrets are encrypted and scrubbed from settings on
+first read. Outbound delivery is admin-configured and bounded: the webhook refuses redirects
+with a 10 s timeout; Telegram uses HTTPS to the Bot API only with bounded/split messages, a
+10 s timeout, classified errors and token redaction; SMTP uses the configured host/port with
+STARTTLS by default, certificate verification on unless the admin explicitly disables
+`tlsVerify`, bounded recipients/body/timeout and encoded/validated headers to prevent
+injection. The `none` SMTP security mode is plaintext and intended only for trusted local
+relays. `setOpsConfig` and `testAlertChannel` remain step-up protected, and channel secrets are
+redacted from alert history, test results, MCP responses/audit and logs. See
+[HARDENING.md](./HARDENING.md#ops-alert-channel-secrets) for details.
+
 ## Do you accept other 3rd-party bug bounty platforms?
 
 At this moment, I DO NOT accept other bug bounty platforms, because I am not familiar with these platforms and someone has tried to send a phishing link to me by doing this already. To minimize my own risk, please report through GitHub Advisories only. I will ignore all 3rd-party bug bounty platforms emails.

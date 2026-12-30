@@ -5,6 +5,7 @@ import packageJSON from "../package.json";
 import type { AppConfig } from "./config";
 import { Database } from "./db/database";
 import {
+    AlertChannelRepository,
     ApiTokenRepository,
     AlertEventRepository,
     AuthSessionRepository,
@@ -57,6 +58,7 @@ import { SnapshotScheduler } from "./services/snapshot-scheduler";
 import { OpsScheduler } from "./services/ops-scheduler";
 import { GatewayService } from "./services/gateway";
 import { CertStoreService } from "./services/cert-store";
+import { AlertChannelService } from "./services/alert-channel-store";
 import { getLocalPortInventory } from "./services/port-inventory";
 import { SelfUpdateService } from "./services/self-update";
 import { detectDockerMode, type DockerMode } from "./services/docker";
@@ -137,6 +139,7 @@ export class Runtime {
     readonly snapshotSchedules: SnapshotScheduleRepository;
     readonly snapshotRuns: SnapshotRunRepository;
     readonly alertEvents: AlertEventRepository;
+    readonly alertChannels: AlertChannelService;
     readonly opsRuns: OpsRunRepository;
     readonly gatewayRoutes: GatewayRouteRepository;
     readonly certStoreRepo: CertStoreRepository;
@@ -209,6 +212,7 @@ export class Runtime {
         this.snapshotSchedules = new SnapshotScheduleRepository(this.database);
         this.snapshotRuns = new SnapshotRunRepository(this.database);
         this.alertEvents = new AlertEventRepository(this.database);
+        this.alertChannels = new AlertChannelService(new AlertChannelRepository(this.database), config.dataDir);
         this.opsRuns = new OpsRunRepository(this.database);
         this.gatewayRoutes = new GatewayRouteRepository(this.database);
         this.certStoreRepo = new CertStoreRepository(this.database);

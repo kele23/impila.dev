@@ -1575,6 +1575,8 @@ export interface AlertEventRow {
     error: string | null;
     created_at: string;
     sent_at: string | null;
+    /** JSON array of per-channel delivery results (null on legacy rows). */
+    deliveries: string | null;
 }
 
 export class AlertEventRepository {
@@ -1591,6 +1593,7 @@ export class AlertEventRepository {
         error?: string | null;
         createdAt: string;
         sentAt?: string | null;
+        deliveries?: unknown;
     }): AlertEventRow {
         let payload: string | null = null;
         if (row.payload !== undefined) {
@@ -1601,9 +1604,18 @@ export class AlertEventRepository {
                 payload = null;
             }
         }
+        let deliveries: string | null = null;
+        if (row.deliveries !== undefined) {
+            try {
+                const serialized = JSON.stringify(row.deliveries);
+                deliveries = typeof serialized === "string" ? serialized : null;
+            } catch {
+                deliveries = null;
+            }
+        }
         const result = this.db.run(
-            "INSERT INTO alert_event (kind, dedupe_key, subject, message, payload, status, attempts, error, created_at, sent_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO alert_event (kind, dedupe_key, subject, message, payload, status, attempts, error, created_at, sent_at, deliveries) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 row.kind,
                 row.dedupeKey,
@@ -1615,6 +1627,7 @@ export class AlertEventRepository {
                 row.error ?? null,
                 row.createdAt,
                 row.sentAt ?? null,
+                deliveries,
             ],
         );
         return this.getById(result.lastInsertRowid) as AlertEventRow;
@@ -1632,6 +1645,7 @@ export class AlertEventRepository {
             error?: string | null;
             sentAt?: string | null;
             payload?: unknown;
+            deliveries?: unknown;
         },
     ): AlertEventRow | undefined {
         const sets: string[] = [];
@@ -1661,6 +1675,16 @@ export class AlertEventRepository {
                 payload = null;
             }
             add("payload", payload);
+        }
+        if (patch.deliveries !== undefined) {
+            let deliveries: string | null = null;
+            try {
+                const serialized = JSON.stringify(patch.deliveries);
+                deliveries = typeof serialized === "string" ? serialized : null;
+            } catch {
+                deliveries = null;
+            }
+            add("deliveries", deliveries);
         }
         if (sets.length === 0) {
             return this.getById(id);
@@ -1693,6 +1717,41 @@ export class AlertEventRepository {
             "SELECT * FROM alert_event WHERE status IN ('pending', 'failed') AND attempts < ? ORDER BY created_at ASC, id ASC LIMIT ?",
             [maxAttempts, limit],
         );
+    }
+}
+
+export interface AlertChannelRow {
+    channel: string;
+    /** Non-secret channel settings as a JSON object string. */
+    config: string;
+    /** Encrypted secret envelope (AES-256-GCM), or null when no secret is stored. */
+    secret: Uint8Array | null;
+    updated_at: string;
+}
+
+/** Encrypted alert channel configuration/secrets (webhook, Telegram, email). */
+export class AlertChannelRepository {
+    constructor(private db: Database) {}
+
+    get(channel: string): AlertChannelRow | undefined {
+        return this.db.get<AlertChannelRow>("SELECT * FROM ops_alert_channel WHERE channel = ?", [channel]);
+    }
+
+    list(): AlertChannelRow[] {
+        return this.db.all<AlertChannelRow>("SELECT * FROM ops_alert_channel ORDER BY channel ASC");
+    }
+
+    upsert(row: { channel: string; config: string; secret: Uint8Array | null; updatedAt: string }): AlertChannelRow {
+        this.db.run(
+            "INSERT INTO ops_alert_channel (channel, config, secret, updated_at) VALUES (?, ?, ?, ?) " +
+                "ON CONFLICT(channel) DO UPDATE SET config = excluded.config, secret = excluded.secret, updated_at = excluded.updated_at",
+            [row.channel, row.config, row.secret, row.updatedAt],
+        );
+        return this.get(row.channel) as AlertChannelRow;
+    }
+
+    countEncrypted(): number {
+        return Number(this.db.getCell<number>("SELECT COUNT(*) FROM ops_alert_channel WHERE secret IS NOT NULL") ?? 0);
     }
 }
 

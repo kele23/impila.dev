@@ -850,7 +850,8 @@ admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
   `gateway-move-refused:<stack>` and `gateway-move-failed:<stack>`. Repeated
   outcomes for the same stack and kind are suppressed by the existing minimum
   60-minute window (or the configured cooldown when longer). Payloads never include
-  webhook secrets. Telegram/email channels remain out of scope (separate PR).
+  webhook secrets and delivery follows the configured alert channels (webhook, Telegram,
+  email); see docs/BACKUP.md for channel secrets and limits.
 
 ### Limits in phase 3d
 

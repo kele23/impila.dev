@@ -40,7 +40,7 @@ const opsWsMocks = vi.hoisted(() => ({
     getOpsConfigPublic: vi.fn(),
     setOpsConfig: vi.fn(),
     listAlertEvents: vi.fn(),
-    testOpsWebhook: vi.fn(),
+    testAlertChannel: vi.fn(),
     listOpsRuns: vi.fn(),
     getOpsInventory: vi.fn(),
     runOpsPolicyTick: vi.fn(),
@@ -261,7 +261,7 @@ describe("WS envelope handling", () => {
         opsWsMocks.getOpsConfigPublic.mockResolvedValue(config);
         opsWsMocks.listAlertEvents.mockReturnValue([{ id: 1, kind: "backup-failed" }]);
         opsWsMocks.listOpsRuns.mockReturnValue([{ id: 2, kind: "prune" }]);
-        opsWsMocks.testOpsWebhook.mockResolvedValue({ ok: true });
+        opsWsMocks.testAlertChannel.mockResolvedValue({ delivered: true, results: [{ channel: "webhook", ok: true }] });
         opsWsMocks.getOpsInventory.mockResolvedValue([{ nodeId: "local", status: "local" }]);
         opsWsMocks.runOpsHygiene.mockResolvedValue({ id: 3, kind: "prune" });
         opsWsMocks.runOpsPolicyTick.mockResolvedValue(undefined);
@@ -279,7 +279,7 @@ describe("WS envelope handling", () => {
             { id: 200, args: [{ ok: true, config }] },
             { id: 201, args: [{ ok: true, events: [{ id: 1, kind: "backup-failed" }] }] },
             { id: 202, args: [{ ok: true, runs: [{ id: 2, kind: "prune" }] }] },
-            { id: 203, args: [{ ok: true, delivered: true }] },
+            { id: 203, args: [{ ok: true, delivered: true, results: [{ channel: "webhook", ok: true }] }] },
             { id: 204, args: [{ ok: true, task: "update-check", run: null }] },
             { id: 205, args: [{ ok: true, task: "prune", run: { id: 3, kind: "prune" } }] },
             { id: 206, args: [{ ok: true, inventory: [{ nodeId: "local", status: "local" }] }] },

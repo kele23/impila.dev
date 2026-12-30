@@ -54,6 +54,309 @@
                         <input v-model="clearSecret" type="checkbox" :disabled="busy" data-cy="ops-webhook-secret-clear" />
                         <span>{{ t("ops.alerts.secretClear") }}</span>
                     </label>
+                    <div class="ops-actions">
+                        <BaseButton
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            icon="link"
+                            :loading="testingChannel === 'webhook'"
+                            :disabled="busy"
+                            data-cy="ops-webhook-test"
+                            @click="testSingleChannel('webhook')"
+                        >
+                            {{ t("ops.alerts.testWebhook") }}
+                        </BaseButton>
+                        <p
+                            v-if="channelTestResults.webhook"
+                            class="ops-test-result"
+                            :class="channelTestResults.webhook.ok ? 'is-ok' : 'is-err'"
+                            role="status"
+                            data-cy="ops-webhook-test-result"
+                        >
+                            <Icon :name="channelTestResults.webhook.ok ? 'check' : 'alert'" :size="14" />
+                            <span>{{ channelTestResults.webhook.message }}</span>
+                        </p>
+                    </div>
+                </fieldset>
+
+                <fieldset class="ops-fieldset" :disabled="busy">
+                    <legend class="ops-legend">{{ t("ops.alerts.telegramTitle") }}</legend>
+                    <label class="ops-check">
+                        <input v-model="telegramEnabled" type="checkbox" :disabled="busy" data-cy="ops-telegram-enabled" />
+                        <span class="ops-check-text">
+                            <span class="ops-check-label">{{ t("ops.alerts.telegramEnabled") }}</span>
+                            <span class="ops-check-hint">{{ t("ops.alerts.telegramEnabledHint") }}</span>
+                        </span>
+                    </label>
+                    <div class="ops-grid">
+                        <BaseField
+                            id="ops-telegram-token"
+                            :label="t('ops.alerts.telegramToken')"
+                            :hint="telegramTokenHint"
+                            :error="telegramTokenError"
+                        >
+                            <BaseInput
+                                id="ops-telegram-token"
+                                v-model="telegramTokenInput"
+                                type="password"
+                                autocomplete="new-password"
+                                :placeholder="telegramTokenPlaceholder"
+                                :disabled="busy || telegramClearToken"
+                                :invalid="Boolean(telegramTokenError)"
+                                spellcheck="false"
+                                data-cy="ops-telegram-token"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-telegram-chat"
+                            :label="t('ops.alerts.telegramChatId')"
+                            :hint="t('ops.alerts.telegramChatIdHint')"
+                            :error="telegramChatError"
+                        >
+                            <BaseInput
+                                id="ops-telegram-chat"
+                                v-model="telegramChatId"
+                                mono
+                                :placeholder="t('ops.alerts.telegramChatIdPlaceholder')"
+                                :disabled="busy"
+                                :invalid="Boolean(telegramChatError)"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-telegram-chat-id"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-telegram-thread"
+                            :label="t('ops.alerts.telegramThreadId')"
+                            :hint="t('ops.alerts.telegramThreadIdHint')"
+                            :error="telegramThreadError"
+                        >
+                            <BaseInput
+                                id="ops-telegram-thread"
+                                v-model="telegramThreadId"
+                                type="number"
+                                min="1"
+                                step="1"
+                                inputmode="numeric"
+                                :disabled="busy"
+                                :invalid="Boolean(telegramThreadError)"
+                                data-cy="ops-telegram-thread-id"
+                            />
+                        </BaseField>
+                    </div>
+                    <label v-if="config.alerts.telegram.botTokenSet" class="ops-check ops-check-sm">
+                        <input v-model="telegramClearToken" type="checkbox" :disabled="busy" data-cy="ops-telegram-token-clear" />
+                        <span>{{ t("ops.alerts.secretClear") }}</span>
+                    </label>
+                    <div class="ops-actions">
+                        <BaseButton
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            icon="link"
+                            :loading="testingChannel === 'telegram'"
+                            :disabled="busy"
+                            data-cy="ops-telegram-test"
+                            @click="testSingleChannel('telegram')"
+                        >
+                            {{ t("ops.alerts.testTelegram") }}
+                        </BaseButton>
+                        <p
+                            v-if="channelTestResults.telegram"
+                            class="ops-test-result"
+                            :class="channelTestResults.telegram.ok ? 'is-ok' : 'is-err'"
+                            role="status"
+                            data-cy="ops-telegram-test-result"
+                        >
+                            <Icon :name="channelTestResults.telegram.ok ? 'check' : 'alert'" :size="14" />
+                            <span>{{ channelTestResults.telegram.message }}</span>
+                        </p>
+                    </div>
+                </fieldset>
+
+                <fieldset class="ops-fieldset" :disabled="busy">
+                    <legend class="ops-legend">{{ t("ops.alerts.emailTitle") }}</legend>
+                    <label class="ops-check">
+                        <input v-model="emailEnabled" type="checkbox" :disabled="busy" data-cy="ops-email-enabled" />
+                        <span class="ops-check-text">
+                            <span class="ops-check-label">{{ t("ops.alerts.emailEnabled") }}</span>
+                            <span class="ops-check-hint">{{ t("ops.alerts.emailEnabledHint") }}</span>
+                        </span>
+                    </label>
+                    <div class="ops-grid">
+                        <BaseField
+                            id="ops-email-host"
+                            :label="t('ops.alerts.emailHost')"
+                            :hint="t('ops.alerts.emailHostHint')"
+                            :error="emailHostError"
+                        >
+                            <BaseInput
+                                id="ops-email-host"
+                                v-model="emailHost"
+                                mono
+                                placeholder="smtp.example.com"
+                                :disabled="busy"
+                                :invalid="Boolean(emailHostError)"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-email-host"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-email-port"
+                            :label="t('ops.alerts.emailPort')"
+                            :hint="t('ops.alerts.emailPortHint')"
+                            :error="emailPortError"
+                        >
+                            <BaseInput
+                                id="ops-email-port"
+                                v-model="emailPort"
+                                type="number"
+                                min="1"
+                                max="65535"
+                                step="1"
+                                inputmode="numeric"
+                                :disabled="busy"
+                                :invalid="Boolean(emailPortError)"
+                                data-cy="ops-email-port"
+                            />
+                        </BaseField>
+                        <BaseField id="ops-email-security" :label="t('ops.alerts.emailSecurity')" :hint="t('ops.alerts.emailSecurityHint')">
+                            <BaseSelect
+                                :model-value="emailSecurity"
+                                :options="emailSecurityOptions"
+                                :disabled="busy"
+                                :aria-label="t('ops.alerts.emailSecurity')"
+                                data-cy="ops-email-security"
+                                @update:model-value="onEmailSecurityChange"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-email-username"
+                            :label="t('ops.alerts.emailUsername')"
+                            :hint="t('ops.alerts.emailUsernameHint')"
+                            :error="emailUsernameError"
+                        >
+                            <BaseInput
+                                id="ops-email-username"
+                                v-model="emailUsername"
+                                :placeholder="t('ops.alerts.emailUsernamePlaceholder')"
+                                :disabled="busy"
+                                :invalid="Boolean(emailUsernameError)"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-email-username"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-email-password"
+                            :label="t('ops.alerts.emailPassword')"
+                            :hint="emailPasswordHint"
+                            :error="emailPasswordError"
+                        >
+                            <BaseInput
+                                id="ops-email-password"
+                                v-model="emailPasswordInput"
+                                type="password"
+                                autocomplete="new-password"
+                                :placeholder="emailPasswordPlaceholder"
+                                :disabled="busy || emailClearPassword"
+                                :invalid="Boolean(emailPasswordError)"
+                                data-cy="ops-email-password"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-email-from"
+                            :label="t('ops.alerts.emailFrom')"
+                            :hint="t('ops.alerts.emailFromHint')"
+                            :error="emailFromError"
+                        >
+                            <BaseInput
+                                id="ops-email-from"
+                                v-model="emailFrom"
+                                mono
+                                placeholder="impila@example.com"
+                                :disabled="busy"
+                                :invalid="Boolean(emailFromError)"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-email-from"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-email-recipients"
+                            :label="t('ops.alerts.emailRecipients')"
+                            :hint="t('ops.alerts.emailRecipientsHint')"
+                            :error="emailRecipientsError"
+                        >
+                            <BaseInput
+                                id="ops-email-recipients"
+                                v-model="emailRecipients"
+                                mono
+                                placeholder="ops@example.com, admin@example.com"
+                                :disabled="busy"
+                                :invalid="Boolean(emailRecipientsError)"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-email-recipients"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-email-timeout"
+                            :label="t('ops.alerts.emailTimeoutSeconds')"
+                            :hint="t('ops.alerts.emailTimeoutHint')"
+                            :error="emailTimeoutError"
+                        >
+                            <BaseInput
+                                id="ops-email-timeout"
+                                v-model="emailTimeoutSeconds"
+                                type="number"
+                                min="1"
+                                max="60"
+                                step="1"
+                                inputmode="numeric"
+                                :disabled="busy"
+                                :invalid="Boolean(emailTimeoutError)"
+                                data-cy="ops-email-timeout"
+                            />
+                        </BaseField>
+                    </div>
+                    <div class="ops-checks-row">
+                        <label class="ops-check ops-check-sm">
+                            <input v-model="emailTlsVerify" type="checkbox" :disabled="busy" data-cy="ops-email-tls-verify" />
+                            <span>{{ t("ops.alerts.emailTlsVerify") }}</span>
+                        </label>
+                        <label v-if="config.alerts.email.passwordSet" class="ops-check ops-check-sm">
+                            <input v-model="emailClearPassword" type="checkbox" :disabled="busy" data-cy="ops-email-password-clear" />
+                            <span>{{ t("ops.alerts.secretClear") }}</span>
+                        </label>
+                    </div>
+                    <p class="ops-check-hint">{{ t("ops.alerts.emailTlsVerifyHint") }}</p>
+                    <div class="ops-actions">
+                        <BaseButton
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            icon="link"
+                            :loading="testingChannel === 'email'"
+                            :disabled="busy"
+                            data-cy="ops-email-test"
+                            @click="testSingleChannel('email')"
+                        >
+                            {{ t("ops.alerts.testEmail") }}
+                        </BaseButton>
+                        <p
+                            v-if="channelTestResults.email"
+                            class="ops-test-result"
+                            :class="channelTestResults.email.ok ? 'is-ok' : 'is-err'"
+                            role="status"
+                            data-cy="ops-email-test-result"
+                        >
+                            <Icon :name="channelTestResults.email.ok ? 'check' : 'alert'" :size="14" />
+                            <span>{{ channelTestResults.email.message }}</span>
+                        </p>
+                    </div>
                 </fieldset>
 
                 <fieldset class="ops-fieldset" :disabled="busy">
@@ -161,6 +464,19 @@
                     <Icon :name="testResult.ok ? 'check' : 'alert'" :size="14" />
                     <span>{{ testResult.message }}</span>
                 </p>
+                <div v-if="allTestResults.length > 0" class="ops-test-results" data-cy="ops-alerts-test-results">
+                    <p
+                        v-for="result in allTestResults"
+                        :key="result.channel"
+                        class="ops-test-result"
+                        :class="result.ok ? 'is-ok' : 'is-err'"
+                        role="status"
+                        :data-cy="`ops-alerts-test-result-${result.channel}`"
+                    >
+                        <Icon :name="result.ok ? 'check' : 'alert'" :size="14" />
+                        <span>{{ channelLabel(result.channel) }}: {{ channelResultText(result) }}</span>
+                    </p>
+                </div>
                 <div class="ops-actions">
                     <BaseButton type="submit" variant="primary" icon="save" :loading="saving" :disabled="busy" data-cy="ops-alerts-save">
                         {{ saving ? t("ops.actions.saving") : t("ops.alerts.save") }}
@@ -245,6 +561,16 @@
                             <td class="ops-cell-message">{{ event.message }}</td>
                             <td>
                                 <BaseBadge :tone="statusTone(event.status)" dot>{{ statusLabel(event.status) }}</BaseBadge>
+                                <div v-if="event.deliveries.length > 0" class="ops-deliveries">
+                                    <span
+                                        v-for="delivery in event.deliveries"
+                                        :key="delivery.channel"
+                                        class="ops-delivery"
+                                        :title="delivery.error || ''"
+                                    >
+                                        {{ channelLabel(delivery.channel) }}: {{ statusLabel(delivery.status) }}
+                                    </span>
+                                </div>
                             </td>
                             <td class="ops-cell-time">{{ timeLabel(event.createdAt) }}</td>
                             <td class="ops-cell-error">{{ event.error || "—" }}</td>
@@ -270,9 +596,21 @@ import Icon from "../ui/Icon.vue";
 import { formatDateTime } from "../../lib/format";
 import { translateMessage, useI18n } from "../../lib/i18n";
 import { OPS_LIST_MAX_LIMIT, opsConfigToInput, setOpsConfig, testAlertChannel } from "../../lib/ops";
-import type { OpsAlertEvent, OpsAlertStatus, OpsConfigPublic } from "../../lib/ops";
+import type { OpsAlertChannel, OpsAlertEvent, OpsAlertStatus, OpsAlertTestResult, OpsConfigPublic, OpsEmailSecurity } from "../../lib/ops";
 import type { SelectOption } from "../../lib/types";
 import { toastSuccess } from "../../stores/toasts";
+import {
+    isValidOpsEmailAddress,
+    isValidOpsEmailHost,
+    isValidOpsTelegramBotToken,
+    isValidOpsTelegramChatId,
+    isOpsEmailSecurity,
+    OPS_EMAIL_MAX_RECIPIENTS,
+    OPS_EMAIL_MAX_TIMEOUT_SECONDS,
+    OPS_EMAIL_MIN_TIMEOUT_SECONDS,
+    OPS_EMAIL_SECURITY_MODES,
+    parseOpsEmailRecipients,
+} from "../../../../common/ops-alerts";
 
 const props = defineProps<{
     config: OpsConfigPublic;
@@ -321,6 +659,22 @@ const webhookEnabled = ref(false);
 const webhookUrl = ref("");
 const secretInput = ref("");
 const clearSecret = ref(false);
+const telegramEnabled = ref(false);
+const telegramTokenInput = ref("");
+const telegramClearToken = ref(false);
+const telegramChatId = ref("");
+const telegramThreadId = ref("");
+const emailEnabled = ref(false);
+const emailHost = ref("");
+const emailPort = ref("587");
+const emailSecurity = ref<OpsEmailSecurity>("starttls");
+const emailUsername = ref("");
+const emailPasswordInput = ref("");
+const emailClearPassword = ref(false);
+const emailFrom = ref("");
+const emailRecipients = ref("");
+const emailTimeoutSeconds = ref("15");
+const emailTlsVerify = ref(true);
 const staleBackupHours = ref("");
 const storeMinFreeMb = ref("");
 const diskUsedPercent = ref("");
@@ -330,15 +684,47 @@ const cooldownMinutes = ref("");
 const showErrors = ref(false);
 const saving = ref(false);
 const testing = ref(false);
+const testingChannel = ref<OpsAlertChannel | null>(null);
 const actionError = ref("");
 const testResult = ref<{ ok: boolean; message: string } | null>(null);
+const allTestResults = ref<OpsAlertTestResult[]>([]);
+const channelTestResults = ref<Partial<Record<OpsAlertChannel, { ok: boolean; message: string }>>>({});
 
-const busy = computed(() => props.disabled || saving.value || testing.value);
+const busy = computed(() => props.disabled || saving.value || testing.value || testingChannel.value !== null);
 
 function syncFromConfig(): void {
     const alerts = props.config.alerts;
     webhookEnabled.value = alerts.webhook.enabled;
     webhookUrl.value = alerts.webhook.url;
+    const telegram = alerts.telegram ?? { enabled: false, chatId: "", messageThreadId: null, botTokenSet: false };
+    telegramEnabled.value = telegram.enabled;
+    telegramChatId.value = telegram.chatId;
+    telegramThreadId.value = telegram.messageThreadId === null ? "" : String(telegram.messageThreadId);
+    telegramTokenInput.value = "";
+    telegramClearToken.value = false;
+    const email = alerts.email ?? {
+        enabled: false,
+        host: "",
+        port: 587,
+        security: "starttls" as const,
+        username: "",
+        from: "",
+        recipients: [],
+        timeoutSeconds: 15,
+        tlsVerify: true,
+        passwordSet: false,
+    };
+    emailEnabled.value = email.enabled;
+    emailHost.value = email.host;
+    emailPort.value = String(email.port);
+    emailSecurity.value = email.security;
+    emailUsername.value = email.username;
+    emailFrom.value = email.from;
+    emailRecipients.value = email.recipients.join(", ");
+    emailTimeoutSeconds.value = String(email.timeoutSeconds);
+    emailTlsVerify.value = email.tlsVerify;
+    emailPasswordInput.value = "";
+    emailClearPassword.value = false;
     staleBackupHours.value = String(alerts.thresholds.staleBackupHours);
     storeMinFreeMb.value = String(alerts.thresholds.storeMinFreeMb);
     diskUsedPercent.value = String(alerts.thresholds.diskUsedPercent);
@@ -347,6 +733,9 @@ function syncFromConfig(): void {
     cooldownMinutes.value = String(alerts.cooldownMinutes);
     secretInput.value = "";
     clearSecret.value = false;
+    channelTestResults.value = {};
+    allTestResults.value = [];
+    testResult.value = null;
     showErrors.value = false;
     actionError.value = "";
 }
@@ -412,6 +801,227 @@ const secretPlaceholder = computed(() => {
     return t("ops.alerts.secretPlaceholderEmpty");
 });
 
+function parseIntegerInput(raw: string, min: number, max: number): number | null {
+    const trimmed = raw.trim();
+    if (!/^\d+$/.test(trimmed)) {
+        return null;
+    }
+    const value = Number(trimmed);
+    if (!Number.isInteger(value) || value < min || value > max) {
+        return null;
+    }
+    return value;
+}
+
+const telegramTokenPresent = computed(() => props.config.alerts.telegram?.botTokenSet === true && !telegramClearToken.value);
+const telegramTokenValid = computed(() => {
+    const raw = telegramTokenInput.value.trim();
+    if (raw.length > 0 && !isValidOpsTelegramBotToken(raw)) {
+        return false;
+    }
+    return !telegramEnabled.value || telegramTokenPresent.value || raw.length > 0;
+});
+const telegramChatValid = computed(() => {
+    const raw = telegramChatId.value.trim();
+    if (raw.length > 0 && !isValidOpsTelegramChatId(raw)) {
+        return false;
+    }
+    return !telegramEnabled.value || raw.length > 0;
+});
+const telegramThreadValid = computed(() => {
+    const raw = telegramThreadId.value.trim();
+    return raw.length === 0 || parseIntegerInput(raw, 1, 10_000_000_000) !== null;
+});
+const telegramValid = computed(() => telegramTokenValid.value && telegramChatValid.value && telegramThreadValid.value);
+
+const telegramTokenError = computed(() => {
+    if (!showErrors.value) {
+        return "";
+    }
+    const raw = telegramTokenInput.value.trim();
+    if (raw.length > 0 && !isValidOpsTelegramBotToken(raw)) {
+        return t("ops.alerts.telegramTokenInvalid");
+    }
+    if (telegramEnabled.value && !telegramTokenPresent.value && raw.length === 0) {
+        return t("ops.alerts.telegramTokenRequired");
+    }
+    return "";
+});
+const telegramChatError = computed(() => {
+    if (!showErrors.value) {
+        return "";
+    }
+    const raw = telegramChatId.value.trim();
+    if (raw.length > 0 && !isValidOpsTelegramChatId(raw)) {
+        return t("ops.alerts.telegramChatIdInvalid");
+    }
+    if (telegramEnabled.value && raw.length === 0) {
+        return t("ops.alerts.telegramChatIdRequired");
+    }
+    return "";
+});
+const telegramThreadError = computed(() => (showErrors.value && !telegramThreadValid.value ? t("ops.alerts.telegramThreadIdInvalid") : ""));
+const telegramTokenHint = computed(() =>
+    props.config.alerts.telegram?.botTokenSet ? t("ops.alerts.secretConfigured") : t("ops.alerts.secretNotConfigured"),
+);
+const telegramTokenPlaceholder = computed(() => {
+    if (telegramClearToken.value) {
+        return t("ops.alerts.secretClearing");
+    }
+    if (props.config.alerts.telegram?.botTokenSet) {
+        return t("ops.alerts.secretPlaceholder");
+    }
+    return t("ops.alerts.telegramTokenPlaceholderEmpty");
+});
+
+const parsedEmailRecipients = computed(() => parseOpsEmailRecipients(emailRecipients.value));
+const emailHostValid = computed(() => {
+    const raw = emailHost.value.trim();
+    if (raw.length > 0 && !isValidOpsEmailHost(raw)) {
+        return false;
+    }
+    return !emailEnabled.value || raw.length > 0;
+});
+const emailPortValid = computed(() => parseIntegerInput(emailPort.value, 1, 65535) !== null);
+const emailUsernameValid = computed(() => {
+    const raw = emailUsername.value.trim();
+    return raw.length <= 255 && !/[\r\n\0]/.test(raw);
+});
+const emailPasswordPresent = computed(() => props.config.alerts.email?.passwordSet === true && !emailClearPassword.value);
+const emailPasswordValid = computed(() => {
+    const raw = emailPasswordInput.value;
+    if (raw.length > 1024 || /[\r\n\0]/.test(raw)) {
+        return false;
+    }
+    return !emailEnabled.value || emailUsername.value.trim().length === 0 || emailPasswordPresent.value || raw.length > 0;
+});
+const emailFromValid = computed(() => {
+    const raw = emailFrom.value.trim();
+    if (raw.length > 0 && !isValidOpsEmailAddress(raw)) {
+        return false;
+    }
+    return !emailEnabled.value || raw.length > 0;
+});
+const emailRecipientsValid = computed(() => {
+    const list = parsedEmailRecipients.value;
+    if (list.length > OPS_EMAIL_MAX_RECIPIENTS) {
+        return false;
+    }
+    if (list.some((entry) => !isValidOpsEmailAddress(entry))) {
+        return false;
+    }
+    return !emailEnabled.value || list.length > 0;
+});
+const emailTimeoutValid = computed(
+    () => parseIntegerInput(emailTimeoutSeconds.value, OPS_EMAIL_MIN_TIMEOUT_SECONDS, OPS_EMAIL_MAX_TIMEOUT_SECONDS) !== null,
+);
+const emailValid = computed(
+    () =>
+        emailHostValid.value &&
+        emailPortValid.value &&
+        emailUsernameValid.value &&
+        emailPasswordValid.value &&
+        emailFromValid.value &&
+        emailRecipientsValid.value &&
+        emailTimeoutValid.value,
+);
+
+const emailHostError = computed(() => {
+    if (!showErrors.value) {
+        return "";
+    }
+    if (!emailHostValid.value) {
+        return emailHost.value.trim().length === 0 ? t("ops.alerts.emailHostRequired") : t("ops.alerts.emailHostInvalid");
+    }
+    return "";
+});
+const emailPortError = computed(() => (showErrors.value && !emailPortValid.value ? t("ops.alerts.emailPortInvalid") : ""));
+const emailUsernameError = computed(() => (showErrors.value && !emailUsernameValid.value ? t("ops.alerts.emailUsernameInvalid") : ""));
+const emailPasswordHint = computed(() =>
+    props.config.alerts.email?.passwordSet ? t("ops.alerts.secretConfigured") : t("ops.alerts.secretNotConfigured"),
+);
+const emailPasswordPlaceholder = computed(() => {
+    if (emailClearPassword.value) {
+        return t("ops.alerts.secretClearing");
+    }
+    if (props.config.alerts.email?.passwordSet) {
+        return t("ops.alerts.secretPlaceholder");
+    }
+    return t("ops.alerts.emailPasswordPlaceholderEmpty");
+});
+const emailPasswordError = computed(() => {
+    if (!showErrors.value) {
+        return "";
+    }
+    const raw = emailPasswordInput.value;
+    if (raw.length > 1024 || /[\r\n\0]/.test(raw)) {
+        return t("ops.alerts.emailPasswordInvalid");
+    }
+    if (emailEnabled.value && emailUsername.value.trim().length > 0 && !emailPasswordPresent.value && raw.length === 0) {
+        return t("ops.alerts.emailPasswordRequired");
+    }
+    return "";
+});
+const emailFromError = computed(() => {
+    if (!showErrors.value) {
+        return "";
+    }
+    if (!emailFromValid.value) {
+        return emailFrom.value.trim().length === 0 ? t("ops.alerts.emailFromRequired") : t("ops.alerts.emailFromInvalid");
+    }
+    return "";
+});
+const emailRecipientsError = computed(() => {
+    if (!showErrors.value || emailRecipientsValid.value) {
+        return "";
+    }
+    const list = parsedEmailRecipients.value;
+    if (list.length === 0) {
+        return t("ops.alerts.emailRecipientsRequired");
+    }
+    if (list.length > OPS_EMAIL_MAX_RECIPIENTS) {
+        return t("ops.alerts.emailRecipientsLimit", { count: OPS_EMAIL_MAX_RECIPIENTS });
+    }
+    return t("ops.alerts.emailRecipientsInvalid");
+});
+const emailTimeoutError = computed(() => (showErrors.value && !emailTimeoutValid.value ? t("ops.alerts.emailTimeoutInvalid") : ""));
+
+const emailSecurityOptions = computed<SelectOption[]>(() =>
+    OPS_EMAIL_SECURITY_MODES.map((mode) => ({
+        value: mode,
+        label:
+            mode === "starttls"
+                ? t("ops.alerts.emailSecurityStarttls")
+                : mode === "tls"
+                  ? t("ops.alerts.emailSecurityTls")
+                  : t("ops.alerts.emailSecurityNone"),
+    })),
+);
+
+function onEmailSecurityChange(raw: string): void {
+    if (isOpsEmailSecurity(raw)) {
+        emailSecurity.value = raw;
+    }
+}
+
+function channelLabel(channel: OpsAlertChannel): string {
+    if (channel === "webhook") {
+        return t("ops.alerts.channel.webhook");
+    }
+    if (channel === "telegram") {
+        return t("ops.alerts.channel.telegram");
+    }
+    return t("ops.alerts.channel.email");
+}
+
+function channelResultText(result: OpsAlertTestResult): string {
+    if (result.ok) {
+        return t("ops.alerts.testDelivered");
+    }
+    const detail = typeof result.error === "string" ? result.error.trim() : "";
+    return detail ? t("ops.alerts.testNotDeliveredDetail", { error: detail }) : t("ops.alerts.testNotDelivered");
+}
+
 const limitOptions = computed<SelectOption[]>(() =>
     LIMIT_CHOICES.map((count) => ({
         value: String(count),
@@ -439,15 +1049,47 @@ async function save(): Promise<void> {
     const storeMin = parseNumber(storeMinFreeMb.value, 0, 10_000_000);
     const diskUsed = parseNumber(diskUsedPercent.value, 0, 100);
     const cooldown = parseNumber(cooldownMinutes.value, 0, 10_000_000);
-    if (!urlValid.value || stale === null || storeMin === null || diskUsed === null || cooldown === null) {
+    const port = parseIntegerInput(emailPort.value, 1, 65535);
+    const timeoutSeconds = parseIntegerInput(emailTimeoutSeconds.value, OPS_EMAIL_MIN_TIMEOUT_SECONDS, OPS_EMAIL_MAX_TIMEOUT_SECONDS);
+    const threadRaw = telegramThreadId.value.trim();
+    const messageThreadId = threadRaw.length === 0 ? null : parseIntegerInput(threadRaw, 1, 10_000_000_000);
+    if (
+        !urlValid.value ||
+        !telegramValid.value ||
+        !emailValid.value ||
+        stale === null ||
+        storeMin === null ||
+        diskUsed === null ||
+        cooldown === null ||
+        port === null ||
+        timeoutSeconds === null ||
+        (threadRaw.length > 0 && messageThreadId === null)
+    ) {
         actionError.value = t("ops.alerts.fixErrors");
         return;
     }
     const input = opsConfigToInput(props.config);
+    const recipients = parsedEmailRecipients.value;
     input.alerts = {
         webhook: {
             enabled: webhookEnabled.value,
             url: webhookUrl.value.trim(),
+        },
+        telegram: {
+            enabled: telegramEnabled.value,
+            chatId: telegramChatId.value.trim(),
+            messageThreadId,
+        },
+        email: {
+            enabled: emailEnabled.value,
+            host: emailHost.value.trim(),
+            port,
+            security: emailSecurity.value,
+            username: emailUsername.value.trim(),
+            from: emailFrom.value.trim(),
+            recipients,
+            timeoutSeconds,
+            tlsVerify: emailTlsVerify.value,
         },
         thresholds: {
             staleBackupHours: stale,
@@ -463,6 +1105,16 @@ async function save(): Promise<void> {
     } else if (secretInput.value.trim().length > 0) {
         input.alerts.webhook.secret = secretInput.value;
     }
+    if (telegramClearToken.value) {
+        input.alerts.telegram.botToken = "";
+    } else if (telegramTokenInput.value.trim().length > 0) {
+        input.alerts.telegram.botToken = telegramTokenInput.value.trim();
+    }
+    if (emailClearPassword.value) {
+        input.alerts.email.password = "";
+    } else if (emailPasswordInput.value.length > 0) {
+        input.alerts.email.password = emailPasswordInput.value;
+    }
     saving.value = true;
     actionError.value = "";
     const res = await setOpsConfig(input, props.endpoint);
@@ -473,8 +1125,14 @@ async function save(): Promise<void> {
     }
     secretInput.value = "";
     clearSecret.value = false;
+    telegramTokenInput.value = "";
+    telegramClearToken.value = false;
+    emailPasswordInput.value = "";
+    emailClearPassword.value = false;
     showErrors.value = false;
     testResult.value = null;
+    allTestResults.value = [];
+    channelTestResults.value = {};
     emit("saved", res.config);
     toastSuccess(t("ops.alerts.saved"));
 }
@@ -485,20 +1143,58 @@ async function testAlert(): Promise<void> {
     }
     testing.value = true;
     testResult.value = null;
+    allTestResults.value = [];
     const res = await testAlertChannel(props.endpoint);
     testing.value = false;
     if (!res.ok) {
         testResult.value = { ok: false, message: errorText(res, "ops.errors.test") };
         return;
     }
+    allTestResults.value = res.results ?? [];
     if (res.delivered) {
         testResult.value = { ok: true, message: t("ops.alerts.testDelivered") };
         return;
     }
-    const detail = typeof res.error === "string" ? res.error.trim() : "";
+    const failed = res.results?.find((entry) => !entry.ok);
+    const detail = typeof res.error === "string" && res.error.trim().length > 0 ? res.error.trim() : (failed?.error?.trim() ?? "");
     testResult.value = {
         ok: false,
         message: detail ? t("ops.alerts.testNotDeliveredDetail", { error: detail }) : t("ops.alerts.testNotDelivered"),
+    };
+}
+
+async function testSingleChannel(channel: OpsAlertChannel): Promise<void> {
+    if (busy.value) {
+        return;
+    }
+    testingChannel.value = channel;
+    const cleared = { ...channelTestResults.value };
+    delete cleared[channel];
+    channelTestResults.value = cleared;
+    const res = await testAlertChannel(props.endpoint, channel);
+    testingChannel.value = null;
+    if (!res.ok) {
+        channelTestResults.value = {
+            ...channelTestResults.value,
+            [channel]: { ok: false, message: errorText(res, "ops.errors.test") },
+        };
+        return;
+    }
+    if (res.delivered) {
+        channelTestResults.value = {
+            ...channelTestResults.value,
+            [channel]: { ok: true, message: t("ops.alerts.testDelivered") },
+        };
+        return;
+    }
+    const item = res.results?.find((entry) => entry.channel === channel);
+    const detail = (item?.error ?? res.error ?? "").trim();
+    channelTestResults.value = {
+        ...channelTestResults.value,
+        [channel]: {
+            ok: false,
+            message: detail ? t("ops.alerts.testNotDeliveredDetail", { error: detail }) : t("ops.alerts.testNotDelivered"),
+        },
     };
 }
 
@@ -690,6 +1386,12 @@ function timeLabel(value: string): string {
     color: var(--err);
 }
 
+.ops-test-results {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
 .ops-actions {
     display: flex;
     align-items: center;
@@ -760,6 +1462,19 @@ function timeLabel(value: string): string {
 
 .ops-cell-error {
     color: var(--err);
+}
+
+.ops-deliveries {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    margin-top: 6px;
+}
+
+.ops-delivery {
+    color: var(--muted);
+    font-size: 10.5px;
+    white-space: nowrap;
 }
 
 .ops-cell-time {

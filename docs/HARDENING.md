@@ -181,6 +181,29 @@ RPCs using the catalog in `server/ws/step-up.ts`:
   mint a write/admin-scoped MCP token that executes step-up-protected tools without
   re-authentication. Read-only consent and denial remain session-gated.
 
+### Ops alert channel secrets
+
+Telegram and email/SMTP channel configuration lives in the SQLite `ops_alert_channel` table
+(migration v16). All alert-channel secrets (webhook signing secret, Telegram bot token, SMTP
+password) are encrypted at rest with AES-256-GCM under a random 32-byte key stored in
+`<dataDir>/ops-alert-channels.key` (mode 0600, created atomically; the key-file helper is shared
+with the gateway certificate store). A missing key file while encrypted rows exist fails closed
+and is never regenerated; corrupt ciphertext is treated as an unset secret after a warning and
+its contents are never logged. Legacy plaintext webhook secrets are migrated from the `ops`
+setting into the encrypted table on first config read and scrubbed from the setting row. Back
+up the database and key file together; rotation requires clearing all channel secrets, stopping
+Impila, removing the key file, restarting and re-entering the secrets. Secrets are never returned
+by config get/set (only `secretSet`/`botTokenSet`/`passwordSet`), alert event deliveries/errors,
+test-channel results, MCP responses/audit (audit details pass through redaction) or logs.
+Outbound delivery is limited and defensive: Telegram uses the Bot API over HTTPS with a 10 s
+timeout, bounded/split plain-text messages, classified 401/403/429-retry-after errors and bot
+token redaction; the built-in SMTP client defaults to STARTTLS with certificate verification
+(`tlsVerify: false` is an explicit documented opt-out), supports implicit TLS and an explicit
+plaintext mode intended only for trusted local relays, enforces timeout/recipient/body limits
+and validates/encodes addresses, subject and body to prevent header/SMTP injection. Admin
+step-up continues to cover `setOpsConfig` and `testAlertChannel` (which now accepts an optional
+channel selector and returns per-channel results).
+
 ### Read-only and explicitly exempt RPCs
 
 Read-only admin RPCs remain session-gated without step-up: settings/audit reads, user and
@@ -290,8 +313,11 @@ every browser session out once.
    `security_opt: ["no-new-privileges:true"]`. The host console (`IMPILA_ENABLE_CONSOLE`)
    is off by default; leave it off unless you accept a root shell through the web UI.
 3. **Protect the data directory**: it contains the SQLite database, the node identity keys,
-   password/passkey material and the JWT secret. Restrict permissions and back it up
-   privately. Anyone with read access can impersonate users and peers.
+   password/passkey material, the JWT secret, the gateway certificate-store key
+   (`gateway-certstore.key`) and the alert-channel key (`ops-alert-channels.key`). Restrict
+   permissions and back it up privately, keeping the encrypted-secret key files with the
+   database so encrypted rows remain recoverable. Anyone with read access can impersonate
+   users and peers.
 4. **Set a sensible session lifetime** with `IMPILA_SESSION_TTL_HOURS` (for example 24–168
    hours). Enroll a passkey and keep recovery codes offline. After losing a device or
    suspecting a leak, run `pnpm reset-sessions` (then restart) or call the

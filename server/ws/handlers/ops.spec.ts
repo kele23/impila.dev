@@ -9,7 +9,7 @@ const configMocks = vi.hoisted(() => ({
 }));
 const alertMocks = vi.hoisted(() => ({
     listAlertEvents: vi.fn(),
-    testOpsWebhook: vi.fn(),
+    testAlertChannel: vi.fn(),
 }));
 const runMocks = vi.hoisted(() => ({
     listOpsRuns: vi.fn(),
@@ -76,6 +76,19 @@ async function call(handler: RpcHandler | undefined, ctx: RpcContext, args: unkn
 const publicConfig = {
     alerts: {
         webhook: { enabled: true, url: "https://hooks.example/impila", secretSet: true },
+        telegram: { enabled: false, chatId: "", messageThreadId: null, botTokenSet: false },
+        email: {
+            enabled: false,
+            host: "",
+            port: 587,
+            security: "starttls",
+            username: "",
+            from: "",
+            recipients: [],
+            timeoutSeconds: 15,
+            tlsVerify: true,
+            passwordSet: false,
+        },
         thresholds: {
             staleBackupHours: 48,
             storeMinFreeMb: 1024,
@@ -185,15 +198,45 @@ describe("ops WS handlers", () => {
         expect(await call(opsHandlers.listOpsRuns, ctx, [{ limit: "x" }])).toEqual([{ ok: false, msg: "limit must be a number" }]);
     });
 
-    it("reports webhook test delivery results with and without an error", async () => {
+    it("reports per-channel test delivery results with and without errors", async () => {
         const ctx = makeContext();
-        alertMocks.testOpsWebhook.mockResolvedValue({ ok: true });
-        expect(await call(opsHandlers.testAlertChannel, ctx, [])).toEqual([{ ok: true, delivered: true }]);
-        alertMocks.testOpsWebhook.mockResolvedValue({ ok: false, error: "Webhook returned HTTP 500" });
+        alertMocks.testAlertChannel.mockResolvedValue({
+            delivered: true,
+            results: [{ channel: "webhook", ok: true }],
+        });
         expect(await call(opsHandlers.testAlertChannel, ctx, [])).toEqual([
-            { ok: true, delivered: false, error: "Webhook returned HTTP 500" },
+            { ok: true, delivered: true, results: [{ channel: "webhook", ok: true }] },
         ]);
-        expect(alertMocks.testOpsWebhook).toHaveBeenCalledWith(ctx.runtime, expect.any(Date));
+        alertMocks.testAlertChannel.mockResolvedValue({
+            delivered: false,
+            results: [
+                { channel: "webhook", ok: true },
+                { channel: "telegram", ok: false, error: "Telegram rejected the bot token (HTTP 401)" },
+            ],
+            error: "Telegram rejected the bot token (HTTP 401)",
+        });
+        const replies = await call(opsHandlers.testAlertChannel, ctx, [{ channel: "telegram" }]);
+        expect(replies).toEqual([
+            {
+                ok: true,
+                delivered: false,
+                results: [
+                    { channel: "webhook", ok: true },
+                    { channel: "telegram", ok: false, error: "Telegram rejected the bot token (HTTP 401)" },
+                ],
+                error: "Telegram rejected the bot token (HTTP 401)",
+            },
+        ]);
+        expect(alertMocks.testAlertChannel).toHaveBeenLastCalledWith(ctx.runtime, { channel: "telegram" }, expect.any(Date));
+        alertMocks.testAlertChannel.mockResolvedValue({
+            delivered: false,
+            results: [],
+            error: "No alert channel configured",
+        });
+        expect(await call(opsHandlers.testAlertChannel, ctx, [])).toEqual([
+            { ok: true, delivered: false, results: [], error: "No alert channel configured" },
+        ]);
+        expect(await call(opsHandlers.testAlertChannel, ctx, ["bad"])).toEqual([{ ok: false, msg: "Test options must be an object" }]);
     });
 
     it("routes manual ops tasks and returns the recorded prune run", async () => {

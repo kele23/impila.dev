@@ -27,6 +27,19 @@ function makeConfig(
     return {
         alerts: {
             webhook: { enabled: false, url: "", secret: "" },
+            telegram: { enabled: false, botToken: "", chatId: "", messageThreadId: null },
+            email: {
+                enabled: false,
+                host: "",
+                port: 587,
+                security: "starttls",
+                username: "",
+                password: "",
+                from: "",
+                recipients: [],
+                timeoutSeconds: 15,
+                tlsVerify: true,
+            },
             thresholds: {
                 staleBackupHours: 48,
                 storeMinFreeMb: 1024,

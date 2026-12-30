@@ -2,7 +2,7 @@ import type { RpcHandler, RpcReply } from "../context";
 import { log } from "../../log";
 import { ValidationError } from "../../util";
 import { getOpsConfigPublic, setOpsConfig } from "../../services/ops-config";
-import { listAlertEvents, testOpsWebhook } from "../../services/ops-alerts";
+import { listAlertEvents, testAlertChannel as runAlertChannelTest } from "../../services/ops-alerts";
 import { listOpsRuns } from "../../services/ops-runs";
 import { getOpsInventory } from "../../services/ops-inventory";
 import { getOpsPorts } from "../../services/port-inventory";
@@ -91,11 +91,19 @@ const listOpsRunsHandler: RpcHandler = async (ctx, args, reply) => {
     }
 };
 
-const testAlertChannel: RpcHandler = async (ctx, _args, reply) => {
+const testAlertChannel: RpcHandler = async (ctx, args, reply) => {
     try {
-        const result = await testOpsWebhook(ctx.runtime, new Date());
-        const response: Record<string, unknown> = { ok: true, delivered: result.ok };
-        if (!result.ok && result.error !== undefined) {
+        const rawOptions = args[0];
+        let options: { channel?: unknown } = {};
+        if (rawOptions !== undefined && rawOptions !== null) {
+            if (typeof rawOptions !== "object" || Array.isArray(rawOptions)) {
+                throw new ValidationError("Test options must be an object");
+            }
+            options = { channel: (rawOptions as Record<string, unknown>).channel };
+        }
+        const result = await runAlertChannelTest(ctx.runtime, options, new Date());
+        const response: Record<string, unknown> = { ok: true, delivered: result.delivered, results: result.results };
+        if (!result.delivered && result.error !== undefined) {
             response.error = result.error;
         }
         reply(response);

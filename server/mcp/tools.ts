@@ -1161,7 +1161,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_get",
         scope: "admin",
         description:
-            "Get the ops configuration: alert webhook settings (the webhook secret is write-only and reported masked as secretSet), alert thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings.",
+            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings.",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {
@@ -1173,12 +1173,12 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_set",
         scope: "admin",
         description:
-            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook and thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings (placement.enabled defaults to false). Omit webhook.secret to keep the stored secret, set it to an empty string to clear it; the secret is never returned. The read-only webhook.secretSet flag from ops_config_get is accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
+            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings (placement.enabled defaults to false). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
         inputSchema: {
             config: z
                 .record(z.string(), z.unknown())
                 .describe(
-                    "Full ops configuration object; a read-only webhook.secretSet value from ops_config_get is accepted and ignored for round-tripping.",
+                    "Full ops configuration object; read-only secretSet/botTokenSet/passwordSet values from ops_config_get are accepted and ignored for round-tripping.",
                 ),
         },
         annotations: WRITE,
@@ -1268,7 +1268,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_self_update_run",
         scope: "admin",
         description:
-            'Run a self-update action on this Impila node: "check" pulls the container image and reports whether a newer image is available (alerting per target digest when the webhook is configured); "apply" checks, snapshots local stacks into the local backup store when pre-update backups are enabled, and then recreates the Impila container with the new image (the update is aborted and alerted if a required snapshot fails; the server restarts; the old container is restored when the new one fails to start).',
+            'Run a self-update action on this Impila node: "check" pulls the container image and reports whether a newer image is available (alerting per target digest when an alert channel is configured); "apply" checks, snapshots local stacks into the local backup store when pre-update backups are enabled, and then recreates the Impila container with the new image (the update is aborted and alerted if a required snapshot fails; the server restarts; the old container is restored when the new one fails to start).',
         inputSchema: { action: selfUpdateActionSchema },
         annotations: WRITE,
         run: async (runtime, _principal, args) => {

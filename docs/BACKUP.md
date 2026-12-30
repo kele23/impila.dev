@@ -26,6 +26,8 @@ webhook alerts (with history, cooldown dedupe and retries), per-stack update/hea
 resource hygiene (dangling image/build-cache/orphan-volume prune), a local + peer capacity
 inventory, an admin `/ops` UI, admin WS events and MCP tools, and SQLite migration v9 for
 alert/ops-run history.
+Alert delivery channels (Telegram and email/SMTP, with encrypted channel secrets) were added
+on `feat/ops-alert-channels` with SQLite migration v16.
 
 ## Why
 
@@ -385,13 +387,28 @@ Implemented on `feat/backup-migration`. Details and scope decisions:
 Implemented on `feat/backup-ops`. Details and scope decisions:
 
 - **Configuration**: one ops config persisted in the `setting` table (key `ops`), validated
-  server-side and exposed only to admins; the webhook secret is never returned (only
-  `secretSet`), an omitted secret keeps the stored one and an empty string clears it, and
-  setting values are no longer written to debug logs. Defaults: alerts disabled, stale-backup
-  threshold 48 h, store free-space threshold 1024 MiB, host disk 90 %, node-offline and
-  container checks on, alert cooldown 360 min; hygiene off (image/build-cache prune flags on,
-  orphan volumes off, prune when dataDir free space <= 15 %, every 24 h); update checks every
-  360 min, start verification delay 10 s, heal cooldown 30 min.
+  server-side and exposed only to admins; channel secrets are never returned (only
+  `secretSet`/`botTokenSet`/`passwordSet`), an omitted secret keeps the stored one and an empty
+  string clears it, and setting values are no longer written to debug logs. Webhook config
+  lives in the `ops` setting; Telegram and email/SMTP channel configuration lives in the
+  `ops_alert_channel` table. All alert-channel secrets (webhook signing secret, Telegram bot
+  token, SMTP password) are encrypted at rest in that table with AES-256-GCM using a random
+  32-byte key stored in `<dataDir>/ops-alert-channels.key` (mode 0600, same pattern as the
+  gateway certificate store key). The key file is created atomically on first use, overly broad
+  permissions are tightened to 0600, and a missing key file while encrypted rows exist fails
+  closed (the key is never regenerated and must be restored from backup). Corrupt ciphertext is
+  treated as an unset secret with a warning and never logged. Legacy plaintext webhook secrets
+  from earlier databases are migrated into the encrypted table on first config read and
+  scrubbed from the setting row. Back up the database and `ops-alert-channels.key` together;
+  losing the key makes stored secrets unrecoverable (clear and re-enter them). To rotate the
+  key: clear all channel secrets via Ops/MCP (`secret: ""`, `botToken: ""`, `password: ""`),
+  stop Impila, remove the key file, restart and re-enter the secrets. Defaults: alerts
+  disabled, stale-backup threshold 48 h, store free-space threshold 1024 MiB, host disk 90 %,
+  node-offline and container checks on, alert cooldown 360 min; hygiene off (image/build-cache
+  prune flags on, orphan volumes off, prune when dataDir free space <= 15 %, every 24 h);
+  update checks every 360 min, start verification delay 10 s, heal cooldown 30 min. Telegram
+  defaults disabled with no token/chat; email defaults disabled with port 587, STARTTLS, 15 s
+  timeout and TLS certificate verification on.
 - **Alerts**: generic webhook delivery (JSON POST with `X-Impila-Event` and optional HMAC-SHA256
   `X-Impila-Signature`, 10 s timeout, HTTP/HTTPS URL required, redirects refused; private and
   loopback/LAN destinations are intentionally allowed because the URL is admin-configured on a
@@ -403,8 +420,9 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   and deduplicated per key with a minimum repeat window of 60 minutes (the configured cooldown
   is never shorter for identical conditions; alerts for unique per-run keys such as
   `backup-failed` are not suppressed); failed deliveries are retried up to 3 attempts on later
-  evaluations, after which a persistent condition may emit a fresh event once 60 minutes have
-  passed; with no webhook configured events are recorded as `skipped`. Payloads contain stack/
+  evaluations (per channel; already-sent channels are not re-sent), after which a persistent
+  condition may emit a fresh event once 60 minutes have passed; with no channel enabled events
+  are recorded as `skipped`. Payloads contain stack/
   service identifiers, counts/bytes and truncated error text (<= 500 chars), never absolute
   host paths; the `node` field is `{ nodeId, name }`. Receivers should verify the HMAC over the
   exact body and reject stale `timestamp` values. Self-update alerts keep payloads to the
@@ -412,7 +430,28 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   deduplicated per target image ID (version/digest) under the normal cooldown window, while
   `self-update-pre-backup-failed` and `self-update-failed` use unique per-attempt keys so
   each failed update attempt is reported once and repeated status polls do not re-alert.
-  Telegram/email channels are deferred to a follow-up.
+  Enabled channels (webhook, Telegram, email/SMTP) all receive each recorded alert; the webhook
+  remains fully compatible and independent of the other channels.
+- **Alert channels**: Telegram and email/SMTP are configured from the Ops Alerts UI or
+  `ops_config_get`/`ops_config_set` (MCP) with secrets masked and encrypted at rest as described
+  above. Each alert event records per-channel delivery state in `deliveries` (status, attempts,
+  error, sentAt) plus the aggregate status; a channel failure never blocks other channels or
+  alert recording. A failed channel is retried alone up to 3 attempts; a channel disabled after
+  a failure is marked skipped. Errors are bounded and secrets are redacted from event rows, UI,
+  logs and test results. Telegram uses the Bot API `sendMessage` endpoint with a 10 s timeout,
+  plain text (no parse mode), message splitting at line boundaries up to 4096 characters and 5
+  parts (surrogate pairs intact), an optional message thread/topic id and classified errors
+  (401/403, 429 with `retry_after`, other non-2xx); the bot token is never logged and is
+  redacted from errors. Email uses a minimal built-in SMTP client (no extra dependency):
+  STARTTLS by default, implicit TLS (`tls`) or explicit `none` for trusted local relays,
+  certificate verification on unless the admin disables `tlsVerify`, AUTH PLAIN or LOGIN only
+  when the server advertises AUTH and a username is configured, an overall session deadline
+  plus inactivity timeout (`timeoutSeconds` 1-60 s, default 15) and response size/line caps,
+  at most 20 recipients, a 16 KiB body cap, an RFC 2047 encoded subject and a base64 body with
+  validated bare addresses (no CR/LF or display names) so headers cannot be injected.
+  `testAlertChannel` (step-up protected admin RPC, optional `{ channel }`) sends a test
+  notification to one or all configured channels, returns per-channel results and creates no
+  alert row.
 - **Update and heal policies**: per-stack policies (`off`, `notify`, `update`, plus `preBackup`,
   `rollback`, `heal`) live in the ops config. A policy tick pulls images (image IDs are compared
   before/after; `notify` reports an available update, `update` acts only on running stacks),
@@ -484,7 +523,9 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   `previewGatewayPlacement`/`executeGatewayPlacement` and admin MCP tools
   `gateway_placement_preview`/`gateway_placement_execute` (records `placement` runs in
   `ops_run`; preview writes nothing). The admin `/ops` page exposes alerts, policies, hygiene,
-  placement, inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`.
+  placement, inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`;
+  migration v16 adds `ops_alert_channel` (encrypted channel config/secrets) and
+  `alert_event.deliveries` (per-channel delivery state).
 - **Authz**: all ops WS events and MCP tools are admin-only (dispatcher and `requireAdmin`);
   `nodeInventory` is an admin-scope peer event.
 
@@ -523,6 +564,12 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   counts and truncated error text; no absolute host paths). Ops config validation is strict and
   unknown fields are rejected; `secretSet` is accepted read-only so a fetched public config can
   be sent back unchanged.
+- Outbound Telegram delivery uses HTTPS to the Bot API only with a bounded message and timeout;
+  email/SMTP connects only to the admin-configured host/port, verifies TLS certificates by
+  default (STARTTLS default), bounds recipients/body/timeout and validates/encodes headers to
+  prevent injection. Secrets are stored only in `ops_alert_channel` (AES-256-GCM) and never
+  returned by config/event/test APIs or written to logs; the key lives in
+  `<dataDir>/ops-alert-channels.key` (0600) and must be backed up with the database.
 
 ## Phasing
 
@@ -539,7 +586,8 @@ stack-move protocol or database schema (the local store path is configuration; s
 metadata lives in the store manifest). Phase B adds SQLite migration v7 for schedules and
 runs; phase C adds migration v8 for peer capabilities.
 Phase D adds migration v9 for alert and ops-run history; ops configuration lives in the
-settings table.
+settings table. Alert channels add migration v16 (`ops_alert_channel` with encrypted secrets
+and per-channel delivery state) and the key file `<dataDir>/ops-alert-channels.key`.
 
 ## Phase A known limitations
 
@@ -554,7 +602,7 @@ settings table.
   `move-v2`; moving from a paired source to the local node still uses the legacy file-only
   protocol. Node drain starts on the local node; draining a paired node must be requested from
  that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
-- Phase D limitations: only the generic webhook channel is implemented (no Telegram/email);
+- Phase D limitations: alert delivery is notification-only (no ack/escalation or attachments);
   automatic placement/utilisation thresholds, container log rotation, disk quotas and
   auto-sleep of idle stacks are not automated. Update detection pulls images, which downloads
   changed layers even in notify mode; update policy ticks start after one configured interval

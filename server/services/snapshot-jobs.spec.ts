@@ -276,7 +276,7 @@ describe("runStackSnapshot", () => {
             dedupe_key: "backup-failed:" + runs[0].id,
             subject: "demo",
             status: "skipped",
-            error: "No alert webhook configured",
+            error: "No alert channel configured",
         });
         expect(JSON.parse(rows[0].payload as string)).toMatchObject({
             stackName: "demo",

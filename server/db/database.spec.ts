@@ -84,7 +84,7 @@ describe("greenfield node:sqlite database", () => {
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -152,7 +152,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         second.close();
     });
 
@@ -192,7 +192,7 @@ describe("greenfield node:sqlite database", () => {
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         db.close();
     });
 
@@ -251,7 +251,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         db.close();
     });
 
@@ -291,7 +291,7 @@ describe("greenfield node:sqlite database", () => {
                 "ops_run",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         db.close();
     });
 
@@ -319,7 +319,7 @@ describe("greenfield node:sqlite database", () => {
 
         const db = new Database(dir);
         db.open();
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         expect(db.all<{ name: string }>("PRAGMA table_info(mcp_audit)").map((row) => row.name)).toContain("details");
         expect(db.get<{ tool: string; details: string | null }>("SELECT tool, details FROM mcp_audit WHERE id = 1")).toEqual({
             tool: "settings_get",
@@ -343,7 +343,7 @@ describe("greenfield node:sqlite database", () => {
         db.close();
         const reopened = new Database(dir);
         reopened.open();
-        expect(reopened.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(15);
+        expect(reopened.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
         expect(reopened.getCell<number>("SELECT COUNT(*) FROM mcp_audit")).toBe(2);
         expect(reopened.get<{ details: string | null }>("SELECT details FROM mcp_audit WHERE id = 2")?.details).toBe(
             JSON.stringify({ node: "local", changed: ["trustProxy"] }),

@@ -3,8 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
-import { SettingRepository } from "../db/repositories";
+import { AlertChannelRepository, SettingRepository } from "../db/repositories";
 import type { Runtime } from "../runtime";
+import { AlertChannelService, alertChannelKeyFilePath } from "./alert-channel-store";
 import { SettingsService } from "./settings";
 import { defaultOpsConfig, getOpsConfig, getOpsConfigPublic, setOpsConfig } from "./ops-config";
 import type { OpsConfigPublic } from "./ops-types";
@@ -32,8 +33,9 @@ function makeRuntime() {
     db.open();
     openDbs.push(db);
     const settings = new SettingsService(new SettingRepository(db));
-    const runtime = { settings } as unknown as Runtime;
-    return { runtime, settings, db };
+    const alertChannels = new AlertChannelService(new AlertChannelRepository(db), dir);
+    const runtime = { settings, alertChannels } as unknown as Runtime;
+    return { runtime, settings, db, dir, alertChannels };
 }
 
 function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string } } } {
@@ -43,6 +45,24 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
                 enabled: boolean;
                 url: string;
                 secretSet: boolean;
+            },
+            telegram: {
+                enabled: true,
+                chatId: "-1001234567890",
+                messageThreadId: 7,
+                botTokenSet: true,
+            },
+            email: {
+                enabled: true,
+                host: "smtp.example.com",
+                port: 587,
+                security: "starttls",
+                username: "alerts@example.com",
+                from: "impila@example.com",
+                recipients: ["ops@example.com"],
+                timeoutSeconds: 15,
+                tlsVerify: true,
+                passwordSet: true,
             },
             thresholds: {
                 staleBackupHours: 12,
@@ -80,6 +100,24 @@ function inputWithoutSecret() {
     return {
         alerts: {
             webhook: { enabled: full.alerts.webhook.enabled, url: full.alerts.webhook.url, secret: "super-secret" },
+            telegram: {
+                enabled: full.alerts.telegram.enabled,
+                chatId: full.alerts.telegram.chatId,
+                messageThreadId: full.alerts.telegram.messageThreadId,
+                botToken: "123456789:AAHfake-token-value-1234567890abc",
+            },
+            email: {
+                enabled: full.alerts.email.enabled,
+                host: full.alerts.email.host,
+                port: full.alerts.email.port,
+                security: full.alerts.email.security,
+                username: full.alerts.email.username,
+                from: full.alerts.email.from,
+                recipients: full.alerts.email.recipients,
+                timeoutSeconds: full.alerts.email.timeoutSeconds,
+                tlsVerify: full.alerts.email.tlsVerify,
+                password: "smtp-super-secret",
+            },
             thresholds: full.alerts.thresholds,
             cooldownMinutes: full.alerts.cooldownMinutes,
         },
@@ -97,6 +135,19 @@ describe("ops config", () => {
         expect(defaultOpsConfig()).toEqual({
             alerts: {
                 webhook: { enabled: false, url: "", secret: "" },
+                telegram: { enabled: false, botToken: "", chatId: "", messageThreadId: null },
+                email: {
+                    enabled: false,
+                    host: "",
+                    port: 587,
+                    security: "starttls",
+                    username: "",
+                    password: "",
+                    from: "",
+                    recipients: [],
+                    timeoutSeconds: 15,
+                    tlsVerify: true,
+                },
                 thresholds: {
                     staleBackupHours: 48,
                     storeMinFreeMb: 1024,
@@ -250,6 +301,251 @@ describe("ops config", () => {
         // Disabled webhooks may keep a non-http url; enabling requires http/https.
         await setOpsConfig(runtime, { alerts: { webhook: { enabled: false, url: "not-a-url" } } });
         await expect(setOpsConfig(runtime, { alerts: { webhook: { enabled: true } } })).rejects.toThrow(/http or https/);
+    });
+
+    it("stores Telegram and email secrets encrypted, masks them and preserves or clears them", async () => {
+        const { runtime, db, dir, alertChannels } = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        const password = "smtp-super-secret";
+        const hookSecret = "hook-super-secret";
+        const saved = await setOpsConfig(runtime, {
+            alerts: {
+                webhook: { enabled: true, url: "https://hooks.example/impila", secret: hookSecret },
+                telegram: { enabled: true, botToken: token, chatId: "-1001234567890", messageThreadId: 7 },
+                email: {
+                    enabled: true,
+                    host: "smtp.example.com",
+                    port: 587,
+                    security: "starttls",
+                    username: "alerts@example.com",
+                    password,
+                    from: "impila@example.com",
+                    recipients: ["ops@example.com"],
+                    timeoutSeconds: 15,
+                    tlsVerify: true,
+                },
+            },
+        });
+        expect(saved.alerts.telegram).toEqual({
+            enabled: true,
+            chatId: "-1001234567890",
+            messageThreadId: 7,
+            botTokenSet: true,
+        });
+        expect(saved.alerts.email).toMatchObject({
+            enabled: true,
+            host: "smtp.example.com",
+            passwordSet: true,
+        });
+        for (const secret of [token, password, hookSecret]) {
+            expect(JSON.stringify(saved)).not.toContain(secret);
+        }
+        const rawSettings = db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'ops'")?.value ?? "";
+        for (const secret of [token, password, hookSecret]) {
+            expect(rawSettings).not.toContain(secret);
+        }
+        const rows = db.all<{ channel: string; config: string; secret: Uint8Array | null }>("SELECT * FROM ops_alert_channel");
+        expect(rows.map((row) => row.channel).sort()).toEqual(["email", "telegram", "webhook"]);
+        for (const row of rows) {
+            expect(row.secret).toBeInstanceOf(Uint8Array);
+            const raw = row.config + Buffer.from(row.secret ?? new Uint8Array()).toString("base64");
+            for (const secret of [token, password, hookSecret]) {
+                expect(raw).not.toContain(secret);
+            }
+        }
+        if (process.platform !== "win32") {
+            expect(fs.statSync(alertChannelKeyFilePath(dir)).mode & 0o777).toBe(0o600);
+        }
+        const internal = await getOpsConfig(runtime);
+        expect(internal.alerts.webhook.secret).toBe(hookSecret);
+        expect(internal.alerts.telegram.botToken).toBe(token);
+        expect(internal.alerts.email.password).toBe(password);
+
+        // Omitted secrets are preserved while other fields change.
+        const updated = await setOpsConfig(runtime, {
+            alerts: {
+                telegram: { enabled: true, chatId: "@my_alerts_channel" },
+                email: { enabled: true, host: "smtp2.example.com" },
+            },
+        });
+        expect(updated.alerts.telegram).toMatchObject({ chatId: "@my_alerts_channel", botTokenSet: true });
+        expect(updated.alerts.email).toMatchObject({ host: "smtp2.example.com", passwordSet: true });
+        expect((await getOpsConfig(runtime)).alerts.telegram.botToken).toBe(token);
+        expect((await getOpsConfig(runtime)).alerts.email.password).toBe(password);
+
+        // A fetched public config can be saved back without dropping secrets.
+        const publicConfig = await getOpsConfigPublic(runtime);
+        const roundTripped = await setOpsConfig(runtime, publicConfig);
+        expect(roundTripped.alerts.telegram.botTokenSet).toBe(true);
+        expect(roundTripped.alerts.email.passwordSet).toBe(true);
+        expect((await getOpsConfig(runtime)).alerts.telegram.botToken).toBe(token);
+        expect((await getOpsConfig(runtime)).alerts.email.password).toBe(password);
+
+        // Explicit empty strings clear the stored secrets.
+        const cleared = await setOpsConfig(runtime, {
+            alerts: {
+                webhook: { enabled: false, url: "", secret: "" },
+                telegram: { enabled: false, botToken: "" },
+                email: { enabled: false, password: "" },
+            },
+        });
+        expect(cleared.alerts.webhook.secretSet).toBe(false);
+        expect(cleared.alerts.telegram.botTokenSet).toBe(false);
+        expect(cleared.alerts.email.passwordSet).toBe(false);
+        expect(alertChannels.hasEncryptedSecret("webhook")).toBe(false);
+        expect(alertChannels.hasEncryptedSecret("telegram")).toBe(false);
+        expect(alertChannels.hasEncryptedSecret("email")).toBe(false);
+        const clearedInternal = await getOpsConfig(runtime);
+        expect(clearedInternal.alerts.webhook.secret).toBe("");
+        expect(clearedInternal.alerts.telegram.botToken).toBe("");
+        expect(clearedInternal.alerts.email.password).toBe("");
+    });
+
+    it("migrates a legacy plaintext webhook secret into encrypted storage", async () => {
+        const { runtime, db, settings } = makeRuntime();
+        await settings.set(
+            "ops",
+            { alerts: { webhook: { enabled: true, url: "https://hooks.example/impila", secret: "legacy-plain-secret" } } },
+            "ops",
+        );
+        const config = await getOpsConfig(runtime);
+        expect(config.alerts.webhook.secret).toBe("legacy-plain-secret");
+        const rawSettings = db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'ops'")?.value ?? "";
+        expect(rawSettings).not.toContain("legacy-plain-secret");
+        const row = db.get<{ secret: Uint8Array | null }>("SELECT secret FROM ops_alert_channel WHERE channel = 'webhook'");
+        expect(row?.secret).toBeInstanceOf(Uint8Array);
+        expect(Buffer.from(row?.secret ?? new Uint8Array()).toString("utf8")).not.toContain("legacy-plain-secret");
+        expect((await getOpsConfig(runtime)).alerts.webhook.secret).toBe("legacy-plain-secret");
+        expect((await getOpsConfigPublic(runtime)).alerts.webhook.secretSet).toBe(true);
+    });
+
+    it("fails closed when the key file is missing and treats corrupt channel secrets as unset", async () => {
+        const { runtime, db, dir, settings } = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        await setOpsConfig(runtime, {
+            alerts: { telegram: { enabled: true, botToken: token, chatId: "-1001234567890" } },
+        });
+        const keyPath = alertChannelKeyFilePath(dir);
+        const savedKey = fs.readFileSync(keyPath);
+        fs.rmSync(keyPath);
+        const missingRuntime = {
+            settings,
+            alertChannels: new AlertChannelService(new AlertChannelRepository(db), dir),
+        } as unknown as Runtime;
+        await expect(getOpsConfig(missingRuntime)).rejects.toThrow(/key file is missing/i);
+        fs.writeFileSync(keyPath, savedKey, { mode: 0o600 });
+        const recovered = await getOpsConfig(missingRuntime);
+        expect(recovered.alerts.telegram.botToken).toBe(token);
+
+        db.run("UPDATE ops_alert_channel SET secret = ? WHERE channel = ?", [new Uint8Array(Buffer.from("corrupt")), "telegram"]);
+        const corruptRuntime = {
+            settings,
+            alertChannels: new AlertChannelService(new AlertChannelRepository(db), dir),
+        } as unknown as Runtime;
+        const corrupt = await getOpsConfig(corruptRuntime);
+        expect(corrupt.alerts.telegram.botToken).toBe("");
+        expect((await getOpsConfigPublic(corruptRuntime)).alerts.telegram.botTokenSet).toBe(false);
+    });
+
+    it("keeps the legacy webhook secret in settings when encrypted migration fails", async () => {
+        const { settings, db } = makeRuntime();
+        await settings.set(
+            "ops",
+            {
+                alerts: {
+                    webhook: { enabled: true, url: "https://hooks.example/impila", secret: "legacy-keep-secret" },
+                    thresholds: { staleBackupHours: 48 },
+                },
+            },
+            "ops",
+        );
+        const failingChannels = {
+            list: () => [],
+            hasEncryptedSecret: () => false,
+            get: () => null,
+            set: () => {
+                throw new Error("key file cannot be created");
+            },
+        } as unknown as AlertChannelService;
+        const runtime = { settings, alertChannels: failingChannels } as unknown as Runtime;
+        const loaded = await getOpsConfig(runtime);
+        expect(loaded.alerts.webhook.secret).toBe("legacy-keep-secret");
+        // An unrelated save must not scrub the plaintext secret while it is not
+        // stored encrypted yet.
+        await setOpsConfig(runtime, { alerts: { thresholds: { staleBackupHours: 12 } } });
+        const rawSettings = db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'ops'")?.value ?? "";
+        expect(rawSettings).toContain("legacy-keep-secret");
+        expect((await getOpsConfig(runtime)).alerts.webhook.secret).toBe("legacy-keep-secret");
+        expect((await getOpsConfigPublic(runtime)).alerts.webhook.secretSet).toBe(true);
+    });
+
+    it("validates Telegram and email channel fields, ranges and limits", async () => {
+        const { runtime } = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        const invalidInputs: Array<{ input: unknown; error: RegExp }> = [
+            { input: { alerts: { telegram: { enabled: true } } }, error: /botToken is required/ },
+            { input: { alerts: { telegram: { enabled: "yes" } } }, error: /enabled must be a boolean/ },
+            { input: { alerts: { telegram: { botTokenSet: "yes" } } }, error: /botTokenSet must be a boolean/ },
+            { input: { alerts: { telegram: { botToken: "bad token" } } }, error: /valid Telegram bot token/ },
+            { input: { alerts: { telegram: { botToken: "x".repeat(513) } } }, error: /at most 512/ },
+            { input: { alerts: { telegram: { chatId: "bad chat" } } }, error: /numeric chat id/ },
+            { input: { alerts: { telegram: { chatId: "@bad" } } }, error: /numeric chat id/ },
+            { input: { alerts: { telegram: { messageThreadId: 0 } } }, error: /at least 1/ },
+            { input: { alerts: { telegram: { messageThreadId: "x" } } }, error: /must be a number/ },
+            { input: { alerts: { telegram: { unknown: true } } }, error: /Unknown alerts.telegram field/ },
+            { input: { alerts: { telegram: { enabled: true, botToken: token } } }, error: /chatId is required/ },
+            { input: { alerts: { email: { enabled: true } } }, error: /host is required/ },
+            { input: { alerts: { email: { enabled: "yes" } } }, error: /enabled must be a boolean/ },
+            { input: { alerts: { email: { passwordSet: "yes" } } }, error: /passwordSet must be a boolean/ },
+            { input: { alerts: { email: { host: "bad host" } } }, error: /valid hostname/ },
+            { input: { alerts: { email: { port: 0 } } }, error: /1 to 65535/ },
+            { input: { alerts: { email: { port: 70000 } } }, error: /1 to 65535/ },
+            { input: { alerts: { email: { port: 587.5 } } }, error: /1 to 65535/ },
+            { input: { alerts: { email: { security: "ssl" } } }, error: /starttls, tls or none/ },
+            { input: { alerts: { email: { username: "a\r\nb" } } }, error: /username must be/ },
+            { input: { alerts: { email: { username: "x".repeat(256) } } }, error: /at most 255/ },
+            { input: { alerts: { email: { password: "a\nb" } } }, error: /password must be/ },
+            { input: { alerts: { email: { password: "x".repeat(1025) } } }, error: /at most 1024/ },
+            { input: { alerts: { email: { from: "bad" } } }, error: /from must be a valid email/ },
+            { input: { alerts: { email: { recipients: ["bad"] } } }, error: /valid email addresses/ },
+            { input: { alerts: { email: { recipients: ["a@example.com", 5] } } }, error: /list of email addresses/ },
+            { input: { alerts: { email: { recipients: 5 } } }, error: /list of email addresses/ },
+            {
+                input: { alerts: { email: { recipients: Array.from({ length: 21 }, (_, index) => "u" + index + "@example.com") } } },
+                error: /at most 20/,
+            },
+            { input: { alerts: { email: { timeoutSeconds: 0 } } }, error: /at least 1/ },
+            { input: { alerts: { email: { timeoutSeconds: 61 } } }, error: /at most 60/ },
+            { input: { alerts: { email: { timeoutSeconds: "15" } } }, error: /must be a number/ },
+            { input: { alerts: { email: { tlsVerify: "yes" } } }, error: /tlsVerify must be a boolean/ },
+            { input: { alerts: { email: { unknown: 1 } } }, error: /Unknown alerts.email field/ },
+            {
+                input: {
+                    alerts: {
+                        email: {
+                            enabled: true,
+                            host: "smtp.example.com",
+                            from: "impila@example.com",
+                            recipients: ["ops@example.com"],
+                            username: "alerts@example.com",
+                        },
+                    },
+                },
+                error: /password is required when a username is set/,
+            },
+            {
+                input: {
+                    alerts: {
+                        email: { enabled: true, host: "smtp.example.com", from: "impila@example.com", recipients: [] },
+                    },
+                },
+                error: /requires at least one address/,
+            },
+        ];
+        for (const testCase of invalidInputs) {
+            await expect(setOpsConfig(runtime, testCase.input), JSON.stringify(testCase.input)).rejects.toThrow(testCase.error);
+        }
+        expect(await getOpsConfig(runtime)).toEqual(defaultOpsConfig());
     });
 
     it("strictly validates types, ranges, policy keys and unknown fields", async () => {

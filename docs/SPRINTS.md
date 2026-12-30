@@ -817,6 +817,34 @@ Branch `feat/self-update-safety`.
 - [x] Verified: targeted self-update/ops specs, `pnpm test` (129 files / 1451 passed,
       1 skipped), `pnpm lint`, `pnpm check-ts`, `pnpm fmt:check`, `pnpm build`.
 
+## Ops Telegram and email alert channels (2026-12-30)
+
+Branch `feat/ops-alert-channels`.
+- [x] New `ops_alert_channel` table (SQLite migration v16) stores webhook/Telegram/email
+      channel config and AES-256-GCM encrypted secrets using the shared 0600 local key-file
+      helper (`<dataDir>/ops-alert-channels.key`); missing key with encrypted rows fails
+      closed, corrupt ciphertext is treated as unset and never logged, legacy plaintext
+      webhook secrets are migrated and scrubbed. Public config exposes only
+      `secretSet`/`botTokenSet`/`passwordSet`; omitted secrets are preserved and `""` clears.
+- [x] Alert pipeline dispatches each recorded event to every enabled channel, records
+      per-channel `deliveries` (status/attempts/error/sentAt) plus aggregate state, retries
+      only failed channels up to 3 attempts (no duplicate sends to successful channels),
+      isolates failures and redacts secrets from history/logs/test results.
+- [x] Telegram Bot API sender (10 s timeout, bounded/split plain-text messages, optional
+      thread id, 401/403/429-retry-after classification, token redaction); built-in minimal
+      SMTP sender with STARTTLS default, implicit TLS, explicit plaintext opt-in, certificate
+      verification (documented `tlsVerify` opt-out), AUTH PLAIN/LOGIN only when advertised,
+      overall session deadline with response caps, bounded
+      recipients/body and injection-safe encoded headers/body.
+- [x] `testAlertChannel` remains step-up protected and accepts an optional channel selector,
+      returning per-channel results without creating alert rows; Ops Alerts UI adds Telegram
+      and email fieldsets, password-style secret inputs with clear controls, validation,
+      per-channel and all-channel test buttons/results, event delivery chips and en.json
+      keys; MCP docs/descriptions updated with redaction.
+- [x] Docs: BACKUP.md, HARDENING.md, SECURITY.md, README.md, MCP.md, PLAN.md, SPRINTS.md.
+- [x] Verified: `pnpm test` (133 files / 1488 passed, 1 skipped), `pnpm lint`,
+      `pnpm check-ts`, `pnpm fmt:check`, `pnpm build`.
+
 ## Open follow-ups (as of 2026-12-30)
 
 - [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
@@ -831,8 +859,7 @@ Branch `feat/self-update-safety`.
       subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
       pending.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
-- [ ] Ops: Telegram/email channels, automatic placement thresholds, log rotation,
-      auto-sleep.
+- [ ] Ops: automatic placement thresholds, log rotation, auto-sleep.
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in
       docs/HARDENING.md.
 - [ ] Rebranding: outlined wordmark.
