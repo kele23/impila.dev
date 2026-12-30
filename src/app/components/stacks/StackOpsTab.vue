@@ -219,6 +219,8 @@
             </div>
         </BaseCard>
 
+        <StackPlacementCard v-if="endpoint === ''" :stack-name="stackName" @placed="loadRuns" />
+
         <BaseCard padding="md">
             <div class="so-head">
                 <div class="so-heading">
@@ -289,6 +291,7 @@ import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 import { formatDateTime, formatDuration } from "../../lib/format";
 import { translateMessage, useI18n } from "../../lib/i18n";
+import StackPlacementCard from "./StackPlacementCard.vue";
 import {
     OPS_LIST_MAX_LIMIT,
     OPS_POLICY_MODES,
@@ -597,8 +600,18 @@ let runsRequest = 0;
 
 const stackRuns = computed(() => runs.value.filter((run) => run.stackName === stackName.value).slice(0, 10));
 
-const RUN_KINDS = new Set(["prune", "update-check", "update", "heal", "rollback"]);
-const KNOWN_RUN_STATUSES = new Set(["success", "failed", "running", "available", "updated", "rolled-back", "rollback-failed", "healed"]);
+const RUN_KINDS = new Set(["prune", "update-check", "update", "heal", "rollback", "placement"]);
+const KNOWN_RUN_STATUSES = new Set([
+    "success",
+    "failed",
+    "running",
+    "available",
+    "updated",
+    "rolled-back",
+    "rollback-failed",
+    "healed",
+    "refused",
+]);
 
 function runKindLabel(kind: string): string {
     return RUN_KINDS.has(kind) ? t("ops.kinds." + kind) : kind;
@@ -615,7 +628,7 @@ function runStatusTone(status: string): "ok" | "err" | "warn" | "accent" | "neut
     if (status === "failed" || status === "rollback-failed") {
         return "err";
     }
-    if (status === "available" || status === "rolled-back") {
+    if (status === "available" || status === "rolled-back" || status === "refused") {
         return "warn";
     }
     if (status === "running") {

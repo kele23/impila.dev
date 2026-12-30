@@ -108,8 +108,18 @@ const emit = defineEmits<{
 
 const { t, locale } = useI18n();
 
-const RUN_KINDS = new Set(["prune", "update-check", "update", "heal", "rollback"]);
-const KNOWN_RUN_STATUSES = new Set(["success", "failed", "running", "available", "updated", "rolled-back", "rollback-failed", "healed"]);
+const RUN_KINDS = new Set(["prune", "update-check", "update", "heal", "rollback", "placement"]);
+const KNOWN_RUN_STATUSES = new Set([
+    "success",
+    "failed",
+    "running",
+    "available",
+    "updated",
+    "rolled-back",
+    "rollback-failed",
+    "healed",
+    "refused",
+]);
 const LIMIT_CHOICES = [25, 50, 100, OPS_LIST_MAX_LIMIT];
 
 const limitOptions = computed<SelectOption[]>(() =>
@@ -137,7 +147,7 @@ function statusTone(status: string): "ok" | "err" | "warn" | "accent" | "neutral
     if (status === "failed" || status === "rollback-failed") {
         return "err";
     }
-    if (status === "available" || status === "rolled-back") {
+    if (status === "available" || status === "rolled-back" || status === "refused") {
         return "warn";
     }
     if (status === "running") {

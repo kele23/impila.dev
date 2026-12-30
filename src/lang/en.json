@@ -778,7 +778,8 @@
                 "failed": "Could not move the stack.",
                 "timeout": "The move did not finish in time. It may still be running on the node; refresh to check its state.",
                 "generic": "Could not move the stack because the connection failed."
-            }
+            },
+            "gatewayAwareNote": "Stacks with enabled local or backend gateway routes are moved through the gateway-aware flow: every service must be marked movable and pass the guard, routes are retracted and drained before the move, destination routes are health-gated, and failures roll back the source stack and routes. A refusal or guard failure is shown below."
         },
         "backup": {
             "action": "Backup & restore…",
@@ -1227,7 +1228,8 @@
                 "failed": "Could not drain the stacks.",
                 "timeout": "The drain did not finish in time. It may still be running on the node; refresh the nodes to check its state.",
                 "generic": "Could not drain the stacks because the connection failed."
-            }
+            },
+            "gatewayAwareNote": "Stacks with enabled local or backend gateway routes are moved through the gateway-aware flow (movable marker, guard, route drain and destination health gate). A stack that is ineligible aborts the run with its refusal reason below; stacks with no gateway routes keep the normal flow."
         },
         "invite": {
             "title": "Create an invite",
@@ -1981,7 +1983,8 @@
             "inventory": "Machine",
             "ports": "Ports",
             "activity": "Activity",
-            "selfUpdate": "Self-update"
+            "selfUpdate": "Self-update",
+            "placement": "Placement"
         },
         "kinds": {
             "backup-failed": "Backup failed",
@@ -2001,7 +2004,12 @@
             "update-check-failed": "Update check failed",
             "update-rolled-back": "Update rolled back",
             "heal-failed": "Auto-heal failed",
-            "prune-failed": "Prune failed"
+            "prune-failed": "Prune failed",
+            "placement": "Gateway placement",
+            "placement-refused": "Placement refused",
+            "placement-failed": "Placement failed",
+            "gateway-move-refused": "Gateway-aware move refused",
+            "gateway-move-failed": "Gateway-aware move failed"
         },
         "errors": {
             "failed": "The ops request failed.",
@@ -2138,8 +2146,11 @@
             "portsUnsupported": "This machine does not report a port inventory.",
             "portsOffline": "The port inventory is unavailable while this machine is offline.",
             "activityTitle": "Recent activity",
-            "activityDescription": "Update, heal and rollback runs recorded for this stack.",
-            "activityEmpty": "No ops runs recorded for this stack yet."
+            "activityDescription": "Update, heal, rollback and placement runs recorded for this stack.",
+            "activityEmpty": "No ops runs recorded for this stack yet.",
+            "placementTitle": "Gateway placement",
+            "placementDescription": "Check movable-marker eligibility and place this stack on a paired node through the gateway-aware move flow. Placement must be enabled in Ops.",
+            "placementOpenOps": "Open placement in Ops"
         },
         "hygiene": {
             "title": "Resource hygiene",
@@ -2249,7 +2260,7 @@
             "limit": "Number of ops runs to show",
             "limitOption": "{count} runs",
             "empty": "No ops runs yet",
-            "emptyDescription": "Update checks and prune runs appear here.",
+            "emptyDescription": "Update checks, prune runs and gateway placements appear here.",
             "columns": {
                 "kind": "Kind",
                 "stack": "Stack",
@@ -2265,7 +2276,8 @@
                 "updated": "Updated",
                 "rolled-back": "Rolled back",
                 "rollback-failed": "Rollback failed",
-                "healed": "Healed"
+                "healed": "Healed",
+                "refused": "Refused"
             },
             "duration": "Took {duration}"
         },
@@ -2317,6 +2329,156 @@
                 "load": "Could not load the self-update status.",
                 "check": "The update check failed.",
                 "apply": "The self-update failed."
+            }
+        },
+        "placement": {
+            "title": "Gateway placement",
+            "description": "Opt-in placement chooses a destination node for a marked local stack using the Ops capacity thresholds below and moves it with the gateway-aware drain/move flow.",
+            "enabled": "Enable placement",
+            "enabledHint": "Placement preview stays read-only; execute is allowed only while this is on. Off by default.",
+            "thresholdsTitle": "Thresholds",
+            "maxCpuLoadPerCore": "Max CPU load per core",
+            "maxCpuLoadPerCoreHint": "Reject a node when its 1-minute load average divided by CPU count is above this value.",
+            "maxMemoryUsedPercent": "Max memory used (%)",
+            "maxMemoryUsedPercentHint": "Reject a node when (total memory - free memory) / total memory is above this percentage.",
+            "minDiskFreePercent": "Min disk free (%)",
+            "minDiskFreePercentHint": "Reject a node when the lowest free percentage across its inventory disks is below this value.",
+            "maxStacks": "Max stacks",
+            "maxStacksHint": "Reject a node when its compose stacks plus the incoming stack would exceed this count.",
+            "maxRunningStacks": "Max running stacks",
+            "maxRunningStacksHint": "Reject a node when its running stacks plus the incoming stack would exceed this count. 0 refuses every placement.",
+            "limitsTitle": "Limits and safety",
+            "limitsNote": "Placement moves a whole stack and is stricter than manual move or drain: every service must be marked movable and pass the guard, candidates with any port or ingress conflict are excluded, and placement never runs automatically. Thresholds only admit destinations; live facts can change between preview and execute, and the move re-checks its own guards. Preview and execute always run from this node as the source.",
+            "save": "Save placement settings",
+            "saveHint": "Saved on the selected machine. Changes apply to new previews and executions.",
+            "saved": "Placement settings saved.",
+            "remoteNote": "Placement previews and executions run from this node as the source. Switch the machine selector to This node to plan or execute a placement; settings above still apply to the selected machine.",
+            "previewTitle": "Placement preview and execute",
+            "previewDescription": "Choose a local stack, preview the guard result, ranked destination nodes and route impact, then execute after confirmation.",
+            "stackLabel": "Stack",
+            "stackHint": "Only stacks managed on this node can be placed. Preview explains why an unmarked or ineligible stack is refused.",
+            "stackPlaceholder": "Select a stack…",
+            "refreshStacks": "Refresh stacks",
+            "previewAction": "Preview placement",
+            "previewing": "Computing placement plan…",
+            "executeAction": "Execute placement…",
+            "executing": "Placing stack…",
+            "executeHint": "The stack is moved with the gateway-aware flow; every outcome is recorded in the placement history and alerts.",
+            "executeBlockedHint": "Execution is unavailable until placement is enabled, the stack passes the guard and an eligible target is selected.",
+            "confirmTitle": "Execute placement?",
+            "confirmMessage": "Move {stack} to {target} ({node}) with the gateway-aware move flow? Enabled routes are retracted, drained and re-enabled on the target, with rollback on failure.",
+            "confirmButton": "Execute placement",
+            "executeSuccessTitle": "Placement complete for {stack}",
+            "executeSuccessTarget": "Destination: {name} ({node}) · rank {rank}, score {score}",
+            "executeSuccessMove": "Move mode: {mode}",
+            "executeSucceeded": "Placement of {stack} completed.",
+            "executeFailedTitle": "Placement failed",
+            "executeRefusedTitle": "Placement refused",
+            "executeBusyTitle": "Placement already in progress",
+            "auditRun": "Audit run #{id}",
+            "selectedTarget": "Selected destination: {name} ({node}) · rank {rank}, score {score}",
+            "noTarget": "No eligible destination",
+            "candidateCounts": "{eligible} eligible of {total} scored candidates",
+            "effectiveSettings": "Effective settings: placement {enabled}; CPU load/core ≤ {cpu}, memory used ≤ {memory}, disk free ≥ {disk}, stacks ≤ {stacks}, running stacks ≤ {running}.",
+            "on": "enabled",
+            "off": "disabled",
+            "status": {
+                "executable": "Ready to place",
+                "blocked": "Placement blocked",
+                "disabled": "Placement disabled"
+            },
+            "guardTitle": "Movable marker and guard",
+            "guardEligible": "Guard passed",
+            "guardIneligible": "Guard failed",
+            "stackMarker": "Stack marker: {value}",
+            "healthTitle": "Live placement facts",
+            "routeImpactTitle": "Gateway route impact",
+            "gatewayAware": "Gateway-aware",
+            "noRoutes": "This stack has no enabled local/backend gateway routes; it still needs a second healthy target to pass the guard.",
+            "retractedOnSource": "Source routes are retracted and drained before the move.",
+            "announcedFromTarget": "Destination routes are health-gated and announced after the move.",
+            "routeMoved": "Moved",
+            "routePort": "Port {port}",
+            "warningsTitle": "Warnings",
+            "refusalsTitle": "Refusal reasons",
+            "candidatesTitle": "Destination candidates",
+            "noCandidates": "No paired candidate nodes reported inventory.",
+            "candidateEligible": "Eligible",
+            "candidateExcluded": "Excluded",
+            "scoreLabel": "score {score}",
+            "thresholdFactsTitle": "Threshold facts",
+            "portConflicts": "{count} port conflict | {count} port conflicts",
+            "ingressConflicts": "{count} ingress conflict | {count} ingress conflicts",
+            "pass": "Pass",
+            "fail": "Fail",
+            "columns": {
+                "service": "Service",
+                "marker": "Marker",
+                "eligible": "Eligibility",
+                "replicas": "Live replicas",
+                "alternatives": "Alternative healthy targets",
+                "metric": "Metric",
+                "value": "Value",
+                "limit": "Limit",
+                "result": "Result"
+            },
+            "thresholds": {
+                "cpu": "CPU load per core",
+                "memory": "Memory used",
+                "disk": "Disk free",
+                "stacks": "Stacks",
+                "runningStacks": "Running stacks",
+                "other": "Other"
+            },
+            "markerValues": {
+                "movable": "movable",
+                "immovable": "not movable",
+                "unmarked": "unmarked",
+                "invalid": "invalid"
+            },
+            "markerSources": {
+                "stack": "stack default",
+                "service": "service label",
+                "none": "none"
+            },
+            "routeRoles": {
+                "local": "local",
+                "backend": "backend",
+                "entry": "entry"
+            },
+            "moveMode": {
+                "v2": "move v2 (files and volumes)",
+                "legacy": "legacy (files only)"
+            },
+            "rollbackLabel": "Rollback: {rollback}",
+            "rollback": {
+                "restored": "source stack and routes restored",
+                "rollback-failed": "rollback failed",
+                "uncertain": "target state uncertain",
+                "reported-in-error": "reported in the error"
+            },
+            "historyTitle": "Placement history",
+            "historyDescription": "Audit runs recorded for placement executions on this node, including refusals.",
+            "historyEmpty": "No placement runs yet",
+            "historyEmptyDescription": "Execute placement to record a placement run with its decision inputs and outcome.",
+            "historyTarget": "Destination: {target} ({node})",
+            "historyOutcome": "Outcome: {outcome}",
+            "historyError": "Error: {error}",
+            "historyRefusals": "Refused: {codes}",
+            "historyTruncated": "Detail was truncated to fit the audit size limit.",
+            "historyDetail": "Raw audit detail",
+            "errors": {
+                "maxCpuLoadPerCore": "Enter a number greater than 0, up to 100.",
+                "maxMemoryUsedPercent": "Enter a number from 0 to 100.",
+                "minDiskFreePercent": "Enter a number from 0 to 100.",
+                "maxStacks": "Enter an integer from 1 to 1000000.",
+                "maxRunningStacks": "Enter an integer from 0 to 1000000.",
+                "fixErrors": "Fix the highlighted fields before saving.",
+                "stackRequired": "Select a stack first.",
+                "loadStacks": "Could not load local stacks.",
+                "previewFailed": "Could not compute the placement plan.",
+                "executeFailed": "Placement failed.",
+                "busy": "Another placement is already in progress for this stack."
             }
         }
     }

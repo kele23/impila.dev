@@ -12,6 +12,9 @@ import { MAX_STACK_DATA_BYTES, moveStack, StackMoveError, type MoveStackInput } 
 import { assertRemoteSourceHasNoGatewayRoutes, prepareGatewayMove } from "./gateway-move";
 import type { TerminalSink } from "./terminals";
 
+const alertMocks = vi.hoisted(() => ({ notifyGatewayMoveIssue: vi.fn() }));
+
+vi.mock("./ops-alerts", () => ({ notifyGatewayMoveIssue: alertMocks.notifyGatewayMoveIssue }));
 vi.mock("./snapshots", async (importOriginal) => {
     const actual = await importOriginal<typeof import("./snapshots")>();
     return { ...actual, createStackSnapshot: vi.fn(), deleteStackSnapshot: vi.fn() };
@@ -23,6 +26,8 @@ const deleteStackSnapshotMock = vi.mocked(deleteStackSnapshot);
 const runCommandMock = vi.mocked(runCommand);
 
 beforeEach(() => {
+    alertMocks.notifyGatewayMoveIssue.mockReset();
+    alertMocks.notifyGatewayMoveIssue.mockResolvedValue(undefined);
     createStackSnapshotMock.mockReset();
     deleteStackSnapshotMock.mockReset();
     deleteStackSnapshotMock.mockResolvedValue(undefined);
@@ -1960,6 +1965,7 @@ describe("moveStack gateway-aware drain/move", () => {
         expect(gateway.removeStackRoutesAfterMove).toHaveBeenCalledWith("web", { preserveStaticCertificates: true });
         expect(localStack.stop).toHaveBeenCalledTimes(1);
         expect(localStack.delete).toHaveBeenCalledTimes(1);
+        expect(alertMocks.notifyGatewayMoveIssue).not.toHaveBeenCalled();
     });
 
     it("refuses an unmarked stack before retracting its routes", async () => {
@@ -1987,6 +1993,16 @@ describe("moveStack gateway-aware drain/move", () => {
         );
         expect(gateway.suspendStackRoutesForMove).not.toHaveBeenCalled();
         expect(gateway.waitForRouteDrain).not.toHaveBeenCalled();
+        expect(alertMocks.notifyGatewayMoveIssue).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            expect.objectContaining({
+                stackName: "web",
+                source: "",
+                target: "node-b",
+                status: "refused",
+                message: expect.stringContaining("not marked movable"),
+            }),
+        );
         expect(localStack.stop).not.toHaveBeenCalled();
         expect(harness.events.map((entry) => entry.event)).not.toContain("importStack");
         expect(timeline).not.toContain("suspend");
@@ -2236,6 +2252,14 @@ describe("moveStack gateway-aware drain/move", () => {
         expect(localStack.stop).not.toHaveBeenCalled();
         expect(harness.events.map((entry) => entry.event)).not.toContain("importStack");
         expect(timeline).toEqual(["peer:getStack", "peer:getGatewayStatus", "facts", "suspend", "drain-wait", "restore-source"]);
+        expect(alertMocks.notifyGatewayMoveIssue).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            expect.objectContaining({
+                stackName: "web",
+                status: "refused",
+                message: expect.stringContaining("Timed out after 30000ms"),
+            }),
+        );
     });
 
     it("rolls back the target route, target stack and source state when the destination health gate fails", async () => {
@@ -2303,6 +2327,25 @@ describe("moveStack gateway-aware drain/move", () => {
         expect(gateway.restoreSuspendedRoutes).toHaveBeenCalled();
         expect(gateway.removeStackRoutesAfterMove).not.toHaveBeenCalled();
         expect(localStack.delete).not.toHaveBeenCalled();
+        expect(alertMocks.notifyGatewayMoveIssue).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            expect.objectContaining({
+                stackName: "web",
+                source: "",
+                target: "node-b",
+                status: "failed",
+                rollback: "restored",
+                message: expect.stringContaining("Gateway health gate failed"),
+            }),
+        );
+    });
+
+    it("suppresses gateway-move alerts when the caller records its own placement alert", async () => {
+        const { harness } = setupFactHarness({ factsError: new Error("docker ps failed") });
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT, { suppressGatewayAlerts: true })).rejects.toThrow(
+            /live facts are missing or invalid \(docker ps failed\)/,
+        );
+        expect(alertMocks.notifyGatewayMoveIssue).not.toHaveBeenCalled();
     });
 
     it("refuses a remote-source move when the source node has enabled gateway routes", async () => {
@@ -2329,6 +2372,16 @@ describe("moveStack gateway-aware drain/move", () => {
         );
         expect(harness.events.map((entry) => entry.event)).not.toContain("stopStack");
         expect(harness.events.map((entry) => entry.event)).not.toContain("importStack");
+        expect(alertMocks.notifyGatewayMoveIssue).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            expect.objectContaining({
+                stackName: "web",
+                source: "node-a",
+                target: "node-b",
+                status: "refused",
+                message: expect.stringContaining("gateway-aware moves must start from the node that owns the routes"),
+            }),
+        );
     });
 
     it("health-gates and enables the destination route during a move-v2 flow and restores it for clones", async () => {

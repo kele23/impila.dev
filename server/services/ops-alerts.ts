@@ -619,6 +619,127 @@ export async function notifyBackupFailed(runtime: Runtime, run: SnapshotRun): Pr
     }
 }
 
+export interface PlacementIssueAlertInput {
+    stackName: string;
+    status: "refused" | "failed";
+    message: string;
+    target?: { nodeId: string; name?: string | null } | null;
+    reasons?: string[];
+    rollback?: string | null;
+    auditRunId?: number | null;
+}
+
+/**
+ * Record and deliver an alert for a refused or failed opt-in placement.
+ * Repeated outcomes for the same stack are suppressed by the standard
+ * dedupe/cooldown window so a broken policy does not spam the webhook.
+ */
+export async function notifyPlacementIssue(runtime: Runtime, input: PlacementIssueAlertInput): Promise<void> {
+    try {
+        const kind = input.status === "refused" ? "placement-refused" : "placement-failed";
+        const reasons = Array.isArray(input.reasons)
+            ? input.reasons.filter((reason): reason is string => typeof reason === "string" && reason.length > 0)
+            : [];
+        const targetLabel = input.target ? input.target.name || input.target.nodeId : null;
+        const parts: string[] = [];
+        if (input.status === "refused") {
+            parts.push(
+                "Placement refused for stack " +
+                    input.stackName +
+                    (reasons.length > 0 ? " (" + reasons.join(", ") + ")" : "") +
+                    ": " +
+                    input.message,
+            );
+        } else {
+            parts.push("Placement failed for stack " + input.stackName + (targetLabel ? " on " + targetLabel : "") + ": " + input.message);
+            if (input.rollback) {
+                parts.push("Rollback: " + input.rollback + ".");
+            }
+        }
+        await recordAlertAt(
+            runtime,
+            {
+                kind,
+                dedupeKey: kind + ":" + input.stackName,
+                subject: input.stackName,
+                message: parts.join(" "),
+                payload: {
+                    stackName: input.stackName,
+                    outcome: input.status,
+                    target: input.target ?? null,
+                    reasons,
+                    rollback: input.rollback ?? null,
+                    auditRunId: input.auditRunId ?? null,
+                },
+            },
+            new Date(),
+        );
+    } catch (error) {
+        log.warn("ops", "Failed to notify placement outcome for stack " + input.stackName + ": " + messageOf(error));
+    }
+}
+
+export interface GatewayMoveIssueAlertInput {
+    stackName: string;
+    source: string;
+    target: string;
+    status: "refused" | "failed";
+    message: string;
+    rollback?: string | null;
+    routes?: string[];
+}
+
+/**
+ * Record and deliver an alert for a gateway-aware move/drain refusal or failure.
+ * Stacks without enabled gateway routes never reach this path.
+ */
+export async function notifyGatewayMoveIssue(runtime: Runtime, input: GatewayMoveIssueAlertInput): Promise<void> {
+    try {
+        const kind = input.status === "refused" ? "gateway-move-refused" : "gateway-move-failed";
+        const routes = Array.isArray(input.routes)
+            ? input.routes.filter((route): route is string => typeof route === "string" && route.length > 0)
+            : [];
+        const sourceLabel = input.source || "this node";
+        const targetLabel = input.target || "unknown node";
+        const direction = input.status === "refused" ? "refused" : "failed";
+        let message =
+            "Gateway-aware move of stack " +
+            input.stackName +
+            " from " +
+            sourceLabel +
+            " to " +
+            targetLabel +
+            " " +
+            direction +
+            ": " +
+            input.message;
+        if (input.rollback) {
+            message += " Rollback: " + input.rollback + ".";
+        }
+        await recordAlertAt(
+            runtime,
+            {
+                kind,
+                dedupeKey: kind + ":" + input.stackName,
+                subject: input.stackName,
+                message,
+                payload: {
+                    stackName: input.stackName,
+                    source: input.source || null,
+                    target: input.target || null,
+                    outcome: input.status,
+                    error: input.message,
+                    rollback: input.rollback ?? null,
+                    routes,
+                },
+            },
+            new Date(),
+        );
+    } catch (error) {
+        log.warn("ops", "Failed to notify gateway-aware move outcome for stack " + input.stackName + ": " + messageOf(error));
+    }
+}
+
 /** Deliver a test payload to the configured URL even when alerts are disabled. */
 export async function testOpsWebhook(runtime: Runtime, now: Date = new Date()): Promise<{ ok: boolean; error?: string }> {
     let config: OpsConfig;

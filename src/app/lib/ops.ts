@@ -66,12 +66,33 @@ export interface OpsSelfUpdateConfig {
     checkIntervalMinutes: number;
 }
 
+/** Admission thresholds for opt-in gateway placement (mirrors server/services/ops-types.ts). */
+export interface OpsPlacementConfig {
+    enabled: boolean;
+    maxCpuLoadPerCore: number;
+    maxMemoryUsedPercent: number;
+    minDiskFreePercent: number;
+    maxStacks: number;
+    maxRunningStacks: number;
+}
+
+/** Placement defaults; placement stays disabled until an admin enables it. */
+export const OPS_PLACEMENT_DEFAULTS: OpsPlacementConfig = {
+    enabled: false,
+    maxCpuLoadPerCore: 0.85,
+    maxMemoryUsedPercent: 85,
+    minDiskFreePercent: 15,
+    maxStacks: 50,
+    maxRunningStacks: 25,
+};
+
 export interface OpsConfig {
     alerts: OpsAlertConfig;
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
+    placement: OpsPlacementConfig;
 }
 
 export interface OpsWebhookPublic {
@@ -90,6 +111,7 @@ export interface OpsConfigPublic {
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
+    placement: OpsPlacementConfig;
 }
 
 /** Webhook input accepted by setOpsConfig: omit `secret` to keep the stored one, "" clears it. */
@@ -110,6 +132,7 @@ export interface OpsConfigInput {
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
+    placement: OpsPlacementConfig;
 }
 
 export interface SelfUpdateResult {
@@ -322,6 +345,7 @@ export function opsConfigToInput(config: OpsConfigPublic): OpsConfigInput {
         hygiene: { ...config.hygiene },
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
+        placement: { ...config.placement },
     };
 }
 

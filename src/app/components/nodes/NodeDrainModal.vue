@@ -24,6 +24,7 @@
                 <div class="drain-warning-text">
                     <p>{{ t("nodes.drain.warningMove") }}</p>
                     <p>{{ targetSupportsMoveV2 ? t("nodes.drain.warningV2") : t("nodes.drain.warningLegacy") }}</p>
+                    <p v-if="hasTarget" data-cy="drain-gateway-note">{{ t("nodes.drain.gatewayAwareNote") }}</p>
                 </div>
             </div>
             <p v-if="busy" class="drain-busy" role="status" data-cy="drain-busy">

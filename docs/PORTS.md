@@ -352,12 +352,13 @@ stay in separate rows while matching compares the normalized hostname. It is adv
 never blocks. Live-only source bindings are excluded from the port conflict check; live-only
 target entries remain occupied.
 
-Gateway placement (phase 3c, see docs/GATEWAY.md) uses the same fresh source/target port
-inventory and `port-inventory-v1` capability check. Unlike manual move previews it fails
-closed when a candidate lacks the capability or its inventory is unreachable, and it
+Gateway placement (phases 3c/3d, see docs/GATEWAY.md) uses the same fresh source/target
+port inventory and `port-inventory-v1` capability check. Unlike manual move previews it
+fails closed when a candidate lacks the capability or its inventory is unreachable, and it
 excludes any candidate with a host-port conflict (running or stopped target entries) or an
 ingress conflict; placement has no port remap, so use manual drain/move with `portRemap`
-for that case.
+for that case. The Ops Placement tab renders the same port/ingress conflict counts and
+reasons per candidate alongside the threshold facts.
 
 ### Peer events
 
@@ -567,7 +568,9 @@ source is restarted best-effort when the target copy/start fails after the sourc
   health gate, re-enable/rollback). A drain aborts the affected stack and stops the run
   with the guard/drain/health-gate error when it is ineligible or cannot confirm the
   drain; stacks without gateway routes are unaffected. Dry-run still reports the port
-  plan and does not evaluate the gateway guard (3d UI/Ops).
+  plan and does not evaluate the gateway guard; phase 3d adds the gateway-aware note to
+  the Move and Drain dialogs and passes server refusal/rollback reasons through to the
+  dialog error and drain result rows.
 - UI: the drain dialog renders per-stack conflicts (stack, service, port, running/stopped),
   warnings and ingress hostnames; each conflict row has a remap input (required for active
   conflicts, optional for stopped ones) with a suggested-port button, validation (required,
@@ -576,7 +579,8 @@ source is restarted best-effort when the target copy/start fails after the sourc
   removing or changing conflict inputs marks the dry-run stale and blocks confirm until the
   check is re-run. The remap registry is pruned to stacks in the latest dry-run and cleared
   on target change or modal close/reopen. The Move modal shows non-blocking ingress host
-  warnings; the Ops Ports tab shows live/observed badges, ingress hosts, duplicate-host
+  warnings. The Move and Drain dialogs show a gateway-aware note when a remote target is
+  selected. The Ops Ports tab shows live/observed badges, ingress hosts, duplicate-host
   warnings keyed per node/stack/service/source/host, node-level warnings bare, and the Nodes
   page Ports action links to `/ops?tab=ports&node=<id>`.
 

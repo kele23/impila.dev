@@ -110,6 +110,14 @@
                             :endpoint="selectedEndpoint"
                             @saved="onConfigSaved"
                         />
+                        <OpsPlacementSection
+                            v-else-if="activeTab === 'placement'"
+                            :config="config"
+                            :disabled="offline"
+                            :endpoint="selectedEndpoint"
+                            :preselected-stack="focusStack"
+                            @saved="onConfigSaved"
+                        />
                     </template>
                     <section v-else class="ops-card card">
                         <div class="ops-loading" role="status">
@@ -162,6 +170,7 @@ import OpsAlertsSection from "../components/ops/OpsAlertsSection.vue";
 import OpsHygieneSection from "../components/ops/OpsHygieneSection.vue";
 import OpsInventorySection from "../components/ops/OpsInventorySection.vue";
 import OpsMachineStrip from "../components/ops/OpsMachineStrip.vue";
+import OpsPlacementSection from "../components/ops/OpsPlacementSection.vue";
 import OpsPoliciesSection from "../components/ops/OpsPoliciesSection.vue";
 import OpsPortsSection from "../components/ops/OpsPortsSection.vue";
 import OpsSelfUpdateSection from "../components/ops/OpsSelfUpdateSection.vue";
@@ -178,10 +187,10 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 
-type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity" | "selfUpdate";
+type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity" | "selfUpdate" | "placement";
 
 /** Tabs that edit node-local Ops settings and therefore need getOpsConfig. */
-const CONFIG_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "selfUpdate"]);
+const CONFIG_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "selfUpdate", "placement"]);
 
 function isOpsTabValue(value: unknown): value is OpsTab {
     return (
@@ -191,12 +200,19 @@ function isOpsTabValue(value: unknown): value is OpsTab {
         value === "inventory" ||
         value === "ports" ||
         value === "activity" ||
-        value === "selfUpdate"
+        value === "selfUpdate" ||
+        value === "placement"
     );
 }
 
 function queryNodeId(): string {
     const raw = route.query.node;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return typeof value === "string" ? value : "";
+}
+
+function queryStackName(): string {
+    const raw = route.query.stack;
     const value = Array.isArray(raw) ? raw[0] : raw;
     return typeof value === "string" ? value : "";
 }
@@ -208,6 +224,7 @@ const activeTab = computed<OpsTab>(() => {
 });
 const requiresConfig = computed(() => CONFIG_TABS.has(activeTab.value));
 const focusNode = computed(queryNodeId);
+const focusStack = computed(queryStackName);
 const isAdmin = computed(() => session.role === "admin");
 const offline = computed(() => !connection.connected);
 
@@ -268,6 +285,7 @@ const tabs = computed<TabItem[]>(() => [
     { key: "policies", label: t("ops.tabs.policies"), icon: "sliders" },
     { key: "hygiene", label: t("ops.tabs.hygiene"), icon: "boxes" },
     { key: "selfUpdate", label: t("ops.tabs.selfUpdate"), icon: "download" },
+    { key: "placement", label: t("ops.tabs.placement"), icon: "nodes" },
     { key: "activity", label: t("ops.tabs.activity"), icon: "activity" },
 ]);
 

@@ -279,6 +279,7 @@
                         <p>{{ t("stacks.move.warningData") }}</p>
                         <p>{{ t(copyData ? "stacks.move.warningCopyData" : "stacks.move.warningLocalData") }}</p>
                     </template>
+                    <p v-if="hasTarget" data-cy="move-stack-gateway-note">{{ t("stacks.move.gatewayAwareNote") }}</p>
                 </div>
             </div>
             <p v-if="moving" class="move-stack-busy" role="status" data-cy="move-stack-busy">

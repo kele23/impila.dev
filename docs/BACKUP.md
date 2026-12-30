@@ -443,10 +443,13 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
 - **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
   load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
   the admin ops inventory merges the local node with paired peers and marks offline or
-  unreachable peers. Phase 3c gateway placement (see docs/GATEWAY.md) adds opt-in placement
-  thresholds in the `placement` section of the Ops config (`enabled: false` by default),
-  read-only preview and execute APIs, and Ops `placement` audit runs; it is manual/API
-  driven, not scheduled, and node bootstrap remains the existing documented setup path.
+  unreachable peers. Gateway placement (phases 3c/3d, see docs/GATEWAY.md) adds opt-in
+  placement thresholds in the `placement` section of the Ops config (`enabled: false` by
+  default), read-only preview and execute APIs, Ops `placement` audit runs, the Ops
+  Placement tab (settings, preview/execute, history), the stack Ops placement card, and
+  `placement-refused`/`placement-failed` and `gateway-move-refused`/`gateway-move-failed`
+  webhook alerts; it is manual/API driven, not scheduled, and node bootstrap remains the
+  existing documented setup path.
 - **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
   policies and hygiene at their configured intervals; the first tick after startup runs each
   due subsystem once, then the interval applies; alerts/policy/hygiene have independent
@@ -458,12 +461,13 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   `previewGatewayPlacement`/`executeGatewayPlacement` and admin MCP tools
   `gateway_placement_preview`/`gateway_placement_execute` (records `placement` runs in
   `ops_run`; preview writes nothing). The admin `/ops` page exposes alerts, policies, hygiene,
-  inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`.
+  placement, inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`.
 - **Authz**: all ops WS events and MCP tools are admin-only (dispatcher and `requireAdmin`);
   `nodeInventory` is an admin-scope peer event.
 
 - Alerts (generic webhook first, then Telegram/email): failed backup, stale backup, store free
-  space below threshold, host disk usage, unhealthy/exited containers, node offline.
+  space below threshold, host disk usage, unhealthy/exited containers, node offline, placement
+  refusals/failures and gateway-aware move refusals/failures.
 - Auto-heal and update policies per stack: notify only vs pull+recreate with a pre-update
   snapshot and rollback on failed start.
 - Resource hygiene: prune dangling images/build cache/orphan volumes with thresholds, log

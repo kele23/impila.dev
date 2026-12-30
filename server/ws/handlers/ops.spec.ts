@@ -312,5 +312,22 @@ describe("ops WS handlers", () => {
         expect(await call(opsHandlers.executeGatewayPlacement, ctx, [{ stackName: "web" }])).toEqual([
             { ok: false, msg: "Placement refused", code: "placement-refused", reasons },
         ]);
+        placementMocks.executeGatewayPlacement.mockRejectedValue(
+            new placementMocks.GatewayPlacementError("placement-failed", "Placement failed", {
+                reasons,
+                rollback: "restored",
+                auditRunId: 9,
+            }),
+        );
+        expect(await call(opsHandlers.executeGatewayPlacement, ctx, [{ stackName: "web" }])).toEqual([
+            {
+                ok: false,
+                msg: "Placement failed",
+                code: "placement-failed",
+                reasons,
+                rollback: "restored",
+                auditRunId: 9,
+            },
+        ]);
     });
 });

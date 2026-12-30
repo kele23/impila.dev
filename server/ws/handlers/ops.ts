@@ -18,6 +18,12 @@ function fail(reply: RpcReply, event: string, error: unknown) {
         if (error.details && Array.isArray(error.details.reasons)) {
             body.reasons = error.details.reasons;
         }
+        if (error.details && typeof error.details.rollback === "string" && error.details.rollback.length > 0) {
+            body.rollback = error.details.rollback;
+        }
+        if (error.details && typeof error.details.auditRunId === "number") {
+            body.auditRunId = error.details.auditRunId;
+        }
         reply(body);
         return;
     }

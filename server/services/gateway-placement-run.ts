@@ -17,6 +17,7 @@ import {
 } from "./gateway-placement-engine";
 import { defaultOpsConfig, getOpsConfig } from "./ops-config";
 import { getOpsInventory } from "./ops-inventory";
+import { notifyPlacementIssue } from "./ops-alerts";
 import { recordOpsRun } from "./ops-runs";
 import type { OpsInventoryNode, OpsPlacementConfig, OpsRun } from "./ops-types";
 import {
@@ -793,6 +794,13 @@ export async function executeGatewayPlacement(
                 finishedAt,
             });
             log.warn("gateway-placement", `Refused placement for stack ${stackName}: ${message}`);
+            await notifyPlacementIssue(runtime, {
+                stackName,
+                status: "refused",
+                message,
+                reasons: plan.refusalReasons.map((reason) => reason.code),
+                auditRunId: run?.id ?? null,
+            });
             throw new GatewayPlacementError("placement-refused", message, {
                 stackName,
                 reasons: plan.refusalReasons,
@@ -803,7 +811,13 @@ export async function executeGatewayPlacement(
         const target = plan.selected;
         let move: MoveStackResult;
         try {
-            move = await moveStack(runtime, sink, userId, { stackName, source: "", target: target.nodeId });
+            move = await moveStack(
+                runtime,
+                sink,
+                userId,
+                { stackName, source: "", target: target.nodeId },
+                { suppressGatewayAlerts: true },
+            );
         } catch (error) {
             const finishedAt = new Date().toISOString();
             const message = error instanceof Error ? error.message : String(error);
@@ -820,6 +834,14 @@ export async function executeGatewayPlacement(
                 finishedAt,
             });
             log.error("gateway-placement", `Placement of stack ${stackName} to node ${target.nodeId} failed: ${message}`);
+            await notifyPlacementIssue(runtime, {
+                stackName,
+                status: "failed",
+                message,
+                target,
+                rollback: rollbackSummary(message),
+                auditRunId: run?.id ?? null,
+            });
             throw new GatewayPlacementError("placement-failed", message, {
                 stackName,
                 target,

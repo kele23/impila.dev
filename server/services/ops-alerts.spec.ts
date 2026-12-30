@@ -8,7 +8,15 @@ import { Database } from "../db/database";
 import { AlertEventRepository, SnapshotRunRepository, SnapshotScheduleRepository, SettingRepository } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import { SettingsService } from "./settings";
-import { listAlertEvents, notifyBackupFailed, recordOpsAlert, runOpsAlertEvaluation, testOpsWebhook } from "./ops-alerts";
+import {
+    listAlertEvents,
+    notifyBackupFailed,
+    notifyGatewayMoveIssue,
+    notifyPlacementIssue,
+    recordOpsAlert,
+    runOpsAlertEvaluation,
+    testOpsWebhook,
+} from "./ops-alerts";
 import type { OpsAlertThresholds } from "./ops-types";
 import type { SnapshotRun } from "./snapshot-types";
 
@@ -791,6 +799,128 @@ describe("ops alerts", () => {
         await notifyBackupFailed(ctx.runtime, run);
         events = listAlertEvents(ctx.runtime);
         expect(events).toHaveLength(1);
+    });
+
+    it("records placement-refused alerts with reasons, dedupes per stack and lists other stacks", async () => {
+        const ctx = makeRuntime();
+        await configure(ctx.settings);
+        await notifyPlacementIssue(ctx.runtime, {
+            stackName: "web",
+            status: "refused",
+            message: "Placement refused for stack web",
+            reasons: ["guard-ineligible", "placement-disabled"],
+            auditRunId: 12,
+        });
+        let events = listAlertEvents(ctx.runtime);
+        expect(events).toHaveLength(1);
+        expect(events[0]).toMatchObject({
+            kind: "placement-refused",
+            dedupeKey: "placement-refused:web",
+            subject: "web",
+            status: "skipped",
+            payload: {
+                stackName: "web",
+                outcome: "refused",
+                target: null,
+                reasons: ["guard-ineligible", "placement-disabled"],
+                rollback: null,
+                auditRunId: 12,
+            },
+        });
+        expect(events[0].message).toContain("guard-ineligible, placement-disabled");
+        // Same stack inside the 60-minute minimum window is suppressed.
+        await notifyPlacementIssue(ctx.runtime, {
+            stackName: "web",
+            status: "refused",
+            message: "Again",
+            reasons: ["guard-ineligible"],
+        });
+        expect(listAlertEvents(ctx.runtime)).toHaveLength(1);
+        // A different stack (or a failure kind) is a different dedupe key.
+        await notifyPlacementIssue(ctx.runtime, {
+            stackName: "api",
+            status: "refused",
+            message: "Refused api",
+        });
+        await notifyPlacementIssue(ctx.runtime, {
+            stackName: "web",
+            status: "failed",
+            message: "Health gate failed",
+            target: { nodeId: "node-b", name: "Node B" },
+            rollback: "restored",
+            auditRunId: 13,
+        });
+        events = listAlertEvents(ctx.runtime);
+        expect(events.map((event) => event.kind).sort()).toEqual(["placement-failed", "placement-refused", "placement-refused"]);
+        const failed = events.find((event) => event.kind === "placement-failed");
+        expect(failed).toMatchObject({
+            dedupeKey: "placement-failed:web",
+            subject: "web",
+            payload: {
+                stackName: "web",
+                outcome: "failed",
+                target: { nodeId: "node-b", name: "Node B" },
+                rollback: "restored",
+                auditRunId: 13,
+            },
+        });
+        expect(failed?.message).toContain("Node B");
+        expect(failed?.message).toContain("Health gate failed");
+        expect(failed?.message).toContain("Rollback: restored");
+    });
+
+    it("records gateway-aware move refusals and failures with dedupe per stack", async () => {
+        const ctx = makeRuntime();
+        await configure(ctx.settings);
+        await notifyGatewayMoveIssue(ctx.runtime, {
+            stackName: "web",
+            source: "",
+            target: "node-b",
+            status: "refused",
+            message: "Stack 'web' is not eligible for a gateway-aware move: sole-replica",
+            routes: ["route-1"],
+        });
+        await notifyGatewayMoveIssue(ctx.runtime, {
+            stackName: "web",
+            source: "",
+            target: "node-b",
+            status: "failed",
+            message: "Failed to activate gateway route route-1",
+            rollback: "rollback-failed",
+        });
+        await notifyGatewayMoveIssue(ctx.runtime, {
+            stackName: "web",
+            source: "",
+            target: "node-b",
+            status: "refused",
+            message: "Duplicate inside suppression window",
+        });
+        const events = listAlertEvents(ctx.runtime);
+        expect(events).toHaveLength(2);
+        const refused = events.find((event) => event.kind === "gateway-move-refused");
+        expect(refused).toMatchObject({
+            dedupeKey: "gateway-move-refused:web",
+            subject: "web",
+            payload: {
+                stackName: "web",
+                source: null,
+                target: "node-b",
+                outcome: "refused",
+                rollback: null,
+                routes: ["route-1"],
+            },
+        });
+        expect(refused?.message).toContain("from this node to node-b refused");
+        const failed = events.find((event) => event.kind === "gateway-move-failed");
+        expect(failed).toMatchObject({
+            dedupeKey: "gateway-move-failed:web",
+            payload: {
+                outcome: "failed",
+                rollback: "rollback-failed",
+                target: "node-b",
+            },
+        });
+        expect(failed?.message).toContain("Rollback: rollback-failed");
     });
 
     it("sends test webhooks even when alerts are disabled and creates no alert row", async () => {
