@@ -265,7 +265,7 @@ async function submitRecovery(): Promise<void> {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
 }
 
 .auth-heading {
@@ -299,14 +299,14 @@ async function submitRecovery(): Promise<void> {
 .auth-alternatives {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-top: 14px;
+    gap: 12px;
+    margin-top: 16px;
 }
 
 .auth-divider {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     color: var(--subtle);
     font-size: 11px;
     text-transform: uppercase;
@@ -350,7 +350,7 @@ async function submitRecovery(): Promise<void> {
 .remember-row {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     align-self: flex-start;
     color: var(--muted);
     font-size: 12px;
@@ -365,7 +365,7 @@ async function submitRecovery(): Promise<void> {
 }
 
 .auth-error {
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: 4px;
     background: var(--err-soft);
@@ -377,9 +377,9 @@ async function submitRecovery(): Promise<void> {
 .conn-notice {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin-bottom: 12px;
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: 4px;
     background: var(--warn-soft);

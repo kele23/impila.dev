@@ -575,7 +575,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -604,7 +604,7 @@ onBeforeUnmount(() => {
 .ops-fieldset {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 8px;
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -672,7 +672,7 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -689,8 +689,8 @@ onBeforeUnmount(() => {
 .ops-status {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 11px 12px;
+    gap: 12px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface);
@@ -707,7 +707,7 @@ onBeforeUnmount(() => {
 .ops-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-    gap: 8px 14px;
+    gap: 8px 16px;
     margin: 0;
 }
 
@@ -741,7 +741,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-panel);
     background: var(--warn-soft);
@@ -760,7 +760,7 @@ onBeforeUnmount(() => {
 }
 
 .ops-unsupported-reason {
-    margin: 3px 0 0;
+    margin: 4px 0 0;
     color: var(--ink);
     overflow-wrap: anywhere;
 }
@@ -768,9 +768,9 @@ onBeforeUnmount(() => {
 .ops-apply-note {
     display: flex;
     align-items: flex-start;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--accent-line);
     border-radius: var(--radius-panel);
     background: var(--accent-soft);
@@ -783,7 +783,7 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--raised);
@@ -805,7 +805,7 @@ onBeforeUnmount(() => {
 .ops-result-head {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 

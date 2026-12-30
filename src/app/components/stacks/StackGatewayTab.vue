@@ -401,7 +401,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -448,7 +448,7 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -468,7 +468,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
 }
 
 .sp-card-title {
@@ -483,13 +483,13 @@ onBeforeUnmount(() => {
 .sp-services {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .sp-service {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    padding: 10px 12px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -507,7 +507,7 @@ onBeforeUnmount(() => {
 .sp-service-title {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     flex-wrap: wrap;
 }
@@ -549,17 +549,17 @@ onBeforeUnmount(() => {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface-2, transparent);
-    padding: 8px 10px;
+    padding: 8px 12px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
 }
 
 .sp-pub-head {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -574,7 +574,7 @@ onBeforeUnmount(() => {
     margin: 0;
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     color: var(--ink);
     font-size: 12px;
@@ -601,7 +601,7 @@ onBeforeUnmount(() => {
 .sp-pub-error {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     color: var(--err);
     font-size: 11.5px;

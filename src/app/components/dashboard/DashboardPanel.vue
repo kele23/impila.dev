@@ -22,7 +22,7 @@
     align-items: center;
     gap: 8px;
     min-height: 40px;
-    padding: 9px 14px;
+    padding: 12px 16px;
     border-bottom: 1px solid var(--line);
 }
 
@@ -32,7 +32,7 @@
 
 @media (max-width: 900px) {
     .p-head {
-        padding: 9px 12px;
+        padding: 12px;
     }
 }
 </style>

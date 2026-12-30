@@ -199,15 +199,15 @@ const lastSeenLabel = computed<string>(() => {
 <style scoped>
 .kv {
     margin: 0;
-    padding: 4px 14px 6px;
+    padding: 8px 16px;
 }
 
 .kv > div {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: 12px;
     min-height: 30px;
-    padding: 5px 0;
+    padding: 4px 0;
 }
 
 .kv dt {
@@ -246,8 +246,8 @@ const lastSeenLabel = computed<string>(() => {
 
 .update-box,
 .docker-box {
-    margin: 2px 12px 12px;
-    padding: 10px 12px;
+    margin: 0 16px 16px;
+    padding: 12px;
     border: 1px solid var(--warn-line);
     border-radius: 5px;
     background: var(--warn-soft);
@@ -257,7 +257,7 @@ const lastSeenLabel = computed<string>(() => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px 8px;
+    gap: 8px;
 }
 
 .ub-title {
@@ -267,7 +267,7 @@ const lastSeenLabel = computed<string>(() => {
 }
 
 .ub-text {
-    margin: 5px 0 0;
+    margin: 4px 0 0;
     color: var(--ink);
     font-size: 11px;
     line-height: 1.45;
@@ -279,7 +279,7 @@ const lastSeenLabel = computed<string>(() => {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin-top: 9px;
+    margin-top: 8px;
 }
 
 .btn-accent {
@@ -297,7 +297,7 @@ const lastSeenLabel = computed<string>(() => {
 
 @media (max-width: 900px) {
     .kv {
-        padding: 4px 12px 6px;
+        padding: 8px 12px;
     }
 
     .ub-actions .btn {

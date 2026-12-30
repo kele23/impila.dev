@@ -384,7 +384,7 @@ function dismissRecoveryCodes(): void {
 .passkeys {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
 }
 
 .passkeys-intro {
@@ -398,7 +398,7 @@ function dismissRecoveryCodes(): void {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -426,7 +426,7 @@ function dismissRecoveryCodes(): void {
     align-items: center;
     gap: 8px;
     min-height: 48px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -471,8 +471,8 @@ function dismissRecoveryCodes(): void {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 9px 2px;
+    gap: 12px;
+    padding: 8px 4px;
     border-top: 1px solid var(--line-soft);
 }
 
@@ -494,8 +494,8 @@ function dismissRecoveryCodes(): void {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 3px 0 0;
+    gap: 8px;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 11.5px;
 }
@@ -508,7 +508,7 @@ function dismissRecoveryCodes(): void {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 11px 12px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--field);
@@ -529,7 +529,7 @@ function dismissRecoveryCodes(): void {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 11px 12px;
+    padding: 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-panel);
     background: var(--warn-soft);
@@ -538,7 +538,7 @@ function dismissRecoveryCodes(): void {
 .secret-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     color: var(--warn);
 }
 
@@ -556,14 +556,14 @@ function dismissRecoveryCodes(): void {
 .recovery-codes {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
 }
 
 .recovery-code {
-    padding: 6px 8px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--surface);

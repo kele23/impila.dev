@@ -85,15 +85,15 @@ function onChange(scope: ApiTokenScope, event: Event): void {
 .scope-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
 }
 
 .scope-option {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-height: 30px;
-    padding: 0 9px;
+    padding: 0 8px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--field);
@@ -133,7 +133,7 @@ function onChange(scope: ApiTokenScope, event: Event): void {
 @media (max-width: 767px) {
     .scope-option {
         min-height: 40px;
-        padding: 0 11px;
+        padding: 0 12px;
     }
 }
 </style>

@@ -125,7 +125,7 @@ function run(action: MenuAction): void {
     align-items: center;
     width: 100%;
     height: 30px;
-    padding: 0 9px;
+    padding: 0 8px;
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
@@ -154,7 +154,7 @@ function run(action: MenuAction): void {
 
 .ov-sep {
     height: 1px;
-    margin: 4px 6px;
+    margin: 4px 8px;
     background: var(--line);
 }
 

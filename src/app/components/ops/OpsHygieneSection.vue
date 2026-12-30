@@ -276,7 +276,7 @@ async function runPrune(): Promise<void> {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -305,7 +305,7 @@ async function runPrune(): Promise<void> {
 .ops-fieldset {
     display: flex;
     flex-direction: column;
-    gap: 9px;
+    gap: 8px;
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -380,7 +380,7 @@ async function runPrune(): Promise<void> {
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -391,9 +391,9 @@ async function runPrune(): Promise<void> {
 .ops-run-result {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--ok-line);
     border-radius: var(--radius-panel);
     background: var(--ok-soft);

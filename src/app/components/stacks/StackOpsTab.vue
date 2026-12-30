@@ -670,14 +670,14 @@ watch(
     flex-direction: column;
     gap: 12px;
     min-width: 0;
-    padding: 14px 16px 18px;
+    padding: 16px;
 }
 
 .so-head {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -707,7 +707,7 @@ watch(
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     color: var(--muted);
     font-size: 12px;
 }
@@ -717,8 +717,8 @@ watch(
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 10px 0 0;
-    padding: 9px 11px;
+    margin: 12px 0 0;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -735,10 +735,10 @@ watch(
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
     margin: 12px 0 0;
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px dashed var(--line);
     border-radius: var(--radius-panel);
 }
@@ -758,7 +758,7 @@ watch(
     display: grid;
     grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
     align-items: start;
-    gap: 10px 16px;
+    gap: 12px 16px;
 }
 
 .so-checks {
@@ -771,7 +771,7 @@ watch(
 .so-check {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     color: var(--ink);
     font-size: 12px;
@@ -785,7 +785,7 @@ watch(
 }
 
 .so-hint {
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     color: var(--muted);
     font-size: 11.5px;
     line-height: 1.45;
@@ -807,8 +807,8 @@ watch(
 .so-note {
     display: flex;
     align-items: flex-start;
-    gap: 7px;
-    margin: 10px 0 0;
+    gap: 8px;
+    margin: 12px 0 0;
     color: var(--muted);
     font-size: 12px;
     line-height: 1.45;
@@ -833,8 +833,8 @@ watch(
 .so-port-service {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin-top: 10px;
+    gap: 4px;
+    margin-top: 12px;
 }
 
 .so-port-service-name {
@@ -864,8 +864,8 @@ watch(
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 6px 8px;
+    gap: 8px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--field);
@@ -890,7 +890,7 @@ watch(
 }
 
 .so-subtitle {
-    margin: 0 0 6px;
+    margin: 0 0 8px;
     color: var(--muted);
     font-size: 10px;
     font-weight: 650;
@@ -907,7 +907,7 @@ watch(
 .so-warning {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     color: var(--warn);
     font-size: 11.5px;
     line-height: 1.4;
@@ -921,11 +921,11 @@ watch(
 .so-ingress-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 
 .so-ingress-row {
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--field);
@@ -940,7 +940,7 @@ watch(
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
 }
 
 .so-ingress-host {
@@ -951,7 +951,7 @@ watch(
 .so-ingress-targets {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     margin-top: 5px;
     color: var(--muted);
     font-size: 11px;
@@ -961,18 +961,18 @@ watch(
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
 }
 
 .so-activity-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     margin-top: 12px;
 }
 
 .so-activity-row {
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--field);
@@ -982,7 +982,7 @@ watch(
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: 8px 12px;
     font-size: 11.5px;
 }
 
@@ -997,7 +997,7 @@ watch(
 }
 
 .so-activity-detail {
-    margin: 5px 0 0;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 11.5px;
     line-height: 1.45;

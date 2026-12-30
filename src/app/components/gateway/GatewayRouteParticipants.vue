@@ -44,15 +44,15 @@ const summaries = computed(() => summarizeGatewayRouteParticipants(props.partici
 .gw-participants-block {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
-    margin-top: 10px;
+    margin-top: 12px;
 }
 
 .gw-participants {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -62,8 +62,8 @@ const summaries = computed(() => summarizeGatewayRouteParticipants(props.partici
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px 10px;
-    padding: 7px 9px;
+    gap: 8px 12px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--raised);
@@ -75,7 +75,7 @@ const summaries = computed(() => summarizeGatewayRouteParticipants(props.partici
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -87,7 +87,7 @@ const summaries = computed(() => summarizeGatewayRouteParticipants(props.partici
 .gw-participant-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 10px;
+    gap: 8px 12px;
     color: var(--muted);
     font-size: 11px;
     margin-left: auto;
@@ -96,7 +96,7 @@ const summaries = computed(() => summarizeGatewayRouteParticipants(props.partici
 .gw-participant-warning {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     flex-basis: 100%;
     margin: 0;
     color: var(--warn);

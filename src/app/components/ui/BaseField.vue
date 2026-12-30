@@ -36,7 +36,7 @@ withDefaults(
 }
 
 .field-required {
-    margin-left: 2px;
+    margin-left: 4px;
     color: var(--err);
 }
 </style>

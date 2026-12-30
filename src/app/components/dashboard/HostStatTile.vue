@@ -64,7 +64,7 @@ const barWidth = computed<string>(() => {
     display: flex;
     flex-direction: column;
     min-width: 0;
-    padding: 13px 16px 12px;
+    padding: 16px;
     background: var(--surface);
 }
 
@@ -84,9 +84,9 @@ const barWidth = computed<string>(() => {
     display: flex;
     align-items: baseline;
     flex-wrap: wrap;
-    gap: 0 5px;
+    gap: 0 4px;
     min-width: 0;
-    margin-top: 5px;
+    margin-top: 4px;
     font-family: var(--font-mono);
     font-size: 23px;
     font-weight: 600;
@@ -115,7 +115,7 @@ const barWidth = computed<string>(() => {
 
 .bar {
     height: 5px;
-    margin-top: 9px;
+    margin-top: 8px;
     flex: none;
     border-radius: 3px;
     background: var(--raised);
@@ -132,9 +132,9 @@ const barWidth = computed<string>(() => {
 
 .units {
     display: flex;
-    gap: 3px;
+    gap: 4px;
     height: 5px;
-    margin-top: 9px;
+    margin-top: 8px;
     flex: none;
 }
 
@@ -167,7 +167,7 @@ const barWidth = computed<string>(() => {
 
 .stat-gap {
     height: 5px;
-    margin-top: 9px;
+    margin-top: 8px;
 }
 
 .stat-sub {
@@ -187,7 +187,7 @@ const barWidth = computed<string>(() => {
 
 @media (max-width: 900px) {
     .stat {
-        padding: 12px 12px 11px;
+        padding: 12px;
     }
 
     .stat-val {

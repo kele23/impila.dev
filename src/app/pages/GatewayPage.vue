@@ -1,5 +1,5 @@
 <template>
-    <div class="gateway-page" data-cy="gateway-page">
+    <div class="page-shell gateway-page" data-cy="gateway-page">
         <header class="page-head">
             <div>
                 <h1>{{ t("gateway.title") }}</h1>
@@ -819,38 +819,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .gateway-page {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: 100%;
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px 24px 26px;
+    --page-max-width: 1200px;
 }
 
 .gw-tab-panel {
     min-width: 0;
-}
-
-.page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.page-head h1 {
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-}
-
-.page-sub {
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 11.5px;
 }
 
 .gw-state {
@@ -874,7 +847,7 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -891,18 +864,16 @@ onBeforeUnmount(() => {
 
 .gw-card-head {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
 .gw-card-heading {
     display: flex;
-    align-items: baseline;
-    gap: 8px;
+    flex-direction: column;
     min-width: 0;
-    flex-wrap: wrap;
 }
 
 .gw-card-title {
@@ -925,21 +896,21 @@ onBeforeUnmount(() => {
 .gw-badges {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
 .gw-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 10px 16px;
-    margin: 12px 0 0;
+    gap: 12px 16px;
+    margin: 0;
 }
 
 .gw-fact {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
 }
 
@@ -980,7 +951,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -1014,14 +985,14 @@ onBeforeUnmount(() => {
 .gw-route-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
 .gw-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 8px;
     color: var(--muted);
     font-size: 11.5px;
     cursor: pointer;
@@ -1029,35 +1000,6 @@ onBeforeUnmount(() => {
 
 .gw-toggle input {
     accent-color: var(--accent);
-}
-
-.gw-route-facts {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-    gap: 8px 14px;
-    margin: 10px 0 0;
-    padding: 10px 12px;
-    border: 1px solid var(--line-soft);
-    border-radius: var(--radius-panel);
-    background: var(--raised);
-}
-
-.gw-route-fact {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-}
-
-.gw-route-fact-wide {
-    grid-column: 1 / -1;
-}
-
-.gw-route-fact dd {
-    margin: 0;
-    color: var(--ink);
-    font-size: 12px;
-    overflow-wrap: anywhere;
 }
 
 .gw-cert-expiry-warn {
@@ -1074,15 +1016,15 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px 8px;
+    gap: 8px;
 }
 
 .gw-route-error {
     display: flex;
     align-items: flex-start;
-    gap: 7px;
+    gap: 8px;
     margin: 8px 0 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -1093,11 +1035,11 @@ onBeforeUnmount(() => {
 }
 
 .gw-targets-block {
-    margin-top: 10px;
+    margin-top: 12px;
 }
 
 .gw-targets-empty {
-    margin: 5px 0 0;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 11.5px;
 }
@@ -1105,7 +1047,7 @@ onBeforeUnmount(() => {
 .gw-targets {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     margin: 6px 0 0;
     padding: 0;
     list-style: none;
@@ -1117,7 +1059,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 6px 8px;
+    padding: 8px 12px;
     border: 1px solid var(--line-soft);
     border-radius: 4px;
     background: var(--surface);
@@ -1128,7 +1070,7 @@ onBeforeUnmount(() => {
 .gw-target-main {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -1145,7 +1087,7 @@ onBeforeUnmount(() => {
 
 .gw-target-stats {
     display: flex;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
     color: var(--muted);
 }
@@ -1153,19 +1095,19 @@ onBeforeUnmount(() => {
 .gw-form {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 16px;
     min-width: 0;
 }
 
 .gw-form-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
 .gw-form-section + .gw-form-section {
-    padding-top: 14px;
+    padding-top: 16px;
     border-top: 1px solid var(--line-soft);
 }
 
@@ -1179,7 +1121,7 @@ onBeforeUnmount(() => {
 .gw-form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 14px;
+    gap: 12px 16px;
     align-items: start;
 }
 
@@ -1231,7 +1173,7 @@ onBeforeUnmount(() => {
     align-items: flex-start;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -1245,7 +1187,7 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--ok-line, var(--line));
     border-radius: var(--radius-panel);
     background: var(--ok-soft, var(--raised));
@@ -1265,8 +1207,8 @@ onBeforeUnmount(() => {
 .gw-warnings {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin: 10px 0 0;
+    gap: 8px;
+    margin: 12px 0 0;
     padding: 0;
     list-style: none;
 }
@@ -1275,7 +1217,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-panel);
     background: var(--warn-soft);
@@ -1302,9 +1244,9 @@ onBeforeUnmount(() => {
 .gw-remote-reason {
     display: flex;
     align-items: flex-start;
-    gap: 7px;
+    gap: 8px;
     margin: 8px 0 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-panel);
     background: var(--warn-soft);
@@ -1317,8 +1259,8 @@ onBeforeUnmount(() => {
 .gw-dp-peers {
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin: 6px 0 0;
+    gap: 8px;
+    margin: 8px 0 0;
     padding: 0;
     list-style: none;
 }
@@ -1329,7 +1271,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 6px 8px;
+    padding: 8px 12px;
     border: 1px solid var(--line-soft);
     border-radius: 4px;
     background: var(--surface);
@@ -1340,7 +1282,7 @@ onBeforeUnmount(() => {
 .gw-dp-peer-main {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -1363,7 +1305,7 @@ onBeforeUnmount(() => {
 .gw-dp-peer-error {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     flex-basis: 100%;
     margin: 0;
     color: var(--err);
@@ -1375,7 +1317,7 @@ onBeforeUnmount(() => {
 .gw-dp-routes {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     margin: 6px 0 0;
     padding: 0;
     list-style: none;
@@ -1387,7 +1329,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 6px 8px;
+    padding: 8px 12px;
     border: 1px solid var(--line-soft);
     border-radius: 4px;
     background: var(--surface);
@@ -1403,10 +1345,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 767px) {
-    .gateway-page {
-        padding: 14px 12px 22px;
-    }
-
     .gw-route-actions {
         width: 100%;
     }

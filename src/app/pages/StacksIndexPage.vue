@@ -289,7 +289,7 @@ watch(
 
 <style scoped>
 .stacks-mobile {
-    padding: 14px 12px 18px;
+    padding: 16px 12px;
     display: flex;
     flex-direction: column;
     gap: 12px;
@@ -300,7 +300,7 @@ watch(
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
 }
 
 .m-title {
@@ -318,7 +318,7 @@ watch(
 }
 
 .m-count {
-    padding: 2px 6px;
+    padding: 2px 8px;
     border: 1px solid var(--line);
     border-radius: 4px;
     background: var(--raised);
@@ -329,7 +329,7 @@ watch(
 
 .m-pagehead .btn {
     height: 40px;
-    padding: 0 13px;
+    padding: 0 16px;
     font-size: 13px;
 }
 
@@ -393,9 +393,9 @@ watch(
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    padding: 18px 12px;
+    padding: 16px 12px;
     color: var(--subtle);
     font-size: 12px;
     text-align: center;
@@ -404,10 +404,10 @@ watch(
 .m-stack-row {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
     min-height: 64px;
-    padding: 11px 12px;
+    padding: 12px;
     border-top: 1px solid var(--line-soft);
     background: transparent;
     color: var(--ink);
@@ -427,7 +427,7 @@ watch(
     width: 7px;
     height: 7px;
     flex: none;
-    margin-top: 7px;
+    margin-top: 8px;
     border-radius: 50%;
     background: var(--subtle);
 }
@@ -515,14 +515,14 @@ watch(
 }
 
 .mh-body {
-    padding: 8px 12px 6px;
+    padding: 8px 12px;
 }
 
 .mh-row {
     display: grid;
     grid-template-columns: 56px minmax(0, 1fr) 92px;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     height: 30px;
 }
 
@@ -557,8 +557,8 @@ watch(
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 2px 8px 2px 12px;
+    gap: 12px;
+    padding: 4px 8px 4px 12px;
     border-top: 1px solid var(--line-soft);
     color: var(--muted);
     font-size: 11px;
@@ -567,7 +567,7 @@ watch(
 .mh-upd {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex: none;
     min-height: 40px;
     padding: 0 4px;

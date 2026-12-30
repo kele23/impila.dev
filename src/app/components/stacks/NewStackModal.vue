@@ -684,7 +684,7 @@ onBeforeUnmount(() => {
 
 .new-empty {
     margin: 0;
-    padding: 10px;
+    padding: 12px;
     border: 1px dashed var(--line);
     border-radius: var(--radius-control);
     color: var(--muted);
@@ -695,9 +695,9 @@ onBeforeUnmount(() => {
 .new-svc {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--canvas);
@@ -729,13 +729,13 @@ onBeforeUnmount(() => {
 .new-svc-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    gap: 10px;
+    gap: 12px;
 }
 
 .new-array-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 10px 12px;
+    gap: 12px;
 }
 
 .new-array {
@@ -828,7 +828,7 @@ onBeforeUnmount(() => {
 .new-tag {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     cursor: pointer;
     user-select: none;
 }

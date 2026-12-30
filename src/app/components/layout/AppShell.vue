@@ -91,8 +91,8 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 7px;
-    padding: 6px 12px;
+    gap: 8px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--line);
     background: var(--err-soft);
     color: var(--err);
@@ -106,7 +106,7 @@ onBeforeUnmount(() => {
     top: -48px;
     left: 12px;
     z-index: 200;
-    padding: 7px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: 4px;
     background: var(--surface);

@@ -193,7 +193,7 @@ async function submit(): Promise<void> {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
 }
 
 .auth-heading {
@@ -225,7 +225,7 @@ async function submit(): Promise<void> {
 }
 
 .auth-error {
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: 4px;
     background: var(--err-soft);
@@ -237,9 +237,9 @@ async function submit(): Promise<void> {
 .conn-notice {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin-bottom: 12px;
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: 4px;
     background: var(--warn-soft);
@@ -259,15 +259,15 @@ async function submit(): Promise<void> {
 .invite-invalid {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .invite-account {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
-    gap: 10px;
-    padding: 8px 10px;
+    gap: 12px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: 4px;
     background: var(--field);

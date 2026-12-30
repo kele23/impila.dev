@@ -482,7 +482,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -512,7 +512,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     color: var(--muted);
     font-size: 12px;
 }
@@ -522,8 +522,8 @@ function showNodeNote(node: OpsPortsNode): boolean {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 10px 0 0;
-    padding: 9px 11px;
+    margin: 12px 0 0;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -541,8 +541,8 @@ function showNodeNote(node: OpsPortsNode): boolean {
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    margin-top: 10px;
-    padding: 7px 9px;
+    margin-top: 12px;
+    padding: 8px 12px;
     border: 1px solid var(--accent-line);
     border-radius: var(--radius-control);
     background: var(--accent-soft);
@@ -573,10 +573,10 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-node-card {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
     scroll-margin: 12px;
-    padding: 12px 14px;
+    padding: 12px 16px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--field);
@@ -598,7 +598,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-node-title {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -627,7 +627,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -655,9 +655,9 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-warnings {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -679,7 +679,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-warning {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     color: var(--warn);
     font-size: 11px;
     line-height: 1.45;
@@ -694,7 +694,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-stacks {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
@@ -718,7 +718,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-stack {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
     padding-top: 10px;
     border-top: 1px solid var(--line-soft);
@@ -740,7 +740,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-stack-title {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
 }
 
@@ -786,10 +786,10 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-binding {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
-    padding: 5px 8px;
+    padding: 4px 8px;
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-control);
     background: var(--surface);
@@ -815,7 +815,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-ingress-main {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -823,7 +823,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 .ports-ingress-targets {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -833,7 +833,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     color: var(--muted);
     font-size: 11px;
@@ -858,7 +858,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
     align-items: flex-start;
     gap: 8px;
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -876,7 +876,7 @@ function showNodeNote(node: OpsPortsNode): boolean {
 @media (max-width: 767px) {
     .ports-node-grid {
         grid-template-columns: 1fr;
-        gap: 10px;
+        gap: 12px;
     }
 }
 </style>

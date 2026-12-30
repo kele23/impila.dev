@@ -517,23 +517,78 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-width: 0;
+}
+
+.gw-card-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.gw-card-heading {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+}
+
+.gw-card-title {
+    margin: 0;
+}
+
+.gw-desc {
+    margin: 4px 0 0;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.gw-route-facts {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 8px 16px;
+    margin: 12px 0 0;
+    padding: 12px;
+    border: 1px solid var(--line-soft);
+    border-radius: var(--radius-panel);
+    background: var(--raised);
+}
+
+.gw-route-fact {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
+.gw-route-fact-wide {
+    grid-column: 1 / -1;
+}
+
+.gw-route-fact dd {
+    margin: 0;
+    color: var(--ink);
+    font-size: 12px;
+    overflow-wrap: anywhere;
 }
 
 .gcp-nodes {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-    gap: 10px;
+    gap: 12px;
 }
 
 .gcp-node {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    padding: 10px 12px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 12px;
     min-width: 0;
 }
 
@@ -545,7 +600,7 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-node-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -558,7 +613,7 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-node-facts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px 10px;
+    gap: 8px 12px;
     margin: 0;
 }
 
@@ -583,7 +638,7 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-node-error {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     color: var(--err);
     font-size: 11.5px;
@@ -604,7 +659,7 @@ function onToggle(pub: PublicationView, event: Event): void {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     font-size: 11.5px;
     color: var(--muted);
 }
@@ -623,7 +678,7 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-pub-head {
     align-items: flex-start;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 12px;
 }
 
 .gcp-toolbar {
@@ -635,29 +690,29 @@ function onToggle(pub: PublicationView, event: Event): void {
 
 .gcp-custom-hint {
     margin-top: -4px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
 }
 
 .gcp-pubs {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .gcp-pub {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    padding: 10px 12px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 12px;
     min-width: 0;
 }
 
 .gcp-pub-title {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -672,14 +727,14 @@ function onToggle(pub: PublicationView, event: Event): void {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: stretch;
-    gap: 6px;
+    gap: 8px;
 }
 
 .gcp-flow-box {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface-2, transparent);
-    padding: 7px 9px;
+    padding: 8px 12px;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -711,7 +766,7 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-pub-error {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     color: var(--err);
     font-size: 11.5px;
@@ -741,13 +796,13 @@ function onToggle(pub: PublicationView, event: Event): void {
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
 }
 
 .gcp-target {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     font-size: 11.5px;
     color: var(--muted);
@@ -775,14 +830,14 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-pub-buttons {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
 .gcp-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     font-size: 11.5px;
     color: var(--muted);
     cursor: pointer;
@@ -795,7 +850,7 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-certs {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 12px;
     max-height: min(520px, 55vh);
     overflow-y: auto;
     padding-right: 4px;
@@ -804,17 +859,17 @@ function onToggle(pub: PublicationView, event: Event): void {
 .gcp-cert {
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
-    padding: 8px 10px;
+    padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
 }
 
 .gcp-cert-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 

@@ -206,9 +206,9 @@ watch(
 .exp-search {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     height: 30px;
-    margin: 10px 10px 6px;
+    margin: 12px 12px 8px;
     padding: 0 8px;
     border: 1px solid var(--line);
     border-radius: 5px;
@@ -282,9 +282,9 @@ watch(
 .exp-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-height: 28px;
-    padding: 8px 8px 4px 14px;
+    padding: 8px 8px 4px 16px;
 }
 
 .exp-count {
@@ -314,15 +314,15 @@ watch(
     display: flex;
     flex-direction: column;
     gap: 1px;
-    padding: 0 6px 6px;
+    padding: 0 8px 8px;
 }
 
 .exp-state {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    padding: 10px 8px;
+    padding: 12px 8px;
     color: var(--subtle);
     font-size: 11.5px;
     line-height: 1.4;
@@ -406,10 +406,10 @@ watch(
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
+    gap: 8px;
     height: 32px;
     flex: none;
-    margin: 6px 10px 8px;
+    margin: 8px 12px;
     border: 1px dashed var(--line);
     border-radius: 5px;
     background: transparent;
@@ -435,7 +435,7 @@ watch(
     gap: 8px;
     flex: none;
     margin-top: auto;
-    padding: 9px 14px;
+    padding: 12px 16px;
     border-top: 1px solid var(--line);
     color: var(--subtle);
     font-size: 10px;
@@ -452,7 +452,7 @@ watch(
 .exp-foot-r {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     flex: none;
 }
 
@@ -465,7 +465,7 @@ watch(
 .s-tags {
     display: inline-flex;
     flex-wrap: wrap;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
 }
 

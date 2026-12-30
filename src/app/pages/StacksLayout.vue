@@ -106,8 +106,8 @@ onBeforeUnmount(() => {
 .stacks-layout {
     display: grid;
     grid-template-columns: 264px minmax(0, 1fr);
-    height: calc(100vh - 44px);
-    height: calc(100dvh - 44px);
+    height: calc(100vh - var(--topbar-height));
+    height: calc(100dvh - var(--topbar-height));
     overflow: hidden;
     background: var(--canvas);
 }
@@ -124,8 +124,8 @@ onBeforeUnmount(() => {
 .stacks-layout.is-mobile {
     display: block;
     height: auto;
-    min-height: calc(100vh - 44px);
-    min-height: calc(100dvh - 44px);
+    min-height: calc(100vh - var(--topbar-height));
+    min-height: calc(100dvh - var(--topbar-height));
     overflow: visible;
 }
 

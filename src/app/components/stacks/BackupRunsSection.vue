@@ -277,8 +277,8 @@ watch(
 .run-row {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    padding: 10px;
+    gap: 8px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -290,7 +290,7 @@ watch(
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -298,7 +298,7 @@ watch(
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -312,7 +312,7 @@ watch(
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     color: var(--muted);
     font-size: 11.5px;
     line-height: 1.45;
@@ -321,7 +321,7 @@ watch(
 .run-error {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     color: var(--err);
     font-size: 11.5px;
@@ -337,7 +337,7 @@ watch(
 .run-retention {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     color: var(--muted);
     font-size: 11px;
     line-height: 1.45;
@@ -357,7 +357,7 @@ watch(
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -367,7 +367,7 @@ watch(
 
 .backup-error {
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-control);
     background: var(--err-soft);

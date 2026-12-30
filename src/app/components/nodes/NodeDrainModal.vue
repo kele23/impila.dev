@@ -903,7 +903,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-modal {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .drain-intro {
@@ -917,7 +917,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -980,7 +980,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 
 .drain-error {
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-control);
     background: var(--err-soft);
@@ -1034,7 +1034,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 
 .drain-stopped {
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -1063,7 +1063,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -1089,7 +1089,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
     flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 8px;
 }
 
 .drain-row-reason {
@@ -1105,7 +1105,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-conflicts {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -1127,7 +1127,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-conflict-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1136,9 +1136,9 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-conflict {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-left: 3px solid var(--warn);
     border-radius: var(--radius-control);
@@ -1217,7 +1217,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 }
 
 .drain-remap-suggested {
-    margin: 5px 0 0;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 11px;
     line-height: 1.4;
@@ -1229,7 +1229,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
     align-items: center;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -1265,7 +1265,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-planned-remap-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1313,9 +1313,9 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-ingress {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -1332,7 +1332,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-ingress-title {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     color: var(--warn);
     font-size: 11.5px;
 }
@@ -1344,7 +1344,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-ingress-list {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -1355,7 +1355,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
     flex-direction: column;
     gap: 4px;
     min-width: 0;
-    padding: 6px 8px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--field);
@@ -1388,7 +1388,7 @@ onBeforeUnmount(unsubscribeMoveProgress);
 .drain-warning {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     color: var(--warn);
     font-size: 11px;
     line-height: 1.45;

@@ -54,7 +54,7 @@ const icons: Record<ToastKind, string> = {
     align-items: flex-start;
     gap: 8px;
     max-width: 100%;
-    padding: 8px 8px 8px 10px;
+    padding: 8px 8px 8px 12px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--raised);

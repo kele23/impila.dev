@@ -1,5 +1,5 @@
 <template>
-    <div class="nodes-page">
+    <div class="page-shell nodes-page">
         <header class="page-head">
             <div>
                 <h1>{{ $t("nodes.title") }}</h1>
@@ -135,12 +135,14 @@
         <div v-if="isAdmin" class="pair-grid">
             <BaseCard class="invite-card">
                 <div class="card-head">
-                    <h2 class="section-label card-title">
-                        <Icon name="link" :size="14" />
-                        <span>{{ $t("nodes.invite.title") }}</span>
-                    </h2>
+                    <div class="card-heading">
+                        <h2 class="section-label card-title">
+                            <Icon name="link" :size="14" />
+                            <span>{{ $t("nodes.invite.title") }}</span>
+                        </h2>
+                        <p class="card-desc">{{ $t("nodes.invite.description") }}</p>
+                    </div>
                 </div>
-                <p class="card-desc">{{ $t("nodes.invite.description") }}</p>
                 <BaseField
                     :label="$t('nodes.invite.scopes')"
                     :hint="$t('nodes.scopeHint')"
@@ -215,12 +217,14 @@
 
             <BaseCard class="pair-card">
                 <div class="card-head">
-                    <h2 class="section-label card-title">
-                        <Icon name="plus" :size="14" />
-                        <span>{{ $t("nodes.pair.title") }}</span>
-                    </h2>
+                    <div class="card-heading">
+                        <h2 class="section-label card-title">
+                            <Icon name="plus" :size="14" />
+                            <span>{{ $t("nodes.pair.title") }}</span>
+                        </h2>
+                        <p class="card-desc">{{ $t("nodes.pair.description") }}</p>
+                    </div>
                 </div>
-                <p class="card-desc">{{ $t("nodes.pair.description") }}</p>
                 <BaseField id="pair-link" :label="$t('nodes.pair.linkLabel')">
                     <BaseInput
                         id="pair-link"
@@ -1028,41 +1032,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .nodes-page {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: 100%;
-    max-width: 1100px;
-    margin: 0 auto;
-    padding: 20px 24px 26px;
-}
-
-.page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.page-head h1 {
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-}
-
-.page-sub {
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 11.5px;
-}
-
-.page-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
+    --page-max-width: 1100px;
 }
 
 .offline-banner {
@@ -1080,8 +1050,8 @@ onBeforeUnmount(() => {
 .sas-banner {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
-    padding: 12px 14px;
+    gap: 12px;
+    padding: 12px 16px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-panel);
     background: var(--warn-soft);
@@ -1107,7 +1077,7 @@ onBeforeUnmount(() => {
 }
 
 .sas-text {
-    margin: 3px 0 0;
+    margin: 4px 0 0;
     color: var(--ink);
     font-size: 13px;
     line-height: 1.5;
@@ -1117,7 +1087,7 @@ onBeforeUnmount(() => {
 .sas-code {
     display: inline-block;
     margin-left: 2px;
-    padding: 1px 5px;
+    padding: 2px 8px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--surface);
@@ -1138,9 +1108,9 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     min-height: 24px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
 }
 
 .local-card-actions {
@@ -1154,12 +1124,19 @@ onBeforeUnmount(() => {
 .card-title {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
 }
 
+.card-heading {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
 .card-desc {
-    margin: 0 0 10px;
+    margin: 0;
     color: var(--muted);
     font-size: 12px;
     line-height: 1.45;
@@ -1190,7 +1167,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -1226,7 +1203,7 @@ onBeforeUnmount(() => {
 .facts {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px 18px;
+    gap: 12px 16px;
     margin: 0;
 }
 
@@ -1249,7 +1226,7 @@ onBeforeUnmount(() => {
 
 .fact dd {
     min-width: 0;
-    margin: 3px 0 0;
+    margin: 4px 0 0;
     color: var(--ink);
     font-size: 12.5px;
     line-height: 1.45;
@@ -1272,23 +1249,23 @@ onBeforeUnmount(() => {
 .pair-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 14px;
+    gap: 16px;
     align-items: start;
 }
 
 .invite-result {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    margin-top: 14px;
-    padding-top: 14px;
+    gap: 12px;
+    margin-top: 16px;
+    padding-top: 16px;
     border-top: 1px solid var(--line);
 }
 
 .copy-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
 }
 
 .copy-row .field-input {
@@ -1299,7 +1276,7 @@ onBeforeUnmount(() => {
 .invite-expiry {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     color: var(--muted);
     font-size: 12px;
@@ -1321,7 +1298,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-panel);
     background: var(--surface);
@@ -1331,7 +1308,7 @@ onBeforeUnmount(() => {
     flex: none;
     width: 168px;
     max-width: 45%;
-    padding: 6px;
+    padding: 8px;
     border-radius: var(--radius-control);
     background: #ffffff;
 }
@@ -1364,7 +1341,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0;
+    margin: 12px 0;
     color: var(--muted);
     font-size: 10.5px;
     font-weight: 650;
@@ -1383,25 +1360,25 @@ onBeforeUnmount(() => {
 .pair-manual {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: 12px;
 }
 
 .peers-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
 .nearby-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
 .nearby-desc {
-    margin: -4px 0 0;
+    margin: -8px 0 0;
     color: var(--muted);
     font-size: 11.5px;
     line-height: 1.45;
@@ -1434,22 +1411,22 @@ onBeforeUnmount(() => {
 .peer-list {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .peer-head {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
 }
 
 .peer-title {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -1485,7 +1462,7 @@ onBeforeUnmount(() => {
 .peer-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -1497,10 +1474,10 @@ onBeforeUnmount(() => {
 .peer-scopes {
     display: flex;
     align-items: flex-start;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
-    margin-top: 10px;
-    padding-top: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
     border-top: 1px solid var(--line-soft);
 }
 
@@ -1517,16 +1494,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-    .nodes-page {
-        gap: 12px;
-        padding: 14px 12px 22px;
-    }
-
-    .page-head {
-        align-items: center;
-        gap: 10px;
-    }
-
     .page-actions .btn {
         height: 40px;
     }

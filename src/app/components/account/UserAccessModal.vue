@@ -243,7 +243,7 @@ watch(
 .user-access {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
 }
 
 .user-access-intro {
@@ -258,7 +258,7 @@ watch(
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -288,7 +288,7 @@ watch(
 .user-access-section {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
 }
 
 .user-access-hint {
@@ -307,7 +307,7 @@ watch(
 .user-access-check {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     font-size: 12.5px;
     cursor: pointer;
 }
@@ -330,7 +330,7 @@ watch(
     grid-template-columns: minmax(90px, 1fr) 64px 64px 64px;
     align-items: center;
     gap: 4px;
-    padding: 6px 10px;
+    padding: 8px 12px;
 }
 
 .user-access-tag-head {
@@ -360,7 +360,7 @@ watch(
     .user-access-tag-head,
     .user-access-tag-row {
         grid-template-columns: minmax(70px, 1fr) 48px 48px 48px;
-        padding: 6px;
+        padding: 8px;
     }
 }
 </style>

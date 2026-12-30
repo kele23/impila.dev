@@ -133,7 +133,7 @@ watch(
 .stack-tags {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .stack-tags-intro,
@@ -149,7 +149,7 @@ watch(
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -179,7 +179,7 @@ watch(
 .stack-tags-option {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     cursor: pointer;
     user-select: none;
 }

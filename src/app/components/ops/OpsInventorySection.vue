@@ -253,7 +253,7 @@ function meterTone(percent: number): string {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -283,7 +283,7 @@ function meterTone(percent: number): string {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     color: var(--muted);
     font-size: 12px;
 }
@@ -293,8 +293,8 @@ function meterTone(percent: number): string {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 10px 0 0;
-    padding: 9px 11px;
+    margin: 12px 0 0;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -317,9 +317,9 @@ function meterTone(percent: number): string {
 .ops-node-card {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
-    padding: 12px 14px;
+    padding: 12px 16px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--field);
@@ -336,7 +336,7 @@ function meterTone(percent: number): string {
 .ops-node-title {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     min-width: 0;
 }
@@ -361,7 +361,7 @@ function meterTone(percent: number): string {
 .ops-facts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-    gap: 8px 14px;
+    gap: 8px 16px;
     margin: 0;
 }
 

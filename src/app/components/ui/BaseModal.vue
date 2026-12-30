@@ -123,7 +123,7 @@ onBeforeUnmount(() => {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 12px 14px 0;
+    padding: 16px 16px 0;
 }
 
 .modal-title {
@@ -136,21 +136,21 @@ onBeforeUnmount(() => {
 }
 
 .modal-body {
-    padding: 10px 14px 14px;
+    padding: 12px 16px 16px;
 }
 
 .modal-foot {
     display: flex;
     justify-content: flex-end;
-    gap: 6px;
-    padding: 0 14px 14px;
+    gap: 8px;
+    padding: 0 16px 16px;
 }
 
 .modal-foot-sticky .modal-foot {
     position: sticky;
     bottom: 0;
     z-index: 1;
-    padding: 10px 14px 12px;
+    padding: 12px 16px;
     border-top: 1px solid var(--line);
     border-radius: 0 0 var(--radius-panel) var(--radius-panel);
     background: var(--surface);

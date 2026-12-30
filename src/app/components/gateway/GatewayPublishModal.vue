@@ -761,7 +761,7 @@ watch(
 .gw-form {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-width: 0;
 }
 
@@ -774,7 +774,7 @@ watch(
 }
 
 .gw-form-note {
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface-2, transparent);
@@ -796,7 +796,7 @@ watch(
 .gw-form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 14px;
+    gap: 12px 16px;
     align-items: start;
 }
 
@@ -816,7 +816,7 @@ watch(
 .gw-adv-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     align-self: flex-start;
     padding: 2px 0;
     border: 0;
@@ -869,7 +869,7 @@ watch(
     align-items: flex-start;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);

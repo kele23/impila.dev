@@ -55,6 +55,36 @@
                     </button>
                 </div>
             </div>
+            <div ref="themeRoot" class="theme-root">
+                <button
+                    type="button"
+                    class="tb-icon theme-trigger"
+                    :aria-label="t('appShell.theme.label')"
+                    :title="t('appShell.theme.label')"
+                    :aria-expanded="themeMenuOpen ? 'true' : 'false'"
+                    aria-haspopup="menu"
+                    @click="themeMenuOpen = !themeMenuOpen"
+                >
+                    <Icon :name="themeIcon" :size="16" />
+                </button>
+                <div v-if="themeMenuOpen" class="popover theme-menu" role="menu" :aria-label="t('appShell.theme.label')">
+                    <p class="popover-title">{{ t("appShell.theme.label") }}</p>
+                    <button
+                        v-for="option in themeOptions"
+                        :key="option.mode"
+                        type="button"
+                        class="menu-item theme-option"
+                        :class="{ 'is-active': theme.mode === option.mode }"
+                        role="menuitemradio"
+                        :aria-checked="theme.mode === option.mode ? 'true' : 'false'"
+                        @click="chooseTheme(option.mode)"
+                    >
+                        <Icon :name="option.icon" :size="15" />
+                        <span class="theme-option-label">{{ t(option.labelKey) }}</span>
+                        <Icon v-if="theme.mode === option.mode" name="check" :size="14" class="menu-check" />
+                    </button>
+                </div>
+            </div>
             <a
                 v-if="hasNewVersion"
                 class="tb-pill update-pill"
@@ -82,6 +112,8 @@ import { getMyAccess } from "../../lib/access";
 import { endpoints, nodes, setCurrentEndpoint } from "../../stores/nodes";
 import { appInfo, hasNewVersion } from "../../stores/app-info";
 import { session } from "../../stores/session";
+import { setMode, theme } from "../../stores/theme";
+import type { ThemeMode } from "../../stores/theme";
 import type { PeerStatus } from "../../lib/types";
 
 interface NodeChoice {
@@ -107,6 +139,8 @@ const releasesUrl = "https://github.com/kele23/impila.dev/releases";
 
 const nodeMenuOpen = ref(false);
 const nodeRoot = ref<HTMLElement | null>(null);
+const themeMenuOpen = ref(false);
+const themeRoot = ref<HTMLElement | null>(null);
 /** Granted instance endpoints for non-admins; null means every node is visible. */
 const allowedInstances = ref<string[] | null>(null);
 
@@ -136,6 +170,31 @@ watch(allowedInstances, (list) => {
 useDismiss(nodeRoot, () => {
     nodeMenuOpen.value = false;
 });
+
+useDismiss(themeRoot, () => {
+    themeMenuOpen.value = false;
+});
+
+const themeOptions: { mode: ThemeMode; icon: string; labelKey: string }[] = [
+    { mode: "light", icon: "sun", labelKey: "appShell.theme.light" },
+    { mode: "dark", icon: "moon", labelKey: "appShell.theme.dark" },
+    { mode: "system", icon: "monitor", labelKey: "appShell.theme.system" },
+];
+
+const themeIcon = computed(() => {
+    if (theme.mode === "light") {
+        return "sun";
+    }
+    if (theme.mode === "system") {
+        return "monitor";
+    }
+    return "moon";
+});
+
+function chooseTheme(mode: ThemeMode): void {
+    setMode(mode);
+    themeMenuOpen.value = false;
+}
 
 const crumbs = computed<Crumb[]>(() => {
     if (route.path === "/" || route.path === "") {
@@ -222,8 +281,8 @@ function chooseNode(endpoint: string): void {
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 44px;
-    padding: 0 14px;
+    height: var(--topbar-height);
+    padding: 0 16px;
     border-bottom: 1px solid var(--line);
     background: var(--surface);
 }
@@ -263,7 +322,7 @@ function chooseNode(endpoint: string): void {
 .crumbs {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
     height: 20px;
     padding-left: 12px;
@@ -303,9 +362,9 @@ a.crumb:hover {
 .tb-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     height: 26px;
-    padding: 0 9px;
+    padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: 999px;
     background: var(--raised);
@@ -319,6 +378,33 @@ a.crumb:hover {
 .node-menu-root {
     position: relative;
     flex: none;
+}
+
+.theme-root {
+    position: relative;
+    flex: none;
+}
+
+.tb-icon {
+    display: grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    transition:
+        background 0.16s ease,
+        color 0.16s ease;
+}
+
+.tb-icon:hover,
+.tb-icon[aria-expanded="true"] {
+    background: var(--raised);
+    color: var(--ink);
 }
 
 .node-trigger {
@@ -364,11 +450,11 @@ a.crumb:hover {
 
 .popover {
     position: absolute;
-    top: calc(100% + 6px);
+    top: calc(100% + 8px);
     right: 0;
     z-index: 90;
     width: 250px;
-    padding: 5px;
+    padding: 8px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--surface);
@@ -376,7 +462,7 @@ a.crumb:hover {
 }
 
 .popover-title {
-    padding: 4px 7px 5px;
+    padding: 4px 8px;
     color: var(--muted);
     font-size: 10px;
     font-weight: 650;
@@ -384,13 +470,22 @@ a.crumb:hover {
     text-transform: uppercase;
 }
 
+.theme-menu {
+    width: 190px;
+}
+
+.theme-option-label {
+    flex: 1;
+    min-width: 0;
+}
+
 .menu-item {
     display: flex;
     align-items: center;
     gap: 8px;
     width: 100%;
-    min-height: 30px;
-    padding: 5px 7px;
+    min-height: 32px;
+    padding: 8px;
     border: 0;
     border-radius: 4px;
     background: transparent;
@@ -458,7 +553,7 @@ a.crumb:hover {
 
     .brand {
         height: 40px;
-        gap: 7px;
+        gap: 8px;
     }
 
     .crumbs,
@@ -472,9 +567,14 @@ a.crumb:hover {
 
     .tb-pill {
         height: 26px;
-        gap: 5px;
+        gap: 8px;
         padding: 0 8px;
         font-size: 11px;
+    }
+
+    .tb-icon {
+        width: 40px;
+        height: 40px;
     }
 
     .node-pill-label {

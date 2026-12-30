@@ -42,7 +42,7 @@ withDefaults(
     place-items: center;
     width: 40px;
     height: 40px;
-    margin-bottom: 10px;
+    margin-bottom: 12px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--raised);

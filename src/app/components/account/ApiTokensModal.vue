@@ -461,7 +461,7 @@ watch(offline, (isOffline) => {
 .tokens {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
 }
 
 .tokens-intro {
@@ -475,7 +475,7 @@ watch(offline, (isOffline) => {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -503,7 +503,7 @@ watch(offline, (isOffline) => {
     align-items: center;
     gap: 8px;
     min-height: 48px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -527,7 +527,7 @@ watch(offline, (isOffline) => {
 .token-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -537,8 +537,8 @@ watch(offline, (isOffline) => {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 9px 10px;
+    gap: 12px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -547,7 +547,7 @@ watch(offline, (isOffline) => {
 .token-main {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
 }
 
@@ -555,7 +555,7 @@ watch(offline, (isOffline) => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 5px 7px;
+    gap: 4px 8px;
     min-width: 0;
 }
 
@@ -575,7 +575,7 @@ watch(offline, (isOffline) => {
 .token-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: 4px 6px;
+    gap: 4px 8px;
     color: var(--muted);
     font-size: 11px;
     line-height: 1.4;
@@ -589,7 +589,7 @@ watch(offline, (isOffline) => {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 11px 12px;
+    padding: 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-panel);
     background: var(--warn-soft);
@@ -598,7 +598,7 @@ watch(offline, (isOffline) => {
 .secret-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     color: var(--warn);
 }
 
@@ -616,7 +616,7 @@ watch(offline, (isOffline) => {
 .secret-row {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
 }
 
 .secret-input {
@@ -640,7 +640,7 @@ watch(offline, (isOffline) => {
 .token-form {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     padding-top: 12px;
     border-top: 1px solid var(--line);
 }
@@ -648,7 +648,7 @@ watch(offline, (isOffline) => {
 .form-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(150px, 0.65fr);
-    gap: 10px;
+    gap: 12px;
     align-items: start;
 }
 

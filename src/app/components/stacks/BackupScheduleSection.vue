@@ -485,14 +485,14 @@ watch(
 .schedule-form {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
 .schedule-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
@@ -506,7 +506,7 @@ watch(
     gap: 8px;
     min-width: 0;
     margin: 0;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -522,7 +522,7 @@ watch(
 .schedule-retention-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
@@ -569,7 +569,7 @@ watch(
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -579,7 +579,7 @@ watch(
 
 .backup-error {
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-control);
     background: var(--err-soft);

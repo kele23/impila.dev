@@ -1,5 +1,5 @@
 <template>
-    <div class="ops-page">
+    <div class="page-shell ops-page">
         <header class="page-head">
             <div>
                 <h1>{{ t("ops.title") }}</h1>
@@ -484,52 +484,18 @@ watch(
 
 <style scoped>
 .ops-page {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: 100%;
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px 24px 26px;
-}
-
-.page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.page-head h1 {
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-}
-
-.page-sub {
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 11.5px;
-}
-
-.page-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    --page-max-width: 1200px;
 }
 
 .ops-card {
-    padding: 14px 16px;
+    padding: 16px;
 }
 
 .ops-loading {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 13px 4px;
+    padding: 16px 4px;
     color: var(--muted);
     font-size: 12px;
 }
@@ -537,8 +503,8 @@ watch(
 .ops-offline {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 7px 9px;
+    gap: 8px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: 4px;
     background: var(--warn-soft);
@@ -551,7 +517,7 @@ watch(
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px solid var(--err-line);
     border-radius: 4px;
     background: var(--err-soft);
@@ -566,11 +532,5 @@ watch(
 
 .ops-tab-panel {
     min-width: 0;
-}
-
-@media (max-width: 767px) {
-    .ops-page {
-        padding: 14px 12px 22px;
-    }
 }
 </style>

@@ -144,7 +144,7 @@ function dotTone(status: number): "ok" | "warn" | "mute" {
 .ds-row {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
     height: 40px;
     padding: 0 14px;
@@ -212,7 +212,7 @@ function dotTone(status: number): "ok" | "warn" | "mute" {
     justify-content: center;
     gap: 8px;
     min-height: 120px;
-    padding: 18px 14px;
+    padding: 16px;
     color: var(--muted);
     font-size: 12px;
 }
@@ -247,7 +247,7 @@ function dotTone(status: number): "ok" | "warn" | "mute" {
     .p-link {
         min-height: 40px;
         margin: -8px -6px -8px 0;
-        padding: 0 6px;
+        padding: 0 8px;
     }
 }
 

@@ -607,7 +607,7 @@ onBeforeUnmount(() => {
 .gw-form {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-width: 0;
 }
 
@@ -621,7 +621,7 @@ onBeforeUnmount(() => {
 .gw-form-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px 14px;
+    gap: 12px 16px;
     align-items: start;
 }
 
@@ -684,7 +684,7 @@ onBeforeUnmount(() => {
     align-items: flex-start;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);

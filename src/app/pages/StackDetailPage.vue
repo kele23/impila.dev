@@ -1112,8 +1112,8 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px 16px;
-    padding: 14px 20px 12px;
+    gap: 12px 16px;
+    padding: 16px 20px 12px;
     background: var(--surface);
     border-bottom: 1px solid var(--line);
 }
@@ -1143,8 +1143,8 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    margin-top: 5px;
+    gap: 8px;
+    margin-top: 4px;
     color: var(--muted);
     font-size: 11.5px;
 }
@@ -1165,7 +1165,7 @@ onBeforeUnmount(() => {
 .sh-op {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     color: var(--warn);
 }
 
@@ -1174,7 +1174,7 @@ onBeforeUnmount(() => {
     align-items: center;
     flex-wrap: wrap;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 8px;
     flex: none;
 }
 
@@ -1192,8 +1192,8 @@ onBeforeUnmount(() => {
     flex: none;
     display: flex;
     align-items: center;
-    height: 38px;
-    padding: 0 14px;
+    height: 40px;
+    padding: 0 16px;
     background: var(--surface);
     border-bottom: 1px solid var(--line);
 }
@@ -1208,7 +1208,7 @@ onBeforeUnmount(() => {
 .tabs-right {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     flex: none;
     margin-left: auto;
     padding-left: 12px;
@@ -1220,7 +1220,7 @@ onBeforeUnmount(() => {
 .live {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
 }
 
 .live-dot {
@@ -1232,23 +1232,23 @@ onBeforeUnmount(() => {
 
 .detail-op {
     flex: none;
-    padding: 10px 20px 0;
+    padding: 12px 20px 0;
 }
 
 .detail-content {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 14px 20px 16px;
+    padding: 16px 20px;
 }
 
 .detail-content.is-compose {
-    padding: 14px 20px 16px;
+    padding: 16px 20px;
 }
 
 .detail-content.is-logs,
 .detail-content.is-terminal {
-    padding: 12px 20px 14px;
+    padding: 12px 20px;
 }
 
 .terminal-dock-slot:empty {
@@ -1260,7 +1260,7 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: 8px;
     margin-bottom: 12px;
-    padding: 7px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-control);
     background: var(--err-soft);
@@ -1332,8 +1332,8 @@ onBeforeUnmount(() => {
 .m-detail {
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 44px);
-    height: calc(100dvh - 44px);
+    height: calc(100vh - var(--topbar-height));
+    height: calc(100dvh - var(--topbar-height));
     min-width: 0;
     background: var(--canvas);
 }
@@ -1348,10 +1348,10 @@ onBeforeUnmount(() => {
 .m-back {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
+    gap: 4px;
     min-height: 40px;
     margin-left: 4px;
-    padding: 0 12px 0 6px;
+    padding: 0 12px 0 8px;
     color: var(--muted);
     font-size: 12.5px;
 }
@@ -1361,7 +1361,7 @@ onBeforeUnmount(() => {
 }
 
 .m-detail-head {
-    padding: 0 14px 12px;
+    padding: 0 16px 12px;
 }
 
 .m-detail-top {
@@ -1386,7 +1386,7 @@ onBeforeUnmount(() => {
 }
 
 .m-detail-path {
-    margin: 5px 0 0;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 10.5px;
     white-space: nowrap;
@@ -1398,8 +1398,8 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 3px 0 0;
+    gap: 8px;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 11.5px;
 }
@@ -1432,7 +1432,7 @@ onBeforeUnmount(() => {
     flex: 1;
     justify-content: center;
     padding: 0 4px;
-    gap: 5px;
+    gap: 4px;
     font-size: 12.5px;
 }
 
@@ -1465,7 +1465,7 @@ onBeforeUnmount(() => {
     flex: none;
     display: flex;
     gap: 8px;
-    padding: 9px 12px calc(9px + env(safe-area-inset-bottom, 0px));
+    padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
     background: var(--surface);
     border-top: 1px solid var(--line);
 }
@@ -1484,15 +1484,15 @@ onBeforeUnmount(() => {
     }
 
     .stack-head {
-        padding: 12px 14px 10px;
+        padding: 12px 16px;
     }
 
     .detail-content {
-        padding: 12px 14px 14px;
+        padding: 12px 16px 16px;
     }
 
     .detail-op {
-        padding: 10px 14px 0;
+        padding: 12px 16px 0;
     }
 }
 </style>
@@ -1501,10 +1501,10 @@ onBeforeUnmount(() => {
 .managed-lock {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
     margin: 8px 0 0;
-    padding: 6px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface-2, transparent);

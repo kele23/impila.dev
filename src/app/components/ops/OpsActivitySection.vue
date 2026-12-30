@@ -160,7 +160,7 @@ function timeLabel(value: string): string {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -194,7 +194,7 @@ function timeLabel(value: string): string {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     color: var(--muted);
     font-size: 12px;
 }
@@ -204,8 +204,8 @@ function timeLabel(value: string): string {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    margin: 10px 0 0;
-    padding: 9px 11px;
+    margin: 12px 0 0;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -233,7 +233,7 @@ function timeLabel(value: string): string {
 
 .ops-table th,
 .ops-table td {
-    padding: 8px 10px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--line-soft);
     text-align: left;
     vertical-align: top;

@@ -1,6 +1,6 @@
 <!--
     Lateral navigation: persistent on desktop, off-canvas drawer on mobile.
-    Holds the account menu content (theme, identity, navigation, account modals, logout).
+    Primary and account links scroll above a pinned identity/logout footer.
 -->
 <template>
     <aside
@@ -17,13 +17,6 @@
                 <BrandLockup :size="20" />
             </RouterLink>
             <BaseIconButton icon="x" :label="t('appShell.sidebar.close')" :size="16" @click="emit('close')" />
-        </div>
-        <div class="sb-user">
-            <span class="avatar" aria-hidden="true">
-                <span v-if="session.username">{{ initial }}</span>
-                <Icon v-else name="user" :size="14" />
-            </span>
-            <span class="sb-signed-in">{{ signedInLabel }}</span>
         </div>
         <div class="sb-scroll">
             <nav class="sb-nav" :aria-label="t('appShell.sidebar.navigation')">
@@ -58,23 +51,6 @@
                     <span>{{ t("nodes.menu") }}</span>
                 </RouterLink>
             </nav>
-            <div class="sb-divider" aria-hidden="true"></div>
-            <p class="sb-title">{{ t("appShell.user.theme") }}</p>
-            <div class="theme-options" role="group" :aria-label="t('appShell.theme.label')">
-                <button
-                    v-for="option in themeOptions"
-                    :key="option.mode"
-                    type="button"
-                    class="sb-item theme-option"
-                    :class="{ 'is-active': theme.mode === option.mode }"
-                    :aria-pressed="theme.mode === option.mode ? 'true' : 'false'"
-                    @click="chooseTheme(option.mode)"
-                >
-                    <Icon :name="option.icon" :size="15" />
-                    <span>{{ t(option.labelKey) }}</span>
-                    <Icon v-if="theme.mode === option.mode" name="check" :size="14" class="menu-check" />
-                </button>
-            </div>
             <div class="sb-divider" aria-hidden="true"></div>
             <p class="sb-title">{{ t("appShell.sidebar.account") }}</p>
             <nav class="sb-nav" :aria-label="t('appShell.sidebar.account')">
@@ -125,6 +101,13 @@
             </template>
         </div>
         <div class="sb-foot">
+            <div class="sb-user">
+                <span class="avatar" aria-hidden="true">
+                    <span v-if="session.username">{{ initial }}</span>
+                    <Icon v-else name="user" :size="14" />
+                </span>
+                <span class="sb-signed-in">{{ signedInLabel }}</span>
+            </div>
             <button type="button" class="sb-item logout-item" @click="onLogout">
                 <Icon name="logout" :size="16" />
                 <span>{{ t("Logout") }}</span>
@@ -146,8 +129,6 @@ import Icon from "../ui/Icon.vue";
 import { initialOf } from "../../lib/format";
 import { useI18n } from "../../lib/i18n";
 import { logout, session } from "../../stores/session";
-import { setMode, theme } from "../../stores/theme";
-import type { ThemeMode } from "../../stores/theme";
 
 const props = withDefaults(defineProps<{ open?: boolean }>(), {
     open: false,
@@ -198,24 +179,6 @@ const signedInLabel = computed(() => {
     return t("signedInDispDisabled");
 });
 
-const themeOptions: { mode: ThemeMode; icon: string; labelKey: string }[] = [
-    {
-        mode: "dark",
-        icon: "moon",
-        labelKey: "appShell.theme.dark",
-    },
-    {
-        mode: "light",
-        icon: "sun",
-        labelKey: "appShell.theme.light",
-    },
-    {
-        mode: "system",
-        icon: "monitor",
-        labelKey: "appShell.theme.system",
-    },
-];
-
 function isActive(path: string): boolean {
     if (path === "/") {
         return route.path === "/" || route.path === "";
@@ -224,11 +187,6 @@ function isActive(path: string): boolean {
         return route.path === "/nodes" || route.path === "/pair";
     }
     return route.path === path || route.path.startsWith(path + "/");
-}
-
-function chooseTheme(mode: ThemeMode): void {
-    setMode(mode);
-    emit("close");
 }
 
 function openTokens(): void {
@@ -252,12 +210,12 @@ function onLogout(): void {
     display: flex;
     flex-direction: column;
     flex: none;
-    width: 236px;
+    width: var(--sidebar-width);
     position: sticky;
-    top: 44px;
+    top: var(--topbar-height);
     align-self: flex-start;
-    height: calc(100vh - 44px);
-    height: calc(100dvh - 44px);
+    height: calc(100vh - var(--topbar-height));
+    height: calc(100dvh - var(--topbar-height));
     border-right: 1px solid var(--line);
     background: var(--surface);
     overflow: hidden;
@@ -271,8 +229,9 @@ function onLogout(): void {
 .sb-user {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 13px 14px 11px;
+    gap: 12px;
+    min-width: 0;
+    padding: 8px 8px 4px;
 }
 
 .avatar {
@@ -301,22 +260,22 @@ function onLogout(): void {
 .sb-scroll {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
     flex: 1;
     min-height: 0;
-    padding: 2px 8px 10px;
+    padding: 8px;
     overflow-y: auto;
 }
 
 .sb-nav {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    gap: 2px;
 }
 
 .sb-title {
     margin: 0;
-    padding: 6px 8px 3px;
+    padding: 4px 8px;
     color: var(--muted);
     font-size: 10px;
     font-weight: 650;
@@ -326,17 +285,17 @@ function onLogout(): void {
 
 .sb-divider {
     height: 1px;
-    margin: 6px 4px;
+    margin: 4px;
     background: var(--line);
 }
 
 .sb-item {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 12px;
     width: 100%;
-    min-height: 32px;
-    padding: 6px 8px;
+    min-height: 34px;
+    padding: 8px;
     border: 0;
     border-radius: 5px;
     background: transparent;
@@ -370,18 +329,10 @@ function onLogout(): void {
     color: currentColor;
 }
 
-.theme-options {
+.sb-foot {
     display: flex;
     flex-direction: column;
-    gap: 1px;
-}
-
-.menu-check {
-    margin-left: auto;
-    color: var(--accent);
-}
-
-.sb-foot {
+    gap: 4px;
     padding: 8px;
     border-top: 1px solid var(--line);
 }
@@ -426,17 +377,13 @@ function onLogout(): void {
         align-items: center;
         justify-content: space-between;
         min-height: 48px;
-        padding: 6px 8px 6px 14px;
+        padding: 8px 8px 8px 16px;
         border-bottom: 1px solid var(--line);
     }
 
     .sb-brand {
         display: inline-flex;
         align-items: center;
-    }
-
-    .sb-user {
-        padding-top: 10px;
     }
 
     .sb-item {

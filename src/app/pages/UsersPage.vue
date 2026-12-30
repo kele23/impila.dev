@@ -1,5 +1,5 @@
 <template>
-    <div class="users-page">
+    <div class="page-shell users-page">
         <header class="page-head">
             <div>
                 <h1>{{ t("users.title") }}</h1>
@@ -538,59 +538,26 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 
 <style scoped>
 .users-page {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: 100%;
-    max-width: 1200px;
-    margin: 0 auto;
-    padding: 20px 24px 26px;
-}
-
-.page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.page-head h1 {
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-}
-
-.page-sub {
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 11.5px;
-}
-
-.page-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
+    --page-max-width: 1200px;
 }
 
 .users-card {
-    padding: 14px 16px;
+    padding: 16px;
 }
 
 .users-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 8px;
+    gap: 12px;
+    margin-bottom: 12px;
 }
 
 .users-loading {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 13px 4px;
+    padding: 16px 4px;
     color: var(--muted);
     font-size: 12px;
 }
@@ -600,7 +567,7 @@ async function resetCredentials(user: SessionUser): Promise<void> {
     align-items: center;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px solid var(--err-line);
     border-radius: 4px;
     background: var(--err-soft);
@@ -616,8 +583,8 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 .users-offline {
     display: flex;
     align-items: center;
-    gap: 7px;
-    padding: 7px 9px;
+    gap: 8px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: 4px;
     background: var(--warn-soft);
@@ -638,7 +605,7 @@ async function resetCredentials(user: SessionUser): Promise<void> {
     align-items: center;
     gap: 12px;
     flex-wrap: wrap;
-    padding: 10px 4px;
+    padding: 12px 4px;
     border-top: 1px solid var(--line-soft);
 }
 
@@ -667,7 +634,7 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 .user-head {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -681,8 +648,8 @@ async function resetCredentials(user: SessionUser): Promise<void> {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 3px 0 0;
+    gap: 8px;
+    margin: 4px 0 0;
     color: var(--muted);
     font-size: 11.5px;
 }
@@ -694,7 +661,7 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 .user-actions {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -733,17 +700,13 @@ async function resetCredentials(user: SessionUser): Promise<void> {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
+    gap: 8px;
     margin: 8px 0 0;
     color: var(--muted);
     font-size: 11.5px;
 }
 
 @media (max-width: 767px) {
-    .users-page {
-        padding: 14px 12px 20px;
-    }
-
     .user-actions {
         width: 100%;
     }
@@ -753,14 +716,14 @@ async function resetCredentials(user: SessionUser): Promise<void> {
     }
 }
 .users-tag-desc {
-    margin: 0 0 8px;
+    margin: 0 0 12px;
     color: var(--muted);
     font-size: 11.5px;
     line-height: 1.45;
 }
 
 .users-tag-empty {
-    padding: 4px 0 8px;
+    padding: 0 0 12px;
     color: var(--muted);
     font-size: 12px;
 }
@@ -768,8 +731,8 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 .users-tag-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px;
-    margin: 0 0 10px;
+    gap: 8px;
+    margin: 0 0 12px;
     padding: 0;
     list-style: none;
 }
@@ -777,7 +740,7 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 .users-tag-chip {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
 }
 
 .users-tag-delete {
@@ -808,13 +771,13 @@ async function resetCredentials(user: SessionUser): Promise<void> {
 }
 
 .users-tag-hint {
-    margin: 6px 0 0;
+    margin: 8px 0 0;
     color: var(--muted);
     font-size: 11px;
 }
 
 .users-tag-error {
-    margin: 6px 0 0;
+    margin: 8px 0 0;
     color: var(--err);
     font-size: 12px;
 }

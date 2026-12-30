@@ -528,20 +528,20 @@ function timeLabel(value: string): string {
 .ops-alerts {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
 }
 
 .ops-form {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
 }
 
 .ops-card-head {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -574,7 +574,7 @@ function timeLabel(value: string): string {
 .ops-fieldset {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
     margin: 0;
     padding: 0;
@@ -647,7 +647,7 @@ function timeLabel(value: string): string {
     flex-wrap: wrap;
     gap: 8px;
     margin: 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -663,9 +663,9 @@ function timeLabel(value: string): string {
 .ops-test-result {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     font-size: 12px;
@@ -705,7 +705,7 @@ function timeLabel(value: string): string {
 }
 
 .ops-table-wrap {
-    margin-top: 10px;
+    margin-top: 12px;
     overflow-x: auto;
     border: 1px solid var(--line-soft);
     border-radius: var(--radius-panel);
@@ -719,7 +719,7 @@ function timeLabel(value: string): string {
 
 .ops-table th,
 .ops-table td {
-    padding: 8px 10px;
+    padding: 8px 12px;
     border-bottom: 1px solid var(--line-soft);
     text-align: left;
     vertical-align: top;

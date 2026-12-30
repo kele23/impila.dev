@@ -1,5 +1,5 @@
 <template>
-    <div class="dash-page">
+    <div class="page-shell dash-page">
         <header class="page-head">
             <div>
                 <h1>{{ $t("appShell.nav.dashboard") }}</h1>
@@ -447,49 +447,11 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .dash-page {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: 100%;
-    max-width: 1600px;
-    margin: 0 auto;
-    padding: 20px 24px 26px;
-}
-
-.page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    flex-wrap: wrap;
-}
-
-.page-head h1 {
-    font-size: 20px;
-    font-weight: 650;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
-}
-
-.page-sub {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-    margin: 4px 0 0;
-    color: var(--muted);
-    font-size: 11.5px;
+    --page-max-width: 1600px;
 }
 
 .sep {
     opacity: 0.7;
-}
-
-.page-actions {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
 }
 
 .stat-strip {
@@ -505,14 +467,14 @@ onBeforeUnmount(() => {
 .dash-grid {
     display: grid;
     grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
-    gap: 14px;
+    gap: 16px;
     align-items: start;
 }
 
 .dash-col {
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 16px;
     min-width: 0;
 }
 
@@ -529,7 +491,7 @@ onBeforeUnmount(() => {
     gap: 8px;
     height: 36px;
     min-width: 0;
-    padding: 0 10px;
+    padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: 5px;
     background: var(--canvas);
@@ -590,16 +552,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 900px) {
-    .dash-page {
-        gap: 12px;
-        padding: 14px 12px 22px;
-    }
-
-    .page-head {
-        align-items: center;
-        gap: 10px;
-    }
-
     .page-actions .btn {
         height: 40px;
     }

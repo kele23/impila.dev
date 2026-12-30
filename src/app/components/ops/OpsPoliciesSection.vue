@@ -182,7 +182,7 @@ async function runUpdateCheck(): Promise<void> {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
 }
 
@@ -212,10 +212,10 @@ async function runUpdateCheck(): Promise<void> {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     flex-wrap: wrap;
     margin: 12px 0 0;
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px dashed var(--line);
     border-radius: var(--radius-panel);
     color: var(--muted);
@@ -242,7 +242,7 @@ async function runUpdateCheck(): Promise<void> {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 10px 12px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--field);
@@ -273,7 +273,7 @@ async function runUpdateCheck(): Promise<void> {
 .ops-policy-options {
     display: flex;
     flex-wrap: wrap;
-    gap: 6px 12px;
+    gap: 8px 12px;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -292,7 +292,7 @@ async function runUpdateCheck(): Promise<void> {
     align-items: center;
     gap: 8px;
     margin: 12px 0 0;
-    padding: 9px 11px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-panel);
     background: var(--err-soft);
@@ -303,9 +303,9 @@ async function runUpdateCheck(): Promise<void> {
 .ops-run-result {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin: 12px 0 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--ok-line);
     border-radius: var(--radius-panel);
     background: var(--ok-soft);

@@ -171,7 +171,7 @@ async function submit(): Promise<void> {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
 }
 
 .auth-heading {
@@ -205,7 +205,7 @@ async function submit(): Promise<void> {
 .remember-row {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     align-self: flex-start;
     color: var(--muted);
     font-size: 12px;
@@ -220,7 +220,7 @@ async function submit(): Promise<void> {
 }
 
 .auth-error {
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: 4px;
     background: var(--err-soft);
@@ -232,9 +232,9 @@ async function submit(): Promise<void> {
 .conn-notice {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     margin-bottom: 12px;
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: 4px;
     background: var(--warn-soft);

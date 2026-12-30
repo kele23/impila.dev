@@ -1,5 +1,5 @@
 <template>
-    <div class="oauth-page">
+    <div class="page-shell oauth-page">
         <header class="oauth-head">
             <h1>{{ t("oauth.title") }}</h1>
             <p class="oauth-sub">{{ t("oauth.subtitle") }}</p>
@@ -208,13 +208,7 @@ async function decide(approve: boolean): Promise<void> {
 
 <style scoped>
 .oauth-page {
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
-    width: 100%;
-    max-width: 720px;
-    margin: 0 auto;
-    padding: 20px 24px 26px;
+    --page-max-width: 720px;
 }
 
 .oauth-head h1 {
@@ -248,7 +242,7 @@ async function decide(approve: boolean): Promise<void> {
 .oauth-invalid {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .oauth-invalid-head {
@@ -266,7 +260,7 @@ async function decide(approve: boolean): Promise<void> {
 
 .oauth-error {
     margin: 0;
-    padding: 7px 9px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: 4px;
     background: var(--err-soft);
@@ -285,14 +279,14 @@ async function decide(approve: boolean): Promise<void> {
 .oauth-facts {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
     margin: 0;
 }
 
 .oauth-fact {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
 }
 
 .oauth-fact dt {
@@ -344,7 +338,7 @@ async function decide(approve: boolean): Promise<void> {
 }
 
 .oauth-scope {
-    padding: 9px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--raised);
@@ -358,7 +352,7 @@ async function decide(approve: boolean): Promise<void> {
 .oauth-scope-head {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     flex-wrap: wrap;
 }
 
@@ -368,7 +362,7 @@ async function decide(approve: boolean): Promise<void> {
 }
 
 .oauth-scope-name {
-    padding: 1px 5px;
+    padding: 2px 8px;
     border: 1px solid var(--line);
     border-radius: 4px;
     background: var(--surface);
@@ -391,8 +385,8 @@ async function decide(approve: boolean): Promise<void> {
 .oauth-warning {
     display: flex;
     align-items: flex-start;
-    gap: 7px;
-    padding: 8px 9px;
+    gap: 8px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: 4px;
     background: var(--warn-soft);
@@ -423,10 +417,6 @@ async function decide(approve: boolean): Promise<void> {
 }
 
 @media (max-width: 600px) {
-    .oauth-page {
-        padding: 14px 12px 22px;
-    }
-
     .oauth-actions {
         flex-direction: column-reverse;
     }

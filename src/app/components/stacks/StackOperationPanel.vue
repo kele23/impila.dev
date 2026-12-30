@@ -128,7 +128,7 @@ watch(
 }
 
 .op-waiting {
-    padding: 7px 12px;
+    padding: 8px 12px;
     color: var(--subtle);
     font-size: 11.5px;
 }

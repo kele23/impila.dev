@@ -446,7 +446,7 @@ onBeforeUnmount(() => {
 .svc-name {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
 }
 
@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
 .svc-menu-item {
     display: flex;
     align-items: center;
-    gap: 7px;
+    gap: 8px;
     width: 100%;
     height: 30px;
     padding: 0 8px;
@@ -609,7 +609,7 @@ onBeforeUnmount(() => {
 
 .si-cell {
     min-width: 0;
-    padding: 8px 12px 9px;
+    padding: 8px 12px;
     background: var(--surface);
 }
 
@@ -621,7 +621,7 @@ onBeforeUnmount(() => {
 
 .si-cell .v {
     display: block;
-    margin: 3px 0 0;
+    margin: 4px 0 0;
     color: var(--ink);
     font-size: 11px;
     overflow: hidden;
@@ -641,7 +641,7 @@ onBeforeUnmount(() => {
 
 .m-svc {
     min-width: 0;
-    padding: 11px 11px 9px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-panel);
     background: var(--surface);
@@ -650,7 +650,7 @@ onBeforeUnmount(() => {
 .m-svc-top {
     display: flex;
     align-items: center;
-    gap: 9px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -673,7 +673,7 @@ onBeforeUnmount(() => {
 }
 
 .m-svc-img {
-    margin: 7px 0 0;
+    margin: 8px 0 0;
     color: var(--muted);
     font-size: 10.5px;
     line-height: 1.45;
@@ -684,7 +684,7 @@ onBeforeUnmount(() => {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
-    margin: 10px 0 0;
+    margin: 12px 0 0;
     padding-top: 9px;
     border-top: 1px solid var(--line-soft);
 }

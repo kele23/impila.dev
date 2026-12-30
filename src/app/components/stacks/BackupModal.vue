@@ -660,7 +660,7 @@ onBeforeUnmount(() => {
 .backup-modal {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
 }
 
 .backup-intro {
@@ -674,7 +674,7 @@ onBeforeUnmount(() => {
     display: flex;
     align-items: flex-start;
     gap: 8px;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -702,7 +702,7 @@ onBeforeUnmount(() => {
 .backup-target-location {
     display: flex;
     align-items: flex-start;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     color: var(--muted);
     font-size: 11.5px;
@@ -734,7 +734,7 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: 8px;
     margin: 0;
-    padding: 10px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -744,7 +744,7 @@ onBeforeUnmount(() => {
 
 .backup-error {
     margin: 0;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--err-line);
     border-radius: var(--radius-control);
     background: var(--err-soft);
@@ -765,8 +765,8 @@ onBeforeUnmount(() => {
 .backup-row {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 10px;
+    gap: 12px;
+    padding: 12px;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
     background: var(--raised);
@@ -784,7 +784,7 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 8px 10px;
+    padding: 8px 12px;
     border: 1px solid var(--warn-line);
     border-radius: var(--radius-control);
     background: var(--warn-soft);
@@ -796,7 +796,7 @@ onBeforeUnmount(() => {
 .backup-warnings-title {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin: 0;
     font-weight: 600;
 }
@@ -833,7 +833,7 @@ onBeforeUnmount(() => {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     min-width: 0;
 }
 
@@ -847,7 +847,7 @@ onBeforeUnmount(() => {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     color: var(--muted);
     font-size: 11.5px;
 }
@@ -885,7 +885,7 @@ onBeforeUnmount(() => {
 .backup-restore-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 6px;
+    gap: 8px;
 }
 
 .backup-check {

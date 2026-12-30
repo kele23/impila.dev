@@ -31,6 +31,15 @@
     --radius-pill: 999px;
 }
 
+:root {
+    --topbar-height: 48px;
+    --sidebar-width: 240px;
+    --page-pad-y: 20px;
+    --page-pad-x: 24px;
+    --page-pad-bottom: 24px;
+    --page-gap: 16px;
+}
+
 /* Direction A (Console): dark is the default; light switches through html[data-theme="light"]. */
 :root,
 html[data-theme="dark"] {
@@ -78,7 +87,7 @@ html[data-theme="light"] {
     --accent: #0a7ea4;
     --accent-hover: #096a8a;
     --on-accent: #ffffff;
-    --accent-soft: rgba(10, 126, 164, 0.10);
+    --accent-soft: rgba(10, 126, 164, 0.1);
     --accent-line: rgba(10, 126, 164, 0.34);
     --ok: #1a7f37;
     --ok-soft: rgba(26, 127, 55, 0.12);
@@ -87,7 +96,7 @@ html[data-theme="light"] {
     --warn-soft: rgba(154, 103, 0, 0.12);
     --warn-line: rgba(154, 103, 0, 0.26);
     --err: #cf222e;
-    --err-soft: rgba(207, 34, 46, 0.10);
+    --err-soft: rgba(207, 34, 46, 0.1);
     --err-line: rgba(207, 34, 46, 0.25);
     --field: #f8fafc;
     --sel: rgba(10, 126, 164, 0.07);
@@ -202,9 +211,9 @@ html[data-theme="light"] {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        gap: 6px;
+        gap: 8px;
         height: 30px;
-        padding: 0 11px;
+        padding: 0 12px;
         border: 1px solid var(--line);
         border-radius: var(--radius-control);
         background: var(--surface);
@@ -217,7 +226,11 @@ html[data-theme="light"] {
         text-decoration: none;
         cursor: pointer;
         user-select: none;
-        transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease, filter 0.16s ease;
+        transition:
+            background 0.16s ease,
+            border-color 0.16s ease,
+            color 0.16s ease,
+            filter 0.16s ease;
     }
 
     .btn:hover {
@@ -288,14 +301,14 @@ html[data-theme="light"] {
 
     .btn-sm {
         height: 28px;
-        gap: 5px;
-        padding: 0 9px;
+        gap: 4px;
+        padding: 0 8px;
         font-size: 12px;
     }
 
     .btn-lg {
         height: 36px;
-        padding: 0 14px;
+        padding: 0 16px;
         font-size: 13px;
     }
 
@@ -315,7 +328,10 @@ html[data-theme="light"] {
         background: transparent;
         color: var(--muted);
         cursor: pointer;
-        transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+        transition:
+            background 0.16s ease,
+            color 0.16s ease,
+            border-color 0.16s ease;
     }
 
     .icon-btn:hover {
@@ -338,10 +354,10 @@ html[data-theme="light"] {
     .chip {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 4px;
         flex: none;
         height: 20px;
-        padding: 0 7px;
+        padding: 0 8px;
         border: 1px solid transparent;
         border-radius: var(--radius-control);
         font-size: 11px;
@@ -385,7 +401,7 @@ html[data-theme="light"] {
 
     .field-label {
         display: block;
-        margin-bottom: 5px;
+        margin-bottom: 8px;
         color: var(--muted);
         font-size: 10.5px;
         font-weight: 650;
@@ -397,7 +413,7 @@ html[data-theme="light"] {
         display: block;
         width: 100%;
         height: 30px;
-        padding: 0 9px;
+        padding: 0 8px;
         border: 1px solid var(--line);
         border-radius: var(--radius-control);
         background: var(--field);
@@ -405,7 +421,9 @@ html[data-theme="light"] {
         font: inherit;
         font-size: 13px;
         line-height: 1.4;
-        transition: border-color 0.16s ease, box-shadow 0.16s ease;
+        transition:
+            border-color 0.16s ease,
+            box-shadow 0.16s ease;
     }
 
     .field-input::placeholder {
@@ -433,7 +451,7 @@ html[data-theme="light"] {
 
     textarea.field-input {
         height: auto;
-        padding: 7px 9px;
+        padding: 8px;
         resize: vertical;
     }
 
@@ -452,8 +470,8 @@ html[data-theme="light"] {
     .tabs {
         display: flex;
         align-items: stretch;
-        gap: 2px;
-        height: 38px;
+        gap: 4px;
+        height: 40px;
         border-bottom: 1px solid var(--line);
         overflow-x: auto;
         scrollbar-width: none;
@@ -467,9 +485,9 @@ html[data-theme="light"] {
         position: relative;
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
         height: 100%;
-        padding: 0 10px;
+        padding: 0 12px;
         flex: none;
         border: 0;
         background: transparent;
@@ -522,14 +540,65 @@ html[data-theme="light"] {
 
     .page-wrap {
         width: 100%;
-        padding: 20px 24px 26px;
+        padding: var(--page-pad-y) var(--page-pad-x) var(--page-pad-bottom);
+    }
+
+    .page-shell {
+        display: flex;
+        flex-direction: column;
+        gap: var(--page-gap);
+        width: 100%;
+        max-width: var(--page-max-width, 1200px);
+        margin: 0 auto;
+        padding: var(--page-pad-y) var(--page-pad-x) var(--page-pad-bottom);
+    }
+
+    .page-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+    }
+
+    .page-head h1 {
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+        line-height: 1.2;
+    }
+
+    .page-sub {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin: 4px 0 0;
+        color: var(--muted);
+        font-size: 11.5px;
+    }
+
+    .page-actions {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
     }
 
     @media (max-width: 767px) {
+        .page-shell {
+            --page-gap: 12px;
+            padding: 16px 12px 24px;
+        }
+
+        .page-head {
+            gap: 12px;
+        }
+
         .btn,
         .btn-lg {
             height: 40px;
-            padding: 0 14px;
+            padding: 0 16px;
         }
 
         .btn-sm {
@@ -547,11 +616,20 @@ html[data-theme="light"] {
         }
 
         .tabs {
-            height: 42px;
+            height: 44px;
+        }
+
+        .tab {
+            gap: 4px;
+            padding: 0 8px;
+        }
+
+        .tab .icon {
+            display: none;
         }
 
         .page-wrap {
-            padding: 14px 12px 22px;
+            padding: 16px 12px 24px;
         }
     }
 }
