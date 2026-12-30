@@ -103,7 +103,7 @@ const publicConfig = {
         },
         cooldownMinutes: 30,
     },
-    policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false } },
+    policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: false } },
     hygiene: {
         enabled: false,
         pruneDanglingImages: true,
@@ -115,6 +115,7 @@ const publicConfig = {
     logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
     selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
+    autoSleep: { enabled: false, idleMinutes: 60 },
 };
 
 beforeEach(() => {

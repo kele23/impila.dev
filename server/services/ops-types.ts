@@ -58,6 +58,8 @@ export interface StackOpsPolicy {
     preBackup: boolean;
     rollback: boolean;
     heal: boolean;
+    /** Opt this stack into Ops auto-sleep when the global auto-sleep gate is enabled. */
+    autoSleep: boolean;
 }
 
 export interface OpsHygieneConfig {
@@ -91,6 +93,13 @@ export interface OpsSelfUpdateConfig {
     checkIntervalMinutes: number;
 }
 
+export interface OpsAutoSleepConfig {
+    /** Global gate; off by default. Per-stack policies also need autoSleep enabled. */
+    enabled: boolean;
+    /** Continuous idle time before an opted-in stack is stopped. */
+    idleMinutes: number;
+}
+
 /**
  * Admission thresholds for opt-in gateway placement. Placement is disabled
  * unless explicitly enabled; a candidate node must satisfy every threshold.
@@ -119,6 +128,7 @@ export interface OpsConfig {
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
+    autoSleep: OpsAutoSleepConfig;
 }
 
 export interface OpsWebhookPublic {
@@ -161,6 +171,7 @@ export interface OpsConfigPublic {
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
+    autoSleep: OpsAutoSleepConfig;
 }
 
 export type OpsLogRotationStackState = "compliant" | "pending" | "unsupported" | "skipped" | "error";

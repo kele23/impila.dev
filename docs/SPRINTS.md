@@ -872,6 +872,29 @@ Branch `feat/log-rotation`.
       locks/failure isolation, disable cleanup, snapshots/moves/file visibility, WS/MCP/UI
       helpers and i18n; docs updated (BACKUP, PLAN, SPRINTS, MCP, README).
 
+## Ops auto-sleep of idle stacks (2026-12-30)
+
+Branch `feat/auto-sleep`.
+- [x] Opt-in `autoSleep` Ops config (`enabled: false`, `idleMinutes` 5..10080 default 60),
+      strict validation/round-trip via `getOpsConfig`/`setOpsConfig` and MCP
+      `ops_config_get`/`ops_config_set`; per-stack `autoSleep` opt-in in `StackOpsPolicy`
+      (default false, independent of update mode).
+- [x] 5-minute scheduler sampling with its own in-flight guard; idle detection from
+      `docker stats` (>=1 % CPU, >=1 MiB network I/O delta per sample), active gateway
+      requests/streams and request counter growth; missing/failed stats, gateway signals or
+      target discovery fail closed; first sample and >10 min gaps restart the window.
+- [x] Stops eligible stacks with compose `stop` under the stack lock and placement lock
+      namespace; skips stopped, unmanaged, missing, operation/terminal/lock-busy and active
+      gateway traffic stacks; isolated failures; one `auto-sleep` ops run per action (success
+      or failure) and a deduplicated `auto-sleep-failed` alert; no wake proxy (manual start).
+- [x] Ops Auto-sleep tab, stack policy checkbox, activity label and en.json keys; docs
+      updated (BACKUP, PLAN, SPRINTS, README).
+- [x] Tests: parser, idle/activity/gateway resets, fail-closed signals, continuous window,
+      gaps/restart, eligibility/skips, success/failure audit/alert/dedupe, config
+      validation/round-trip, scheduler cadence/in-flight, disabled-gate reset through the
+      scheduler and config save, pre-stop operation/terminal re-check and collision skip,
+      legacy policy writes preserving autoSleep, client config and policy helpers.
+
 ## Open follow-ups (as of 2026-12-30)
 
 - [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
@@ -886,7 +909,7 @@ Branch `feat/log-rotation`.
       subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
       pending.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
-- [ ] Ops: automatic placement thresholds and auto-sleep.
+- [ ] Ops: scheduled automatic placement (placement thresholds and auto-sleep are implemented).
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in
       docs/HARDENING.md.
 - [ ] Rebranding: outlined wordmark.

@@ -82,7 +82,7 @@ function makeConfig(policy: Partial<StackOpsPolicy> = {}, overrides: Partial<Ops
             cooldownMinutes: 30,
         },
         policies: {
-            app: { mode: "notify", preBackup: false, rollback: false, heal: false, ...policy },
+            app: { mode: "notify", preBackup: false, rollback: false, heal: false, autoSleep: false, ...policy },
         },
         hygiene: {
             enabled: false,
@@ -103,6 +103,7 @@ function makeConfig(policy: Partial<StackOpsPolicy> = {}, overrides: Partial<Ops
             maxStacks: 50,
             maxRunningStacks: 25,
         },
+        autoSleep: { enabled: false, idleMinutes: 60 },
     };
     return { ...base, ...overrides };
 }
@@ -333,10 +334,10 @@ describe("runOpsPolicyTick update detection and notify", () => {
                 {},
                 {
                     policies: {
-                        unmanaged: { mode: "notify", preBackup: false, rollback: false, heal: false },
-                        busy: { mode: "notify", preBackup: false, rollback: false, heal: false },
-                        off: { mode: "off", preBackup: false, rollback: false, heal: true },
-                        missing: { mode: "notify", preBackup: false, rollback: false, heal: false },
+                        unmanaged: { mode: "notify", preBackup: false, rollback: false, heal: false, autoSleep: false },
+                        busy: { mode: "notify", preBackup: false, rollback: false, heal: false, autoSleep: false },
+                        off: { mode: "off", preBackup: false, rollback: false, heal: true, autoSleep: false },
+                        missing: { mode: "notify", preBackup: false, rollback: false, heal: false, autoSleep: false },
                     },
                 },
             ),

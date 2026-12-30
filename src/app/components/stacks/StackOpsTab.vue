@@ -50,9 +50,16 @@
                             <input v-model="draft.heal" type="checkbox" :disabled="busy" data-cy="stack-policy-heal" />
                             <span>{{ t("ops.policies.heal") }}</span>
                         </label>
+                        <label class="so-check" :title="t('ops.policies.autoSleepHint')">
+                            <input v-model="draft.autoSleep" type="checkbox" :disabled="busy" data-cy="stack-policy-autosleep" />
+                            <span>{{ t("ops.policies.autoSleep") }}</span>
+                        </label>
                     </div>
                 </div>
                 <p class="so-hint">{{ t("ops.policies.modeHint") }}</p>
+                <p v-if="draft.autoSleep && config && !config.autoSleep.enabled" class="so-hint" data-cy="stack-policy-autosleep-off">
+                    {{ t("ops.policies.autoSleepGlobalOff") }}
+                </p>
                 <p v-if="policyError" class="so-error" role="alert" data-cy="stack-policy-action-error">
                     <Icon name="alert" :size="14" />
                     <span class="so-error-text">{{ policyError }}</span>

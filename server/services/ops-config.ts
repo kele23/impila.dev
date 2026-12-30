@@ -23,12 +23,20 @@ import {
     isValidLogRotationMaxFiles,
     normalizeLogRotationMaxSize,
 } from "../../common/log-rotation";
+import {
+    OPS_AUTO_SLEEP_DEFAULT_IDLE_MINUTES,
+    OPS_AUTO_SLEEP_MAX_IDLE_MINUTES,
+    OPS_AUTO_SLEEP_MIN_IDLE_MINUTES,
+    isValidAutoSleepIdleMinutes,
+} from "../../common/ops-auto-sleep";
 import type { AlertChannelService, StoredAlertChannel } from "./alert-channel-store";
 import { setActiveLogRotationConfig } from "./log-rotation-override";
+import { resetAutoSleepState } from "./ops-auto-sleep-state";
 import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
 import { SNAPSHOT_STACK_NAME_RE } from "./snapshot-types";
 import type {
     OpsAlertThresholds,
+    OpsAutoSleepConfig,
     OpsConfig,
     OpsConfigPublic,
     OpsEmailConfig,
@@ -109,15 +117,25 @@ export function defaultOpsConfig(): OpsConfig {
             maxStacks: 50,
             maxRunningStacks: 25,
         },
+        autoSleep: {
+            enabled: false,
+            idleMinutes: OPS_AUTO_SLEEP_DEFAULT_IDLE_MINUTES,
+        },
     };
 }
 
 function defaultStackPolicy(): StackOpsPolicy {
-    return { mode: "notify", preBackup: true, rollback: true, heal: false };
+    return { mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: false };
 }
 
 function clonePolicy(policy: StackOpsPolicy): StackOpsPolicy {
-    return { mode: policy.mode, preBackup: policy.preBackup, rollback: policy.rollback, heal: policy.heal };
+    return {
+        mode: policy.mode,
+        preBackup: policy.preBackup,
+        rollback: policy.rollback,
+        heal: policy.heal,
+        autoSleep: policy.autoSleep,
+    };
 }
 
 function cloneConfig(config: OpsConfig): OpsConfig {
@@ -139,6 +157,7 @@ function cloneConfig(config: OpsConfig): OpsConfig {
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
         placement: { ...config.placement },
+        autoSleep: { ...config.autoSleep },
     };
 }
 
@@ -175,6 +194,7 @@ function toPublicConfig(config: OpsConfig): OpsConfigPublic {
         updates: clone.updates,
         selfUpdate: clone.selfUpdate,
         placement: clone.placement,
+        autoSleep: clone.autoSleep,
     };
 }
 
@@ -214,6 +234,9 @@ function normalizePolicy(raw: unknown): StackOpsPolicy | null {
     }
     if (typeof raw.heal === "boolean") {
         policy.heal = raw.heal;
+    }
+    if (typeof raw.autoSleep === "boolean") {
+        policy.autoSleep = raw.autoSleep;
     }
     return policy;
 }
@@ -358,6 +381,16 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
             target.maxRunningStacks = placement.maxRunningStacks;
         }
     }
+    if (isPlainObject(raw.autoSleep)) {
+        const autoSleep = raw.autoSleep;
+        const target = config.autoSleep;
+        if (typeof autoSleep.enabled === "boolean") {
+            target.enabled = autoSleep.enabled;
+        }
+        if (isValidAutoSleepIdleMinutes(autoSleep.idleMinutes)) {
+            target.idleMinutes = autoSleep.idleMinutes;
+        }
+    }
     return config;
 }
 
@@ -467,6 +500,7 @@ function storedSettingsPayload(config: OpsConfig, legacyWebhookSecret: string): 
         updates: clone.updates,
         selfUpdate: clone.selfUpdate,
         placement: clone.placement,
+        autoSleep: clone.autoSleep,
     };
 }
 
@@ -786,9 +820,9 @@ function applyEmailInput(target: OpsEmailConfig, raw: unknown): void {
     }
 }
 
-function validatePolicy(value: unknown, field: string): StackOpsPolicy {
+function validatePolicy(value: unknown, field: string, previousAutoSleep: boolean): StackOpsPolicy {
     const raw = requireObject(value, field);
-    rejectUnknownKeys(raw, ["mode", "preBackup", "rollback", "heal"], field);
+    rejectUnknownKeys(raw, ["mode", "preBackup", "rollback", "heal", "autoSleep"], field);
     if (raw.mode === undefined) {
         throw new ValidationError(field + ".mode is required");
     }
@@ -804,11 +838,15 @@ function validatePolicy(value: unknown, field: string): StackOpsPolicy {
     if (raw.heal === undefined) {
         throw new ValidationError(field + ".heal is required");
     }
+    // Older clients and MCP payloads omit autoSleep: keep the stored opt-in
+    // instead of silently clearing it; an explicit false still disables it.
+    const autoSleep = raw.autoSleep === undefined ? previousAutoSleep : requireBoolean(raw.autoSleep, field + ".autoSleep");
     return {
         mode: raw.mode as OpsPolicyMode,
         preBackup: requireBoolean(raw.preBackup, field + ".preBackup"),
         rollback: requireBoolean(raw.rollback, field + ".rollback"),
         heal: requireBoolean(raw.heal, field + ".heal"),
+        autoSleep,
     };
 }
 
@@ -994,6 +1032,30 @@ function applyPlacementInput(target: OpsConfig, raw: unknown): void {
     }
 }
 
+function applyAutoSleepInput(target: OpsConfig, raw: unknown): void {
+    const autoSleep = requireObject(raw, "autoSleep");
+    rejectUnknownKeys(autoSleep, ["enabled", "idleMinutes"], "autoSleep");
+    const config: OpsAutoSleepConfig = target.autoSleep;
+    if (autoSleep.enabled !== undefined) {
+        config.enabled = requireBoolean(autoSleep.enabled, "autoSleep.enabled");
+    }
+    if (autoSleep.idleMinutes !== undefined) {
+        if (!isValidAutoSleepIdleMinutes(autoSleep.idleMinutes)) {
+            if (!isFiniteNumber(autoSleep.idleMinutes)) {
+                throw new ValidationError("autoSleep.idleMinutes must be a number");
+            }
+            if (!Number.isInteger(autoSleep.idleMinutes)) {
+                throw new ValidationError("autoSleep.idleMinutes must be an integer");
+            }
+            if (autoSleep.idleMinutes < OPS_AUTO_SLEEP_MIN_IDLE_MINUTES) {
+                throw new ValidationError("autoSleep.idleMinutes must be at least " + OPS_AUTO_SLEEP_MIN_IDLE_MINUTES);
+            }
+            throw new ValidationError("autoSleep.idleMinutes must be at most " + OPS_AUTO_SLEEP_MAX_IDLE_MINUTES);
+        }
+        config.idleMinutes = autoSleep.idleMinutes;
+    }
+}
+
 /**
  * Persist non-secret channel config and encrypted secrets when the input
  * touched them. Omitted secret fields preserve the stored secret; an empty
@@ -1059,19 +1121,20 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     if (!isPlainObject(input)) {
         throw new ValidationError("Ops config must be an object");
     }
-    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "logRotation", "updates", "selfUpdate", "placement"], "config");
+    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "logRotation", "updates", "selfUpdate", "placement", "autoSleep"], "config");
     const next = cloneConfig(await getOpsConfig(runtime));
     if (input.alerts !== undefined) {
         applyAlertsInput(next, input.alerts);
     }
     if (input.policies !== undefined) {
         const rawPolicies = requireObject(input.policies, "policies");
+        const previousPolicies = next.policies;
         const policies: Record<string, StackOpsPolicy> = {};
         for (const [stackName, rawPolicy] of Object.entries(rawPolicies)) {
             if (!SNAPSHOT_STACK_NAME_RE.test(stackName)) {
                 throw new ValidationError("Invalid stack name in policies: " + stackName);
             }
-            policies[stackName] = validatePolicy(rawPolicy, "policies." + stackName);
+            policies[stackName] = validatePolicy(rawPolicy, "policies." + stackName, previousPolicies[stackName]?.autoSleep === true);
         }
         next.policies = policies;
     }
@@ -1089,6 +1152,14 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     if (input.placement !== undefined) {
         applyPlacementInput(next, input.placement);
+    }
+    if (input.autoSleep !== undefined) {
+        applyAutoSleepInput(next, input.autoSleep);
+    }
+    // Disabling auto-sleep clears tracked idle windows immediately; re-enabling
+    // starts every stack from a fresh observation window.
+    if (!next.autoSleep.enabled) {
+        resetAutoSleepState(runtime);
     }
     const rawAlerts = isPlainObject(input.alerts) ? input.alerts : null;
     const channels = alertChannelService(runtime);

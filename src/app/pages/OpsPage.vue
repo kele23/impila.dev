@@ -118,6 +118,13 @@
                             :preselected-stack="focusStack"
                             @saved="onConfigSaved"
                         />
+                        <OpsAutoSleepSection
+                            v-else-if="activeTab === 'autoSleep'"
+                            :config="config"
+                            :disabled="offline"
+                            :endpoint="selectedEndpoint"
+                            @saved="onConfigSaved"
+                        />
                     </template>
                     <section v-else class="ops-card card">
                         <div class="ops-loading" role="status">
@@ -167,6 +174,7 @@ import BaseTabs from "../components/ui/BaseTabs.vue";
 import Icon from "../components/ui/Icon.vue";
 import OpsActivitySection from "../components/ops/OpsActivitySection.vue";
 import OpsAlertsSection from "../components/ops/OpsAlertsSection.vue";
+import OpsAutoSleepSection from "../components/ops/OpsAutoSleepSection.vue";
 import OpsHygieneSection from "../components/ops/OpsHygieneSection.vue";
 import OpsInventorySection from "../components/ops/OpsInventorySection.vue";
 import OpsMachineStrip from "../components/ops/OpsMachineStrip.vue";
@@ -187,10 +195,10 @@ const { t } = useI18n();
 const route = useRoute();
 const router = useRouter();
 
-type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity" | "selfUpdate" | "placement";
+type OpsTab = "alerts" | "policies" | "hygiene" | "inventory" | "ports" | "activity" | "selfUpdate" | "placement" | "autoSleep";
 
 /** Tabs that edit node-local Ops settings and therefore need getOpsConfig. */
-const CONFIG_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "selfUpdate", "placement"]);
+const CONFIG_TABS: ReadonlySet<OpsTab> = new Set(["alerts", "policies", "hygiene", "selfUpdate", "placement", "autoSleep"]);
 
 function isOpsTabValue(value: unknown): value is OpsTab {
     return (
@@ -201,7 +209,8 @@ function isOpsTabValue(value: unknown): value is OpsTab {
         value === "ports" ||
         value === "activity" ||
         value === "selfUpdate" ||
-        value === "placement"
+        value === "placement" ||
+        value === "autoSleep"
     );
 }
 
@@ -286,6 +295,7 @@ const tabs = computed<TabItem[]>(() => [
     { key: "hygiene", label: t("ops.tabs.hygiene"), icon: "boxes" },
     { key: "selfUpdate", label: t("ops.tabs.selfUpdate"), icon: "download" },
     { key: "placement", label: t("ops.tabs.placement"), icon: "nodes" },
+    { key: "autoSleep", label: t("ops.tabs.autoSleep"), icon: "moon" },
     { key: "activity", label: t("ops.tabs.activity"), icon: "activity" },
 ]);
 

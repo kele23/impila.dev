@@ -61,6 +61,7 @@ function makeConfig(hygiene: Partial<OpsHygieneConfig> = {}): OpsConfig {
             maxStacks: 50,
             maxRunningStacks: 25,
         },
+        autoSleep: { enabled: false, idleMinutes: 60 },
     };
 }
 

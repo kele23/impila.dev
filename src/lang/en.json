@@ -2004,7 +2004,8 @@
             "ports": "Ports",
             "activity": "Activity",
             "selfUpdate": "Self-update",
-            "placement": "Placement"
+            "placement": "Placement",
+            "autoSleep": "Auto-sleep"
         },
         "kinds": {
             "backup-failed": "Backup failed",
@@ -2035,7 +2036,9 @@
             "placement-refused": "Placement refused",
             "placement-failed": "Placement failed",
             "gateway-move-refused": "Gateway-aware move refused",
-            "gateway-move-failed": "Gateway-aware move failed"
+            "gateway-move-failed": "Gateway-aware move failed",
+            "auto-sleep": "Auto-sleep",
+            "auto-sleep-failed": "Auto-sleep failed"
         },
         "errors": {
             "failed": "The ops request failed.",
@@ -2199,6 +2202,9 @@
             "rollbackHint": "Rollback on failure: restore the pre-update snapshot when the updated stack fails to start.",
             "heal": "Auto-heal",
             "healHint": "Auto-heal: recreate unhealthy containers when policy checks run.",
+            "autoSleep": "Auto-sleep when idle",
+            "autoSleepHint": "Auto-sleep when idle: stop this stack after the configured continuous idle time. It stays stopped until started manually or deployed.",
+            "autoSleepGlobalOff": "Auto-sleep is currently disabled in the global Auto-sleep settings; this opt-in takes effect when an admin enables it.",
             "add": "Add policy",
             "remove": "Remove",
             "removeLabel": "Remove policy for {stack}",
@@ -2616,6 +2622,23 @@
                 "executeFailed": "Placement failed.",
                 "busy": "Another placement is already in progress for this stack."
             }
+        },
+        "autoSleep": {
+            "title": "Auto-sleep idle stacks",
+            "description": "Stop opted-in stacks after a continuous idle period to free CPU and memory.",
+            "enabled": "Enable automatic sleep",
+            "enabledHint": "Off by default. When enabled, only stacks that opt in from their Ops policy are stopped.",
+            "idleTitle": "Idle window",
+            "idleMinutes": "Idle time before sleeping (minutes)",
+            "idleMinutesHint": "Continuous idle time required before a stack is stopped. Between 5 and 10080 minutes (7 days).",
+            "idleInvalid": "Enter a whole number of minutes from 5 to 10080.",
+            "fixErrors": "Enter a whole number of minutes from {min} to {max}.",
+            "activityNote": "Activity is sampled every 5 minutes. A stack counts as active when any container uses 1% CPU or more, moves 1 MiB or more of network traffic in a sample window, has an active compose operation or terminal, or (on gateway-routed stacks) serves gateway requests or streams. Missing or failed stats never sleep a stack; a late or missed sample restarts the idle window.",
+            "perStackNote": "Auto-sleep is opt-in per stack: enable it in the stack workspace's Ops tab or in the Policies overview. A stack policy with auto-sleep enabled is evaluated even when its update mode is Off.",
+            "wakeNote": "Sleeping stops the stack without removing it. There is no wake-on-request: start or deploy the stack manually to wake it. Gateway routes to a sleeping stack return errors until it is started again.",
+            "limitsNote": "Stacks with an active compose operation, terminal, update/heal run, snapshot, move, drain, placement or log-rotation apply are skipped, as are stacks already stopped. Sleep is recorded once per action in Ops activity; a failed stop raises a deduplicated auto-sleep-failed alert. Idle tracking is in memory and restarts after Impila restarts.",
+            "save": "Save auto-sleep settings",
+            "saved": "Auto-sleep settings saved."
         }
     },
     "sessions": {

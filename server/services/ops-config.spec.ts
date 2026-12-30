@@ -8,6 +8,7 @@ import type { Runtime } from "../runtime";
 import { AlertChannelService, alertChannelKeyFilePath } from "./alert-channel-store";
 import { SettingsService } from "./settings";
 import { defaultOpsConfig, getOpsConfig, getOpsConfigPublic, setOpsConfig } from "./ops-config";
+import { autoSleepStatesFor } from "./ops-auto-sleep-state";
 import type { OpsConfigPublic } from "./ops-types";
 
 const tempDirs: string[] = [];
@@ -73,7 +74,7 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
             },
             cooldownMinutes: 15,
         },
-        policies: { demo: { mode: "update", preBackup: true, rollback: true, heal: true } },
+        policies: { demo: { mode: "update", preBackup: true, rollback: true, heal: true, autoSleep: true } },
         hygiene: {
             enabled: true,
             pruneDanglingImages: false,
@@ -93,6 +94,7 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
             maxStacks: 30,
             maxRunningStacks: 12,
         },
+        autoSleep: { enabled: true, idleMinutes: 120 },
     };
 }
 
@@ -128,10 +130,43 @@ function inputWithoutSecret() {
         updates: full.updates,
         selfUpdate: full.selfUpdate,
         placement: full.placement,
+        autoSleep: full.autoSleep,
     };
 }
 
 describe("ops config", () => {
+    it("clears tracked auto-sleep windows when auto-sleep is disabled", async () => {
+        const { runtime } = makeRuntime();
+        await setOpsConfig(runtime, { autoSleep: { enabled: true, idleMinutes: 60 } });
+        autoSleepStatesFor(runtime).set("app", {
+            lastActivityAt: 1,
+            lastSampleAt: 1,
+            containerNet: new Map([["web-1", 5]]),
+            gatewayRequests: 4,
+        });
+        await setOpsConfig(runtime, { autoSleep: { enabled: false } });
+        expect(autoSleepStatesFor(runtime).size).toBe(0);
+    });
+
+    it("preserves a stored autoSleep opt-in when a policy payload omits the field", async () => {
+        const { runtime } = makeRuntime();
+        await setOpsConfig(runtime, {
+            policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: true } },
+        });
+        const legacy = await setOpsConfig(runtime, {
+            policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false } },
+        });
+        expect(legacy.policies.demo.autoSleep).toBe(true);
+        const cleared = await setOpsConfig(runtime, {
+            policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: false } },
+        });
+        expect(cleared.policies.demo.autoSleep).toBe(false);
+        const fresh = await setOpsConfig(runtime, {
+            policies: { other: { mode: "notify", preBackup: true, rollback: true, heal: false } },
+        });
+        expect(fresh.policies.other.autoSleep).toBe(false);
+    });
+
     it("returns documented defaults and deep-merges partial stored values", async () => {
         const { runtime, settings } = makeRuntime();
         expect(defaultOpsConfig()).toEqual({
@@ -179,6 +214,7 @@ describe("ops config", () => {
                 maxStacks: 50,
                 maxRunningStacks: 25,
             },
+            autoSleep: { enabled: false, idleMinutes: 60 },
         });
         expect(await getOpsConfig(runtime)).toEqual(defaultOpsConfig());
 
@@ -203,7 +239,7 @@ describe("ops config", () => {
         });
         expect(config.alerts.cooldownMinutes).toBe(5);
         expect(config.alerts.webhook).toEqual({ enabled: false, url: "", secret: "" });
-        expect(config.policies.demo).toEqual({ mode: "notify", preBackup: false, rollback: true, heal: true });
+        expect(config.policies.demo).toEqual({ mode: "notify", preBackup: false, rollback: true, heal: true, autoSleep: false });
         expect(config.hygiene).toEqual({
             enabled: true,
             pruneDanglingImages: true,
@@ -222,6 +258,7 @@ describe("ops config", () => {
             maxStacks: 50,
             maxRunningStacks: 25,
         });
+        expect(config.autoSleep).toEqual({ enabled: false, idleMinutes: 60 });
     });
 
     it("falls back to defaults for corrupt stored values", async () => {
@@ -242,19 +279,21 @@ describe("ops config", () => {
                 updates: { checkIntervalMinutes: 0, verifyDelaySeconds: -1, healCooldownMinutes: "x" },
                 selfUpdate: { enabled: "yes", autoApply: 1, checkIntervalMinutes: 0 },
                 placement: { maxStacks: 2_000_000, maxRunningStacks: 2_000_000 },
+                autoSleep: { enabled: "yes", idleMinutes: 2 },
             },
             "ops",
         );
         const config = await getOpsConfig(runtime);
         expect(config.alerts.cooldownMinutes).toBe(360);
         expect(config.policies["bad name"]).toBeUndefined();
-        expect(config.policies.demo).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
+        expect(config.policies.demo).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: false });
         expect(config.hygiene.minFreePercent).toBe(15);
         expect(config.logRotation).toEqual({ enabled: false, maxSize: "10m", maxFiles: 3 });
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 });
         expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 });
         expect(config.placement.maxStacks).toBe(50);
         expect(config.placement.maxRunningStacks).toBe(25);
+        expect(config.autoSleep).toEqual({ enabled: false, idleMinutes: 60 });
 
         await settings.set("ops", { placement: { maxStacks: 1_000_000, maxRunningStacks: 1_000_000 } }, "ops");
         const capped = await getOpsConfig(runtime);
@@ -274,6 +313,7 @@ describe("ops config", () => {
         expect(saved.updates).toEqual(input.updates);
         expect(saved.selfUpdate).toEqual(input.selfUpdate);
         expect(saved.placement).toEqual(input.placement);
+        expect(saved.autoSleep).toEqual(input.autoSleep);
         expect("secret" in saved.alerts.webhook).toBe(false);
         expect(JSON.stringify(saved)).not.toContain("super-secret");
 
@@ -588,6 +628,10 @@ describe("ops config", () => {
                 input: { policies: { demo: { mode: "off", preBackup: "yes", rollback: true, heal: false } } },
                 error: /preBackup must be a boolean/,
             },
+            {
+                input: { policies: { demo: { mode: "off", preBackup: true, rollback: true, heal: false, autoSleep: "yes" } } },
+                error: /autoSleep must be a boolean/,
+            },
             { input: { hygiene: { minFreePercent: 101 } }, error: /at most 100/ },
             { input: { hygiene: { intervalHours: 0 } }, error: /greater than 0/ },
             { input: { hygiene: { pruneBuildCache: "no" } }, error: /must be a boolean/ },
@@ -621,6 +665,13 @@ describe("ops config", () => {
             { input: { placement: { maxStacks: 2.5 } }, error: /must be an integer/ },
             { input: { placement: { maxRunningStacks: -1 } }, error: /at least 0/ },
             { input: { placement: { extra: true } }, error: /Unknown placement field/ },
+            { input: { autoSleep: "bad" }, error: /autoSleep must be an object/ },
+            { input: { autoSleep: { enabled: "yes" } }, error: /autoSleep\.enabled must be a boolean/ },
+            { input: { autoSleep: { idleMinutes: 4 } }, error: /at least 5/ },
+            { input: { autoSleep: { idleMinutes: 10081 } }, error: /at most 10080/ },
+            { input: { autoSleep: { idleMinutes: 30.5 } }, error: /must be an integer/ },
+            { input: { autoSleep: { idleMinutes: "60" } }, error: /must be a number/ },
+            { input: { autoSleep: { extra: true } }, error: /Unknown autoSleep field/ },
         ];
         for (const testCase of invalidInputs) {
             await expect(setOpsConfig(runtime, testCase.input), JSON.stringify(testCase.input)).rejects.toThrow(testCase.error);

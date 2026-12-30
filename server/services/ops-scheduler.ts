@@ -1,6 +1,8 @@
 import { log } from "../log";
 import type { Runtime } from "../runtime";
+import { OPS_AUTO_SLEEP_SAMPLE_INTERVAL_MS } from "../../common/ops-auto-sleep";
 import { runOpsAlertEvaluation } from "./ops-alerts";
+import { runOpsAutoSleep } from "./ops-auto-sleep";
 import { getOpsConfig } from "./ops-config";
 import { runOpsHygiene } from "./ops-hygiene";
 import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
@@ -18,9 +20,11 @@ function messageOf(error: unknown): string {
 /**
  * Periodic ops scheduler: evaluates alerts every 5 minutes (immediately on the
  * first tick), runs update/heal policies and resource hygiene on their own
- * intervals. The three subsystems have independent in-flight guards so a long
- * policy run never delays alert evaluation or hygiene. Manual runs are invoked
- * directly by the WS/MCP handlers and bypass these timers.
+ * intervals, syncs log rotation overrides and samples idle stacks for auto-sleep
+ * (a disabled auto-sleep gate only clears tracked idle state). Each subsystem
+ * has an independent in-flight guard so a long policy run never delays alert
+ * evaluation, hygiene or auto-sleep. Manual runs are invoked directly by the
+ * WS/MCP handlers and bypass these timers.
  */
 export class OpsScheduler {
     private interval?: ReturnType<typeof setInterval>;
@@ -30,12 +34,14 @@ export class OpsScheduler {
     private hygieneInFlight = false;
     private selfUpdateInFlight = false;
     private logRotationInFlight = false;
+    private autoSleepInFlight = false;
     // Timestamp 0 means "due on the first tick".
     private lastAlertsAt = 0;
     private lastPolicyAt = 0;
     private lastHygieneAt = 0;
     private lastSelfUpdateAt = 0;
     private lastLogRotationAt = 0;
+    private lastAutoSleepAt = 0;
 
     constructor(private runtime: Runtime) {}
 
@@ -49,14 +55,15 @@ export class OpsScheduler {
         this.lastHygieneAt = 0;
         this.lastSelfUpdateAt = 0;
         this.lastLogRotationAt = 0;
+        this.lastAutoSleepAt = 0;
         this.interval = setInterval(() => {
             void this.tick().catch((error) => {
                 log.error("ops-scheduler", error);
             });
         }, TICK_INTERVAL_MS);
         this.interval.unref?.();
-        // Run the first tick right away; alerts, policies and hygiene all run
-        // once at startup and then follow their own intervals.
+        // Run the first tick right away; alerts, policies, hygiene and auto-sleep
+        // all run once at startup and then follow their own intervals.
         void this.tick().catch((error) => {
             log.error("ops-scheduler", error);
         });
@@ -123,6 +130,14 @@ export class OpsScheduler {
                 this.logRotationInFlight = true;
                 pending.push(this.runLogRotationSync(config));
             }
+            if (
+                !this.autoSleepInFlight &&
+                (this.lastAutoSleepAt === 0 || nowMs - this.lastAutoSleepAt >= OPS_AUTO_SLEEP_SAMPLE_INTERVAL_MS)
+            ) {
+                this.lastAutoSleepAt = nowMs;
+                this.autoSleepInFlight = true;
+                pending.push(this.runAutoSleep(now));
+            }
         }
         await Promise.all(pending);
     }
@@ -174,6 +189,16 @@ export class OpsScheduler {
             log.error("ops-scheduler", "Log rotation override sync failed: " + messageOf(error));
         } finally {
             this.logRotationInFlight = false;
+        }
+    }
+
+    private async runAutoSleep(now: Date): Promise<void> {
+        try {
+            await runOpsAutoSleep(this.runtime, now);
+        } catch (error) {
+            log.error("ops-scheduler", "Auto-sleep tick failed: " + messageOf(error));
+        } finally {
+            this.autoSleepInFlight = false;
         }
     }
 }

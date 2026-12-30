@@ -399,6 +399,20 @@ export function gatewayRouteFromRow(row: GatewayRouteRow): GatewayRoute {
     };
 }
 
+/** Traffic facts for one stack's enabled gateway routes, used by Ops auto-sleep. */
+export interface GatewayStackTraffic {
+    /** True when the stack has at least one enabled stack route on this node. */
+    routed: boolean;
+    routes: string[];
+    activeRequests: number;
+    activeStreams: number;
+    /** Sum of Caddy request counters for the stack's upstreams, or null when unavailable. */
+    requests: number | null;
+    /** False when any traffic signal could not be read (auto-sleep must fail closed). */
+    available: boolean;
+    reason: string | null;
+}
+
 /** Collect every host TCP port in use by stacks other than the managed gateway. */
 export function hostPortsFromInventory(snapshot: PortInventorySnapshot, excludeStack?: string): Set<number> {
     const ports = new Set<number>();
@@ -2454,6 +2468,117 @@ export class GatewayService {
     }
 
     /** Live status for one stack: services, routes, targets, health and gateway state. */
+    /**
+     * Read-only traffic snapshot for one stack's enabled gateway routes:
+     * active in-flight requests, active downstream streams and cumulative
+     * upstream request counters. Any missing signal marks the snapshot
+     * unavailable so callers can fail closed instead of guessing idle.
+     */
+    async getStackTraffic(stackName: string): Promise<GatewayStackTraffic> {
+        const routes = this.loadRoutes().filter((route) => route.kind === "stack" && route.stack === stackName && route.enabled);
+        const routeIds = routes.map((route) => route.id);
+        if (routes.length === 0) {
+            return {
+                routed: false,
+                routes: [],
+                activeRequests: 0,
+                activeStreams: 0,
+                requests: 0,
+                available: true,
+                reason: null,
+            };
+        }
+        const reasons: string[] = [];
+
+        let activeRequests = 0;
+        if (typeof this.runtime.queryInflight === "function") {
+            try {
+                const counts = await this.runtime.queryInflight();
+                if (counts) {
+                    for (const id of routeIds) {
+                        const raw = counts.get(id);
+                        if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+                            activeRequests += Math.trunc(raw);
+                        }
+                    }
+                } else {
+                    reasons.push("in-flight request counts are unavailable");
+                }
+            } catch (error) {
+                reasons.push("in-flight request counts are unavailable: " + messageOf(error));
+            }
+        } else {
+            reasons.push("in-flight request counts are unavailable");
+        }
+
+        let activeStreams = 0;
+        try {
+            const status = await this.runtime.queryDataPlaneStatus();
+            if (status) {
+                const byId = new Map(status.routes.map((entry) => [entry.id, entry.activeStreams]));
+                for (const id of routeIds) {
+                    const raw = byId.get(id) ?? 0;
+                    if (Number.isFinite(raw) && raw > 0) {
+                        activeStreams += Math.trunc(raw);
+                    }
+                }
+            } else {
+                reasons.push("data-plane stream status is unavailable");
+            }
+        } catch (error) {
+            reasons.push("data-plane stream status is unavailable: " + messageOf(error));
+        }
+
+        let requests: number | null = null;
+        try {
+            const counters = await this.runtime.queryUpstreams();
+            let total = 0;
+            let complete = true;
+            for (const route of routes) {
+                if (route.role === "entry") {
+                    continue;
+                }
+                let targets: GatewayTarget[];
+                try {
+                    const selection = await this.discover({
+                        stackPath: path.resolve(this.stacksDir, route.stack),
+                        service: route.service,
+                        targetPort: route.targetPort,
+                    });
+                    targets = selection.targets;
+                } catch (error) {
+                    complete = false;
+                    reasons.push("target discovery failed for route " + route.id + ": " + messageOf(error));
+                    continue;
+                }
+                for (const target of targets) {
+                    const counter = counters.get(gatewayUpstreamKey(target.address));
+                    if (!counter) {
+                        complete = false;
+                        reasons.push("request counter unavailable for route " + route.id);
+                        continue;
+                    }
+                    total += Math.max(0, Math.trunc(counter.requests));
+                }
+            }
+            if (complete) {
+                requests = total;
+            }
+        } catch (error) {
+            reasons.push("upstream request counters are unavailable: " + messageOf(error));
+        }
+
+        return {
+            routed: true,
+            routes: routeIds,
+            activeRequests,
+            activeStreams,
+            requests,
+            available: reasons.length === 0,
+            reason: reasons.length > 0 ? reasons.join("; ") : null,
+        };
+    }
+
     async getStatus(stackName: unknown): Promise<GatewayStatus> {
         if (typeof stackName !== "string" || stackName.trim().length === 0) {
             throw new ValidationError("Stack name must be a non-empty string");

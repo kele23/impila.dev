@@ -407,7 +407,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   node-offline and container checks on, alert cooldown 360 min; hygiene off (image/build-cache
   prune flags on, orphan volumes off, prune when dataDir free space <= 15 %, every 24 h);
   log rotation off (10m max-size, 3 max-file); update checks every 360 min, start
-  verification delay 10 s, heal cooldown 30 min. Telegram
+  verification delay 10 s, heal cooldown 30 min; auto-sleep off (60 min continuous idle,
+  integer 5-10080 min). Telegram
   defaults disabled with no token/chat; email defaults disabled with port 587, STARTTLS, 15 s
   timeout and TLS certificate verification on.
 - **Alerts**: generic webhook delivery (JSON POST with `X-Impila-Event` and optional HMAC-SHA256
@@ -417,7 +418,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   (from failed snapshot runs), `backup-stale`, `store-low-space`, `host-disk`, `container-down`,
   `node-offline`, `update-available`, `update-check-failed`, `update-failed`,
   `update-rolled-back`, `heal-failed`, `prune-failed`, `self-update-available`,
-  `self-update-pre-backup-failed`, `self-update-failed`, `log-rotation-failed`. Events are persisted in `alert_event`
+  `self-update-pre-backup-failed`, `self-update-failed`, `log-rotation-failed`,
+  `auto-sleep-failed`. Events are persisted in `alert_event`
   and deduplicated per key with a minimum repeat window of 60 minutes (the configured cooldown
   is never shorter for identical conditions; alerts for unique per-run keys such as
   `backup-failed` are not suppressed); failed deliveries are retried up to 3 attempts on later
@@ -500,8 +502,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   the stack list cannot be read). Automatic runs happen
   only when hygiene is enabled, the dataDir free percentage is at or below the threshold and
   the interval has elapsed; a manual run (`ops_run_task` with `prune`) executes the configured
-  prune flags regardless of the threshold and records an `ops_run`. Disk quotas and
-  auto-sleep of idle stacks are not automated here.
+  prune flags regardless of the threshold and records an `ops_run`. Disk quotas are not
+  automated here.
 - **Container log rotation**: opt-in `logRotation` config (`enabled` false by default,
   `maxSize` a Docker size from 1m to 100g, default 10m; `maxFiles` an integer from 1 to 50,
   default 3). Rotation relies on Docker's `json-file`/`local` log driver options
@@ -541,6 +543,37 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   compliance (compliant, pending recreate, unsupported driver, error; when disabled,
   stacks are listed as skipped) without writing, deleting or recreating anything, and the
   apply command uses the current config rather than settings embedded in an old override.
+- **Auto-sleep of idle stacks**: opt-in `autoSleep` config (`enabled` false by default,
+  `idleMinutes` an integer from 5 to 10080, default 60) plus a per-stack `autoSleep` flag in
+  `StackOpsPolicy` (default false). The flag is evaluated even when the stack policy mode is
+  `off`, so auto-sleep is independent of update/heal. The Ops scheduler samples every 5 min
+  with its own in-flight guard. A stack is eligible only when it is local, managed by Impila
+  (managed stacks such as the gateway are skipped), not already stopped (at least one running
+  container from `docker compose ps`), and has no active compose operation or terminal in the
+  stack directory, no stack lock (update/heal, snapshot, move, drain, placement or
+  log-rotation apply) and, for stacks with enabled gateway routes, a complete gateway traffic
+  snapshot. A container is active at 1 % CPU or more, or when its `docker stats` network I/O
+  (rx+tx) grows by at least 1 MiB since the previous sample; a routed stack is also active
+  when gateway in-flight requests or downstream streams are non-zero, or when its upstream
+  request counters grow. Any active sample, ineligible condition or unavailable signal resets
+  the continuous idle window. The first sample only establishes baselines; a sample gap over
+  10 min restarts the window; idle state is in memory, so an Impila restart restarts every
+  window. Missing or malformed `docker stats`, missing containers, failed target discovery,
+  unavailable in-flight counts/data-plane status or request counters all fail closed and
+  reset the window (a broken signal never triggers sleep). After the full window has elapsed
+  continuously, the stack is stopped through the existing compose `stop` under the stack
+  lock (and the placement lock namespace); an operation or terminal that starts before the
+  stop skips the action, and a start/deploy/restart that races the stop (compose terminal
+  collision) is skipped without a failed run or alert. One `ops_run` of kind `auto-sleep` is recorded per sleep action
+  (status success or failed, bounded details); a failed stop records an `auto-sleep-failed`
+  alert deduplicated per stack under the normal alert cooldown and re-arms the full idle
+  window so repeated ticks do not spam runs or alerts. Sleeping only stops the stack: it
+  stays stopped until started or deployed manually (there is no wake-on-request proxy or
+  scheduled wake), update/heal policies skip stopped stacks (notify mode may still report
+  available updates), and enabled gateway routes keep pointing at the stopped backend and
+  return errors until the stack is started again. Already stopped stacks and previously
+  slept stacks are never stopped or recorded again; disabling the global gate clears the
+  in-memory windows immediately on config save and on every scheduler sample while disabled.
 - **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
   load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
   the admin ops inventory merges the local node with paired peers and marks offline or
@@ -552,9 +585,10 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   webhook alerts; it is manual/API driven, not scheduled, and node bootstrap remains the
   existing documented setup path.
 - **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
-  policies and hygiene at their configured intervals; the first tick after startup runs each
+  policies and hygiene at their configured intervals and auto-sleep every 5 min (a disabled
+  gate only clears tracked idle state); the first tick after startup runs each
   due subsystem once, then the interval applies; alerts/policy/hygiene/log-rotation-override
-  sync have independent in-flight guards so a long update run never blocks alerts or
+  sync/auto-sleep have independent in-flight guards so a long update run never blocks alerts or
   hygiene; manual runs are available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
   `getOpsLogRotationStatus`, `listAlertEvents`, `listOpsRuns`, `testAlertChannel`,
   `runOpsTask`, `getOpsInventory`; admin MCP tools: `ops_config_get`, `ops_config_set`,
@@ -563,7 +597,7 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   `previewGatewayPlacement`/`executeGatewayPlacement` and admin MCP tools
   `gateway_placement_preview`/`gateway_placement_execute` (records `placement` runs in
   `ops_run`; preview writes nothing). The admin `/ops` page exposes alerts, policies, hygiene,
-  placement, inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`;
+  auto-sleep, placement, inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`;
   migration v16 adds `ops_alert_channel` (encrypted channel config/secrets) and
   `alert_event.deliveries` (per-channel delivery state).
 - **Authz**: all ops WS events and MCP tools are admin-only (dispatcher and `requireAdmin`);
@@ -575,8 +609,9 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
 - Auto-heal and update policies per stack: notify only vs pull+recreate with a pre-update
   snapshot and rollback on failed start.
 - Resource hygiene: prune dangling images/build cache/orphan volumes with thresholds, opt-in
-  container log rotation with an explicit apply/recreate step, disk quotas/alerts; optional
-  auto-sleep of idle stacks.
+  container log rotation with an explicit apply/recreate step, disk quotas/alerts.
+- Auto-sleep of idle stacks: opt-in global gate and per-stack policy, activity sampled from
+  container stats and gateway traffic, stop only (manual wake, no wake proxy).
 - Node bootstrap in one command and capacity inventory/placement for moves and restores; add
   nodes only above a utilisation threshold (cost control).
 - Future selling hooks: metering and quotas build on the same node inventory and resource
@@ -620,7 +655,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
    Backup failure/staleness alert delivery is wired in phase D.
 3. **Phase C (implemented)**: migration v2 (volumes, streaming, verify, clone, node drain).
 4. **Phase D (implemented)**: ops automation (alerts, update policy with backup, prune,
-   inventory, container log rotation). Automatic placement and auto-sleep remain follow-ups.
+   inventory, container log rotation, auto-sleep of idle stacks). Scheduled automatic
+   placement remains a follow-up.
 
 Each phase is a separate stacked feature branch/PR; phase A does not change the existing
 stack-move protocol or database schema (the local store path is configuration; snapshot
@@ -644,8 +680,13 @@ and per-channel delivery state) and the key file `<dataDir>/ops-alert-channels.k
   protocol. Node drain starts on the local node; draining a paired node must be requested from
  that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
 - Phase D limitations: alert delivery is notification-only (no ack/escalation or attachments);
-  automatic placement/utilisation thresholds, disk quotas and auto-sleep of idle stacks are
-  not automated. Container log rotation only applies after an explicit apply or the next
+  automatic placement/utilisation thresholds and disk quotas are not automated. Auto-sleep
+  is stop-only with manual wake: sleeping gateway-routed stacks return errors until started,
+  idle tracking is in memory and restarts with Impila, and missing/failed container or
+  gateway signals fail closed (never sleep). The activity thresholds (1 % CPU and 1 MiB
+  network I/O per sample window) can miss sub-threshold busy stacks: a stack whose containers
+  stay below both thresholds looks idle and may be slept. Container
+  log rotation only applies after an explicit apply or the next
   container creation and skips services with an explicit non-json-file/local log driver;
   Compose `include:` service lists are not inspected for the override. Update detection pulls images, which downloads
   changed layers even in notify mode; update policy ticks start after one configured interval

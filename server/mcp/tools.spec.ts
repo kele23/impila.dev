@@ -1761,7 +1761,7 @@ const opsPublicConfig = {
         },
         cooldownMinutes: 30,
     },
-    policies: { demo: { mode: "update", preBackup: true, rollback: true, heal: true } },
+    policies: { demo: { mode: "update", preBackup: true, rollback: true, heal: true, autoSleep: true } },
     hygiene: {
         enabled: true,
         pruneDanglingImages: true,
@@ -1773,6 +1773,7 @@ const opsPublicConfig = {
     logRotation: { enabled: true, maxSize: "10m", maxFiles: 3 },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
     selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
+    autoSleep: { enabled: false, idleMinutes: 60 },
 };
 
 describe("ops MCP tools", () => {
