@@ -23,7 +23,7 @@ inside a root-with-socket container.
 - **Passkeys (WebAuthn)**: registration/removal require current password or a short-lived
   step-up token; recovery codes are one-time; first-passkey enrollment disables password
   login and bumps auth_version. Challenge flows are now bound to the session user.
-- **Legacy TOTP**: `twofa_secret`/`twofa_status` columns predate this fork and TOTP is not
+- **Legacy TOTP**: `twofa_secret`/`twofa_status` columns predate impila and TOTP is not
   implemented. A stale `twofa_status=1` no longer locks password login (the previous code
   returned `tokenRequired` with no handler); passkeys are the supported second factor.
 - **JWTs**: HS256 with an explicit algorithm allow-list, `exp` from

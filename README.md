@@ -6,30 +6,7 @@ A self-hosted Docker Compose stack manager for home labs and small teams.
 
 ## Why impila
 
-At home I run a few small computers and servers on local machines. For a long time I looked for a system that would let me manage Docker at home the way I wanted. [Dockge](https://github.com/louislam/dockge) helped me for a while, but its interface and some of its workflows felt dated. So I rebuilt it as impila: I kept the file-based approach I liked and replaced the rest with a modern UI, real multi-user support and the tooling I was missing for managing more than one machine.
-
-## Compare impila
-
-impila is one option among several. This table lists only verified facts; "Not asserted here" means the point is outside the scope of this comparison, not that the feature is absent. See [impila.dev/compare](https://impila.dev/compare/) for the detailed comparison and each project's own documentation for current details.
-
-| | impila | Dockge | Portainer CE |
-| --- | --- | --- | --- |
-| Focus | Self-hosted Docker Compose stack manager for home labs and small teams | Self-hosted Docker Compose stack manager | Broad Docker and Kubernetes management (environments, stacks) |
-| License | MIT | MIT | zlib |
-| Multiple hosts | Native peer mesh with an encrypted tunnel, per-node read/write/admin scopes, SAS pairing and stack moves | Multiple agents (since 1.4.0) | Environments and agents |
-| Users and roles | Accounts, roles, tags and per-user instance/tag grants | No multi-user roles | Basic CE users; paid Business Edition adds roles |
-| Passkeys (WebAuthn) | Built in | Not built in | Not asserted here |
-| AI / MCP access | Built-in MCP server at `/mcp` (Streamable HTTP, OAuth 2.1 or personal access tokens, scoped, node-aware, 26 tools) | No built-in MCP server | Separate MCP server using an API key |
-| Stacks | `compose.yaml` files on disk (default `/opt/stacks`), web editor, terminal, scan existing stacks | Compose stacks managed from the web UI | Stacks from the UI or Git |
-| Single containers, networks and other Docker objects | Out of scope; impila is Compose-first and can run alongside Portainer | Compose scope | Covered by Portainer's broader Docker/Kubernetes management |
-
-impila started as a fork of Dockge and remains inspired by it; Dockge is a separate MIT-licensed project. Portainer Community Edition is free and zlib-licensed, with a paid Business Edition that adds roles.
-
-- [Home lab guides](https://impila.dev/guides/) — DNS with Caddy, MCP access, multiple hosts, rootless Docker and backups
-- [Compare impila with Dockge and Portainer](https://impila.dev/compare/)
-- [impila FAQ](https://impila.dev/faq/)
-- [llms.txt for AI assistants](https://impila.dev/llms.txt) and [llms-full.txt](https://impila.dev/llms-full.txt)
-- [Try the live demo](https://impila.dev/demo/)
+At home I run a few small computers and servers on local machines. For a long time I looked for a system that would let me manage Docker at home the way I wanted. [Dockge](https://github.com/louislam/dockge) helped me for a while, but it wasn't enough: its interface and some of its workflows felt dated, and it had no built-in answer for multiple machines, users or agents. So I built impila: I kept the file-based approach I liked and added a modern UI, real multi-user support, a native peer mesh, a managed HTTPS gateway and the tooling I was missing.
 
 ## What it supports
 
@@ -46,6 +23,16 @@ impila can pair independent instances ("nodes") with each other and manage the s
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
 See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks, files, compose editing and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
+
+### Managed gateway (HTTPS and load balancing)
+
+impila includes a per-node gateway stack managed by impila and powered by Caddy: publish Compose services and custom upstreams by hostname or dedicated port without editing compose files or adding host-port mappings.
+
+- **Publish services** - the admin **Gateway** page (`/gateway`) lists every publication as a logical flow. Pick a stack service and target port, then a hostname or a dedicated port from the port pool; impila discovers the running replicas, updates the upstream list and reloads Caddy without restarting containers. Custom upstreams proxy explicit `host:port` targets such as devices on the LAN.
+- **HTTPS** - hostname routes get managed ACME certificates (HTTP-01 or TLS-ALPN) or static certificates; HSTS is on by default and `trustedProxies` is opt-in. DNS records are not managed and DNS-01 is not supported. The shared certificate store replicates across paired gateways.
+- **Across paired nodes** - publish a service running on one node through another node's gateway (entry/backend routes); shared hostname routes join every participating node over the encrypted peer data plane (QUIC with a WebSocket fallback) and balance traffic with weighted round robin. Port routes stay local-only.
+- **Health and balancing** - active health checks plus passive failure handling, weighted round robin or least connections, and optional health checks off for apps that answer 401 on `/`. No sticky sessions or autoscaling.
+- **Automation and limits** - routes and settings are available through `gateway_*` MCP tools and API tokens with the right scopes. HTTP(S)/WebSocket traffic only. See [docs/GATEWAY.md](./docs/GATEWAY.md) for roles, TLS, settings and the verification checklist.
 
 ### MCP server
 
@@ -84,6 +71,30 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - Move stacks between nodes with their named volumes (when both nodes support migration v2), optionally keeping the source as a clone, or drain the local node stack by stack. Host-port conflicts on the target are checked first: moves that would collide with a running stack are blocked until the published port is remapped (literal ports in compose or single-variable host ports through the target stack `.env`, validated on the target with source-resolved values), and drain can apply per-stack remaps from its dry-run. Duplicate Traefik/Caddy hostnames are reported as non-blocking warnings, and a failed move-v2 restarts a source it stopped only when the target definitively did not start (if the target state is uncertain the source is left stopped and the error says so).
 - Ops page: choose the local or a paired machine to inspect its capacity, host-port map with live-observed container ports, ingress hostnames and duplicate-host warnings, and to manage webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes), the update policy overview and opt-in prune hygiene. Stack-scoped update policies, published ports and ops activity live in the stack workspace's Ops tab; local-only settings are clearly gated when a peer is selected.
 - Self-update for the Impila container from the Ops page: check the container's own image for a newer build on its schedule (off by default), optionally apply it automatically, or update on demand. Impila launches a short-lived helper container that pulls the image and recreates the Impila container with its environment, ports, mounts, networks and labels unchanged, restoring the previous container if the new one fails to start; the outcome is shown after the restart.
+
+## Compare impila
+
+impila is one option among several. This table lists only verified facts; "Not asserted here" means the point is outside the scope of this comparison, not that the feature is absent. See [impila.dev/compare](https://impila.dev/compare/) for the detailed comparison and each project's own documentation for current details.
+
+| | impila | Dockge | Portainer CE |
+| --- | --- | --- | --- |
+| Focus | Self-hosted Docker Compose stack manager for home labs and small teams | Self-hosted Docker Compose stack manager | Broad Docker and Kubernetes management (environments, stacks) |
+| License | MIT | MIT | zlib |
+| Multiple hosts | Native peer mesh with an encrypted tunnel, per-node read/write/admin scopes, SAS pairing and stack moves | Multiple agents (since 1.4.0) | Environments and agents |
+| Users and roles | Accounts, roles, tags and per-user instance/tag grants | No multi-user roles | Basic CE users; paid Business Edition adds roles |
+| Passkeys (WebAuthn) | Built in | Not built in | Not asserted here |
+| AI / MCP access | Built-in MCP server at `/mcp` (Streamable HTTP, OAuth 2.1 or personal access tokens, scoped, node-aware, 26 tools) | No built-in MCP server | Separate MCP server using an API key |
+| HTTPS gateway | Managed Caddy gateway with automatic HTTPS and cross-node routes | Not built in | Not asserted here |
+| Stacks | `compose.yaml` files on disk (default `/opt/stacks`), web editor, terminal, scan existing stacks | Compose stacks managed from the web UI | Stacks from the UI or Git |
+| Single containers, networks and other Docker objects | Out of scope; impila is Compose-first and can run alongside Portainer | Compose scope | Covered by Portainer's broader Docker/Kubernetes management |
+
+Dockge is a separate MIT-licensed project. Portainer Community Edition is free and zlib-licensed, with a paid Business Edition that adds roles.
+
+- [Home lab guides](https://impila.dev/guides/) — DNS with Caddy, MCP access, multiple hosts, rootless Docker and backups
+- [Compare impila with Dockge and Portainer](https://impila.dev/compare/)
+- [impila FAQ](https://impila.dev/faq/)
+- [llms.txt for AI assistants](https://impila.dev/llms.txt) and [llms-full.txt](https://impila.dev/llms-full.txt)
+- [Try the live demo](https://impila.dev/demo/)
 
 ## Screenshots
 
@@ -439,6 +450,10 @@ Yes. Pair independent impila instances ("nodes") from the **Nodes** page and man
 
 Yes. impila includes a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`. MCP clients can authenticate with OAuth 2.1 or a scoped personal access token and use 26 stack, file, container and node tools; node-aware tools accept a `node` argument to run on a paired peer. Token scopes (`read`, `write`, `admin`) can only narrow the owner's permissions. See [docs/MCP.md](./docs/MCP.md) for client setup, tools and limits.
 
+#### Does impila include a reverse proxy with automatic HTTPS?
+
+Yes. The built-in managed gateway publishes Compose services through a per-node Caddy stack managed from the **Gateway** page, without editing compose files or adding host-port mappings. Hostname routes get managed ACME certificates (HTTP-01 or TLS-ALPN) or static certificates; HSTS is on by default. DNS records are managed by you and DNS-01 is not supported. Paired nodes can expose remote services through entry/backend routes and share hostname routes across gateways. Port routes stay local, and there is no sticky-session or autoscaling support. See [docs/GATEWAY.md](./docs/GATEWAY.md).
+
 #### Does impila support multiple users and passkeys?
 
 Yes. Admins manage accounts, one-time invite links, tags and per-user permissions. Users can sign in with passkeys (WebAuthn); enrolling the first passkey disables password login until an admin resets the credentials, with recovery codes and `pnpm reset-password` as fallbacks. Passkeys require a secure context (HTTPS or localhost). See [docs/HARDENING.md](./docs/HARDENING.md) for the security model and reverse-proxy setup.
@@ -468,4 +483,4 @@ impila is built on top of [Compose V2](https://docs.docker.com/compose/migrate/)
 
 ## Credits
 
-impila started as a fork of and is inspired by [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam), released under the MIT license (see [LICENSE](./LICENSE)). Thank you, Louis, and the entire Dockge community: Dockge showed that managing Compose stacks can be simple and pleasant, and it gave impila the starting point it was built from.
+impila is inspired by [Dockge](https://github.com/louislam/dockge) by [Louis Lam](https://github.com/louislam), released under the MIT license (see [LICENSE](./LICENSE)). Thank you, Louis, and the entire Dockge community: Dockge showed that managing Compose stacks can be simple and pleasant, and its file-based approach was the starting point for impila.

@@ -1,6 +1,6 @@
 ## Can I create a pull request for impila?
 
-impila is a rebrand of a fork of [Dockge](https://github.com/louislam/dockge) (see `README.md`). This guide is inherited from the upstream project; the final review policy for impila is set by the fork maintainer.
+This guide was adapted from the [Dockge](https://github.com/louislam/dockge) project; the final review policy for impila is set by its maintainer.
 
 Yes or no, it depends on what you will try to do. Since I don't want to waste your time, be sure to **create open a discussion, so we can have a discussion first**. Especially for a large pull request or you don't know if it will be merged or not.
 

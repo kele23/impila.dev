@@ -36,7 +36,7 @@ const GUIDE_URLS = [
   "https://impila.dev/guides/backup-docker-compose-stacks/",
 ];
 
-const LAST_MOD = "2026-12-29";
+const LAST_MOD = "2026-12-30";
 
 const TEXT_EXTENSIONS = new Set([
   ".astro",
@@ -98,18 +98,56 @@ describe("AI discovery public files", () => {
       "https://github.com/kele23/impila.dev",
       "https://github.com/kele23/impila.dev/blob/main/docs/MCP.md",
       "https://github.com/kele23/impila.dev/blob/main/docs/PEERING.md",
+      "https://github.com/kele23/impila.dev/blob/main/docs/GATEWAY.md",
       "https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md",
       ...GUIDE_URLS,
     ]) {
       expect(llms).toContain(url);
     }
 
+    expect(llms).toContain("managed Caddy reverse proxy and load balancer");
     expect(llms).toContain("mkdir -p /opt/stacks /opt/impila");
     expect(llms).toContain("docker compose up -d");
     expect(llms).toContain("https://impila.dev/llms.txt");
     expect(llms).not.toMatch(/\bImpila\b/);
     expect(containsBannedBranding(llms)).toBe(false);
     expect(llms.trimEnd().split("\n").length).toBeLessThanOrEqual(150);
+  });
+
+  it("links larger favicon PNGs for Google Search", () => {
+    const layout = readFileSync(path.join(siteRoot, "src", "layouts", "BaseLayout.astro"), "utf8");
+    for (const [name, size] of [
+      ["favicon-48.png", 48],
+      ["favicon-96.png", 96],
+      ["favicon-144.png", 144],
+    ] as const) {
+      const file = path.join(publicDir, name);
+      expect(existsSync(file)).toBe(true);
+      const bytes = readFileSync(file);
+      expect(bytes.readUInt32BE(16)).toBe(size);
+      expect(bytes.readUInt32BE(20)).toBe(size);
+      expect(layout).toContain(`/${name}`);
+    }
+    expect(existsSync(path.join(publicDir, "favicon.ico"))).toBe(true);
+  });
+
+  it("does not describe impila as a Dockge fork", () => {
+    const repoRoot = path.resolve(siteRoot, "..");
+    const files = [
+      ...textFiles(siteRoot).filter((file) => !file.includes(`${path.sep}tests${path.sep}`)),
+      path.join(repoRoot, "README.md"),
+      path.join(repoRoot, "llms.txt"),
+      path.join(repoRoot, "docs", "AI-DISCOVERABILITY.md"),
+      path.join(repoRoot, "docs", "CONTRIBUTING.md"),
+      path.join(repoRoot, "docs", "SPRINTS.md"),
+      path.join(repoRoot, "docs", "brand", "impila", "README.md"),
+    ];
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      expect(text, `${path.relative(repoRoot, file)} mentions a Dockge fork`).not.toMatch(
+        /fork of\s+\[?Dockge|Dockge fork|started as a fork|fork maintainer/i,
+      );
+    }
   });
 
   it("allows AI and search crawlers in robots.txt and references llms.txt", () => {

@@ -1,6 +1,6 @@
 # impila — final identity kit (impila × Offset Panes)
 
-Owner-locked: name **impila** (lowercase wordmark), site **impila.dev**, mark **Offset Panes**. Direction A — Console. Design assets only; nothing is wired into the Dockge fork and no repository file was touched. Prepared 2026-12-26.
+Owner-locked: name **impila** (lowercase wordmark), site **impila.dev**, mark **Offset Panes**. Direction A — Console. Design assets only; no application code was changed for this kit. Prepared 2026-12-26.
 
 ## Start here
 
