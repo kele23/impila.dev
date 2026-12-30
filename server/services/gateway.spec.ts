@@ -2226,8 +2226,8 @@ describe("GatewayService gateway-aware move primitives", () => {
         const suspended = await h.service.suspendStackRoutesForMove("app");
         expect(suspended).toHaveLength(1);
         expect(suspended[0].staticCertificate).toEqual({
-            certificatePem: cert.certificatePem,
-            privateKeyPem: cert.privateKeyPem,
+            certificatePem: cert.certificatePem.trim() + "\n",
+            privateKeyPem: cert.privateKeyPem.trim() + "\n",
         });
 
         const removed = await h.service.removeStackRoutesAfterMove("app", { preserveStaticCertificates: true });

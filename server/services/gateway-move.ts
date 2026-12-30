@@ -208,7 +208,8 @@ function formatPlacementReasons(reasons: { code: string; service: string | null;
  * Gate a move/drain of a stack that currently has live gateway routes:
  * evaluate the phase 3a movable guard with live replica/target facts, retract the
  * affected routes and wait for in-flight requests. Returns null for stacks with
- * no enabled gateway routes so the existing move flow stays unchanged.
+ * no enabled local/backend gateway routes so the existing move flow stays
+ * unchanged; entry routes mirror a remote backend and follow announcements.
  */
 export async function prepareGatewayMove(
     runtime: Runtime,
@@ -224,16 +225,11 @@ export async function prepareGatewayMove(
     if (!STACK_NAME_RE.test(stackName)) {
         return null;
     }
-    const routes = gateway.getEnabledStackRoutes(stackName);
+    // Entry routes mirror a remote backend publication and follow announcements;
+    // they are not owned by a local stack and do not make the move gateway-aware.
+    const routes = gateway.getEnabledStackRoutes(stackName).filter((route) => route.role === "local" || route.role === "backend");
     if (routes.length === 0) {
         return null;
-    }
-    for (const route of routes) {
-        if (route.role !== "local" && route.role !== "backend") {
-            throw new StackMoveError(
-                `Stack '${stackName}' has gateway route ${route.id} with unsupported role ${route.role}; only local and backend stack routes can be moved`,
-            );
-        }
     }
     if (target.length === 0) {
         throw new StackMoveError("Gateway-aware moves require a peer target node");
@@ -245,7 +241,7 @@ export async function prepareGatewayMove(
     const targetLabel = targetRow.name && targetRow.name.length > 0 ? targetRow.name : target;
     if (!peerSupportsGatewayMove(runtime, target)) {
         throw new StackMoveError(
-            `Target node '${targetLabel}' does not support gateway-aware moves (gateway-move-v1 is required for stacks with enabled gateway routes)`,
+            `Target node '${targetLabel}' does not support gateway-aware moves (gateway-move-v1 is required for stacks with enabled local/backend gateway routes)`,
         );
     }
     requirePeerScopes(runtime, target, ["read", "write", "admin"], targetLabel);

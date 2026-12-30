@@ -549,7 +549,9 @@ stack moves. Top-level named volumes that no service mounts do not block.
 
 A drain or move of a stack is **gateway-aware** when the coordinator node owns at least
 one enabled stack route for that stack (role `local` or `backend`). Disabled routes
-and routes for other stacks do not make a move gateway-aware. A stack with no enabled
+and routes for other stacks do not make a move gateway-aware. Enabled entry routes on
+the coordinator node mirror a remote backend and follow announcements, so they are
+ignored on local-source checks just like on remote-source checks. A stack with no enabled
 gateway route on the source node keeps the existing manual move/drain behavior and is
 not subject to the movable-marker guard. Entry routes on other nodes are not owned by
 the moved stack; they follow the backend announcements automatically.

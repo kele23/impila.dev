@@ -1992,6 +1992,49 @@ describe("moveStack gateway-aware drain/move", () => {
         expect(timeline).not.toContain("suspend");
     });
 
+    it("ignores enabled entry routes on a local source and keeps the manual move flow", async () => {
+        const timeline: string[] = [];
+        const localStack = makeStack({ composeYAML: UNMARKED_COMPOSE });
+        localStack.stop.mockImplementation(async () => {
+            timeline.push("stop-source");
+            return 0;
+        });
+        localStack.delete.mockImplementation(async () => {
+            timeline.push("delete-source");
+            return 0;
+        });
+        const harness = setup(async (_endpoint, event) => {
+            timeline.push("peer:" + event);
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "getGatewayStatus") {
+                return { ok: true, status: { enabled: true, routes: [] } };
+            }
+            if (event === "importStack") {
+                return { ok: true };
+            }
+            return { ok: false, msg: "unexpected event: " + event };
+        });
+        const gateway = fakeGateway(timeline, { routes: [moveRoute({ id: "route-entry", role: "entry" })] });
+        (harness.runtime as unknown as { gateway?: unknown }).gateway = gateway;
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["gateway-move-v1"]));
+        harness.statuses.set("node-b", "online");
+        configureLocalFiles(harness, UNMARKED_COMPOSE);
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, INPUT);
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b" });
+        expect(timeline).toEqual(["peer:getStack", "stop-source", "peer:importStack", "delete-source"]);
+        expect(gateway.collectMovePlacementFacts).not.toHaveBeenCalled();
+        expect(gateway.suspendStackRoutesForMove).not.toHaveBeenCalled();
+        expect(gateway.waitForRouteDrain).not.toHaveBeenCalled();
+        expect(gateway.restoreSuspendedRoutes).not.toHaveBeenCalled();
+        expect(gateway.removeStackRoutesAfterMove).not.toHaveBeenCalled();
+        expect(harness.events.map((entry) => entry.event)).not.toContain("getGatewayStatus");
+        expect(harness.events.map((entry) => entry.event)).not.toContain("gatewayMoveRoute");
+    });
+
     it("fails closed when live placement facts are missing or unavailable", async () => {
         const missing = setupFactHarness({ facts: {} });
         await expect(moveStack(missing.harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(
