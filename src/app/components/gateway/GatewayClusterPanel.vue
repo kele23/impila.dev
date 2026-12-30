@@ -125,8 +125,8 @@
                                 :key="item.endpoint + '|' + item.target.address + '|' + index"
                                 class="gcp-target"
                             >
-                                <BaseBadge :tone="healthTone(item.target.health)" dot>
-                                    {{ healthLabel(item.target.health) }}
+                                <BaseBadge :tone="pub.healthChecks ? healthTone(item.target.health) : 'neutral'" dot>
+                                    {{ pub.healthChecks ? healthLabel(item.target.health) : t("gateway.publications.healthOff") }}
                                 </BaseBadge>
                                 <span class="mono">{{ item.target.address }}</span>
                                 <span v-if="item.target.containerName" class="gcp-target-name">
@@ -289,6 +289,7 @@ interface PublicationView {
     note: string | null;
     enabled: boolean;
     canEdit: boolean;
+    healthChecks: boolean;
     kind: GatewayPublication["kind"];
     targets: GatewayPublication["targets"];
 }
@@ -425,6 +426,9 @@ function targetCountLabel(pub: GatewayPublication): string {
     if (pub.targetCount === 0) {
         return t("gateway.publications.noTargets");
     }
+    if (!pub.healthChecks) {
+        return t("gateway.publications.targetsCountPlain", { count: pub.targetCount });
+    }
     const known = pub.targets.filter((item) => item.target.health !== "unknown").length;
     if (known === 0) {
         return t("gateway.publications.targetsCountPlain", { count: pub.targetCount });
@@ -481,6 +485,7 @@ const publicationViews = computed<PublicationView[]>(() =>
                   : null,
             enabled: pub.enabled,
             canEdit,
+            healthChecks: pub.healthChecks,
             kind: pub.kind,
             targets: pub.targets,
         };
