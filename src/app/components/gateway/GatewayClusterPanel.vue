@@ -800,6 +800,9 @@ function onToggle(pub: PublicationView, event: Event): void {
     display: flex;
     flex-direction: column;
     gap: 8px;
+    max-height: min(520px, 55vh);
+    overflow-y: auto;
+    padding-right: 4px;
 }
 
 .gcp-cert {
