@@ -1773,7 +1773,8 @@
             "targets": "Targets",
             "noTargets": "No targets discovered",
             "targetsCount": "{healthy}/{count} healthy",
-            "targetsCountPlain": "{count} targets",
+            "healthOff": "Checks off",
+            "targetsCountPlain": "{count} target | {count} targets",
             "upstreamsCount": "{count} upstreams",
             "enabled": "Enabled",
             "actions": {

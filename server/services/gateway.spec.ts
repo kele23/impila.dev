@@ -1439,9 +1439,12 @@ describe("GatewayService announcements and join flow", () => {
             ingressMode: "hostname",
             hostnames: ["dsh.example.com"],
             tlsMode: "none",
+            healthChecks: false,
         });
         const routeId = backend.id;
         expect(backend.role).toBe("backend");
+        const backendOverview = await h.service.getOverview();
+        expect(backendOverview.routes.find((route) => route.id === routeId)?.targets[0]?.health).toBe("unknown");
         const initial = JSON.parse(h.runtime.config ?? "{}");
         expect(initial.apps.http.servers["http-80"]).toBeUndefined();
         const entryAnnouncement = announcementFor(
@@ -1463,6 +1466,16 @@ describe("GatewayService announcements and join flow", () => {
             upstreams: [{ dial: "10.0.0.5:3000" }],
         });
         expect(config.apps.impila.routes).toEqual([expect.objectContaining({ id: routeId, peers: ["node-peer"] })]);
+
+        // Updating a backend route keeps its immutable role and internal-only config.
+        const updated = await h.service.saveRoute({ id: routeId, algorithm: "round_robin" });
+        expect(updated.role).toBe("backend");
+        expect(h.repo.findById(routeId)?.role).toBe("backend");
+        const updatedConfig = JSON.parse(h.runtime.config ?? "{}");
+        expect(updatedConfig.apps.http.servers["http-80"]).toBeUndefined();
+        expect(updatedConfig.apps.tls?.automation).toBeUndefined();
+        expect(updatedConfig.apps.tls?.certificates).toBeUndefined();
+        expect(updatedConfig.apps.http.servers["internal-" + routeId]).toBeDefined();
     });
 
     it("validates publication roles and joined entry inputs", async () => {

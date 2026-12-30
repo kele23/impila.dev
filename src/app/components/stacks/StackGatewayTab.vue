@@ -259,6 +259,9 @@ function targetLabel(route: GatewayRouteStatus): string {
     if (count === 0) {
         return t("stacks.publications.targetsNone");
     }
+    if (!route.healthChecks) {
+        return String(count);
+    }
     const known = route.targets.filter((target) => target.health !== "unknown");
     if (known.length === 0) {
         return String(count);

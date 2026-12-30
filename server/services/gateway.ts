@@ -1223,7 +1223,9 @@ export class GatewayService {
                 throw new ValidationError(`Joined routes adopt ${mismatch} from the announced route; omit it or send the same value`);
             }
         } else {
-            role = requestedRole ?? "local";
+            // Role is immutable: an update keeps the stored role unless this is
+            // a new route. Losing it here would briefly expose a backend route.
+            role = existing ? existing.role : (requestedRole ?? "local");
             if (role === "entry") {
                 throw new ValidationError("Entry routes are created by joining an announced backend route");
             }
@@ -2010,6 +2012,13 @@ export class GatewayService {
                     }
                 }),
             );
+        }
+        if (!route.healthChecks) {
+            // No gateway-side probe runs when health checks are disabled; do not
+            // surface the container's own Docker health as a gateway verdict.
+            for (const target of targets) {
+                target.health = "unknown";
+            }
         }
         let error = discoveryError;
         if (
