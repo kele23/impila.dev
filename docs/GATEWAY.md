@@ -437,6 +437,102 @@ TLS is configured per route:
   default on HTTPS hostname routes and `trusted_proxies` is emitted only when
   `trustedProxies` is non-empty (see Gateway settings and TLS).
 
+## Placement and movable marker
+
+Phase 3 placement is opt-in per stack. A stack or service declares itself
+movable/stateless in its compose file, so the marker travels with the stack files and
+stays compatible with vanilla Docker Compose/Dockge (unknown top-level `x-` extension
+fields and labels are ignored by both). Markers are read from the raw compose file and
+from the resolved `docker compose config --format json` form; labels are accepted as a
+map or list in both. Parsing never rewrites or removes compose content.
+
+```yaml
+x-impila:
+  movable: true              # stack default for every service
+services:
+  web:
+    image: nginx
+    labels:
+      impila.movable: "true" # per-service override (canonical form is a quoted string)
+  db:
+    image: postgres
+    labels:
+      impila.movable: "false" # explicit opt-out
+```
+
+- **Stack default:** top-level `x-impila.movable`. A missing `x-impila`, a mapping
+  without `movable`, or `x-impila` set to null means no default; unknown keys under
+  `x-impila` are ignored. A non-mapping `x-impila` is reported as invalid.
+- **Service override:** compose label `impila.movable` (map or list syntax,
+  `impila.movable=true`). It overrides the stack default in both directions;
+  `"false"` opts the service out.
+- **Allowed values:** `true` and `false`, as YAML booleans or literal strings
+  (trimmed, case-insensitive). Any other value, including an empty value, is invalid:
+  it is reported as an issue, never treated as movable, never falls back to the stack
+  default, and blocks the stack even if a service has a valid override. Invalid
+  service labels block that service; an invalid stack default blocks the whole stack.
+- **Raw vs resolved compose:** labels are plain strings in the resolved config; the
+  top-level `x-impila` mapping is preserved. Both forms produce the same marker and
+  guard result. Raw compose parsing cannot resolve `extends`/`include` or variable
+  substitution for volumes/markers; pass the resolved config when available for an
+  accurate check.
+
+### Placement semantics
+
+Placement moves a whole stack (the unit used by drain/move). A stack is eligible only
+when **every** service is effectively marked movable and every service passes all
+guards. A stack-level marker applies to all services; a service label can opt one out.
+A stack with only some services labeled is not eligible (the unmarked services are
+reported). A marker on some services does not imply the whole stack is movable.
+
+The pure guard lives in `common/gateway-placement.ts` and the compose parser in
+`server/services/gateway-placement.ts` (`analyzeGatewayPlacementCompose`,
+`parseGatewayPlacementMarker`, `evaluateGatewayPlacement`). `evaluateGatewayPlacement`
+takes `{ compose, health }` where `health` supplies live facts per service:
+`replicas` (defaults to compose `deploy.replicas`, then 1) and
+`alternativeHealthyTargets` (healthy targets that remain serving while the moved
+stack's targets are withdrawn; defaults to 0). Phase 3b/3c pass live replica/target
+facts (including peers' healthy targets) through this input; the guard module does not
+need to change.
+
+### Guards and reasons
+
+Each reason has a stable `code`, optional `service`, a human-readable English
+`message` and structured `details`:
+
+| Code | Blocks when |
+| --- | --- |
+| `compose-unparseable` | The compose file/config is invalid or has a non-mapping `services`. |
+| `no-services` | The compose file declares no services. |
+| `not-marked` | A service is not marked movable and has no stack default. |
+| `marker-disabled` | A service is explicitly marked `false`. |
+| `invalid-marker` | A marker value or `x-impila` extension has an invalid shape/value. |
+| `stateful-volume` | A marked service declares a stateful mount: named volume, bind mount, anonymous volume, `volumes_from`, or an unknown/unresolved mount type. Read-only bind mounts block too. |
+| `sole-replica` | A marked service has fewer than 2 replicas (live value if supplied, otherwise compose `deploy.replicas`, otherwise 1). |
+| `no-alternative-healthy-target` | No healthy target remains available for the marked service while the stack is moved (`alternativeHealthyTargets < 1`). |
+
+Only `tmpfs` mounts are allowed for movable services (service `tmpfs:` key or long
+syntax `type: tmpfs`): they are in-memory and ephemeral, so they do not travel with the
+stack and do not carry state. Anonymous volumes are blocked conservatively even though
+Docker recreates them per container, because data written there is lost when the
+stack moves. Top-level named volumes that no service mounts do not block.
+
+### Limits in phase 3a
+
+- This phase defines the marker, parser and pure guard only. Drain/move orchestration
+  (3b) and opt-in placement with audit/rollback (3c) do not enforce the guard yet, and
+  there is no admin read API/UI for eligibility (3d).
+- The marker is an operator assertion that the service/stack is stateless; Impila only
+  checks declared compose volume syntax, replica counts and supplied health facts.
+  State kept outside compose volumes (external databases, host paths not declared,
+  application config files in the image, etc.) is not detected.
+- Replica counts and healthy-target facts must be supplied by the caller; when omitted
+  the guard fails closed (replica count from `deploy.replicas` or 1, zero alternative
+  healthy targets).
+- Raw compose parsing evaluates only what is declared in the stack file; use resolved
+  compose (`docker compose config --format json`) for `extends`/`include` and
+  variable-substituted volume sources.
+
 ## Limits in v1
 
 - Stack routes balance local replicas; entry routes publish a remote service
