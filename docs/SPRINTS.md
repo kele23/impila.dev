@@ -1,7 +1,7 @@
 # SPRINTS.md
 
 ## Sprint 0 — Workspace & conventions  ✅
-- [x] Fork working tree at `dockge-fork/` (branch `feat/terminal-modern-ui`, upstream remote).
+- [x] Set up working tree at `dockge-fork/` (branch `feat/terminal-modern-ui`, upstream remote).
 - [x] Conventions captured in `../AGENTS.md` (pnpm, English, i18n-only strings, Tailwind v4 dark-first, TS strict/ESM).
 - [x] DESIGN.md / PLAN.md / SPRINTS.md drafted.
 - [x] `tsconfig` already strict+ESM and package.json already `"type": "module"` — no change needed.
@@ -83,7 +83,7 @@ Working steps in ../plans/p4-ui-restyle.md (untracked).
 - Data snapshot taken while stopped: `../data-backup-2026-09-05/`.
 
 ### Rebuilding the local image (2026-10-27)
-The image is built on the fork base image, not the upstream Docker Hub one:
+The image is built on the local base image, not the upstream Docker Hub one:
 `docker/Base.Dockerfile` adds pnpm, bash-completion and the console defaults.
 Build base + app with:
 ```

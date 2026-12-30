@@ -26,7 +26,7 @@ const faqs: Faq[] = [
     id: "what-is-impila",
     question: "What is impila?",
     answer:
-      "impila is an open-source, self-hosted Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk (by default under /opt/stacks), scans existing stacks and gives you one console for stacks, terminals, peer nodes and MCP. impila started as a fork of Dockge by Louis Lam.",
+      "impila is an open-source, self-hosted Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk (by default under /opt/stacks), scans existing stacks and gives you one console for stacks, terminals, peer nodes, a managed HTTPS gateway and MCP.",
     links: [
       { label: "How impila compares", href: "/compare/" },
       { label: "Features", href: "/#features" },
@@ -83,6 +83,27 @@ const faqs: Faq[] = [
       { label: "Manage multiple Docker hosts", href: "/guides/manage-multiple-docker-hosts/" },
       { label: "Peering protocol", href: gh + "/blob/main/docs/PEERING.md", external: true },
       { label: "Node mesh", href: "/#mesh" },
+    ],
+  },
+  {
+    id: "gateway-https",
+    question: "Does impila include a reverse proxy or HTTPS gateway?",
+    answer:
+      "Yes. impila manages a per-node Caddy gateway stack, published from the admin Gateway page. Pick a stack service and target port, choose a hostname or dedicated-port ingress, and impila discovers replicas, health-checks them and reloads Caddy without restarting containers. Hostname routes get managed ACME certificates (HTTP-01 or TLS-ALPN) or static certificates with HSTS on by default; DNS records and DNS-01 are not managed. Custom upstreams can proxy explicit host:port targets such as LAN devices.",
+    links: [
+      { label: "Gateway section", href: "/#gateway" },
+      { label: "Gateway reference", href: gh + "/blob/main/docs/GATEWAY.md", external: true },
+    ],
+  },
+  {
+    id: "gateway-multi-node",
+    question: "Can the gateway publish services across paired nodes?",
+    answer:
+      "Yes. A service on one node can be exposed through another node's gateway with entry/backend routes, without editing compose files or publishing host ports. Shared hostname routes join participating nodes through the encrypted peer data plane (QUIC with a WebSocket fallback) and balance traffic with weighted round robin. Port routes stay local-only, and there are no sticky sessions or autoscaling.",
+    links: [
+      { label: "Gateway section", href: "/#gateway" },
+      { label: "Gateway reference", href: gh + "/blob/main/docs/GATEWAY.md", external: true },
+      { label: "Peer mesh", href: "/#mesh" },
     ],
   },
   {
@@ -158,7 +179,7 @@ const faqs: Faq[] = [
     id: "difference-from-dockge-and-portainer",
     question: "How is impila different from Dockge and Portainer?",
     answer:
-      "impila started as a fork of Dockge by Louis Lam, and both are MIT-licensed Compose stack managers. impila adds a native peer mesh, multi-user accounts and roles, passkeys and a built-in MCP server. Portainer CE is zlib-licensed and free and covers much broader Docker and Kubernetes management; its MCP server is a separate product that uses an API key, and its CE user system is basic, with role hierarchy in the paid Business Edition. Dockge supports multiple agents since 1.4.0; its documented feature set has no built-in MCP server, multi-user roles or passkeys.",
+      "impila and Dockge are both MIT-licensed Compose stack managers. impila adds a native peer mesh, a managed HTTPS gateway, multi-user accounts and roles, passkeys and a built-in MCP server. Portainer CE is zlib-licensed and free and covers much broader Docker and Kubernetes management; its MCP server is a separate product that uses an API key, and its CE user system is basic, with role hierarchy in the paid Business Edition. Dockge supports multiple agents since 1.4.0; its documented feature set has no built-in MCP server, multi-user roles or passkeys.",
     links: [
       { label: "Full comparison", href: "/compare/" },
       { label: "GitHub repository", href: gh, external: true },

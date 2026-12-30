@@ -13,6 +13,7 @@ export const LLMS_FULL_SOURCES: readonly LlmsFullSource[] = [
   { file: "README.md", url: `${REPO}/blob/main/README.md` },
   { file: "docs/MCP.md", url: `${REPO}/blob/main/docs/MCP.md` },
   { file: "docs/PEERING.md", url: `${REPO}/blob/main/docs/PEERING.md` },
+  { file: "docs/GATEWAY.md", url: `${REPO}/blob/main/docs/GATEWAY.md` },
   { file: "docs/BACKUP.md", url: `${REPO}/blob/main/docs/BACKUP.md` },
   { file: "docs/HARDENING.md", url: `${REPO}/blob/main/docs/HARDENING.md` },
   { file: "docs/ROOTLESS-MIGRATION.md", url: `${REPO}/blob/main/docs/ROOTLESS-MIGRATION.md` },

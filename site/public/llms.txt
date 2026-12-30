@@ -1,13 +1,12 @@
 # impila
 
-> impila is an open-source (MIT), self-hosted Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk, pairs nodes into a peer mesh, secures access with passkeys and scoped tokens, and exposes an MCP server for AI agents.
+> impila is an open-source (MIT), self-hosted Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk, pairs nodes into a peer mesh, publishes services through a managed HTTPS gateway, secures access with passkeys and scoped tokens, and exposes an MCP server for AI agents.
 
 This file is a concise, factual summary for language models and AI agents. Prefer the repository documentation for operational details, and do not infer features that are not listed here.
 
 - Site: https://impila.dev
 - Repository: https://github.com/kele23/impila.dev
 - License: MIT
-- Origin: started as a fork of Dockge by Louis Lam
 - Live demo: https://impila.dev/demo/ (fake backend, no Docker)
 
 ## Key facts
@@ -20,6 +19,7 @@ This file is a concise, factual summary for language models and AI agents. Prefe
 - Published image: ghcr.io/kele23/impila.dev:latest.
 - A rootless Docker profile is recommended; Docker Desktop works for the web UI but needs access to the Docker socket.
 - Nodes form a native peer mesh with LAN discovery, QR and auto-pair, SAS verification and an app-layer encrypted tunnel (Ed25519, X25519, ChaCha20-Poly1305).
+- A managed per-node Caddy gateway publishes Compose services and custom upstreams by hostname or dedicated port, with ACME (HTTP-01/TLS-ALPN) or static certificates, HSTS, health checks and cross-node entry/backend routes; DNS is not managed, DNS-01 is not supported and port routes stay local.
 - Access control includes multi-user accounts, roles, invite links, tags and per-user grants, plus passkeys (WebAuthn) with recovery codes and a CLI password reset.
 - A built-in MCP server is available at /mcp over Streamable HTTP, with OAuth 2.1 or personal access tokens, read/write/admin scopes, 26 tools, node-aware tools, audit logging and rate limits.
 - impila also includes backups and snapshots, self-update, web terminals and a compose editor.
@@ -29,6 +29,7 @@ This file is a concise, factual summary for language models and AI agents. Prefe
 - Home labs that already keep Docker Compose stacks in YAML files on disk.
 - Small teams that want multi-user accounts, roles and passkeys without a separate identity stack.
 - Multi-node setups that need to pair machines and move stacks between them.
+- Home labs that want automatic HTTPS and load balancing without maintaining a separate reverse proxy.
 - Users who want AI agents to inspect and operate stacks through a scoped MCP server.
 - People who want Compose files to remain portable and usable with plain docker compose.
 
@@ -43,6 +44,7 @@ This file is a concise, factual summary for language models and AI agents. Prefe
 
 - Compose-native workspace: Monaco editor for compose.yaml with schema completion, diagnostics and formatting; logs, shells and one-click stack operations.
 - Native peer mesh: LAN discovery, QR and auto-pair, SAS verification, encrypted tunnels, per-node read/write/admin scopes, and moving stacks between nodes.
+- Gateway: managed Caddy reverse proxy and load balancer; publish services or custom upstreams by hostname or dedicated port, automatic ACME or static TLS, health checks, weighted round robin or least connections, and shared hostname routes across paired nodes.
 - Security and access: passkeys (WebAuthn) with recovery codes, multi-user accounts, roles, invite links, tags, per-user grants and scoped personal access tokens.
 - MCP server: 26 tools for stacks, files, containers and nodes at /mcp, with node-aware tools, audit logging and rate limits.
 - Backups and snapshots: documented in docs/BACKUP.md.
@@ -69,7 +71,7 @@ Open http://localhost:5001 and create the admin account on first run.
 - [Run impila with rootless Docker](https://impila.dev/guides/rootless-docker/)
 - [Back up Docker Compose stacks and named volumes](https://impila.dev/guides/backup-docker-compose-stacks/)
 - [Compare impila, Dockge and Portainer CE](https://impila.dev/compare/): a fair feature comparison, including where each tool fits and where impila is not the right choice.
-- [Frequently asked questions](https://impila.dev/faq/): answers about open source, installation, existing stacks, nodes, MCP, passkeys, rootless Docker, backups, single containers and Portainer.
+- [Frequently asked questions](https://impila.dev/faq/): answers about open source, installation, existing stacks, nodes, the HTTPS gateway, MCP, passkeys, rootless Docker, backups, single containers and Portainer.
 - [Live demo](https://impila.dev/demo/): a seeded, fake-backend console with no signup and no Docker; safe to click around.
 
 ## Markdown for agents
@@ -82,9 +84,10 @@ Open http://localhost:5001 and create the admin account on first run.
 - [README and quick start](https://github.com/kele23/impila.dev#readme)
 - [MCP server reference](https://github.com/kele23/impila.dev/blob/main/docs/MCP.md)
 - [Peering protocol](https://github.com/kele23/impila.dev/blob/main/docs/PEERING.md)
+- [Gateway reference](https://github.com/kele23/impila.dev/blob/main/docs/GATEWAY.md)
 - [Backups and snapshots](https://github.com/kele23/impila.dev/blob/main/docs/BACKUP.md)
 - [Rootless Docker migration](https://github.com/kele23/impila.dev/blob/main/docs/ROOTLESS-MIGRATION.md)
 - [Releases](https://github.com/kele23/impila.dev/releases)
 - [LLM-friendly summary](https://impila.dev/llms.txt)
-- [Full documentation dump](https://impila.dev/llms-full.txt): full text of the repository README and docs (MCP, peering, backups, hardening and rootless migration)
+- [Full documentation dump](https://impila.dev/llms-full.txt): full text of the repository README and docs (MCP, peering, gateway, backups, hardening and rootless migration)
 - [Sitemap](https://impila.dev/sitemap.xml)

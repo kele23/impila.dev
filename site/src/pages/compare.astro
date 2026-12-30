@@ -16,10 +16,10 @@ const faqs = [
       "Not a full one. impila focuses on Docker Compose stacks, while Portainer CE covers broader Docker and Kubernetes management. For single containers, networks and other Docker objects, Portainer CE or the Docker CLI are better fits, and impila can run alongside Portainer.",
   },
   {
-    id: "is-impila-a-fork-of-dockge",
-    question: "Is impila a fork of Dockge?",
+    id: "how-is-impila-related-to-dockge",
+    question: "How is impila related to Dockge?",
     answer:
-      "Yes. impila started as a fork of Dockge by Louis Lam. Both are MIT-licensed Compose stack managers; impila adds a native peer mesh, multi-user accounts and roles, passkeys and a built-in MCP server.",
+      "impila and Dockge are separate MIT-licensed Compose stack managers. impila keeps the file-on-disk approach and adds a native peer mesh, a managed HTTPS gateway, multi-user accounts and roles, passkeys and a built-in MCP server. Dockge supports multiple agents since 1.4.0.",
   },
   {
     id: "does-dockge-have-an-mcp-server",
@@ -43,7 +43,7 @@ const faqs = [
     id: "which-tool-for-a-home-lab",
     question: "Which tool should I choose for a home lab?",
     answer:
-      "If you want a Compose-first console with a node mesh, passkeys and MCP, start with impila. If you need broad Docker and Kubernetes management, choose Portainer CE. If you want a minimal Compose stack manager, Dockge is a good fit. The tools can also run alongside each other.",
+      "If you want a Compose-first console with a node mesh, a managed HTTPS gateway, passkeys and MCP, start with impila. If you need broad Docker and Kubernetes management, choose Portainer CE. If you want a minimal Compose stack manager, Dockge is a good fit. The tools can also run alongside each other.",
   },
 ];
 
@@ -196,10 +196,11 @@ const jsonLd = [faqLd, breadcrumbLd];
             <ul>
               <li>You keep <span class="mono">compose.yaml</span> files on disk and want them to stay portable.</li>
               <li>You need multi-node pairing, per-node scopes and moving stacks between nodes.</li>
+              <li>You want a managed HTTPS gateway that can publish services across paired nodes.</li>
               <li>You want passkeys, multi-user roles and a built-in MCP server for AI agents.</li>
               <li>You can use Docker 20+ or Podman on Linux amd64 or arm64.</li>
             </ul>
-            <p class="card-tag">MIT · Compose-native · /mcp</p>
+            <p class="card-tag">MIT · Compose-native · gateway · /mcp</p>
           </article>
           <article class="choose-card">
             <span class="icon-box"><Icon name="box" /></span>

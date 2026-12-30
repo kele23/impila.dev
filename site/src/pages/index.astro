@@ -20,6 +20,7 @@ const softwareLd = {
   featureList: [
     "Docker Compose stack management with compose.yaml files on disk",
     "Native peer mesh across nodes with LAN discovery, QR pairing and encrypted tunnels",
+    "Managed Caddy HTTPS gateway with load balancing and cross-node publications",
     "Multi-user accounts, roles, invite links, tags and per-user grants",
     "Passkeys (WebAuthn) with recovery codes",
     "Built-in MCP server at /mcp with 26 tools, node-aware tools and audit logs",
@@ -46,7 +47,7 @@ const faqs = [
     id: "self-hosted-compose-manager",
     question: "Is impila a self-hosted Docker Compose manager for a home lab?",
     answer:
-      "Yes. impila is a self-hosted, open-source Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk (by default under /opt/stacks), scans existing stacks and gives you one console for stacks, terminals, peer nodes and MCP. It started as a fork of Dockge by Louis Lam.",
+      "Yes. impila is a self-hosted, open-source Docker Compose stack manager for home labs and small teams. It keeps compose.yaml files on disk (by default under /opt/stacks), scans existing stacks and gives you one console for stacks, terminals, peer nodes, a managed HTTPS gateway and MCP.",
     links: [
       { label: "Features", href: "/#features" },
       { label: "Home lab guides", href: "/guides/" },
@@ -60,6 +61,16 @@ const faqs = [
     links: [
       { label: "Manage multiple Docker hosts", href: "/guides/manage-multiple-docker-hosts/" },
       { label: "Node mesh", href: "/#mesh" },
+    ],
+  },
+  {
+    id: "gateway-https",
+    question: "Can impila publish services with automatic HTTPS?",
+    answer:
+      "Yes. A managed per-node Caddy gateway publishes Compose services and custom upstreams by hostname or dedicated port without editing compose files. Hostname routes get managed ACME (HTTP-01 or TLS-ALPN) or static certificates, HSTS is on by default, and paired nodes can expose remote services or share hostname routes over the encrypted peer data plane. DNS records are not managed, DNS-01 is not supported, and port routes stay local.",
+    links: [
+      { label: "Gateway section", href: "/#gateway" },
+      { label: "Gateway reference", href: "https://github.com/kele23/impila.dev/blob/main/docs/GATEWAY.md", external: true },
     ],
   },
   {
@@ -110,7 +121,7 @@ const gh = "https://github.com/kele23/impila.dev";
 ---
 <BaseLayout
   title="impila — Docker Compose, finally in order."
-  description="Self-hosted Docker Compose stack manager for home labs and small teams. Keep compose.yaml files on disk, pair nodes over an encrypted mesh, secure access with passkeys and let agents work through MCP."
+  description="Self-hosted Docker Compose stack manager for home labs and small teams. Keep compose.yaml files on disk, pair nodes over an encrypted mesh, publish services through a managed HTTPS gateway, secure access with passkeys and let agents work through MCP."
   path="/"
   jsonLd={jsonLd}
 >
@@ -322,10 +333,41 @@ const gh = "https://github.com/kele23/impila.dev";
       </div>
     </section>
 
+    <section class="section" id="gateway">
+      <div class="container">
+        <header class="section__head section__head--left" data-reveal>
+          <p class="eyebrow">03 — Gateway</p>
+          <h2>HTTPS in front,<br />without the hand-rolled proxy.</h2>
+          <p class="section__lede">Publish Compose services and LAN devices through a managed Caddy gateway. impila discovers replicas, health-checks them and reloads Caddy without restarting your containers — on one node or across paired nodes.</p>
+        </header>
+        <div class="feature-row">
+          <article class="feature-card" data-reveal>
+            <span class="icon-box"><Icon name="server" /></span>
+            <h3>Publish without compose edits</h3>
+            <p>Pick a stack service and target port, then a hostname or a dedicated-port ingress. No compose edits or extra host-port mappings. Custom upstreams proxy explicit <code>host:port</code> targets such as LAN devices.</p>
+          </article>
+          <article class="feature-card" data-reveal>
+            <span class="icon-box"><Icon name="lock" /></span>
+            <h3>Automatic HTTPS</h3>
+            <p>Managed ACME certificates over HTTP-01 or TLS-ALPN, or bring static certificates. HSTS is on by default and trusted proxies are opt-in. DNS stays in your hands: no DNS-01 and no DNS record management.</p>
+          </article>
+          <article class="feature-card" data-reveal>
+            <span class="icon-box"><Icon name="share" /></span>
+            <h3>Across paired nodes</h3>
+            <p>Publish a service on one node through another node’s gateway with entry/backend routes, or join a shared hostname route and balance traffic across participants over the encrypted peer data plane (QUIC with WebSocket fallback). Port routes stay local.</p>
+          </article>
+        </div>
+        <div class="content-links">
+          <a class="text-link" href={gh + "/blob/main/docs/GATEWAY.md"} target="_blank" rel="noreferrer">Gateway reference <Icon name="external" /></a>
+          <a class="text-link" href="/faq/#gateway-https">Gateway FAQ <Icon name="arrow-right" /></a>
+        </div>
+      </div>
+    </section>
+
     <section class="section" id="security">
       <div class="container">
         <header class="section__head section__head--left" data-reveal>
-          <p class="eyebrow">03 — Security</p>
+          <p class="eyebrow">04 — Security</p>
           <h2>Built for a small team,<br />not a shared password.</h2>
           <p class="section__lede">The usual self-hosted shortcut is one admin password for everyone. impila gives each person an account, each account only the access it needs, and each device a way in that resists phishing.</p>
         </header>
@@ -362,7 +404,7 @@ const gh = "https://github.com/kele23/impila.dev";
       <div class="container">
         <div class="mcp__grid">
           <div class="mcp__copy" data-reveal>
-            <p class="eyebrow">04 — MCP server</p>
+            <p class="eyebrow">05 — MCP server</p>
             <h2>Agent-ready.<br />Human-controlled.</h2>
             <p class="mcp__lede">impila ships a Model Context Protocol server over Streamable HTTP at <code>/mcp</code>. Give an agent a scoped personal access token — not your admin password — and let it inspect and operate stacks, files and paired nodes.</p>
             <ul class="checklist">
@@ -456,7 +498,7 @@ const gh = "https://github.com/kele23/impila.dev";
       <div class="container">
         <div class="install__grid">
           <div class="install__copy" data-reveal>
-            <p class="eyebrow">05 — Install</p>
+            <p class="eyebrow">06 — Install</p>
             <h2>Up in one<br />compose file.</h2>
             <p class="section__lede">Pull the published image, open port 5001 and create the admin account on first run. Prefer rootless Docker? A dedicated profile and bootstrap script are included.</p>
             <div class="install__links">
