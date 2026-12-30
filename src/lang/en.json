@@ -573,10 +573,10 @@
                 "balance": "Balance",
                 "edit": "Edit",
                 "delete": "Delete",
-                "save": "Save route",
+                "save": "Save publication",
                 "cancel": "Cancel",
                 "enabled": "Enabled",
-                "toggle": "Enable balancing for {service}"
+                "toggle": "Enable publication for {service}"
             },
             "fields": {
                 "ingressMode": "Ingress mode",
@@ -592,7 +592,7 @@
                 "healthTimeout": "Health timeout (seconds)",
                 "algorithm": "Load balancing algorithm",
                 "tlsMode": "TLS mode",
-                "tlsAcmeHint": "Managed ACME requires the gateway to listen on ports 80 and 443.",
+                "tlsAcmeHint": "Managed ACME requires the gateway to listen on port 80 (HTTP-01) or port 443 (TLS-ALPN).",
                 "tlsPortHint": "Dedicated port routes support only None or External TLS.",
                 "tlsStaticHint": "The uploaded static certificate must cover every route hostname.",
                 "certificatePem": "Certificate PEM",
@@ -617,15 +617,15 @@
                 "unknown": "Unknown"
             },
             "modal": {
-                "createTitle": "Balance {service}",
-                "editTitle": "Edit route for {service}",
-                "description": "Send traffic for this service through the managed gateway."
+                "createTitle": "Publish {service}",
+                "editTitle": "Edit publication for {service}",
+                "description": "Send traffic for this service through the managed gateway. Changes to a backend publication propagate to its entry gateways."
             },
             "errors": {
                 "load": "Could not load the gateway status.",
-                "save": "Could not save the balancing route.",
-                "delete": "Could not delete the balancing route.",
-                "toggle": "Could not update the balancing route.",
+                "save": "Could not save the publication.",
+                "delete": "Could not delete the publication.",
+                "toggle": "Could not update the publication.",
                 "hostnamesRequired": "Enter at least one hostname.",
                 "hostnamesInvalid": "Invalid hostname: {host}",
                 "hostnamesTooMany": "At most {max} hostnames are allowed.",
@@ -637,7 +637,7 @@
                 "listenPortInvalid": "Dedicated port must be an integer between 1 and 65535.",
                 "listenPortNotInPool": "Choose a port from the gateway port pool.",
                 "listenPortUsed": "That port is already used by another route.",
-                "acmeUnavailable": "Managed ACME requires hostname ingress and gateway ports 80 and 443.",
+                "acmeUnavailable": "Managed ACME requires hostname ingress and a gateway listening on port 80 (HTTP-01) or port 443 (TLS-ALPN).",
                 "tlsPortUnsupported": "Dedicated port routes support only None or External TLS."
             },
             "confirm": {
@@ -645,7 +645,7 @@
                 "deleteBody": "Delete the balancing route for {service}? Traffic will stop being routed to it."
             },
             "toasts": {
-                "saved": "Balancing route saved.",
+                "saved": "Publication saved.",
                 "deleted": "Balancing route deleted.",
                 "enabled": "Balancing route enabled.",
                 "disabled": "Balancing route disabled."

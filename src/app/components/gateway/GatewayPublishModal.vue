@@ -577,6 +577,10 @@ watch(targetNode, () => {
     if (!props.open) {
         return;
     }
+    if (isRemote.value && ingressMode.value === "port") {
+        ingressMode.value = "hostname";
+        applyDefaultsForIngress();
+    }
     void loadServices();
 });
 
