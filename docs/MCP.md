@@ -176,6 +176,13 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `ops_self_update_status` | —                                                                                                   | Self-update capability and state of this Impila container: support/reason, image reference, current and latest image IDs and versions, whether an update is available, in-flight flags, last check/error and the outcome of the last update attempt                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `ops_self_update_run`    | `action` (`check` or `apply`)                                                                       | Pull the Impila container image and compare it with the running image (`check`), or check and then recreate the Impila container with the new image (`apply`); the server restarts on a successful apply and restores the previous container when the new one fails to start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 
+### Gateway placement tools
+
+| Tool | Arguments | Description |
+| --- | --- | --- |
+| `gateway_placement_preview` | `stack` | Admin-scoped read-only dry run for opt-in placement of a marked local stack: guard with live health facts, Ops thresholds per candidate, peer scopes/capabilities/health, target stack/gateway route checks, host-port and ingress conflicts, deterministic pressure ranking, selected target, route impact and warnings. Same data as `previewGatewayPlacement`; never mutates state or records a run. |
+| `gateway_placement_execute` | `stack` | Admin-scoped execute for opt-in placement: recomputes the preview plan, refuses when placement is disabled in Ops, the stack is unmarked/ineligible or no candidate is eligible, then moves the stack with the gateway-aware drain/move flow (route retract/drain, health gate, announcements, rollback on failure) and records an Ops `placement` run (`success`/`failed`/`refused`). Fails with `placement-refused`, `placement-failed` or `busy`; errors include structured refusal reasons. |
+
 ### Limits and safety
 
 - Stack operations use a headless terminal sink and time out after 120 s; output is capped at
@@ -256,6 +263,12 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
   HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
   pull images and take snapshots, and prune tasks may remove unused images/build cache and
   (when enabled) Compose-labelled orphan volumes; run them deliberately.
+- Gateway placement tools are admin-only and act on the node serving the request (local
+  source); `gateway_placement_preview` is read-only and `gateway_placement_execute`
+  refuses disabled placement, unmarked/ineligible stacks, conflicting/over-threshold nodes
+  and concurrent placement for the same stack, and records the decision/outcome as an Ops
+  `placement` run without secrets. No placement UI or scheduled automatic placement is part
+  of phase 3c.
 - Self-update tools are admin-only as well. `ops_self_update_run` with `apply` recreates
   the Impila container and restarts the server, keeping the previous container as a rollback
   until the new one stays running; it never applies anything when no update is available.

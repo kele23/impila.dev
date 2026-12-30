@@ -55,6 +55,14 @@ function makeConfig(
             autoApply: overrides.selfUpdateAutoApply ?? false,
             checkIntervalMinutes: overrides.selfUpdateIntervalMinutes ?? 1440,
         },
+        placement: {
+            enabled: false,
+            maxCpuLoadPerCore: 0.85,
+            maxMemoryUsedPercent: 85,
+            minDiskFreePercent: 15,
+            maxStacks: 50,
+            maxRunningStacks: 25,
+        },
     };
 }
 

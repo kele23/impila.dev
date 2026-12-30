@@ -7,6 +7,7 @@ import type {
     OpsConfig,
     OpsConfigPublic,
     OpsHygieneConfig,
+    OpsPlacementConfig,
     OpsPolicyMode,
     OpsSelfUpdateConfig,
     OpsUpdateConfig,
@@ -53,6 +54,14 @@ export function defaultOpsConfig(): OpsConfig {
             autoApply: false,
             checkIntervalMinutes: 1440,
         },
+        placement: {
+            enabled: false,
+            maxCpuLoadPerCore: 0.85,
+            maxMemoryUsedPercent: 85,
+            minDiskFreePercent: 15,
+            maxStacks: 50,
+            maxRunningStacks: 25,
+        },
     };
 }
 
@@ -79,6 +88,7 @@ function cloneConfig(config: OpsConfig): OpsConfig {
         hygiene: { ...config.hygiene },
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
+        placement: { ...config.placement },
     };
 }
 
@@ -95,6 +105,7 @@ function toPublicConfig(config: OpsConfig): OpsConfigPublic {
         hygiene: clone.hygiene,
         updates: clone.updates,
         selfUpdate: clone.selfUpdate,
+        placement: clone.placement,
     };
 }
 
@@ -108,6 +119,14 @@ function isFiniteNumber(value: unknown): value is number {
 
 function numberInRange(value: unknown, min: number, max: number): value is number {
     return isFiniteNumber(value) && value >= min && value <= max;
+}
+
+function isNonNegativeInteger(value: unknown): value is number {
+    return isFiniteNumber(value) && Number.isInteger(value) && value >= 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+    return isFiniteNumber(value) && Number.isInteger(value) && value >= 1;
 }
 
 function normalizePolicy(raw: unknown): StackOpsPolicy | null {
@@ -231,6 +250,28 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
             target.checkIntervalMinutes = selfUpdate.checkIntervalMinutes;
         }
     }
+    if (isPlainObject(raw.placement)) {
+        const placement = raw.placement;
+        const target = config.placement;
+        if (typeof placement.enabled === "boolean") {
+            target.enabled = placement.enabled;
+        }
+        if (isFiniteNumber(placement.maxCpuLoadPerCore) && placement.maxCpuLoadPerCore > 0 && placement.maxCpuLoadPerCore <= 100) {
+            target.maxCpuLoadPerCore = placement.maxCpuLoadPerCore;
+        }
+        if (numberInRange(placement.maxMemoryUsedPercent, 0, 100)) {
+            target.maxMemoryUsedPercent = placement.maxMemoryUsedPercent;
+        }
+        if (numberInRange(placement.minDiskFreePercent, 0, 100)) {
+            target.minDiskFreePercent = placement.minDiskFreePercent;
+        }
+        if (isPositiveInteger(placement.maxStacks) && placement.maxStacks <= 1_000_000) {
+            target.maxStacks = placement.maxStacks;
+        }
+        if (isNonNegativeInteger(placement.maxRunningStacks) && placement.maxRunningStacks <= 1_000_000) {
+            target.maxRunningStacks = placement.maxRunningStacks;
+        }
+    }
     return config;
 }
 
@@ -295,6 +336,22 @@ function requireNumber(value: unknown, field: string, min: number, max: number, 
     }
     if (exclusiveMin ? value <= min : value < min) {
         throw new ValidationError(field + (exclusiveMin ? " must be greater than " : " must be at least ") + min);
+    }
+    if (value > max) {
+        throw new ValidationError(field + " must be at most " + max);
+    }
+    return value;
+}
+
+function requireInteger(value: unknown, field: string, min: number, max: number): number {
+    if (!isFiniteNumber(value)) {
+        throw new ValidationError(field + " must be a number");
+    }
+    if (!Number.isInteger(value)) {
+        throw new ValidationError(field + " must be an integer");
+    }
+    if (value < min) {
+        throw new ValidationError(field + " must be at least " + min);
     }
     if (value > max) {
         throw new ValidationError(field + " must be at most " + max);
@@ -465,6 +522,34 @@ function applySelfUpdateInput(target: OpsConfig, raw: unknown): void {
     }
 }
 
+function applyPlacementInput(target: OpsConfig, raw: unknown): void {
+    const placement = requireObject(raw, "placement");
+    rejectUnknownKeys(
+        placement,
+        ["enabled", "maxCpuLoadPerCore", "maxMemoryUsedPercent", "minDiskFreePercent", "maxStacks", "maxRunningStacks"],
+        "placement",
+    );
+    const config: OpsPlacementConfig = target.placement;
+    if (placement.enabled !== undefined) {
+        config.enabled = requireBoolean(placement.enabled, "placement.enabled");
+    }
+    if (placement.maxCpuLoadPerCore !== undefined) {
+        config.maxCpuLoadPerCore = requireNumber(placement.maxCpuLoadPerCore, "placement.maxCpuLoadPerCore", 0, 100, true);
+    }
+    if (placement.maxMemoryUsedPercent !== undefined) {
+        config.maxMemoryUsedPercent = requireNumber(placement.maxMemoryUsedPercent, "placement.maxMemoryUsedPercent", 0, 100);
+    }
+    if (placement.minDiskFreePercent !== undefined) {
+        config.minDiskFreePercent = requireNumber(placement.minDiskFreePercent, "placement.minDiskFreePercent", 0, 100);
+    }
+    if (placement.maxStacks !== undefined) {
+        config.maxStacks = requireInteger(placement.maxStacks, "placement.maxStacks", 1, 1_000_000);
+    }
+    if (placement.maxRunningStacks !== undefined) {
+        config.maxRunningStacks = requireInteger(placement.maxRunningStacks, "placement.maxRunningStacks", 0, 1_000_000);
+    }
+}
+
 /**
  * Validate and persist ops configuration. Provided sections/fields override the
  * stored values; omitted fields keep their current value. Returns the public
@@ -474,7 +559,7 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     if (!isPlainObject(input)) {
         throw new ValidationError("Ops config must be an object");
     }
-    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "updates", "selfUpdate"], "config");
+    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "updates", "selfUpdate", "placement"], "config");
     const next = cloneConfig(await getOpsConfig(runtime));
     if (input.alerts !== undefined) {
         applyAlertsInput(next, input.alerts);
@@ -498,6 +583,9 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     if (input.selfUpdate !== undefined) {
         applySelfUpdateInput(next, input.selfUpdate);
+    }
+    if (input.placement !== undefined) {
+        applyPlacementInput(next, input.placement);
     }
     await runtime.settings.set(OPS_SETTING_KEY, next, OPS_SETTING_TYPE);
     return toPublicConfig(next);

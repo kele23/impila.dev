@@ -64,6 +64,14 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 45 },
         selfUpdate: { enabled: true, autoApply: true, checkIntervalMinutes: 180 },
+        placement: {
+            enabled: true,
+            maxCpuLoadPerCore: 1.5,
+            maxMemoryUsedPercent: 70,
+            minDiskFreePercent: 20,
+            maxStacks: 30,
+            maxRunningStacks: 12,
+        },
     };
 }
 
@@ -79,6 +87,7 @@ function inputWithoutSecret() {
         hygiene: full.hygiene,
         updates: full.updates,
         selfUpdate: full.selfUpdate,
+        placement: full.placement,
     };
 }
 
@@ -108,6 +117,14 @@ describe("ops config", () => {
             },
             updates: { checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 },
             selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
+            placement: {
+                enabled: false,
+                maxCpuLoadPerCore: 0.85,
+                maxMemoryUsedPercent: 85,
+                minDiskFreePercent: 15,
+                maxStacks: 50,
+                maxRunningStacks: 25,
+            },
         });
         expect(await getOpsConfig(runtime)).toEqual(defaultOpsConfig());
 
@@ -143,6 +160,14 @@ describe("ops config", () => {
         });
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 3, healCooldownMinutes: 30 });
         expect(config.selfUpdate).toEqual({ enabled: true, autoApply: false, checkIntervalMinutes: 30 });
+        expect(config.placement).toEqual({
+            enabled: false,
+            maxCpuLoadPerCore: 0.85,
+            maxMemoryUsedPercent: 85,
+            minDiskFreePercent: 15,
+            maxStacks: 50,
+            maxRunningStacks: 25,
+        });
     });
 
     it("falls back to defaults for corrupt stored values", async () => {
@@ -161,6 +186,7 @@ describe("ops config", () => {
                 hygiene: { minFreePercent: 200 },
                 updates: { checkIntervalMinutes: 0, verifyDelaySeconds: -1, healCooldownMinutes: "x" },
                 selfUpdate: { enabled: "yes", autoApply: 1, checkIntervalMinutes: 0 },
+                placement: { maxStacks: 2_000_000, maxRunningStacks: 2_000_000 },
             },
             "ops",
         );
@@ -171,6 +197,13 @@ describe("ops config", () => {
         expect(config.hygiene.minFreePercent).toBe(15);
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 });
         expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, checkIntervalMinutes: 1440 });
+        expect(config.placement.maxStacks).toBe(50);
+        expect(config.placement.maxRunningStacks).toBe(25);
+
+        await settings.set("ops", { placement: { maxStacks: 1_000_000, maxRunningStacks: 1_000_000 } }, "ops");
+        const capped = await getOpsConfig(runtime);
+        expect(capped.placement.maxStacks).toBe(1_000_000);
+        expect(capped.placement.maxRunningStacks).toBe(1_000_000);
     });
 
     it("saves validated config, masks the secret and preserves or clears it explicitly", async () => {
@@ -183,6 +216,7 @@ describe("ops config", () => {
         expect(saved.hygiene).toEqual(input.hygiene);
         expect(saved.updates).toEqual(input.updates);
         expect(saved.selfUpdate).toEqual(input.selfUpdate);
+        expect(saved.placement).toEqual(input.placement);
         expect("secret" in saved.alerts.webhook).toBe(false);
         expect(JSON.stringify(saved)).not.toContain("super-secret");
 
@@ -264,6 +298,16 @@ describe("ops config", () => {
             { input: { selfUpdate: { checkIntervalMinutes: 4 } }, error: /at least 5/ },
             { input: { selfUpdate: { checkIntervalMinutes: "60" } }, error: /must be a number/ },
             { input: { selfUpdate: { other: true } }, error: /Unknown selfUpdate field/ },
+            { input: { placement: "bad" }, error: /placement must be an object/ },
+            { input: { placement: { enabled: "yes" } }, error: /placement\.enabled must be a boolean/ },
+            { input: { placement: { maxCpuLoadPerCore: 0 } }, error: /greater than 0/ },
+            { input: { placement: { maxCpuLoadPerCore: 101 } }, error: /at most 100/ },
+            { input: { placement: { maxMemoryUsedPercent: 101 } }, error: /at most 100/ },
+            { input: { placement: { minDiskFreePercent: -1 } }, error: /at least 0/ },
+            { input: { placement: { maxStacks: 0 } }, error: /at least 1/ },
+            { input: { placement: { maxStacks: 2.5 } }, error: /must be an integer/ },
+            { input: { placement: { maxRunningStacks: -1 } }, error: /at least 0/ },
+            { input: { placement: { extra: true } }, error: /Unknown placement field/ },
         ];
         for (const testCase of invalidInputs) {
             await expect(setOpsConfig(runtime, testCase.input), JSON.stringify(testCase.input)).rejects.toThrow(testCase.error);

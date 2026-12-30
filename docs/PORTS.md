@@ -352,6 +352,13 @@ stay in separate rows while matching compares the normalized hostname. It is adv
 never blocks. Live-only source bindings are excluded from the port conflict check; live-only
 target entries remain occupied.
 
+Gateway placement (phase 3c, see docs/GATEWAY.md) uses the same fresh source/target port
+inventory and `port-inventory-v1` capability check. Unlike manual move previews it fails
+closed when a candidate lacks the capability or its inventory is unreachable, and it
+excludes any candidate with a host-port conflict (running or stopped target entries) or an
+ingress conflict; placement has no port remap, so use manual drain/move with `portRemap`
+for that case.
+
 ### Peer events
 
 | Event | Scope | Capability | Arguments | Result |
@@ -649,7 +656,8 @@ source is restarted best-effort when the target copy/start fails after the sourc
    warnings and UI/Nodes-page navigation; 5 s in-memory inventory cache with `fresh` reads
    and optional `nodePorts` fresh argument; MCP/API payload additions while keeping
    `port-inventory-v1` unchanged; tests and docs.
-3. **Remaining follow-ups**: automatic placement/port allocation, wildcard host overlap
+3. **Remaining follow-ups**: scheduled automatic placement/port allocation (phase 3c adds
+   opt-in placement with conflict-aware candidate exclusion), wildcard host overlap
    detection, proxy configuration management (editing proxy routes/labels rather than
    reporting them), a longer-lived or persistent inventory cache, and live discovery of
    ports bound by processes outside impila/compose, and automatic handling of
