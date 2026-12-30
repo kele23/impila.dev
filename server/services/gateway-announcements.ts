@@ -342,6 +342,59 @@ export class GatewayAnnouncements {
     }
 
     /**
+     * Healthy targets that remain available for the same route on other eligible
+     * nodes while this node's targets are withdrawn. Local routes pair with peer
+     * local announcements; backend routes pair with peer backend announcements
+     * consumed by entry gateways. Port and endpoint routes stay node-local.
+     */
+    alternativeHealthyTargets(route: GatewayRoute): { healthyTargets: number; peers: string[] } {
+        if (route.kind !== "stack" || !route.enabled || route.ingressMode !== "hostname") {
+            return { healthyTargets: 0, peers: [] };
+        }
+        const matches: { peerNodeId: string; announcement: GatewayRouteAnnouncement }[] = [];
+        if (route.role === "backend") {
+            for (const peerNodeId of Array.from(this.peerSnapshots.keys()).sort((a, b) => a.localeCompare(b))) {
+                if (!this.isPeerEligible(peerNodeId)) {
+                    continue;
+                }
+                if (routeRequiresCertStore(route.tlsMode) && !this.getPeerGatewayStatus(peerNodeId).certstoreCapable) {
+                    continue;
+                }
+                const announcement = this.peerSnapshots.get(peerNodeId)?.routes.find((candidate) => candidate.id === route.id);
+                if (
+                    !announcement ||
+                    !announcement.enabled ||
+                    announcement.role !== "backend" ||
+                    announcement.ingressMode !== "hostname" ||
+                    announcement.stack !== route.stack ||
+                    announcement.service !== route.service ||
+                    !gatewayIngressCompatible(route, announcement)
+                ) {
+                    continue;
+                }
+                matches.push({ peerNodeId, announcement });
+            }
+        } else {
+            for (const match of this.compatiblePeerAnnouncements(route)) {
+                matches.push({ peerNodeId: match.peerNodeId, announcement: match.route });
+            }
+        }
+        let healthyTargets = 0;
+        const peers = new Set<string>();
+        for (const match of matches) {
+            const count = Number.isFinite(match.announcement.healthyTargets)
+                ? Math.max(0, Math.trunc(match.announcement.healthyTargets))
+                : 0;
+            if (count <= 0) {
+                continue;
+            }
+            healthyTargets += count;
+            peers.add(match.peerNodeId);
+        }
+        return { healthyTargets, peers: Array.from(peers).sort((a, b) => a.localeCompare(b)) };
+    }
+
+    /**
      * Derive entry participation for a local route: self weight plus every peer
      * announcing the same route id with the same hostname set. Port routes stay
      * local-only.

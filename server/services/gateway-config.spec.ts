@@ -284,6 +284,41 @@ describe("renderGatewayConfig", () => {
         expect(disabled.apps.http.servers["https-443"].routes[0].handle[0]).toMatchObject({ handler: "reverse_proxy" });
     });
 
+    it("emits impila_inflight handlers only when in-flight tracking is enabled", () => {
+        const routes = [
+            item({ id: "shared-local", hostnames: ["app.example.com"], tlsMode: "acme" }),
+            item({ id: "port-route", ingressMode: "port", hostnames: [], listenPort: 8080 }),
+            {
+                route: route({ id: "backend-route", role: "backend", tlsMode: "none" }),
+                upstreams: ["10.0.0.6:3000"],
+                entry: { localWeight: 0, peers: [{ nodeId: "node-b", weight: 1 }] },
+            },
+        ];
+        const impila = entryHarness().impila;
+        const config = renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes, impila, trackInFlight: true });
+        const https = config.apps.http.servers["https-443"].routes[0];
+        expect(https.handle.map((handler) => handler.handler)).toEqual(["headers", "impila_inflight", "reverse_proxy"]);
+        expect(https.handle[1]).toEqual({ handler: "impila_inflight", route_id: "shared-local" });
+        expect(config.apps.http.servers["port-8080"].routes[0].handle[0]).toEqual({
+            handler: "impila_inflight",
+            route_id: "port-route",
+        });
+        expect(config.apps.http.servers["internal-backend-route"].routes[0].handle[0]).toEqual({
+            handler: "impila_inflight",
+            route_id: "backend-route",
+        });
+
+        const without = renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes, impila });
+        expect(without.apps.http.servers["https-443"].routes[0].handle.map((handler) => handler.handler)).toEqual([
+            "headers",
+            "reverse_proxy",
+        ]);
+        expect(without.apps.http.servers["port-8080"].routes[0].handle[0]).toMatchObject({ handler: "reverse_proxy" });
+        expect(without.apps.http.servers["internal-backend-route"].routes[0].handle[0]).toMatchObject({
+            handler: "reverse_proxy",
+        });
+    });
+
     it("emits trusted_proxies only when configured and validates entries", () => {
         const without = renderGatewayConfig({
             httpPort: 80,

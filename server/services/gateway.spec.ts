@@ -84,6 +84,8 @@ class FakeRuntime implements GatewayRuntime {
     reloadError: Error | null = null;
     dataPlane: GatewayDataPlaneStatus | null = null;
     dataPlaneError: Error | null = null;
+    inflight: Map<string, number> | null = null;
+    inflightError: Error | null = null;
     lastImage: string | null = null;
     staticFiles = new Map<string, { certificatePem: string; privateKeyPem: string }>();
     staticWrites = 0;
@@ -230,6 +232,12 @@ class FakeRuntime implements GatewayRuntime {
             throw this.dataPlaneError;
         }
         return this.dataPlane;
+    }
+    async queryInflight(): Promise<Map<string, number> | null> {
+        if (this.inflightError) {
+            throw this.inflightError;
+        }
+        return this.inflight;
     }
     async probe(ip: string, port: number, healthPath: string): Promise<"healthy" | "unhealthy" | "unknown"> {
         this.probes.push(`${ip}:${port}${healthPath}`);
@@ -410,6 +418,13 @@ function createHarness(
 
 function webDiscovery(): RouteTargetSelection {
     return { targets: [target("10.0.0.5:3000", "app_default")], networks: ["app_default"] };
+}
+
+function routeHandlerOf(config: Record<string, any>, serverName: string, routeIndex = 0): Record<string, any> {
+    const handlers = (config.apps?.http?.servers?.[serverName]?.routes?.[routeIndex]?.handle ?? []) as Array<Record<string, any>>;
+    return (
+        handlers.find((entry) => entry.handler !== "impila_inflight" && entry.handler !== "headers") ?? handlers[handlers.length - 1] ?? {}
+    );
 }
 
 function apiDiscovery(): RouteTargetSelection {
@@ -923,7 +938,7 @@ describe("GatewayService", () => {
 
         const config = JSON.parse(h.runtime.config ?? "{}");
         expect(config.apps.http.servers["internal-" + route.id]).toBeDefined();
-        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+        expect(routeHandlerOf(config, "http-80")).toMatchObject({
             transport: { protocol: "impila_peer", route: route.id },
             load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [1, 2] } },
         });
@@ -1312,7 +1327,7 @@ describe("GatewayService announcements and join flow", () => {
         await h.service.reconcile();
         config = JSON.parse(h.runtime.config ?? "{}");
         expect(config.apps.http.servers["internal-" + route.id]).toBeDefined();
-        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+        expect(routeHandlerOf(config, "http-80")).toMatchObject({
             transport: { protocol: "impila_peer", route: route.id },
             upstreams: [{ dial: "impila/local:0" }, { dial: "impila/node-peer:0" }],
             load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [1, 2] } },
@@ -1442,7 +1457,7 @@ describe("GatewayService announcements and join flow", () => {
         await shared.service.reconcile();
         const config = JSON.parse(shared.runtime.config ?? "{}");
         expect(config.apps.impila.routes).toEqual([{ id: route.id, listen: "127.0.0.1:21000", peers: ["node-peer"] }]);
-        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toEqual({
+        expect(routeHandlerOf(config, "http-80")).toEqual({
             handler: "static_response",
             status_code: 503,
         });
@@ -1562,8 +1577,8 @@ describe("GatewayService announcements and join flow", () => {
         });
         expect(h.repo.list().map((row) => row.id)).toEqual([routeId]);
         const config = JSON.parse(h.runtime.config ?? "{}");
-        expect(config.apps.http.servers["internal-" + routeId].routes[0].handle[0].upstreams).toEqual([{ dial: "10.0.0.6:4000" }]);
-        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+        expect(routeHandlerOf(config, "internal-" + routeId).upstreams).toEqual([{ dial: "10.0.0.6:4000" }]);
+        expect(routeHandlerOf(config, "http-80")).toMatchObject({
             transport: { protocol: "impila_peer", route: routeId },
             upstreams: [{ dial: "impila/local:0" }, { dial: "impila/node-peer:0" }],
             load_balancing: { selection_policy: { policy: "weighted_round_robin", weights: [1, 3] } },
@@ -1604,7 +1619,7 @@ describe("GatewayService announcements and join flow", () => {
         expect(joined).toMatchObject({ id: routeId, role: "entry", stack: "remote", service: "web", targetPort: 3000 });
         expect(h.state.discoverCalls).toEqual([]);
         const config = JSON.parse(h.runtime.config ?? "{}");
-        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+        expect(routeHandlerOf(config, "http-80")).toMatchObject({
             transport: { protocol: "impila_peer", route: routeId },
             upstreams: [{ dial: "impila/node-peer:0" }],
         });
@@ -1670,7 +1685,7 @@ describe("GatewayService announcements and join flow", () => {
         await h.service.reconcile();
         const config = JSON.parse(h.runtime.config ?? "{}");
         expect(config.apps.http.servers["http-80"]).toBeUndefined();
-        expect(config.apps.http.servers["internal-" + routeId].routes[0].handle[0]).toMatchObject({
+        expect(routeHandlerOf(config, "internal-" + routeId)).toMatchObject({
             upstreams: [{ dial: "10.0.0.5:3000" }],
         });
         expect(config.apps.impila.routes).toEqual([expect.objectContaining({ id: routeId, peers: ["node-peer"] })]);
@@ -2016,5 +2031,165 @@ describe("GatewayService announcements and join flow", () => {
         expect(withShort.certificates).toHaveLength(3);
         // A 1-day certificate only enters the expiring window (20% of lifetime) near its end.
         expect(withShort.warnings).toEqual([]);
+    });
+});
+
+function moveSpec(overrides: Record<string, unknown> = {}) {
+    return {
+        id: "route-move",
+        role: "local",
+        stack: "app",
+        service: "web",
+        targetPort: 3000,
+        ingressMode: "hostname",
+        hostnames: ["app.example.com"],
+        listenPort: null,
+        healthChecks: true,
+        healthPath: "/health",
+        healthIntervalMs: 5000,
+        healthTimeoutMs: 2000,
+        algorithm: "least_conn",
+        tlsMode: "none",
+        tlsCertRef: null,
+        ...overrides,
+    };
+}
+
+describe("GatewayService gateway-aware move primitives", () => {
+    it("retracts routes, updates announcements, restores them and removes retracted rows after a move", async () => {
+        const peerManager = fakePeerManager({ "node-peer": "online" });
+        const h = createHarness({ peerManager: peerManager.manager });
+        h.state.discovery.set("web", webDiscovery());
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        addGatewayPeer(h, "node-peer");
+        h.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor(route.id, {}, 2)],
+            endpoint: "node-peer",
+        });
+        await h.service.reconcile();
+        expect(h.service.getEnabledStackRoutes("app").map((entry) => entry.id)).toEqual([route.id]);
+
+        const suspended = await h.service.suspendStackRoutesForMove("app");
+        expect(suspended).toHaveLength(1);
+        expect(suspended[0].route).toMatchObject({ id: route.id, enabled: true, stack: "app", service: "web" });
+        expect(Boolean(h.repo.findById(route.id)?.enabled)).toBe(false);
+        const retracted = JSON.parse(h.runtime.config ?? "{}");
+        expect(retracted.apps.http.servers["http-80"]).toBeUndefined();
+        const retractBroadcast = peerManager.broadcasts[peerManager.broadcasts.length - 1]?.args[0] as GatewayAnnouncementSnapshot;
+        expect(retractBroadcast.routes).toEqual([]);
+
+        await h.service.restoreSuspendedRoutes(suspended);
+        expect(Boolean(h.repo.findById(route.id)?.enabled)).toBe(true);
+        const restored = JSON.parse(h.runtime.config ?? "{}");
+        expect(routeHandlerOf(restored, "http-80")).toMatchObject({ handler: "reverse_proxy" });
+        const restoreBroadcast = peerManager.broadcasts[peerManager.broadcasts.length - 1]?.args[0] as GatewayAnnouncementSnapshot;
+        expect(restoreBroadcast.routes).toEqual([expect.objectContaining({ id: route.id, healthyTargets: 1 })]);
+
+        await h.service.suspendStackRoutesForMove("app");
+        const removed = await h.service.removeStackRoutesAfterMove("app");
+        expect(removed).toEqual([route.id]);
+        expect(h.repo.list()).toEqual([]);
+        const cleaned = JSON.parse(h.runtime.config ?? "{}");
+        expect(cleaned.apps.http.servers).toEqual({});
+        const cleanupBroadcast = peerManager.broadcasts[peerManager.broadcasts.length - 1]?.args[0] as GatewayAnnouncementSnapshot;
+        expect(cleanupBroadcast.routes).toEqual([]);
+    });
+
+    it("collects live replica and alternative healthy target facts without desired-state fallback", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", {
+            targets: [target("10.0.0.5:3000", "app_default"), target("10.0.0.7:3000", "app_default")],
+            networks: ["app_default"],
+        });
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
+        addGatewayPeer(h, "node-peer");
+        h.service.receivePeerAnnouncements("node-peer", {
+            routes: [announcementFor(route.id, {}, 2)],
+            endpoint: "node-peer",
+        });
+        const facts = await h.service.collectMovePlacementFacts("app", ["web", "api"], [route]);
+        expect(facts.web).toEqual({ replicas: 2, alternativeHealthyTargets: 2 });
+        expect(facts.api).toEqual({ replicas: 0, alternativeHealthyTargets: 0 });
+    });
+
+    it("waits for in-flight requests to drain and fails closed on timeout or missing signals", async () => {
+        const h = createHarness();
+        h.runtime.inflight = new Map([["route-1", 1]]);
+        const waiting = h.service.waitForRouteDrain(["route-1"], { timeoutMs: 200, pollMs: 5, quietMs: 5 });
+        setTimeout(() => {
+            h.runtime.inflight = new Map();
+        }, 15);
+        const drained = await waiting;
+        expect(drained).toMatchObject({ drained: true, timedOut: false, remainingRequests: 0, remainingStreams: 0 });
+        expect(drained.waitedMs).toBeGreaterThanOrEqual(5);
+
+        h.runtime.inflight = new Map([["route-1", 2]]);
+        const timedOut = await h.service.waitForRouteDrain(["route-1"], { timeoutMs: 20, pollMs: 5, quietMs: 1 });
+        expect(timedOut).toMatchObject({ drained: false, timedOut: true, remainingRequests: 2 });
+        expect(timedOut.reason).toMatch(/Timed out after 20ms/);
+
+        h.runtime.inflight = null;
+        h.runtime.dataPlane = null;
+        const unavailable = await h.service.waitForRouteDrain(["route-1"], { timeoutMs: 20, pollMs: 5, quietMs: 1 });
+        expect(unavailable).toMatchObject({ drained: false, timedOut: false });
+        expect(unavailable.reason).toMatch(/in-flight request status is unavailable/);
+
+        h.runtime.dataPlane = {
+            nodeId: "node-a",
+            version: "test",
+            ready: true,
+            peers: [],
+            routes: [{ id: "route-1", activeStreams: 0 }],
+            activeStreams: 0,
+        };
+        await expect(h.service.waitForRouteDrain(["route-1"], { timeoutMs: 50, pollMs: 5, quietMs: 1 })).resolves.toMatchObject({
+            drained: true,
+            timedOut: false,
+        });
+    });
+
+    it("deploys a moved route disabled-first and enables it only after the destination health gate", async () => {
+        const peerManager = fakePeerManager({ "node-peer": "online" });
+        const h = createHarness({ peerManager: peerManager.manager });
+        h.state.discovery.set("web", webDiscovery());
+        h.runtime.probeHealth = "healthy";
+        addGatewayPeer(h, "node-peer");
+        h.service.receivePeerAnnouncements("node-peer", {
+            routes: [
+                announcementFor("route-move", {
+                    stack: "app",
+                    service: "web",
+                    hostnames: ["app.example.com"],
+                }),
+            ],
+            endpoint: "node-peer",
+        });
+        await h.service.reconcile();
+        const result = await h.service.activateMovedRoute("app", { route: moveSpec() });
+        expect(result.route).toMatchObject({ id: "route-move", enabled: true, role: "local", stack: "app", service: "web" });
+        expect(result.health).toMatchObject({ healthy: true });
+        expect(h.repo.list().map((row) => row.id)).toEqual(["route-move"]);
+        expect(h.runtime.probes).toEqual(["10.0.0.5:3000/health"]);
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(routeHandlerOf(config, "http-80")).toMatchObject({ handler: "reverse_proxy" });
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toEqual({
+            handler: "impila_inflight",
+            route_id: "route-move",
+        });
+        const announced = peerManager.broadcasts[peerManager.broadcasts.length - 1]?.args[0] as GatewayAnnouncementSnapshot;
+        expect(announced.routes).toEqual([expect.objectContaining({ id: "route-move", healthyTargets: 1 })]);
+    });
+
+    it("rolls back a moved route when the destination health gate fails", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        h.runtime.probeHealth = "unhealthy";
+        await expect(
+            h.service.activateMovedRoute("app", { route: moveSpec({ id: "route-fail" }) }, { timeoutMs: 10, pollMs: 3 }),
+        ).rejects.toThrow(/Gateway health gate failed for moved route route-fail on stack app/);
+        expect(h.repo.list()).toEqual([]);
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps?.http?.servers?.["http-80"]).toBeUndefined();
+        expect(h.runtime.probes.length).toBeGreaterThan(0);
     });
 });

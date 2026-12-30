@@ -1,5 +1,5 @@
 import type { ApiScope } from "../services/api-tokens";
-import { GATEWAY_CERTSTORE_EVENTS } from "../../common/gateway";
+import { GATEWAY_CERTSTORE_EVENTS, GATEWAY_MOVE_ROUTE_EVENT } from "../../common/gateway";
 import { MIGRATION_RESTORE_EVENT, SNAPSHOT_STORE_EVENTS } from "../services/snapshot-types";
 
 /**
@@ -44,6 +44,7 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     startImportedStack: "write",
     saveGatewayRoute: "write",
     deleteGatewayRoute: "write",
+    [GATEWAY_MOVE_ROUTE_EVENT]: "write",
 
     // admin
     deleteStack: "admin",

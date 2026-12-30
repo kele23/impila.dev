@@ -626,12 +626,13 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("gatewayCertStoreList")).toBe("admin");
         expect(requiredPeerScope("gatewayCertStoreSync")).toBe("admin");
         expect(requiredPeerScope("gatewayCertLock")).toBe("admin");
+        expect(requiredPeerScope("gatewayMoveRoute")).toBe("write");
         expect(requiredPeerScope("notAnEvent")).toBeUndefined();
         expect(requiredPeerScope("toString")).toBeUndefined();
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(81);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(82);
     });
 
     it("covers every stack, file, snapshot, terminal and inventory handler with a scope", () => {

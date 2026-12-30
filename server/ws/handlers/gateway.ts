@@ -61,6 +61,21 @@ const deleteGatewayRoute: RpcHandler = async (ctx, args, reply) => {
     }
 };
 
+/**
+ * Deploy and health-gate one moved stack route on this node. Called by the
+ * coordinator of a gateway-aware move/drain over the peer tunnel.
+ */
+const gatewayMoveRoute: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const stackName = requireGatewayStack(ctx, args[0], "manage");
+        const result = await ctx.runtime.gateway.activateMovedRoute(stackName, args[1]);
+        notifyStackList(ctx.runtime);
+        reply({ ok: true, route: result.route, health: result.health });
+    } catch (error) {
+        callbackError(error, reply);
+    }
+};
+
 function requireGatewayAdmin(ctx: RpcContext) {
     if (!("peerAuthorized" in ctx.session && ctx.session.peerAuthorized)) {
         ctx.runtime.authz.requireAdmin(ctx.session.userID);
@@ -125,6 +140,7 @@ export const gatewayHandlers: Record<string, RpcHandler> = {
     getGatewayStatus,
     saveGatewayRoute,
     deleteGatewayRoute,
+    gatewayMoveRoute,
     getGatewayOverview,
     saveGatewayEndpointRoute,
     deleteGatewayEndpointRoute,

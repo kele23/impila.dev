@@ -9,6 +9,7 @@ const gatewayMocks = {
     deleteRoute: vi.fn(),
     getOverview: vi.fn(),
     saveSettings: vi.fn(),
+    activateMovedRoute: vi.fn(),
 };
 const requireStackAccess = vi.fn();
 const requireAdmin = vi.fn();
@@ -39,6 +40,10 @@ beforeEach(() => {
     gatewayMocks.deleteRoute.mockResolvedValue({ id: "route-1", stack: "app" });
     gatewayMocks.getOverview.mockResolvedValue({ settings: {}, gateway: {}, routes: [] });
     gatewayMocks.saveSettings.mockResolvedValue({ enabled: true });
+    gatewayMocks.activateMovedRoute.mockResolvedValue({
+        route: { id: "route-1", enabled: true },
+        health: { healthy: true, targets: [] },
+    });
 });
 
 describe("gateway WS handlers", () => {
@@ -46,6 +51,7 @@ describe("gateway WS handlers", () => {
         expect(Object.keys(gatewayHandlers).sort()).toEqual([
             "deleteGatewayEndpointRoute",
             "deleteGatewayRoute",
+            "gatewayMoveRoute",
             "getGatewayOverview",
             "getGatewayStatus",
             "saveGatewayEndpointRoute",
@@ -82,6 +88,24 @@ describe("gateway WS handlers", () => {
         await call(gatewayHandlers.getGatewayStatus, makeContext(true), ["app"]);
         expect(requireStackAccess).not.toHaveBeenCalled();
         expect(gatewayMocks.getStatus).toHaveBeenCalledWith("app");
+    });
+
+    it("activates a moved route for authorized peers and reports health", async () => {
+        const payload = { route: { id: "route-1", role: "local", stack: "app", service: "web" } };
+        const replies = await call(gatewayHandlers.gatewayMoveRoute, makeContext(true), ["app", payload]);
+        expect(requireStackAccess).not.toHaveBeenCalled();
+        expect(gatewayMocks.activateMovedRoute).toHaveBeenCalledWith("app", payload);
+        expect(sendStackList).toHaveBeenCalledTimes(1);
+        expect(replies).toEqual([
+            {
+                ok: true,
+                route: { id: "route-1", enabled: true },
+                health: { healthy: true, targets: [] },
+            },
+        ]);
+        gatewayMocks.activateMovedRoute.mockRejectedValueOnce(new ValidationError("route not found"));
+        const failed = await call(gatewayHandlers.gatewayMoveRoute, makeContext(true), ["app", payload]);
+        expect(failed[0]).toMatchObject({ ok: false, msg: "route not found" });
     });
 
     it("rejects invalid payloads and surfaces service errors", async () => {
