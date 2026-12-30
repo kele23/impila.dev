@@ -743,7 +743,8 @@ Admin-only WS events `previewGatewayPlacement` and `executeGatewayPlacement` acc
 - **Preview** is read-only: it returns the full plan (effective settings, guard result,
   per-candidate exclusion reasons and threshold facts, port/ingress conflicts, deterministic
   ranking, selected target, route/publication impact and warnings). It does not move stacks,
-  retract or change routes, write settings, or record an Ops run.
+  retract or change routes, write settings, or record an Ops run. Reading fresh port inventory
+  may refresh the shared 5 s in-memory port-inventory cache; that is not a durable write.
 - **Execute** recomputes the plan, refuses when placement is disabled, the guard fails, a
   preflight fails or no candidate is eligible, and otherwise calls the phase 3b
   gateway-aware `moveStack` for the selected target. That flow retracts and drains the

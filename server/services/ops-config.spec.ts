@@ -186,6 +186,7 @@ describe("ops config", () => {
                 hygiene: { minFreePercent: 200 },
                 updates: { checkIntervalMinutes: 0, verifyDelaySeconds: -1, healCooldownMinutes: "x" },
                 selfUpdate: { enabled: "yes", autoApply: 1, checkIntervalMinutes: 0 },
+                placement: { maxStacks: 2_000_000, maxRunningStacks: 2_000_000 },
             },
             "ops",
         );
@@ -196,6 +197,13 @@ describe("ops config", () => {
         expect(config.hygiene.minFreePercent).toBe(15);
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 });
         expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, checkIntervalMinutes: 1440 });
+        expect(config.placement.maxStacks).toBe(50);
+        expect(config.placement.maxRunningStacks).toBe(25);
+
+        await settings.set("ops", { placement: { maxStacks: 1_000_000, maxRunningStacks: 1_000_000 } }, "ops");
+        const capped = await getOpsConfig(runtime);
+        expect(capped.placement.maxStacks).toBe(1_000_000);
+        expect(capped.placement.maxRunningStacks).toBe(1_000_000);
     });
 
     it("saves validated config, masks the secret and preserves or clears it explicitly", async () => {

@@ -34,6 +34,72 @@ import type { TerminalSink } from "./terminals";
 
 export const PLACEMENT_AUDIT_KIND = "placement";
 const MAX_AUDIT_DETAIL_LENGTH = 4000;
+const MAX_AUDIT_MESSAGE_LENGTH = 240;
+
+interface AuditLimits {
+    candidates: number;
+    reasonsPerCandidate: number;
+    guardReasons: number;
+    refusalReasons: number;
+    routes: number;
+    routeIds: number;
+    warnings: number;
+    messageLength: number;
+    includeCandidateFacts: boolean;
+    includeThresholds: boolean;
+}
+
+/** Progressively stricter structural bounds so the serialized audit stays valid JSON under the length cap. */
+const AUDIT_LIMITS: readonly AuditLimits[] = [
+    {
+        candidates: 16,
+        reasonsPerCandidate: 8,
+        guardReasons: 8,
+        refusalReasons: 8,
+        routes: 8,
+        routeIds: 24,
+        warnings: 8,
+        messageLength: 240,
+        includeCandidateFacts: true,
+        includeThresholds: true,
+    },
+    {
+        candidates: 8,
+        reasonsPerCandidate: 5,
+        guardReasons: 5,
+        refusalReasons: 5,
+        routes: 4,
+        routeIds: 16,
+        warnings: 4,
+        messageLength: 160,
+        includeCandidateFacts: true,
+        includeThresholds: false,
+    },
+    {
+        candidates: 4,
+        reasonsPerCandidate: 3,
+        guardReasons: 3,
+        refusalReasons: 3,
+        routes: 0,
+        routeIds: 8,
+        warnings: 2,
+        messageLength: 120,
+        includeCandidateFacts: false,
+        includeThresholds: false,
+    },
+    {
+        candidates: 0,
+        reasonsPerCandidate: 1,
+        guardReasons: 1,
+        refusalReasons: 1,
+        routes: 0,
+        routeIds: 4,
+        warnings: 0,
+        messageLength: 96,
+        includeCandidateFacts: false,
+        includeThresholds: false,
+    },
+];
 
 export class GatewayPlacementError extends Error {
     readonly code: string;
@@ -87,18 +153,50 @@ function safeMessage(error: unknown): string {
     return redactHostPaths(messageOf(error) || "Unknown error");
 }
 
-function boundedDetail(value: unknown): string {
-    let text: string;
+function clipAuditString(value: unknown, max: number): string {
+    const text = typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
+    return text.length > max ? text.slice(0, Math.max(0, max - 3)) + "..." : text;
+}
+
+function clipAuditNullable(value: unknown, max: number): string | null {
+    if (value === null || value === undefined) {
+        return null;
+    }
+    return clipAuditString(value, max);
+}
+
+function safeAuditJson(value: unknown): string {
     try {
-        const serialized = JSON.stringify(value);
-        text = typeof serialized === "string" ? serialized : String(serialized);
+        return JSON.stringify(value) ?? '{"error":"unserializable detail"}';
     } catch {
-        text = JSON.stringify({ error: "unserializable detail" });
+        return '{"error":"unserializable detail"}';
     }
-    if (text.length > MAX_AUDIT_DETAIL_LENGTH) {
-        return text.slice(0, MAX_AUDIT_DETAIL_LENGTH - 3) + "...";
+}
+
+function boundAuditValue(value: unknown, max: number, depth = 0): unknown {
+    if (value === null || value === undefined) {
+        return null;
     }
-    return text;
+    if (typeof value === "string") {
+        return clipAuditString(value, max);
+    }
+    if (typeof value === "number" || typeof value === "boolean") {
+        return value;
+    }
+    if (depth >= 2) {
+        return clipAuditString(typeof value === "object" ? safeAuditJson(value) : String(value), max);
+    }
+    if (Array.isArray(value)) {
+        return value.slice(0, 8).map((item) => boundAuditValue(item, max, depth + 1));
+    }
+    if (isRecord(value)) {
+        const out: Record<string, unknown> = {};
+        for (const [key, entry] of Object.entries(value).slice(0, 16)) {
+            out[clipAuditString(key, 64)] = boundAuditValue(entry, max, depth + 1);
+        }
+        return out;
+    }
+    return clipAuditString(String(value), max);
 }
 
 function parseStackName(input: GatewayPlacementInput | undefined): string {
@@ -501,43 +599,130 @@ function refusalMessage(plan: GatewayPlacementPlan): string {
     return message;
 }
 
-function auditPayload(plan: GatewayPlacementPlan, extra: Record<string, unknown> = {}): string {
-    return boundedDetail({
-        stackName: plan.stackName,
-        source: { nodeId: plan.source.nodeId, name: plan.source.name },
+function buildAuditPayload(plan: GatewayPlacementPlan, extra: Record<string, unknown>, limits: AuditLimits): Record<string, unknown> {
+    const candidatesTruncated = plan.candidates.length > limits.candidates;
+    const routesTruncated = plan.routeImpact.routes.length > limits.routes;
+    const movedRoutesTruncated = plan.routeImpact.movedRouteIds.length > limits.routeIds;
+    const guardReasonsTruncated = plan.source.guard.reasons.length > limits.guardReasons;
+    const refusalReasonsTruncated = plan.refusalReasons.length > limits.refusalReasons;
+    const warningsTruncated = plan.warnings.length > limits.warnings;
+    const truncated =
+        candidatesTruncated ||
+        routesTruncated ||
+        movedRoutesTruncated ||
+        guardReasonsTruncated ||
+        refusalReasonsTruncated ||
+        warningsTruncated ||
+        !limits.includeCandidateFacts ||
+        !limits.includeThresholds;
+    return {
+        stackName: clipAuditString(plan.stackName, 128),
+        source: {
+            nodeId: clipAuditString(plan.source.nodeId, 128),
+            name: clipAuditString(plan.source.name, 128),
+        },
         settings: plan.settings,
         enabled: plan.enabled,
         executable: plan.executable,
-        selected: plan.selected,
-        routeImpact: plan.routeImpact,
+        selected: plan.selected
+            ? {
+                  nodeId: clipAuditString(plan.selected.nodeId, 128),
+                  name: clipAuditString(plan.selected.name, 128),
+                  score: plan.selected.score,
+                  rank: plan.selected.rank,
+              }
+            : null,
+        routeImpact: {
+            gatewayAware: plan.routeImpact.gatewayAware,
+            routeCount: plan.routeImpact.routes.length,
+            routesTruncated,
+            movedRouteCount: plan.routeImpact.movedRouteIds.length,
+            movedRouteIds: plan.routeImpact.movedRouteIds.slice(0, limits.routeIds).map((id) => clipAuditString(id, 128)),
+            routes: plan.routeImpact.routes.slice(0, limits.routes).map((route) => ({
+                id: clipAuditString(route.id, 128),
+                role: route.role,
+                kind: route.kind,
+                ingressMode: route.ingressMode,
+                hostnames: route.hostnames.slice(0, 4).map((host) => clipAuditString(host, 128)),
+                listenPort: route.listenPort,
+                tlsMode: clipAuditString(route.tlsMode, 32),
+                enabled: route.enabled,
+                moved: route.moved,
+            })),
+            retractedOnSource: plan.routeImpact.retractedOnSource,
+            announcedFromTarget: plan.routeImpact.announcedFromTarget,
+        },
         guard: {
             eligible: plan.source.guard.eligible,
-            reasons: plan.source.guard.reasons.map((reason) => ({
+            reasonCount: plan.source.guard.reasons.length,
+            reasonsTruncated: guardReasonsTruncated,
+            reasons: plan.source.guard.reasons.slice(0, limits.guardReasons).map((reason) => ({
                 code: reason.code,
-                service: reason.service,
-                message: reason.message,
+                service: clipAuditNullable(reason.service, 128),
+                message: clipAuditString(reason.message, limits.messageLength),
             })),
         },
-        candidates: plan.candidates.map((candidate) => ({
-            nodeId: candidate.nodeId,
-            name: candidate.name,
+        candidatesTotal: plan.candidates.length,
+        candidatesTruncated,
+        candidates: plan.candidates.slice(0, limits.candidates).map((candidate) => ({
+            nodeId: clipAuditString(candidate.nodeId, 128),
+            name: clipAuditString(candidate.name, 128),
             eligible: candidate.eligible,
             rank: candidate.rank,
             score: candidate.score,
-            reasons: candidate.reasons.map((reason) => ({ code: reason.code, message: reason.message })),
-            facts: {
-                cpuLoadPerCore: candidate.facts.cpuLoadPerCore,
-                memoryUsedPercent: candidate.facts.memoryUsedPercent,
-                diskFreePercent: candidate.facts.diskFreePercent,
-                stacks: candidate.facts.stacks,
-                runningStacks: candidate.facts.runningStacks,
-                thresholds: candidate.facts.thresholds,
-            },
+            reasons: candidate.reasons.slice(0, limits.reasonsPerCandidate).map((reason) => ({
+                code: reason.code,
+                message: clipAuditString(reason.message, limits.messageLength),
+            })),
+            ...(limits.includeCandidateFacts
+                ? {
+                      facts: {
+                          cpuLoadPerCore: candidate.facts.cpuLoadPerCore,
+                          memoryUsedPercent: candidate.facts.memoryUsedPercent,
+                          diskFreePercent: candidate.facts.diskFreePercent,
+                          stacks: candidate.facts.stacks,
+                          runningStacks: candidate.facts.runningStacks,
+                          ...(limits.includeThresholds ? { thresholds: candidate.facts.thresholds.slice(0, 8) } : {}),
+                      },
+                  }
+                : {}),
         })),
-        refusalReasons: plan.refusalReasons.map((reason) => ({ code: reason.code, message: reason.message })),
-        warnings: plan.warnings,
+        refusalReasonCount: plan.refusalReasons.length,
+        refusalReasonsTruncated,
+        refusalReasons: plan.refusalReasons.slice(0, limits.refusalReasons).map((reason) => ({
+            code: reason.code,
+            message: clipAuditString(reason.message, limits.messageLength),
+        })),
+        warningCount: plan.warnings.length,
+        warningsTruncated,
+        warnings: plan.warnings.slice(0, limits.warnings).map((warning) => clipAuditString(warning, limits.messageLength)),
+        truncated,
         ...extra,
+    };
+}
+
+function auditPayload(plan: GatewayPlacementPlan, extra: Record<string, unknown> = {}): string {
+    const boundedExtra = boundAuditValue(extra, MAX_AUDIT_MESSAGE_LENGTH) as Record<string, unknown>;
+    for (let index = 0; index < AUDIT_LIMITS.length; index += 1) {
+        const limits = AUDIT_LIMITS[index] as AuditLimits;
+        const payload = buildAuditPayload(plan, boundedExtra, limits);
+        if (index > 0) {
+            payload.truncated = true;
+        }
+        const text = safeAuditJson(payload);
+        if (text.length <= MAX_AUDIT_DETAIL_LENGTH) {
+            return text;
+        }
+    }
+    const fallback = safeAuditJson({
+        truncated: true,
+        outcome: typeof boundedExtra.outcome === "string" ? boundedExtra.outcome : null,
+        stackName: clipAuditString(plan.stackName, 128),
+        selected: plan.selected ? { nodeId: clipAuditString(plan.selected.nodeId, 128) } : null,
+        refusalReasonCodes: plan.refusalReasons.slice(0, 5).map((reason) => reason.code),
+        warningCount: plan.warnings.length,
     });
+    return fallback.length <= MAX_AUDIT_DETAIL_LENGTH ? fallback : '{"truncated":true}';
 }
 
 function recordPlacementRun(

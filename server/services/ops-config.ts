@@ -265,10 +265,10 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
         if (numberInRange(placement.minDiskFreePercent, 0, 100)) {
             target.minDiskFreePercent = placement.minDiskFreePercent;
         }
-        if (isPositiveInteger(placement.maxStacks)) {
+        if (isPositiveInteger(placement.maxStacks) && placement.maxStacks <= 1_000_000) {
             target.maxStacks = placement.maxStacks;
         }
-        if (isNonNegativeInteger(placement.maxRunningStacks)) {
+        if (isNonNegativeInteger(placement.maxRunningStacks) && placement.maxRunningStacks <= 1_000_000) {
             target.maxRunningStacks = placement.maxRunningStacks;
         }
     }

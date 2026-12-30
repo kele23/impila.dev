@@ -591,4 +591,50 @@ describe("gateway placement integration", () => {
         expect(result.auditRunId).toBeNull();
         expect(errorSpy).toHaveBeenCalledWith("gateway-placement", expect.stringContaining("Failed to record placement audit run"));
     });
+
+    it("keeps large audit details valid JSON under the structural bounds", async () => {
+        const harness = makeHarness();
+        for (let index = 0; index < 80; index += 1) {
+            harness.addPeer("node-" + String(index).padStart(2, "0"));
+        }
+        const longHost = "service-" + "a".repeat(80) + ".example";
+        harness.setRoutes(
+            Array.from({ length: 40 }, (_, index) => ({
+                id: "route-" + index + "-" + "r".repeat(40),
+                stack: "web",
+                service: "web",
+                kind: "stack",
+                role: "local",
+                ingressMode: "hostname",
+                hostnames: [index + "." + longHost, index + "-b." + longHost],
+                listenPort: null,
+                tlsMode: "acme",
+                enabled: true,
+            })),
+        );
+        harness.localPorts.warnings = Array.from({ length: 20 }, (_, index) => ({
+            stackName: "web",
+            message: "warning-" + index + "-" + "w".repeat(180),
+        }));
+        moveMocks.moveStack.mockResolvedValue({ stackName: "web", source: "", target: "node-00", mode: "v2" });
+        await executeGatewayPlacement(harness.runtime, sink, 7, { stackName: "web" });
+        const entry = runMocks.recordOpsRun.mock.calls[0]?.[1] as Record<string, unknown>;
+        const detailText = String(entry.detail);
+        expect(detailText.length).toBeLessThanOrEqual(4000);
+        const detail = JSON.parse(detailText) as Record<string, unknown>;
+        expect(detail).toMatchObject({
+            outcome: "success",
+            stackName: "web",
+            truncated: true,
+            candidatesTotal: 80,
+            candidatesTruncated: true,
+            warningCount: 20,
+            warningsTruncated: true,
+        });
+        const routeImpact = detail.routeImpact as Record<string, unknown>;
+        expect(routeImpact.routeCount).toBe(40);
+        expect(routeImpact.routesTruncated).toBe(true);
+        expect(Array.isArray(detail.candidates)).toBe(true);
+        expect((detail.candidates as unknown[]).length).toBeLessThanOrEqual(16);
+    });
 });
