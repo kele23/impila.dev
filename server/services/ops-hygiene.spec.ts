@@ -50,6 +50,7 @@ function makeConfig(hygiene: Partial<OpsHygieneConfig> = {}): OpsConfig {
             intervalHours: 24,
             ...hygiene,
         },
+        logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 30 },
         selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
         placement: {

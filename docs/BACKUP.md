@@ -406,7 +406,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   disabled, stale-backup threshold 48 h, store free-space threshold 1024 MiB, host disk 90 %,
   node-offline and container checks on, alert cooldown 360 min; hygiene off (image/build-cache
   prune flags on, orphan volumes off, prune when dataDir free space <= 15 %, every 24 h);
-  update checks every 360 min, start verification delay 10 s, heal cooldown 30 min. Telegram
+  log rotation off (10m max-size, 3 max-file); update checks every 360 min, start
+  verification delay 10 s, heal cooldown 30 min. Telegram
   defaults disabled with no token/chat; email defaults disabled with port 587, STARTTLS, 15 s
   timeout and TLS certificate verification on.
 - **Alerts**: generic webhook delivery (JSON POST with `X-Impila-Event` and optional HMAC-SHA256
@@ -416,7 +417,7 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   (from failed snapshot runs), `backup-stale`, `store-low-space`, `host-disk`, `container-down`,
   `node-offline`, `update-available`, `update-check-failed`, `update-failed`,
   `update-rolled-back`, `heal-failed`, `prune-failed`, `self-update-available`,
-  `self-update-pre-backup-failed`, `self-update-failed`. Events are persisted in `alert_event`
+  `self-update-pre-backup-failed`, `self-update-failed`, `log-rotation-failed`. Events are persisted in `alert_event`
   and deduplicated per key with a minimum repeat window of 60 minutes (the configured cooldown
   is never shorter for identical conditions; alerts for unique per-run keys such as
   `backup-failed` are not suppressed); failed deliveries are retried up to 3 attempts on later
@@ -499,9 +500,47 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   the stack list cannot be read). Automatic runs happen
   only when hygiene is enabled, the dataDir free percentage is at or below the threshold and
   the interval has elapsed; a manual run (`ops_run_task` with `prune`) executes the configured
-  prune flags regardless of the threshold and records an `ops_run`. Container log rotation,
-  disk quotas and auto-sleep of idle stacks are not automated here (log rotation/daemon
-  settings remain host-managed).
+  prune flags regardless of the threshold and records an `ops_run`. Disk quotas and
+  auto-sleep of idle stacks are not automated here.
+- **Container log rotation**: opt-in `logRotation` config (`enabled` false by default,
+  `maxSize` a Docker size from 1m to 100g, default 10m; `maxFiles` an integer from 1 to 50,
+  default 3). Rotation relies on Docker's `json-file`/`local` log driver options
+  `max-size`/`max-file`, which are fixed when a container is created; there is no Docker API
+  to change them on an existing container. Impila therefore generates a hidden
+  `.impila-log-rotation.yaml` Compose override in each local managed stack directory and
+  passes it to Compose with `-f <main> [-f <matching user override>] -f .impila-log-rotation.yaml`
+  only while rotation is enabled and no `COMPOSE_FILE` is set in the shell, stack `.env` or
+  stacks `global.env` (preserving project directory/name, env files and the user's own
+  `compose.override.yaml`/`docker-compose.override.yml`; base-file detection follows
+  Compose's `compose.yaml` > `compose.yml` > `docker-compose.yaml` > `docker-compose.yml`
+  precedence). Stacks with `COMPOSE_FILE` are skipped and reported as unsupported rather
+  than silently changing their compose file selection. User compose files are never
+  rewritten and stay vanilla Dockge compatible; stacks without rotation keep the exact
+  previous argv. Every service gets `logging.options.max-size`/`max-file` and, when no
+  driver is set, `logging.driver: json-file`; a service that explicitly selects another
+  driver (for example `syslog` or `none`) is skipped and reported as unsupported. Services
+  added by an existing user override are included; YAML anchors/merge keys are resolved;
+  unparseable main or override YAML removes any stale generated file and is reported
+  (never breaking stack management). The generated file and its atomic-write temp files
+  are hidden and reserved in the stack file APIs (normalized for `./`, backslashes, parent
+  segments and case on case-insensitive filesystems), excluded from snapshots and stack
+  moves, refreshed from the current config on config changes, by the 5-minute scheduler
+  sync and before any Compose command if the compose services changed, and removed when
+  rotation is disabled. Temp files left by an interrupted write are cleaned on the next
+  write/remove/sync. Restored and imported stacks regenerate the override synchronously
+  (respecting the current enabled setting) before they are started, so a move or restore
+  does not wait for the next sync tick. Because log limits only apply at
+  container creation, an explicit manual apply (`ops_run_task` task `log-rotation`, Ops
+  Hygiene tab "Apply now") inspects `HostConfig.LogConfig` of each managed stack's
+  containers and recreates only running stacks with non-compliant supported containers via
+  `docker compose up -d --remove-orphans` under the stack lock (skipping stacks with an
+  active operation or lock); stopped stacks are prepared for their next start. No
+  background tick ever restarts containers. Each apply records one structured `ops_run` of
+  kind `log-rotation` (per-stack actions/errors) and alerts `log-rotation-failed` when any
+  stack fails; `getOpsLogRotationStatus`/`ops_log_rotation_status` report per-stack
+  compliance (compliant, pending recreate, unsupported driver, error; when disabled,
+  stacks are listed as skipped) without writing, deleting or recreating anything, and the
+  apply command uses the current config rather than settings embedded in an old override.
 - **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
   load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
   the admin ops inventory merges the local node with paired peers and marks offline or
@@ -514,12 +553,13 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   existing documented setup path.
 - **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
   policies and hygiene at their configured intervals; the first tick after startup runs each
-  due subsystem once, then the interval applies; alerts/policy/hygiene have independent
-  in-flight guards so a long update run never blocks alerts or hygiene; manual runs are
-  available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
-  `listAlertEvents`, `listOpsRuns`, `testAlertChannel`, `runOpsTask`, `getOpsInventory`; admin
-  MCP tools: `ops_config_get`, `ops_config_set`, `ops_events_list`, `ops_runs_list`,
-  `ops_inventory`, `ops_run_task`. Gateway placement adds admin WS events
+  due subsystem once, then the interval applies; alerts/policy/hygiene/log-rotation-override
+  sync have independent in-flight guards so a long update run never blocks alerts or
+  hygiene; manual runs are available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
+  `getOpsLogRotationStatus`, `listAlertEvents`, `listOpsRuns`, `testAlertChannel`,
+  `runOpsTask`, `getOpsInventory`; admin MCP tools: `ops_config_get`, `ops_config_set`,
+  `ops_log_rotation_status`, `ops_events_list`, `ops_runs_list`, `ops_inventory`,
+  `ops_run_task` (tasks `update-check`, `prune`, `log-rotation`). Gateway placement adds admin WS events
   `previewGatewayPlacement`/`executeGatewayPlacement` and admin MCP tools
   `gateway_placement_preview`/`gateway_placement_execute` (records `placement` runs in
   `ops_run`; preview writes nothing). The admin `/ops` page exposes alerts, policies, hygiene,
@@ -534,8 +574,9 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   refusals/failures and gateway-aware move refusals/failures.
 - Auto-heal and update policies per stack: notify only vs pull+recreate with a pre-update
   snapshot and rollback on failed start.
-- Resource hygiene: prune dangling images/build cache/orphan volumes with thresholds, log
-  rotation per container, disk quotas/alerts; optional auto-sleep of idle stacks.
+- Resource hygiene: prune dangling images/build cache/orphan volumes with thresholds, opt-in
+  container log rotation with an explicit apply/recreate step, disk quotas/alerts; optional
+  auto-sleep of idle stacks.
 - Node bootstrap in one command and capacity inventory/placement for moves and restores; add
   nodes only above a utilisation threshold (cost control).
 - Future selling hooks: metering and quotas build on the same node inventory and resource
@@ -579,7 +620,7 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
    Backup failure/staleness alert delivery is wired in phase D.
 3. **Phase C (implemented)**: migration v2 (volumes, streaming, verify, clone, node drain).
 4. **Phase D (implemented)**: ops automation (alerts, update policy with backup, prune,
-   inventory). Automatic placement, log rotation and auto-sleep remain follow-ups.
+   inventory, container log rotation). Automatic placement and auto-sleep remain follow-ups.
 
 Each phase is a separate stacked feature branch/PR; phase A does not change the existing
 stack-move protocol or database schema (the local store path is configuration; snapshot
@@ -603,7 +644,9 @@ and per-channel delivery state) and the key file `<dataDir>/ops-alert-channels.k
   protocol. Node drain starts on the local node; draining a paired node must be requested from
  that node's UI. Named volumes declared `external: true` are skipped in v2 captures.
 - Phase D limitations: alert delivery is notification-only (no ack/escalation or attachments);
-  automatic placement/utilisation thresholds, container log rotation, disk quotas and
-  auto-sleep of idle stacks are not automated. Update detection pulls images, which downloads
+  automatic placement/utilisation thresholds, disk quotas and auto-sleep of idle stacks are
+  not automated. Container log rotation only applies after an explicit apply or the next
+  container creation and skips services with an explicit non-json-file/local log driver;
+  Compose `include:` service lists are not inspected for the override. Update detection pulls images, which downloads
   changed layers even in notify mode; update policy ticks start after one configured interval
   and can be triggered manually.

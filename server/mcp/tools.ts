@@ -34,6 +34,7 @@ import { getOpsInventory } from "../services/ops-inventory";
 import { getOpsPorts, previewMoveStackPorts } from "../services/port-inventory";
 import { runOpsPolicyTick } from "../services/ops-policies";
 import { runOpsHygiene } from "../services/ops-hygiene";
+import { getOpsLogRotationStatus, runOpsLogRotation } from "../services/ops-log-rotation";
 import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../services/gateway-placement-run";
 import { applyGeneralSettings, getMcpGeneralSettings } from "../services/general-settings";
 import type { McpAuditEntry } from "../services/mcp-audit";
@@ -326,8 +327,10 @@ const pathSchema = z.string().min(1);
 const opsLimitSchema = z.number().int().min(1).max(200).optional().describe("Maximum number of entries to return (default 50, max 200).");
 const opsKindSchema = z.string().trim().min(1).max(64).optional().describe("Optional entry kind filter.");
 const opsTaskSchema = z
-    .enum(["update-check", "prune"])
-    .describe('Task to run: "update-check" evaluates stack update/heal policies; "prune" runs resource hygiene.');
+    .enum(["update-check", "prune", "log-rotation"])
+    .describe(
+        'Task to run: "update-check" evaluates stack update/heal policies; "prune" runs resource hygiene; "log-rotation" applies container log rotation to managed stacks (recreating only non-compliant running stacks).',
+    );
 const selfUpdateActionSchema = z
     .enum(["check", "apply"])
     .describe(
@@ -1161,7 +1164,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_get",
         scope: "admin",
         description:
-            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings.",
+            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, container log rotation (disabled by default), update, self-update and gateway placement threshold settings.",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {
@@ -1173,7 +1176,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_set",
         scope: "admin",
         description:
-            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings (placement.enabled defaults to false). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
+            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies, hygiene, container log rotation (enabled false by default, maxSize 1m..100g, maxFiles 1..50), update, self-update and gateway placement threshold settings (placement.enabled defaults to false). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
         inputSchema: {
             config: z
                 .record(z.string(), z.unknown())
@@ -1185,6 +1188,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         run: async (runtime, _principal, args) => {
             const config = await setOpsConfig(runtime, args.config);
             return { ok: true, config };
+        },
+    },
+    {
+        name: "ops_log_rotation_status",
+        scope: "admin",
+        description:
+            'Report container log rotation compliance for local managed stacks: configured max-size/max-file, each stack\'s status (compliant, pending recreate, unsupported driver or error), skipped services and per-container log driver/options. Read-only; apply with ops_run_task task "log-rotation".',
+        inputSchema: {},
+        annotations: READ,
+        run: async (runtime) => {
+            const status = await getOpsLogRotationStatus(runtime);
+            return { ok: true, status };
         },
     },
     {
@@ -1236,7 +1251,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_run_task",
         scope: "admin",
         description:
-            'Run an ops task on this node now: "update-check" evaluates per-stack update/heal policies (returns run: null), "prune" runs resource hygiene and returns the recorded ops run.',
+            'Run an ops task on this node now: "update-check" evaluates per-stack update/heal policies (returns run: null), "prune" runs resource hygiene, "log-rotation" applies container log rotation (recreating only non-compliant running stacks) and returns the recorded ops run.',
         inputSchema: { task: opsTaskSchema },
         annotations: WRITE,
         run: async (runtime, _principal, args) => {
@@ -1249,7 +1264,11 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 const run = await runOpsHygiene(runtime, now, { manual: true });
                 return { ok: true, task: "prune", run };
             }
-            throw new McpToolError("validation", "Task must be update-check or prune");
+            if (args.task === "log-rotation") {
+                const run = await runOpsLogRotation(runtime, now, { manual: true });
+                return { ok: true, task: "log-rotation", run };
+            }
+            throw new McpToolError("validation", "Task must be update-check, prune or log-rotation");
         },
     },
     {
@@ -1391,6 +1410,7 @@ const SNAPSHOT_TOOL_NAMES = new Set([
 const OPS_TOOL_NAMES = new Set([
     "ops_config_get",
     "ops_config_set",
+    "ops_log_rotation_status",
     "ops_events_list",
     "ops_runs_list",
     "ops_inventory",

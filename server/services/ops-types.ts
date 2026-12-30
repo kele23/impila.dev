@@ -75,6 +75,14 @@ export interface OpsUpdateConfig {
     healCooldownMinutes: number;
 }
 
+export interface OpsLogRotationConfig {
+    enabled: boolean;
+    /** Docker log option max-size, for example "10m". */
+    maxSize: string;
+    /** Docker log option max-file, a positive integer. */
+    maxFiles: number;
+}
+
 export interface OpsSelfUpdateConfig {
     enabled: boolean;
     autoApply: boolean;
@@ -107,6 +115,7 @@ export interface OpsConfig {
     alerts: OpsAlertConfig;
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
+    logRotation: OpsLogRotationConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
@@ -148,9 +157,43 @@ export interface OpsConfigPublic {
     };
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
+    logRotation: OpsLogRotationConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
+}
+
+export type OpsLogRotationStackState = "compliant" | "pending" | "unsupported" | "skipped" | "error";
+
+export interface OpsLogRotationContainerStatus {
+    name: string;
+    service: string | null;
+    driver: string;
+    maxSize: string | null;
+    maxFiles: string | null;
+    running: boolean;
+    supported: boolean;
+    compliant: boolean;
+}
+
+export interface OpsLogRotationStackStatus {
+    stackName: string;
+    status: OpsLogRotationStackState;
+    running: boolean;
+    services: number;
+    overriddenServices: string[];
+    unsupportedServices: Array<{ service: string; driver: string }>;
+    containers: OpsLogRotationContainerStatus[];
+    message: string | null;
+}
+
+/** Compliance report for container log rotation across local managed stacks. */
+export interface OpsLogRotationStatus {
+    enabled: boolean;
+    maxSize: string;
+    maxFiles: number;
+    checkedAt: string;
+    stacks: OpsLogRotationStackStatus[];
 }
 
 /** Result written by the detached self-update helper after recreating the container. */

@@ -26,6 +26,10 @@ const policyMocks = vi.hoisted(() => ({
 const hygieneMocks = vi.hoisted(() => ({
     runOpsHygiene: vi.fn(),
 }));
+const logRotationMocks = vi.hoisted(() => ({
+    getOpsLogRotationStatus: vi.fn(),
+    runOpsLogRotation: vi.fn(),
+}));
 const selfUpdateMocks = {
     getStatus: vi.fn(),
     check: vi.fn(),
@@ -56,6 +60,7 @@ vi.mock("../../services/ops-inventory", () => inventoryMocks);
 vi.mock("../../services/port-inventory", () => portsMocks);
 vi.mock("../../services/ops-policies", () => policyMocks);
 vi.mock("../../services/ops-hygiene", () => hygieneMocks);
+vi.mock("../../services/ops-log-rotation", () => logRotationMocks);
 vi.mock("../../services/gateway-placement-run", () => placementMocks);
 
 function makeContext() {
@@ -107,6 +112,7 @@ const publicConfig = {
         minFreePercent: 15,
         intervalHours: 24,
     },
+    logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
     selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
 };
@@ -119,11 +125,12 @@ beforeEach(() => {
 });
 
 describe("ops WS handlers", () => {
-    it("exposes the ten top-level admin events", () => {
+    it("exposes the top-level admin events", () => {
         expect(Object.keys(opsHandlers).sort()).toEqual([
             "executeGatewayPlacement",
             "getOpsConfig",
             "getOpsInventory",
+            "getOpsLogRotationStatus",
             "getOpsPorts",
             "getSelfUpdateStatus",
             "listAlertEvents",
@@ -255,10 +262,21 @@ describe("ops WS handlers", () => {
         expect(hygieneMocks.runOpsHygiene).toHaveBeenCalledWith(ctx.runtime, expect.any(Date), { manual: true });
     });
 
+    it("reports log rotation status and runs the manual apply task", async () => {
+        const ctx = makeContext();
+        const status = { enabled: true, maxSize: "10m", maxFiles: 3, checkedAt: "2026-01-01T00:00:00.000Z", stacks: [] };
+        const run = { id: 4, kind: "log-rotation", stackName: null, status: "success" };
+        logRotationMocks.getOpsLogRotationStatus.mockResolvedValue(status);
+        logRotationMocks.runOpsLogRotation.mockResolvedValue(run);
+        expect(await call(opsHandlers.getOpsLogRotationStatus, ctx, [])).toEqual([{ ok: true, status }]);
+        expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "log-rotation" }])).toEqual([{ ok: true, task: "log-rotation", run }]);
+        expect(logRotationMocks.runOpsLogRotation).toHaveBeenCalledWith(ctx.runtime, expect.any(Date), { manual: true });
+    });
+
     it("rejects unknown tasks, missing options and reports task errors", async () => {
         const ctx = makeContext();
         expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "restart-all" }])).toEqual([
-            { ok: false, msg: "Task must be update-check or prune" },
+            { ok: false, msg: "Task must be update-check, prune or log-rotation" },
         ]);
         expect(await call(opsHandlers.runOpsTask, ctx, [])).toEqual([{ ok: false, msg: "Task options must be an object" }]);
         expect(policyMocks.runOpsPolicyTick).not.toHaveBeenCalled();

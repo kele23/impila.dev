@@ -15,7 +15,17 @@ import {
     OPS_TELEGRAM_MAX_TOKEN_LENGTH,
     parseOpsEmailRecipients,
 } from "../../common/ops-alerts";
+import {
+    OPS_LOG_ROTATION_DEFAULT_MAX_FILES,
+    OPS_LOG_ROTATION_DEFAULT_MAX_SIZE,
+    OPS_LOG_ROTATION_MAX_MAX_FILES,
+    OPS_LOG_ROTATION_MIN_MAX_FILES,
+    isValidLogRotationMaxFiles,
+    normalizeLogRotationMaxSize,
+} from "../../common/log-rotation";
 import type { AlertChannelService, StoredAlertChannel } from "./alert-channel-store";
+import { setActiveLogRotationConfig } from "./log-rotation-override";
+import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
 import { SNAPSHOT_STACK_NAME_RE } from "./snapshot-types";
 import type {
     OpsAlertThresholds,
@@ -23,6 +33,7 @@ import type {
     OpsConfigPublic,
     OpsEmailConfig,
     OpsHygieneConfig,
+    OpsLogRotationConfig,
     OpsPlacementConfig,
     OpsPolicyMode,
     OpsSelfUpdateConfig,
@@ -74,6 +85,11 @@ export function defaultOpsConfig(): OpsConfig {
             minFreePercent: 15,
             intervalHours: 24,
         },
+        logRotation: {
+            enabled: false,
+            maxSize: OPS_LOG_ROTATION_DEFAULT_MAX_SIZE,
+            maxFiles: OPS_LOG_ROTATION_DEFAULT_MAX_FILES,
+        },
         updates: {
             checkIntervalMinutes: 360,
             verifyDelaySeconds: 10,
@@ -119,6 +135,7 @@ function cloneConfig(config: OpsConfig): OpsConfig {
         },
         policies,
         hygiene: { ...config.hygiene },
+        logRotation: { ...config.logRotation },
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
         placement: { ...config.placement },
@@ -154,6 +171,7 @@ function toPublicConfig(config: OpsConfig): OpsConfigPublic {
         },
         policies: clone.policies,
         hygiene: clone.hygiene,
+        logRotation: clone.logRotation,
         updates: clone.updates,
         selfUpdate: clone.selfUpdate,
         placement: clone.placement,
@@ -273,6 +291,20 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
         }
         if (isFiniteNumber(hygiene.intervalHours) && hygiene.intervalHours > 0) {
             target.intervalHours = hygiene.intervalHours;
+        }
+    }
+    if (isPlainObject(raw.logRotation)) {
+        const logRotation = raw.logRotation;
+        const target = config.logRotation;
+        if (typeof logRotation.enabled === "boolean") {
+            target.enabled = logRotation.enabled;
+        }
+        const maxSize = normalizeLogRotationMaxSize(logRotation.maxSize);
+        if (maxSize !== null) {
+            target.maxSize = maxSize;
+        }
+        if (isValidLogRotationMaxFiles(logRotation.maxFiles)) {
+            target.maxFiles = logRotation.maxFiles;
         }
     }
     if (isPlainObject(raw.updates)) {
@@ -431,6 +463,7 @@ function storedSettingsPayload(config: OpsConfig, legacyWebhookSecret: string): 
         },
         policies: clone.policies,
         hygiene: clone.hygiene,
+        logRotation: clone.logRotation,
         updates: clone.updates,
         selfUpdate: clone.selfUpdate,
         placement: clone.placement,
@@ -503,7 +536,9 @@ export async function getOpsConfig(runtime: Runtime): Promise<OpsConfig> {
         stored = await runtime.settings.get(OPS_SETTING_KEY);
     } catch (error) {
         log.warn("ops", "Failed to read ops settings, using defaults: " + (error instanceof Error ? error.message : String(error)));
-        return defaultOpsConfig();
+        const fallback = defaultOpsConfig();
+        setActiveLogRotationConfig(fallback.logRotation);
+        return fallback;
     }
     let parsed = stored;
     if (typeof parsed === "string") {
@@ -511,10 +546,13 @@ export async function getOpsConfig(runtime: Runtime): Promise<OpsConfig> {
         try {
             parsed = JSON.parse(parsed);
         } catch {
-            return defaultOpsConfig();
+            const fallback = defaultOpsConfig();
+            setActiveLogRotationConfig(fallback.logRotation);
+            return fallback;
         }
     }
     const config = normalizeStoredOpsConfig(parsed);
+    setActiveLogRotationConfig(config.logRotation);
     const legacyWebhookSecret = config.alerts.webhook.secret;
     await loadAlertChannels(runtime, config, legacyWebhookSecret);
     return config;
@@ -883,6 +921,33 @@ function applyUpdatesInput(target: OpsConfig, raw: unknown): void {
     }
 }
 
+function applyLogRotationInput(target: OpsConfig, raw: unknown): void {
+    const logRotation = requireObject(raw, "logRotation");
+    rejectUnknownKeys(logRotation, ["enabled", "maxSize", "maxFiles"], "logRotation");
+    const config: OpsLogRotationConfig = target.logRotation;
+    if (logRotation.enabled !== undefined) {
+        config.enabled = requireBoolean(logRotation.enabled, "logRotation.enabled");
+    }
+    if (logRotation.maxSize !== undefined) {
+        if (typeof logRotation.maxSize !== "string") {
+            throw new ValidationError("logRotation.maxSize must be a string");
+        }
+        const normalized = normalizeLogRotationMaxSize(logRotation.maxSize);
+        if (normalized === null) {
+            throw new ValidationError("logRotation.maxSize must be a Docker size from 1m to 100g (for example 10m)");
+        }
+        config.maxSize = normalized;
+    }
+    if (logRotation.maxFiles !== undefined) {
+        config.maxFiles = requireInteger(
+            logRotation.maxFiles,
+            "logRotation.maxFiles",
+            OPS_LOG_ROTATION_MIN_MAX_FILES,
+            OPS_LOG_ROTATION_MAX_MAX_FILES,
+        );
+    }
+}
+
 function applySelfUpdateInput(target: OpsConfig, raw: unknown): void {
     const selfUpdate = requireObject(raw, "selfUpdate");
     rejectUnknownKeys(selfUpdate, ["enabled", "autoApply", "preBackup", "checkIntervalMinutes"], "selfUpdate");
@@ -994,7 +1059,7 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     if (!isPlainObject(input)) {
         throw new ValidationError("Ops config must be an object");
     }
-    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "updates", "selfUpdate", "placement"], "config");
+    rejectUnknownKeys(input, ["alerts", "policies", "hygiene", "logRotation", "updates", "selfUpdate", "placement"], "config");
     const next = cloneConfig(await getOpsConfig(runtime));
     if (input.alerts !== undefined) {
         applyAlertsInput(next, input.alerts);
@@ -1012,6 +1077,9 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     if (input.hygiene !== undefined) {
         applyHygieneInput(next, input.hygiene);
+    }
+    if (input.logRotation !== undefined) {
+        applyLogRotationInput(next, input.logRotation);
     }
     if (input.updates !== undefined) {
         applyUpdatesInput(next, input.updates);
@@ -1034,5 +1102,16 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
         webhookSecretMatchesStored(channels, next.alerts.webhook.secret);
     const legacyWebhookSecret = webhookSecretEncrypted ? "" : next.alerts.webhook.secret;
     await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(next, legacyWebhookSecret), OPS_SETTING_TYPE);
+    setActiveLogRotationConfig(next.logRotation);
+    if (input.logRotation !== undefined) {
+        try {
+            await syncLogRotationOverrides(runtime, next.logRotation);
+        } catch (error) {
+            log.warn(
+                "ops",
+                "Failed to sync log rotation overrides after config change: " + (error instanceof Error ? error.message : String(error)),
+            );
+        }
+    }
     return toPublicConfig(next);
 }

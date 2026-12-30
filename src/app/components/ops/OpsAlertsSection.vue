@@ -643,6 +643,7 @@ const ALERT_KINDS = new Set([
     "update-rolled-back",
     "heal-failed",
     "prune-failed",
+    "log-rotation-failed",
     "self-update-available",
     "self-update-pre-backup-failed",
     "self-update-failed",

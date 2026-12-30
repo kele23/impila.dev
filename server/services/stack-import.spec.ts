@@ -1,5 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { LOG_ROTATION_OVERRIDE_FILENAME } from "../../common/log-rotation";
 import type { Runtime } from "../runtime";
+import { FileService } from "./files";
+import { setActiveLogRotationConfig } from "./log-rotation-override";
 import type { TerminalSink } from "./terminals";
 import { importAndStartStack, importStackFiles, startImportedStack } from "./stack-import";
 
@@ -42,7 +48,52 @@ beforeEach(() => {
     delete process.env.IMPILA_IMPORT_LOCKED;
 });
 
+afterEach(() => {
+    setActiveLogRotationConfig(null);
+});
+
 describe("stack import remap", () => {
+    it("writes the generated log rotation override before starting an imported stack", async () => {
+        const stacksDir = fs.mkdtempSync(path.join(os.tmpdir(), "impila-stack-import-log-rotation-"));
+        try {
+            const start = vi.fn(async () => {
+                expect(fs.existsSync(path.join(stacksDir, "web", LOG_ROTATION_OVERRIDE_FILENAME))).toBe(true);
+                return 0;
+            });
+            const runtime = {
+                config: { stacksDir },
+                settings: {
+                    get: vi.fn(async (key: string) =>
+                        key === "ops" ? { logRotation: { enabled: true, maxSize: "40m", maxFiles: 2 } } : undefined,
+                    ),
+                },
+                fileService: new FileService(stacksDir, { validateCanonicalWrite: vi.fn(() => true) } as never),
+                stackService: {
+                    getStack: vi.fn(async (name: string) => ({
+                        name,
+                        start,
+                        stop: vi.fn(async () => 0),
+                        path: path.join(stacksDir, name),
+                    })),
+                },
+                sendStackList: vi.fn(async () => {}),
+            };
+            await importAndStartStack(
+                runtime as unknown as Runtime,
+                sink,
+                "web",
+                { "compose.yaml": "services:\n  app:\n    image: nginx\n" },
+                { userId: 7 },
+            );
+            expect(start).toHaveBeenCalledTimes(1);
+            const override = fs.readFileSync(path.join(stacksDir, "web", LOG_ROTATION_OVERRIDE_FILENAME), "utf8");
+            expect(override).toContain("max-size: 40m");
+            expect(override).toContain('max-file: "2"');
+        } finally {
+            fs.rmSync(stacksDir, { recursive: true, force: true });
+        }
+    });
+
     it("imports files unchanged without a remap and creates data directories", async () => {
         const harness = makeHarness();
         await importStackFiles(harness.runtime, "web", { "compose.yaml": "services: {}\n" }, ["data"], { userId: 7 });

@@ -63,6 +63,7 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     // Node-local Ops settings and actions on a paired node.
     getOpsConfig: "admin",
     setOpsConfig: "admin",
+    getOpsLogRotationStatus: "admin",
     listAlertEvents: "admin",
     listOpsRuns: "admin",
     testAlertChannel: "admin",

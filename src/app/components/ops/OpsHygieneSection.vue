@@ -111,6 +111,13 @@
                 </div>
             </form>
         </BaseCard>
+        <OpsLogRotationSection
+            :config="config"
+            :disabled="disabled"
+            :endpoint="endpoint"
+            @saved="(savedConfig) => emit('saved', savedConfig)"
+            @ran="emit('ran')"
+        />
     </div>
 </template>
 
@@ -121,6 +128,7 @@ import BaseCard from "../ui/BaseCard.vue";
 import BaseField from "../ui/BaseField.vue";
 import BaseInput from "../ui/BaseInput.vue";
 import Icon from "../ui/Icon.vue";
+import OpsLogRotationSection from "./OpsLogRotationSection.vue";
 import { translateMessage, useI18n } from "../../lib/i18n";
 import { opsConfigToInput, runOpsTask, setOpsConfig } from "../../lib/ops";
 import type { OpsConfigPublic } from "../../lib/ops";
@@ -266,6 +274,12 @@ async function runPrune(): Promise<void> {
 </script>
 
 <style scoped>
+.ops-hygiene {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
 .ops-form {
     display: flex;
     flex-direction: column;

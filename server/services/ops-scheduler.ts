@@ -3,11 +3,13 @@ import type { Runtime } from "../runtime";
 import { runOpsAlertEvaluation } from "./ops-alerts";
 import { getOpsConfig } from "./ops-config";
 import { runOpsHygiene } from "./ops-hygiene";
+import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
 import { runOpsPolicyTick } from "./ops-policies";
 import type { OpsConfig } from "./ops-types";
 
 const TICK_INTERVAL_MS = 60_000;
 const ALERTS_INTERVAL_MS = 5 * 60_000;
+const LOG_ROTATION_SYNC_INTERVAL_MS = 5 * 60_000;
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -27,11 +29,13 @@ export class OpsScheduler {
     private policyInFlight = false;
     private hygieneInFlight = false;
     private selfUpdateInFlight = false;
+    private logRotationInFlight = false;
     // Timestamp 0 means "due on the first tick".
     private lastAlertsAt = 0;
     private lastPolicyAt = 0;
     private lastHygieneAt = 0;
     private lastSelfUpdateAt = 0;
+    private lastLogRotationAt = 0;
 
     constructor(private runtime: Runtime) {}
 
@@ -44,6 +48,7 @@ export class OpsScheduler {
         this.lastPolicyAt = 0;
         this.lastHygieneAt = 0;
         this.lastSelfUpdateAt = 0;
+        this.lastLogRotationAt = 0;
         this.interval = setInterval(() => {
             void this.tick().catch((error) => {
                 log.error("ops-scheduler", error);
@@ -110,6 +115,14 @@ export class OpsScheduler {
                 this.selfUpdateInFlight = true;
                 pending.push(this.runSelfUpdate(config));
             }
+            if (
+                !this.logRotationInFlight &&
+                (this.lastLogRotationAt === 0 || nowMs - this.lastLogRotationAt >= LOG_ROTATION_SYNC_INTERVAL_MS)
+            ) {
+                this.lastLogRotationAt = nowMs;
+                this.logRotationInFlight = true;
+                pending.push(this.runLogRotationSync(config));
+            }
         }
         await Promise.all(pending);
     }
@@ -151,6 +164,16 @@ export class OpsScheduler {
             log.error("ops-scheduler", "Self-update check failed: " + messageOf(error));
         } finally {
             this.selfUpdateInFlight = false;
+        }
+    }
+
+    private async runLogRotationSync(config: OpsConfig): Promise<void> {
+        try {
+            await syncLogRotationOverrides(this.runtime, config.logRotation);
+        } catch (error) {
+            log.error("ops-scheduler", "Log rotation override sync failed: " + messageOf(error));
+        } finally {
+            this.logRotationInFlight = false;
         }
     }
 }

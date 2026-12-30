@@ -58,6 +58,7 @@ function makeConfig(
             minFreePercent: 15,
             intervalHours: overrides.intervalHours ?? 24,
         },
+        logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
         updates: {
             checkIntervalMinutes: overrides.checkIntervalMinutes ?? 360,
             verifyDelaySeconds: 10,

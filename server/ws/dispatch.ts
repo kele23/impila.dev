@@ -168,6 +168,7 @@ const AGENT_RULES: Record<string, AgentRule> = {
     saveGatewaySettings: { kind: "admin" },
     getOpsConfig: { kind: "admin" },
     setOpsConfig: { kind: "admin" },
+    getOpsLogRotationStatus: { kind: "admin" },
     listAlertEvents: { kind: "admin" },
     listOpsRuns: { kind: "admin" },
     testAlertChannel: { kind: "admin" },

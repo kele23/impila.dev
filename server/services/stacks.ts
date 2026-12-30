@@ -24,6 +24,7 @@ import { getComposeCommandArgs } from "../../common/compose-command";
 import { isCanonicalComposeFile, isCanonicalRootFile, isStackEnvFile } from "../../common/stack-file-policy";
 import { detectOwnComposeProject } from "./self-stack";
 import { assertStackMutable, assertStackNameNotReserved, readManagedStackMarker } from "./managed-stack";
+import { getActiveLogRotationConfig, getLogRotationComposeFiles } from "./log-rotation-override";
 
 async function fileExists(file: string): Promise<boolean> {
     try {
@@ -305,11 +306,41 @@ export class Stack {
 
     getComposeOptions(command: string, ...extraOptions: string[]) {
         // --env-file ../global.env --env-file ./.env, in that order.
-        const options = getComposeCommandArgs(command, extraOptions, {
+        const options = getComposeCommandArgs(
+            command,
+            extraOptions,
+            {
+                globalEnv: fs.existsSync(path.join(this.service.stacksDir, "global.env")),
+                stackEnv: fs.existsSync(path.join(this.path, ".env")),
+            },
+            getLogRotationComposeFiles(this.path, this._composeFileName, getActiveLogRotationConfig()),
+        );
+        return options;
+    }
+
+    /**
+     * Compose options for read-only inspection paths (for example Ops
+     * compliance status): same env files, never writes, regenerates or deletes
+     * a generated log rotation override and leaves Compose's default file
+     * discovery untouched.
+     */
+    getComposeOptionsReadOnly(command: string, ...extraOptions: string[]) {
+        return getComposeCommandArgs(command, extraOptions, {
             globalEnv: fs.existsSync(path.join(this.service.stacksDir, "global.env")),
             stackEnv: fs.existsSync(path.join(this.path, ".env")),
         });
-        return options;
+    }
+
+    /**
+     * Per-service compose actions historically never passed env files. Keep
+     * that exact argv when no log rotation override exists, and reuse the full
+     * compose options (env files + generated logging override) when one does.
+     */
+    private getServiceComposeOptions(command: string, ...extraOptions: string[]) {
+        if (getLogRotationComposeFiles(this.path, this._composeFileName, getActiveLogRotationConfig()) === undefined) {
+            return ["compose", command, ...extraOptions];
+        }
+        return this.getComposeOptions(command, ...extraOptions);
     }
 
     async start(sink: TerminalSink) {
@@ -520,7 +551,7 @@ export class Stack {
             sink,
             terminalName,
             "docker",
-            ["compose", "up", "-d", serviceName],
+            this.getServiceComposeOptions("up", "-d", serviceName),
             this.path,
         );
         if (exitCode !== 0) {
@@ -533,7 +564,13 @@ export class Stack {
     async stopService(sink: TerminalSink, serviceName: string): Promise<number> {
         this.assertMutable("changed");
         const terminalName = getComposeTerminalName(sink.endpoint, this.name);
-        const exitCode = await this.service.terminalService.exec(sink, terminalName, "docker", ["compose", "stop", serviceName], this.path);
+        const exitCode = await this.service.terminalService.exec(
+            sink,
+            terminalName,
+            "docker",
+            this.getServiceComposeOptions("stop", serviceName),
+            this.path,
+        );
         if (exitCode !== 0) {
             throw new Error(`Failed to stop service ${serviceName}, please check logs for more information.`);
         }
@@ -548,7 +585,7 @@ export class Stack {
             sink,
             terminalName,
             "docker",
-            ["compose", "restart", serviceName],
+            this.getServiceComposeOptions("restart", serviceName),
             this.path,
         );
         if (exitCode !== 0) {

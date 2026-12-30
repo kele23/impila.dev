@@ -8,6 +8,7 @@ import { getOpsInventory } from "../../services/ops-inventory";
 import { getOpsPorts } from "../../services/port-inventory";
 import { runOpsPolicyTick } from "../../services/ops-policies";
 import { runOpsHygiene } from "../../services/ops-hygiene";
+import { getOpsLogRotationStatus, runOpsLogRotation } from "../../services/ops-log-rotation";
 import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../../services/gateway-placement-run";
 
 function fail(reply: RpcReply, event: string, error: unknown) {
@@ -119,18 +120,30 @@ const runOpsTask: RpcHandler = async (ctx, args, reply) => {
             throw new ValidationError("Task options must be an object");
         }
         const task = (options as Record<string, unknown>).task;
-        if (task !== "update-check" && task !== "prune") {
-            throw new ValidationError("Task must be update-check or prune");
+        if (task !== "update-check" && task !== "prune" && task !== "log-rotation") {
+            throw new ValidationError("Task must be update-check, prune or log-rotation");
         }
         if (task === "update-check") {
             await runOpsPolicyTick(ctx.runtime, new Date(), { manual: true });
             reply({ ok: true, task, run: null });
             return;
         }
-        const run = await runOpsHygiene(ctx.runtime, new Date(), { manual: true });
+        const run =
+            task === "prune"
+                ? await runOpsHygiene(ctx.runtime, new Date(), { manual: true })
+                : await runOpsLogRotation(ctx.runtime, new Date(), { manual: true });
         reply({ ok: true, task, run });
     } catch (error) {
         fail(reply, "runOpsTask", error);
+    }
+};
+
+const getOpsLogRotationStatusHandler: RpcHandler = async (ctx, _args, reply) => {
+    try {
+        const status = await getOpsLogRotationStatus(ctx.runtime, new Date());
+        reply({ ok: true, status });
+    } catch (error) {
+        fail(reply, "getOpsLogRotationStatus", error);
     }
 };
 
@@ -214,6 +227,7 @@ const runSelfUpdate: RpcHandler = async (ctx, args, reply) => {
 export const nodeOpsHandlers: Record<string, RpcHandler> = {
     getOpsConfig,
     setOpsConfig: setOpsConfigHandler,
+    getOpsLogRotationStatus: getOpsLogRotationStatusHandler,
     listAlertEvents: listAlertEventsHandler,
     listOpsRuns: listOpsRunsHandler,
     testAlertChannel,

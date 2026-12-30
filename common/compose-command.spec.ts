@@ -41,4 +41,37 @@ describe("getComposeCommandArgs", () => {
             }),
         ).toEqual(["compose", "up"]);
     });
+
+    it("passes explicit compose files before env files without changing the no-override argv", () => {
+        expect(getComposeCommandArgs("up", ["-d"], { globalEnv: true, stackEnv: true }, [])).toEqual([
+            "compose",
+            "--env-file",
+            "../global.env",
+            "--env-file",
+            "./.env",
+            "up",
+            "-d",
+        ]);
+        expect(
+            getComposeCommandArgs("up", ["-d"], { globalEnv: true, stackEnv: true }, [
+                "docker-compose.yml",
+                "docker-compose.override.yml",
+                ".impila-log-rotation.yaml",
+            ]),
+        ).toEqual([
+            "compose",
+            "-f",
+            "docker-compose.yml",
+            "-f",
+            "docker-compose.override.yml",
+            "-f",
+            ".impila-log-rotation.yaml",
+            "--env-file",
+            "../global.env",
+            "--env-file",
+            "./.env",
+            "up",
+            "-d",
+        ]);
+    });
 });
