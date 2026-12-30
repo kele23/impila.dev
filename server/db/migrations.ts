@@ -543,4 +543,22 @@ export const migrations: Migration[] = [
             }
         },
     },
+    {
+        version: 16,
+        name: "ops-alert-channels",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS ops_alert_channel (
+                    channel TEXT PRIMARY KEY,
+                    config TEXT NOT NULL,
+                    secret BLOB,
+                    updated_at TEXT NOT NULL
+                );
+            `);
+            const columns = db.prepare("PRAGMA table_info(alert_event)").all() as Array<{ name?: string }>;
+            if (columns.length > 0 && !columns.some((column) => column.name === "deliveries")) {
+                db.exec("ALTER TABLE alert_event ADD COLUMN deliveries TEXT;");
+            }
+        },
+    },
 ];

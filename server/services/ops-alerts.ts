@@ -1,12 +1,24 @@
 import { createHmac } from "node:crypto";
 import { promises as fsAsync } from "node:fs";
+import { OPS_ALERT_MAX_ERROR_LENGTH } from "../../common/ops-alerts";
 import { RUNNING } from "../../common/util-common";
 import { log } from "../log";
 import type { AlertEventRow, SnapshotRunRow, SnapshotScheduleRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
+import { ValidationError } from "../util";
+import { sendEmailAlert } from "./alert-smtp";
+import { redactKnownSecret, sendTelegramAlert, type AlertMessageContent } from "./alert-telegram";
 import { getOpsConfig } from "./ops-config";
 import { parseOpsKind, parseOpsLimit } from "./ops-runs";
-import type { OpsAlertEvent, OpsAlertStatus, OpsConfig } from "./ops-types";
+import type {
+    OpsAlertChannel,
+    OpsAlertDelivery,
+    OpsAlertEvent,
+    OpsAlertSendResult,
+    OpsAlertStatus,
+    OpsAlertTestResult,
+    OpsConfig,
+} from "./ops-types";
 import type { SnapshotRun } from "./snapshot-types";
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
@@ -14,10 +26,24 @@ const MAX_DELIVERY_ATTEMPTS = 3;
 const RETRY_BATCH_LIMIT = 100;
 const DOWN_CONTAINER_STATES = new Set(["unhealthy", "exited", "dead"]);
 const NO_WEBHOOK_ERROR = "No alert webhook configured";
+const NO_CHANNEL_ERROR = "No alert channel configured";
 const INVALID_WEBHOOK_URL_ERROR = "Webhook URL must be a valid http or https URL";
 const MIN_REPEAT_WINDOW_MINUTES = 60;
 const MIN_REPEAT_WINDOW_MS = MIN_REPEAT_WINDOW_MINUTES * 60_000;
 const MAX_ALERT_TEXT_LENGTH = 500;
+const CHANNEL_ORDER: readonly OpsAlertChannel[] = ["webhook", "telegram", "email"];
+
+/** Optional injected senders (tests use fakes; production uses real senders). */
+export interface OpsAlertSenderOverrides {
+    webhook?: (input: { url: string; body: string; event: string; secret: string }) => Promise<OpsAlertSendResult>;
+    telegram?: (config: OpsConfig["alerts"]["telegram"], content: AlertMessageContent) => Promise<OpsAlertSendResult>;
+    email?: (config: OpsConfig["alerts"]["email"], content: AlertMessageContent) => Promise<OpsAlertSendResult>;
+}
+
+function senderOverrides(runtime: Runtime): OpsAlertSenderOverrides {
+    const value = (runtime as unknown as { alertSenders?: OpsAlertSenderOverrides }).alertSenders;
+    return value && typeof value === "object" ? value : {};
+}
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
@@ -107,7 +133,100 @@ function toOpsAlertEvent(row: AlertEventRow): OpsAlertEvent {
         error: row.error,
         createdAt: row.created_at,
         sentAt: row.sent_at,
+        deliveries: readEventDeliveries(row),
     };
+}
+
+function normalizeAlertStatus(status: string): OpsAlertStatus {
+    return status === "sent" || status === "failed" || status === "skipped" ? status : "pending";
+}
+
+/** Parse the stored per-channel deliveries JSON; null means a legacy row. */
+function parseStoredDeliveries(row: AlertEventRow): OpsAlertDelivery[] | null {
+    if (row.deliveries === null || row.deliveries === undefined) {
+        return null;
+    }
+    try {
+        const parsed = JSON.parse(row.deliveries) as unknown;
+        if (!Array.isArray(parsed)) {
+            return null;
+        }
+        const result: OpsAlertDelivery[] = [];
+        for (const entry of parsed) {
+            if (!isPlainObject(entry)) {
+                continue;
+            }
+            const channel = entry.channel;
+            if (channel !== "webhook" && channel !== "telegram" && channel !== "email") {
+                continue;
+            }
+            const status = normalizeAlertStatus(typeof entry.status === "string" ? entry.status : "pending");
+            const attempts =
+                typeof entry.attempts === "number" && Number.isFinite(entry.attempts) && entry.attempts >= 0
+                    ? Math.trunc(entry.attempts)
+                    : 0;
+            result.push({
+                channel,
+                status,
+                attempts,
+                error: typeof entry.error === "string" ? entry.error : null,
+                sentAt: typeof entry.sentAt === "string" ? entry.sentAt : null,
+            });
+        }
+        return result;
+    } catch {
+        return null;
+    }
+}
+
+/** Delivered state for rows written before per-channel tracking existed. */
+function legacyDeliveries(row: AlertEventRow): OpsAlertDelivery[] {
+    return [
+        {
+            channel: "webhook",
+            status: normalizeAlertStatus(row.status),
+            attempts: row.attempts,
+            error: row.error,
+            sentAt: row.sent_at,
+        },
+    ];
+}
+
+function readEventDeliveries(row: AlertEventRow): OpsAlertDelivery[] {
+    const stored = parseStoredDeliveries(row);
+    return stored !== null ? stored : legacyDeliveries(row);
+}
+
+function enabledChannels(config: OpsConfig): OpsAlertChannel[] {
+    const result: OpsAlertChannel[] = [];
+    for (const channel of CHANNEL_ORDER) {
+        if (isChannelEnabled(config, channel)) {
+            result.push(channel);
+        }
+    }
+    return result;
+}
+
+function isChannelEnabled(config: OpsConfig, channel: OpsAlertChannel): boolean {
+    if (channel === "webhook") {
+        return config.alerts.webhook.enabled;
+    }
+    if (channel === "telegram") {
+        return config.alerts.telegram.enabled;
+    }
+    return config.alerts.email.enabled;
+}
+
+function alertContent(row: AlertEventRow, timestamp: string): AlertMessageContent {
+    return { kind: row.kind, subject: row.subject, message: row.message, timestamp };
+}
+
+function redactDeliveryError(error: string, config: OpsConfig): string {
+    let value = error;
+    value = redactKnownSecret(value, config.alerts.webhook.secret);
+    value = redactKnownSecret(value, config.alerts.telegram.botToken);
+    value = redactKnownSecret(value, config.alerts.email.password);
+    return truncateAlertText(value, OPS_ALERT_MAX_ERROR_LENGTH);
 }
 
 interface WebhookEventInput {
@@ -186,31 +305,158 @@ async function postWebhook(
     }
 }
 
-async function attemptDelivery(
+async function deliverOneChannel(
     runtime: Runtime,
+    channel: OpsAlertChannel,
+    config: OpsConfig,
     row: AlertEventRow,
-    webhook: { enabled: boolean; url: string; secret: string },
-    now: Date,
-): Promise<AlertEventRow> {
-    const url = webhook.url.trim();
-    if (!webhook.enabled || url.length === 0) {
-        const updated = runtime.alertEvents.update(row.id, {
-            status: "skipped",
-            error: NO_WEBHOOK_ERROR,
-            sentAt: null,
-        });
-        return updated ?? row;
+    timestamp: string,
+): Promise<{ status: OpsAlertStatus; error: string | null; sentAt: string | null }> {
+    const overrides = senderOverrides(runtime);
+    const content = alertContent(row, timestamp);
+    let result: OpsAlertSendResult;
+    try {
+        if (channel === "webhook") {
+            const url = config.alerts.webhook.url.trim();
+            const payload = parseEventPayload(row.payload);
+            const body = webhookBody(runtime, { event: row.kind, subject: row.subject, message: row.message, payload }, timestamp);
+            result = overrides.webhook
+                ? await overrides.webhook({ url, body, event: row.kind, secret: config.alerts.webhook.secret })
+                : await postWebhook(runtime, url, body, row.kind, config.alerts.webhook.secret);
+        } else if (channel === "telegram") {
+            result = overrides.telegram
+                ? await overrides.telegram(config.alerts.telegram, content)
+                : await sendTelegramAlert(config.alerts.telegram, content);
+        } else {
+            result = overrides.email
+                ? await overrides.email(config.alerts.email, content)
+                : await sendEmailAlert(config.alerts.email, content);
+        }
+    } catch (error) {
+        result = { ok: false, error: messageOf(error) };
     }
+    if (result.ok) {
+        return { status: "sent", error: null, sentAt: timestamp };
+    }
+    return {
+        status: "failed",
+        error: redactDeliveryError(result.error ?? "Alert delivery failed", config),
+        sentAt: null,
+    };
+}
+
+function aggregateDeliveries(deliveries: OpsAlertDelivery[]): {
+    status: OpsAlertStatus;
+    attempts: number;
+    error: string | null;
+    sentAt: string | null;
+} {
+    if (deliveries.length === 0) {
+        return { status: "skipped", attempts: 0, error: NO_CHANNEL_ERROR, sentAt: null };
+    }
+    const failed = deliveries.filter((entry) => entry.status === "failed");
+    const pending = deliveries.filter((entry) => entry.status === "pending");
+    const sent = deliveries.filter((entry) => entry.status === "sent");
+    let status: OpsAlertStatus;
+    if (failed.length > 0) {
+        status = "failed";
+    } else if (pending.length > 0) {
+        status = "pending";
+    } else if (sent.length > 0) {
+        status = "sent";
+    } else {
+        status = "skipped";
+    }
+    const retryable = deliveries.filter((entry) => entry.status === "failed" || entry.status === "pending");
+    const attempts =
+        retryable.length > 0
+            ? Math.min(...retryable.map((entry) => entry.attempts))
+            : Math.max(...deliveries.map((entry) => entry.attempts), 0);
+    let error: string | null = null;
+    if (failed.length > 0) {
+        const errors = [...new Set(failed.map((entry) => entry.error).filter((entry): entry is string => Boolean(entry)))];
+        error = errors.length > 0 ? truncateAlertText(errors.join("; ")) : "Alert delivery failed";
+    } else if (status === "skipped") {
+        const errors = [...new Set(deliveries.map((entry) => entry.error).filter((entry): entry is string => Boolean(entry)))];
+        error = errors[0] ?? NO_CHANNEL_ERROR;
+    }
+    let sentAt: string | null = null;
+    if (status === "sent") {
+        for (const entry of sent) {
+            if (entry.sentAt && (sentAt === null || entry.sentAt > sentAt)) {
+                sentAt = entry.sentAt;
+            }
+        }
+    }
+    return { status, attempts, error, sentAt };
+}
+
+function rowWithDeliveries(
+    row: AlertEventRow,
+    patch: { status: string; attempts: number; error: string | null; sentAt: string | null; deliveries: OpsAlertDelivery[] },
+): AlertEventRow {
+    return {
+        ...row,
+        status: patch.status,
+        attempts: patch.attempts,
+        error: patch.error,
+        sent_at: patch.sentAt,
+        deliveries: JSON.stringify(patch.deliveries),
+    };
+}
+
+async function attemptDelivery(runtime: Runtime, row: AlertEventRow, config: OpsConfig, now: Date): Promise<AlertEventRow> {
     const timestamp = now.toISOString();
-    const payload = parseEventPayload(row.payload);
-    const body = webhookBody(runtime, { event: row.kind, subject: row.subject, message: row.message, payload }, timestamp);
-    const result = await postWebhook(runtime, url, body, row.kind, webhook.secret);
-    const attempts = row.attempts + 1;
-    const patch = result.ok
-        ? { status: "sent", attempts, error: null, sentAt: timestamp }
-        : { status: "failed", attempts, error: result.error ?? "Webhook delivery failed", sentAt: null };
+    const stored = parseStoredDeliveries(row);
+    let deliveries: OpsAlertDelivery[];
+    if (stored === null) {
+        const channels = enabledChannels(config);
+        if (channels.length === 0) {
+            const patch = { status: "skipped", attempts: row.attempts, error: NO_CHANNEL_ERROR, sentAt: null, deliveries: [] };
+            const updated = runtime.alertEvents.update(row.id, patch);
+            return updated ?? rowWithDeliveries(row, patch);
+        }
+        // Legacy rows only tracked one webhook attempt counter; start each
+        // enabled channel from that counter so retry caps stay compatible.
+        deliveries = channels.map((channel) => ({
+            channel,
+            status: "pending" as const,
+            attempts: row.attempts,
+            error: null,
+            sentAt: null,
+        }));
+    } else {
+        deliveries = stored.map((entry) => ({ ...entry }));
+    }
+    for (const delivery of deliveries) {
+        if (delivery.status !== "failed" && delivery.status !== "pending") {
+            continue;
+        }
+        if (delivery.attempts >= MAX_DELIVERY_ATTEMPTS) {
+            continue;
+        }
+        if (!isChannelEnabled(config, delivery.channel)) {
+            delivery.status = "skipped";
+            delivery.error = "Alert channel is disabled";
+            delivery.sentAt = null;
+            continue;
+        }
+        delivery.attempts += 1;
+        const result = await deliverOneChannel(runtime, delivery.channel, config, row, timestamp);
+        delivery.status = result.status;
+        delivery.error = result.error;
+        delivery.sentAt = result.sentAt;
+    }
+    const aggregate = aggregateDeliveries(deliveries);
+    const patch = {
+        status: aggregate.status,
+        attempts: aggregate.attempts,
+        error: aggregate.error,
+        sentAt: aggregate.sentAt,
+        deliveries,
+    };
     const updated = runtime.alertEvents.update(row.id, patch);
-    return updated ?? { ...row, ...patch };
+    return updated ?? rowWithDeliveries(row, patch);
 }
 
 async function recordAlertAt(
@@ -257,7 +503,7 @@ async function recordAlertAt(
             attempts: 0,
             createdAt,
         });
-        row = await attemptDelivery(runtime, row, config.alerts.webhook, now);
+        row = await attemptDelivery(runtime, row, config, now);
         return toOpsAlertEvent(row);
     } catch (error) {
         log.error("ops", "Failed to record alert " + input.kind + ": " + messageOf(error));
@@ -553,7 +799,7 @@ export async function runOpsAlertEvaluation(runtime: Runtime, now: Date): Promis
         const retryable = runtime.alertEvents.listRetryable(MAX_DELIVERY_ATTEMPTS, RETRY_BATCH_LIMIT);
         for (const row of retryable) {
             try {
-                await attemptDelivery(runtime, row, config.alerts.webhook, now);
+                await attemptDelivery(runtime, row, config, now);
             } catch (error) {
                 log.warn("ops", "Failed to retry alert event " + row.id + ": " + messageOf(error));
             }
@@ -763,4 +1009,92 @@ export async function testOpsWebhook(runtime: Runtime, now: Date = new Date()): 
         now.toISOString(),
     );
     return postWebhook(runtime, url, body, "test", config.alerts.webhook.secret);
+}
+
+export interface TestAlertChannelOutcome {
+    delivered: boolean;
+    results: OpsAlertTestResult[];
+    error?: string;
+}
+
+function parseTestChannel(value: unknown): OpsAlertChannel | undefined {
+    if (value === undefined || value === null) {
+        return undefined;
+    }
+    if (value === "webhook" || value === "telegram" || value === "email") {
+        return value;
+    }
+    throw new ValidationError("Alert channel must be webhook, telegram or email");
+}
+
+function configuredTestChannels(config: OpsConfig): OpsAlertChannel[] {
+    const channels: OpsAlertChannel[] = [];
+    if (config.alerts.webhook.url.trim().length > 0) {
+        channels.push("webhook");
+    }
+    if (config.alerts.telegram.botToken.trim().length > 0 && config.alerts.telegram.chatId.trim().length > 0) {
+        channels.push("telegram");
+    }
+    if (
+        config.alerts.email.host.trim().length > 0 &&
+        config.alerts.email.from.trim().length > 0 &&
+        config.alerts.email.recipients.length > 0
+    ) {
+        channels.push("email");
+    }
+    return channels;
+}
+
+/**
+ * Send a test notification to one channel, or to every configured channel
+ * when no channel is selected. Always uses saved configuration (even when a
+ * channel is disabled), creates no alert event row and redacts secrets from
+ * every returned error.
+ */
+export async function testAlertChannel(
+    runtime: Runtime,
+    options: { channel?: unknown } = {},
+    now: Date = new Date(),
+): Promise<TestAlertChannelOutcome> {
+    const requested = parseTestChannel(options.channel);
+    let config: OpsConfig;
+    try {
+        config = await getOpsConfig(runtime);
+    } catch (error) {
+        return { delivered: false, results: [], error: messageOf(error) };
+    }
+    const channels = requested ? [requested] : configuredTestChannels(config);
+    if (channels.length === 0) {
+        return { delivered: false, results: [], error: NO_CHANNEL_ERROR };
+    }
+    const timestamp = now.toISOString();
+    const testRow = {
+        id: 0,
+        kind: "test",
+        dedupe_key: "test",
+        subject: "Impila test alert",
+        message: "This is a test alert from Impila.",
+        payload: JSON.stringify({ test: true }),
+        status: "pending",
+        attempts: 0,
+        error: null,
+        created_at: timestamp,
+        sent_at: null,
+        deliveries: null,
+    } as AlertEventRow;
+    const results: OpsAlertTestResult[] = [];
+    for (const channel of channels) {
+        const outcome = await deliverOneChannel(runtime, channel, config, testRow, timestamp);
+        const result: OpsAlertTestResult = { channel, ok: outcome.status === "sent" };
+        if (outcome.status !== "sent" && outcome.error) {
+            result.error = outcome.error;
+        }
+        results.push(result);
+    }
+    const failed = results.find((entry) => !entry.ok);
+    const outcome: TestAlertChannelOutcome = { delivered: failed === undefined, results };
+    if (failed?.error) {
+        outcome.error = failed.error;
+    }
+    return outcome;
 }

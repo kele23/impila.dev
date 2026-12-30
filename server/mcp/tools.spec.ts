@@ -1731,6 +1731,19 @@ describe("MCP move and drain tools", () => {
 const opsPublicConfig = {
     alerts: {
         webhook: { enabled: true, url: "https://hooks.example/impila", secretSet: true },
+        telegram: { enabled: true, chatId: "-1001234567890", messageThreadId: 7, botTokenSet: true },
+        email: {
+            enabled: true,
+            host: "smtp.example.com",
+            port: 587,
+            security: "starttls",
+            username: "alerts@example.com",
+            from: "impila@example.com",
+            recipients: ["ops@example.com"],
+            timeoutSeconds: 15,
+            tlsVerify: true,
+            passwordSet: true,
+        },
         thresholds: {
             staleBackupHours: 48,
             storeMinFreeMb: 1024,
@@ -1836,6 +1849,11 @@ describe("ops MCP tools", () => {
         const webhook = (gotBody.config as { alerts: { webhook: Record<string, unknown> } }).alerts.webhook;
         expect(webhook.secretSet).toBe(true);
         expect("secret" in webhook).toBe(false);
+        const alerts = (gotBody.config as { alerts: Record<string, Record<string, unknown>> }).alerts;
+        expect(alerts.telegram.botTokenSet).toBe(true);
+        expect("botToken" in alerts.telegram).toBe(false);
+        expect(alerts.email.passwordSet).toBe(true);
+        expect("password" in alerts.email).toBe(false);
 
         opsConfigMocks.setOpsConfig.mockResolvedValue(opsPublicConfig);
         const input = {
@@ -1843,6 +1861,8 @@ describe("ops MCP tools", () => {
             alerts: {
                 ...opsPublicConfig.alerts,
                 webhook: { ...opsPublicConfig.alerts.webhook, secret: "super-secret" },
+                telegram: { ...opsPublicConfig.alerts.telegram, botToken: "123456789:AAHsecret-bot-token-1234567890" },
+                email: { ...opsPublicConfig.alerts.email, password: "smtp-secret" },
             },
         };
         const saved = await withClient(runtime, principal(["admin"]), (client) =>
@@ -1852,6 +1872,8 @@ describe("ops MCP tools", () => {
         expect(opsConfigMocks.setOpsConfig).toHaveBeenCalledWith(runtime, input);
         expect(parseText(saved)).toEqual({ ok: true, config: opsPublicConfig });
         expect(JSON.stringify(parseText(saved))).not.toContain("super-secret");
+        expect(JSON.stringify(parseText(saved))).not.toContain("AAHsecret-bot-token");
+        expect(JSON.stringify(parseText(saved))).not.toContain("smtp-secret");
         expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({ tool: "ops_config_set", requiredScope: "admin", ok: true }));
     });
 

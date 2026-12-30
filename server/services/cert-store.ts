@@ -6,24 +6,12 @@ import {
     type GatewayWarning,
 } from "../../common/gateway";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import {
-    chmodSync,
-    closeSync,
-    existsSync,
-    fchmodSync,
-    fsyncSync,
-    linkSync,
-    mkdirSync,
-    openSync,
-    readFileSync,
-    statSync,
-    unlinkSync,
-    writeSync,
-} from "node:fs";
+import { existsSync } from "node:fs";
 import * as path from "node:path";
 import type { CertLockRepository, CertLockRow, CertStoreRepository, CertStoreRow } from "../db/repositories";
 import { log } from "../log";
 import { certificateHostnames, parseCertificatePem } from "./cert-crypto";
+import { loadOrCreateLocalKey, LocalKeyFileError } from "./local-key-file";
 import { parseStoredPeerCapabilities, type PeerService, type PeerStatus } from "./peers";
 
 /** Size and bound limits for the replicated certificate store. */
@@ -78,20 +66,6 @@ export class CertStoreEncryptionError extends Error {
 
 class CertStoreDecryptError extends Error {
     readonly name = "CertStoreDecryptError";
-}
-
-function errnoCode(error: unknown): string {
-    if (typeof error === "object" && error !== null && "code" in error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (typeof code === "string") {
-            return code;
-        }
-    }
-    return "unknown";
-}
-
-function isErrno(error: unknown, code: string): boolean {
-    return errnoCode(error) === code;
 }
 
 /** Path of the certificate store encryption key (kept outside SQLite). */
@@ -154,105 +128,22 @@ export function decryptCertStoreValue(key: Buffer, storeKey: string, encrypted: 
     }
 }
 
-function readCertStoreKeyFile(keyFilePath: string): Buffer | null {
-    let raw: Buffer;
-    try {
-        raw = readFileSync(keyFilePath);
-    } catch (error) {
-        if (isErrno(error, "ENOENT")) {
-            return null;
-        }
-        throw new CertStoreEncryptionError("Could not read certificate store key file at " + keyFilePath + " (" + errnoCode(error) + ")");
-    }
-    if (raw.length !== CERT_STORE_KEY_BYTES) {
-        throw new CertStoreEncryptionError(
-            "Certificate store key file at " + keyFilePath + " is invalid (expected " + CERT_STORE_KEY_BYTES + " bytes)",
-        );
-    }
-    try {
-        const mode = statSync(keyFilePath).mode & 0o777;
-        if ((mode & 0o077) !== 0) {
-            chmodSync(keyFilePath, CERT_STORE_KEY_FILE_MODE);
-            log.warn("certstore", "Tightened certificate store key file permissions to 0600: " + keyFilePath);
-        }
-    } catch {
-        log.warn("certstore", "Could not verify permissions of certificate store key file: " + keyFilePath);
-    }
-    return raw;
-}
-
-function createCertStoreKeyFile(keyFilePath: string): Buffer {
-    const directory = path.dirname(keyFilePath);
-    mkdirSync(directory, { recursive: true });
-    const key = randomBytes(CERT_STORE_KEY_BYTES);
-    const tempPath = path.join(
-        directory,
-        "." + path.basename(keyFilePath) + "." + process.pid + "." + randomBytes(8).toString("hex") + ".tmp",
-    );
-    let fd: number | undefined;
-    try {
-        fd = openSync(tempPath, "wx", CERT_STORE_KEY_FILE_MODE);
-        fchmodSync(fd, CERT_STORE_KEY_FILE_MODE);
-        writeSync(fd, key);
-        fsyncSync(fd);
-        closeSync(fd);
-        fd = undefined;
-        try {
-            linkSync(tempPath, keyFilePath);
-            return key;
-        } catch (error) {
-            if (isErrno(error, "EEXIST")) {
-                const existing = readCertStoreKeyFile(keyFilePath);
-                if (existing) {
-                    return existing;
-                }
-            }
-            throw new CertStoreEncryptionError(
-                "Could not create certificate store key file at " + keyFilePath + " (" + errnoCode(error) + ")",
-            );
-        }
-    } catch (error) {
-        if (error instanceof CertStoreEncryptionError) {
-            throw error;
-        }
-        throw new CertStoreEncryptionError("Could not create certificate store key file at " + keyFilePath + " (" + errnoCode(error) + ")");
-    } finally {
-        if (fd !== undefined) {
-            try {
-                closeSync(fd);
-            } catch {
-                // ignore close failures while cleaning up
-            }
-        }
-        try {
-            unlinkSync(tempPath);
-        } catch {
-            // temp file may already be removed
-        }
-    }
-}
-
 /**
  * Load the cert-store key, or create it atomically (0600) only when no encrypted rows need it.
  * A missing key with encrypted rows present fails closed instead of generating a replacement key.
  */
 export function loadOrCreateCertStoreKey(keyFilePath: string, hasEncryptedRows: () => boolean): Buffer {
-    const existing = readCertStoreKeyFile(keyFilePath);
-    if (existing) {
-        return existing;
-    }
-    if (hasEncryptedRows()) {
-        const lateExisting = readCertStoreKeyFile(keyFilePath);
-        if (lateExisting) {
-            return lateExisting;
+    try {
+        return loadOrCreateLocalKey(keyFilePath, hasEncryptedRows, { label: "certificate store", logTag: "certstore" });
+    } catch (error) {
+        if (error instanceof CertStoreEncryptionError) {
+            throw error;
         }
-        throw new CertStoreEncryptionError(
-            "Certificate store key file is missing at " +
-                keyFilePath +
-                " but encrypted certificate store records exist; restore the key file from backup (it will not be regenerated)",
-        );
+        if (error instanceof LocalKeyFileError) {
+            throw new CertStoreEncryptionError(error.message);
+        }
+        throw error;
     }
-    return createCertStoreKeyFile(keyFilePath);
 }
 
 /** Record exchanged with peers and the internal API (value is raw base64url). */

@@ -13,6 +13,30 @@ export interface OpsWebhookConfig {
     secret: string;
 }
 
+export type OpsEmailSecurity = "starttls" | "tls" | "none";
+
+export interface OpsTelegramConfig {
+    enabled: boolean;
+    botToken: string;
+    chatId: string;
+    /** Optional Telegram message thread/topic id; null posts to the main chat. */
+    messageThreadId: number | null;
+}
+
+export interface OpsEmailConfig {
+    enabled: boolean;
+    host: string;
+    port: number;
+    security: OpsEmailSecurity;
+    username: string;
+    password: string;
+    from: string;
+    recipients: string[];
+    timeoutSeconds: number;
+    /** Verify the SMTP TLS certificate (default true; false is an explicit opt-out). */
+    tlsVerify: boolean;
+}
+
 export interface OpsAlertThresholds {
     staleBackupHours: number;
     storeMinFreeMb: number;
@@ -23,6 +47,8 @@ export interface OpsAlertThresholds {
 
 export interface OpsAlertConfig {
     webhook: OpsWebhookConfig;
+    telegram: OpsTelegramConfig;
+    email: OpsEmailConfig;
     thresholds: OpsAlertThresholds;
     cooldownMinutes: number;
 }
@@ -92,9 +118,31 @@ export interface OpsWebhookPublic {
     secretSet: boolean;
 }
 
+export interface OpsTelegramPublic {
+    enabled: boolean;
+    chatId: string;
+    messageThreadId: number | null;
+    botTokenSet: boolean;
+}
+
+export interface OpsEmailPublic {
+    enabled: boolean;
+    host: string;
+    port: number;
+    security: OpsEmailSecurity;
+    username: string;
+    from: string;
+    recipients: string[];
+    timeoutSeconds: number;
+    tlsVerify: boolean;
+    passwordSet: boolean;
+}
+
 export interface OpsConfigPublic {
     alerts: {
         webhook: OpsWebhookPublic;
+        telegram: OpsTelegramPublic;
+        email: OpsEmailPublic;
         thresholds: OpsAlertThresholds;
         cooldownMinutes: number;
     };
@@ -156,6 +204,17 @@ export interface SelfUpdateStatus {
 
 export type OpsAlertStatus = "pending" | "sent" | "failed" | "skipped";
 
+export type OpsAlertChannel = "webhook" | "telegram" | "email";
+
+/** Per-channel delivery state recorded with an alert event. */
+export interface OpsAlertDelivery {
+    channel: OpsAlertChannel;
+    status: OpsAlertStatus;
+    attempts: number;
+    error: string | null;
+    sentAt: string | null;
+}
+
 export interface OpsAlertEvent {
     id: number;
     kind: string;
@@ -168,6 +227,20 @@ export interface OpsAlertEvent {
     error: string | null;
     createdAt: string;
     sentAt: string | null;
+    deliveries: OpsAlertDelivery[];
+}
+
+/** Result of a test delivery for one channel. */
+export interface OpsAlertTestResult {
+    channel: OpsAlertChannel;
+    ok: boolean;
+    error?: string;
+}
+
+/** Result of sending one notification over one channel. */
+export interface OpsAlertSendResult {
+    ok: boolean;
+    error?: string;
 }
 
 export interface OpsRun {

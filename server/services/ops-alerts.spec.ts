@@ -5,8 +5,16 @@ import os from "node:os";
 import path from "node:path";
 import { RUNNING } from "../../common/util-common";
 import { Database } from "../db/database";
-import { AlertEventRepository, SnapshotRunRepository, SnapshotScheduleRepository, SettingRepository } from "../db/repositories";
+import {
+    AlertChannelRepository,
+    AlertEventRepository,
+    SnapshotRunRepository,
+    SnapshotScheduleRepository,
+    SettingRepository,
+} from "../db/repositories";
 import type { Runtime } from "../runtime";
+import { AlertChannelService } from "./alert-channel-store";
+import { setOpsConfig } from "./ops-config";
 import { SettingsService } from "./settings";
 import {
     listAlertEvents,
@@ -15,7 +23,9 @@ import {
     notifyPlacementIssue,
     recordOpsAlert,
     runOpsAlertEvaluation,
+    testAlertChannel,
     testOpsWebhook,
+    type OpsAlertSenderOverrides,
 } from "./ops-alerts";
 import type { OpsAlertThresholds } from "./ops-types";
 import type { SnapshotRun } from "./snapshot-types";
@@ -54,6 +64,7 @@ function makeRuntime() {
     openDbs.push(db);
     const settings = new SettingsService(new SettingRepository(db));
     const alertEvents = new AlertEventRepository(db);
+    const alertChannels = new AlertChannelService(new AlertChannelRepository(db), dir);
     const snapshotSchedules = new SnapshotScheduleRepository(db);
     const snapshotRuns = new SnapshotRunRepository(db);
     const getStackList = vi.fn(async () => new Map<string, unknown>());
@@ -62,6 +73,7 @@ function makeRuntime() {
     const getLocalInfo = vi.fn(() => ({ nodeId: "node-a", name: "Node A" }));
     const runtime = {
         alertEvents,
+        alertChannels,
         settings,
         snapshotSchedules,
         snapshotRuns,
@@ -78,6 +90,7 @@ function makeRuntime() {
         dir,
         settings,
         alertEvents,
+        alertChannels,
         snapshotSchedules,
         snapshotRuns,
         getStackList,
@@ -267,7 +280,7 @@ describe("ops alerts", () => {
         ).toBeNull();
     });
 
-    it("stores events with status skipped and the configured no-webhook error", async () => {
+    it("stores events with status skipped and the no-channel error", async () => {
         const ctx = makeRuntime();
         await configure(ctx.settings);
         const event = await recordOpsAlert(ctx.runtime, {
@@ -285,14 +298,14 @@ describe("ops alerts", () => {
             payload: { label: "data", usedPercent: 95 },
             status: "skipped",
             attempts: 0,
-            error: "No alert webhook configured",
+            error: "No alert channel configured",
             sentAt: null,
         });
         expect(event?.id).toBeGreaterThan(0);
         expect(Number.isFinite(Date.parse(event?.createdAt ?? ""))).toBe(true);
         const stored = ctx.alertEvents.getById(event?.id as number);
         expect(stored?.status).toBe("skipped");
-        expect(stored?.error).toBe("No alert webhook configured");
+        expect(stored?.error).toBe("No alert channel configured");
         expect(listAlertEvents(ctx.runtime)).toEqual([event]);
     });
 
@@ -344,9 +357,8 @@ describe("ops alerts", () => {
         expect(JSON.stringify(headers)).toContain("sha256=");
 
         // Without a secret the signature header is omitted and the body has no stack without payload.stackName.
-        await configure(ctx.settings, {
-            webhook: { enabled: true, url: "https://hooks.example/impila", secret: "" },
-            cooldownMinutes: 0,
+        await setOpsConfig(ctx.runtime, {
+            alerts: { webhook: { enabled: true, url: "https://hooks.example/impila", secret: "" }, cooldownMinutes: 0 },
         });
         const fetchSecond = vi.fn(async () => new Response("ok", { status: 200 }));
         vi.stubGlobal("fetch", fetchSecond);
@@ -787,7 +799,7 @@ describe("ops alerts", () => {
             dedupeKey: "backup-failed:7",
             subject: "demo",
             status: "skipped",
-            error: "No alert webhook configured",
+            error: "No alert channel configured",
             payload: {
                 stackName: "demo",
                 runId: 7,
@@ -995,5 +1007,231 @@ describe("ops alerts", () => {
         expect(() => listAlertEvents(ctx.runtime, { limit: "bad" })).toThrow(/limit must be a number/);
         expect(() => listAlertEvents(ctx.runtime, { limit: 0 })).toThrow(/positive integer/);
         expect(() => listAlertEvents(ctx.runtime, { kind: 1 })).toThrow(/kind must be a string/);
+    });
+
+    it("delivers one recorded alert to webhook, Telegram and email channels with per-channel results", async () => {
+        const ctx = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        const password = "smtp-super-secret";
+        await setOpsConfig(ctx.runtime, {
+            alerts: {
+                webhook: { enabled: true, url: "https://hooks.example/impila", secret: "hook-secret" },
+                telegram: { enabled: true, botToken: token, chatId: "-1001234567890" },
+                email: {
+                    enabled: true,
+                    host: "smtp.example.com",
+                    port: 587,
+                    security: "starttls",
+                    username: "alerts@example.com",
+                    password,
+                    from: "impila@example.com",
+                    recipients: ["ops@example.com"],
+                    timeoutSeconds: 5,
+                    tlsVerify: true,
+                },
+                thresholds: { ...SAFE_THRESHOLDS },
+                cooldownMinutes: 0,
+            },
+        });
+        const senders: Required<OpsAlertSenderOverrides> = {
+            webhook: vi.fn(async () => ({ ok: true })),
+            telegram: vi.fn(async () => ({ ok: true })),
+            email: vi.fn(async () => ({ ok: true })),
+        };
+        (ctx.runtime as unknown as { alertSenders: OpsAlertSenderOverrides }).alertSenders = senders;
+        const event = await recordOpsAlert(ctx.runtime, {
+            kind: "backup-failed",
+            dedupeKey: "multi-1",
+            subject: "demo",
+            message: "multi channel",
+        });
+        expect(senders.webhook).toHaveBeenCalledTimes(1);
+        expect(senders.telegram).toHaveBeenCalledTimes(1);
+        expect(senders.email).toHaveBeenCalledTimes(1);
+        expect(event?.status).toBe("sent");
+        expect(event?.attempts).toBe(1);
+        expect(event?.error).toBeNull();
+        expect(event?.sentAt).toBe(event?.createdAt);
+        expect(event?.deliveries).toEqual([
+            { channel: "webhook", status: "sent", attempts: 1, error: null, sentAt: event?.createdAt },
+            { channel: "telegram", status: "sent", attempts: 1, error: null, sentAt: event?.createdAt },
+            { channel: "email", status: "sent", attempts: 1, error: null, sentAt: event?.createdAt },
+        ]);
+        const serialized = JSON.stringify(event);
+        for (const secret of [token, password, "hook-secret"]) {
+            expect(serialized).not.toContain(secret);
+            expect(ctx.alertEvents.getById(event?.id as number)?.deliveries ?? "").not.toContain(secret);
+        }
+    });
+
+    it("isolates channel failures, redacts secrets and retries only the failed channel once", async () => {
+        const ctx = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        const password = "smtp-super-secret";
+        await setOpsConfig(ctx.runtime, {
+            alerts: {
+                webhook: { enabled: true, url: "https://hooks.example/impila", secret: "hook-secret" },
+                telegram: { enabled: true, botToken: token, chatId: "-1001234567890" },
+                email: {
+                    enabled: true,
+                    host: "smtp.example.com",
+                    port: 587,
+                    security: "starttls",
+                    username: "alerts@example.com",
+                    password,
+                    from: "impila@example.com",
+                    recipients: ["ops@example.com"],
+                    timeoutSeconds: 5,
+                    tlsVerify: true,
+                },
+                thresholds: { ...SAFE_THRESHOLDS },
+                cooldownMinutes: 0,
+            },
+        });
+        let telegramAttempts = 0;
+        const senders: Required<OpsAlertSenderOverrides> = {
+            webhook: vi.fn(async () => ({ ok: true })),
+            telegram: vi.fn(async () => {
+                telegramAttempts += 1;
+                if (telegramAttempts === 1) {
+                    return { ok: false, error: "Telegram failed with token " + token + " password " + password };
+                }
+                return { ok: true };
+            }),
+            email: vi.fn(async () => ({ ok: true })),
+        };
+        (ctx.runtime as unknown as { alertSenders: OpsAlertSenderOverrides }).alertSenders = senders;
+        const event = await recordOpsAlert(ctx.runtime, {
+            kind: "backup-failed",
+            dedupeKey: "multi-retry",
+            subject: "demo",
+            message: "retry only telegram",
+        });
+        expect(event?.status).toBe("failed");
+        expect(event?.attempts).toBe(1);
+        expect(event?.error).toContain("[redacted]");
+        expect(event?.error).not.toContain(token);
+        expect(event?.error).not.toContain(password);
+        expect(event?.deliveries.map((entry) => [entry.channel, entry.status, entry.attempts])).toEqual([
+            ["webhook", "sent", 1],
+            ["telegram", "failed", 1],
+            ["email", "sent", 1],
+        ]);
+        const firstError = event?.deliveries.find((entry) => entry.channel === "telegram")?.error ?? "";
+        expect(firstError).not.toContain(token);
+        expect(firstError).not.toContain(password);
+
+        const retryAt = new Date(Date.parse(event?.createdAt as string) + 60_000);
+        await runOpsAlertEvaluation(ctx.runtime, retryAt);
+        expect(senders.webhook).toHaveBeenCalledTimes(1);
+        expect(senders.email).toHaveBeenCalledTimes(1);
+        expect(senders.telegram).toHaveBeenCalledTimes(2);
+        const sent = await recordOpsAlert(ctx.runtime, {
+            kind: "backup-failed",
+            dedupeKey: "multi-retry-other",
+            subject: "demo",
+            message: "no duplicate",
+        });
+        // The retried event is now sent; a fresh distinct key works too.
+        expect(sent?.status).toBe("sent");
+        const stored = listAlertEvents(ctx.runtime, { kind: "backup-failed" }).find((entry) => entry.id === event?.id);
+        expect(stored?.status).toBe("sent");
+        expect(stored?.attempts).toBe(2);
+        expect(stored?.deliveries.find((entry) => entry.channel === "telegram")).toMatchObject({
+            status: "sent",
+            attempts: 2,
+            error: null,
+        });
+        expect(stored?.deliveries.find((entry) => entry.channel === "webhook")).toMatchObject({ attempts: 1 });
+    });
+
+    it("stops retrying a channel after three attempts and keeps webhook delivery working", async () => {
+        const ctx = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        await setOpsConfig(ctx.runtime, {
+            alerts: {
+                webhook: { enabled: true, url: "https://hooks.example/impila", secret: "" },
+                telegram: { enabled: true, botToken: token, chatId: "-1001234567890" },
+                thresholds: { ...SAFE_THRESHOLDS },
+                cooldownMinutes: 0,
+            },
+        });
+        const senders: Required<OpsAlertSenderOverrides> = {
+            webhook: vi.fn(async () => ({ ok: true })),
+            telegram: vi.fn(async () => ({ ok: false, error: "Telegram API returned HTTP 502" })),
+            email: vi.fn(async () => ({ ok: true })),
+        };
+        (ctx.runtime as unknown as { alertSenders: OpsAlertSenderOverrides }).alertSenders = senders;
+        const event = await recordOpsAlert(ctx.runtime, {
+            kind: "backup-failed",
+            dedupeKey: "multi-exhaust",
+            subject: "demo",
+            message: "exhaust telegram",
+        });
+        expect(event?.status).toBe("failed");
+        const base = Date.parse(event?.createdAt as string);
+        await runOpsAlertEvaluation(ctx.runtime, new Date(base + 60_000));
+        await runOpsAlertEvaluation(ctx.runtime, new Date(base + 120_000));
+        await runOpsAlertEvaluation(ctx.runtime, new Date(base + 180_000));
+        expect(senders.webhook).toHaveBeenCalledTimes(1);
+        expect(senders.telegram).toHaveBeenCalledTimes(3);
+        expect(senders.email).not.toHaveBeenCalled();
+        const stored = ctx.alertEvents.getById(event?.id as number);
+        expect(stored?.status).toBe("failed");
+        expect(stored?.attempts).toBe(3);
+    });
+
+    it("tests configured channels individually and together without creating events or leaking secrets", async () => {
+        const ctx = makeRuntime();
+        const token = "123456789:AAHfake-token-value-1234567890abc";
+        const password = "smtp-super-secret";
+        await setOpsConfig(ctx.runtime, {
+            alerts: {
+                webhook: { enabled: false, url: "https://hooks.example/impila", secret: "hook-secret" },
+                telegram: { enabled: false, botToken: token, chatId: "-1001234567890" },
+                email: {
+                    enabled: false,
+                    host: "smtp.example.com",
+                    port: 587,
+                    security: "starttls",
+                    username: "alerts@example.com",
+                    password,
+                    from: "impila@example.com",
+                    recipients: ["ops@example.com"],
+                    timeoutSeconds: 5,
+                    tlsVerify: true,
+                },
+                thresholds: { ...SAFE_THRESHOLDS },
+            },
+        });
+        const senders: Required<OpsAlertSenderOverrides> = {
+            webhook: vi.fn(async () => ({ ok: true })),
+            telegram: vi.fn(async () => ({ ok: false, error: "Telegram failed for " + token })),
+            email: vi.fn(async () => ({ ok: true })),
+        };
+        (ctx.runtime as unknown as { alertSenders: OpsAlertSenderOverrides }).alertSenders = senders;
+        const now = new Date("2026-01-01T00:00:00.000Z");
+        const all = await testAlertChannel(ctx.runtime, {}, now);
+        expect(all.delivered).toBe(false);
+        expect(all.results.map((entry) => entry.channel)).toEqual(["webhook", "telegram", "email"]);
+        expect(all.results.find((entry) => entry.channel === "telegram")?.ok).toBe(false);
+        expect(all.error).toContain("[redacted]");
+        expect(JSON.stringify(all)).not.toContain(token);
+        expect(JSON.stringify(all)).not.toContain(password);
+        expect(JSON.stringify(all)).not.toContain("hook-secret");
+        expect(senders.webhook).toHaveBeenCalledTimes(1);
+        expect(senders.telegram).toHaveBeenCalledTimes(1);
+        expect(senders.email).toHaveBeenCalledTimes(1);
+
+        const single = await testAlertChannel(ctx.runtime, { channel: "email" }, now);
+        expect(single).toEqual({ delivered: true, results: [{ channel: "email", ok: true }] });
+        expect(senders.email).toHaveBeenCalledTimes(2);
+        expect(senders.webhook).toHaveBeenCalledTimes(1);
+        expect(senders.telegram).toHaveBeenCalledTimes(1);
+        await expect(testAlertChannel(ctx.runtime, { channel: "sms" }, now)).rejects.toThrow(/webhook, telegram or email/);
+        expect(ctx.alertEvents.list()).toEqual([]);
+
+        const empty = await testAlertChannel(makeRuntime().runtime, {}, now);
+        expect(empty).toEqual({ delivered: false, results: [], error: "No alert channel configured" });
     });
 });

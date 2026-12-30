@@ -1,15 +1,32 @@
 import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { ValidationError } from "../util";
+import {
+    isValidOpsEmailAddress,
+    isValidOpsEmailHost,
+    isValidOpsEmailPort,
+    isValidOpsTelegramBotToken,
+    isValidOpsTelegramChatId,
+    isOpsEmailSecurity,
+    OPS_EMAIL_DEFAULT_TIMEOUT_SECONDS,
+    OPS_EMAIL_MAX_RECIPIENTS,
+    OPS_EMAIL_MAX_TIMEOUT_SECONDS,
+    OPS_EMAIL_MIN_TIMEOUT_SECONDS,
+    OPS_TELEGRAM_MAX_TOKEN_LENGTH,
+    parseOpsEmailRecipients,
+} from "../../common/ops-alerts";
+import type { AlertChannelService, StoredAlertChannel } from "./alert-channel-store";
 import { SNAPSHOT_STACK_NAME_RE } from "./snapshot-types";
 import type {
     OpsAlertThresholds,
     OpsConfig,
     OpsConfigPublic,
+    OpsEmailConfig,
     OpsHygieneConfig,
     OpsPlacementConfig,
     OpsPolicyMode,
     OpsSelfUpdateConfig,
+    OpsTelegramConfig,
     OpsUpdateConfig,
     StackOpsPolicy,
 } from "./ops-types";
@@ -26,6 +43,19 @@ export function defaultOpsConfig(): OpsConfig {
     return {
         alerts: {
             webhook: { enabled: false, url: "", secret: "" },
+            telegram: { enabled: false, botToken: "", chatId: "", messageThreadId: null },
+            email: {
+                enabled: false,
+                host: "",
+                port: 587,
+                security: "starttls",
+                username: "",
+                password: "",
+                from: "",
+                recipients: [],
+                timeoutSeconds: OPS_EMAIL_DEFAULT_TIMEOUT_SECONDS,
+                tlsVerify: true,
+            },
             thresholds: {
                 staleBackupHours: 48,
                 storeMinFreeMb: 1024,
@@ -82,6 +112,8 @@ function cloneConfig(config: OpsConfig): OpsConfig {
     return {
         alerts: {
             webhook: { ...config.alerts.webhook },
+            telegram: { ...config.alerts.telegram },
+            email: { ...config.alerts.email, recipients: [...config.alerts.email.recipients] },
             thresholds: { ...config.alerts.thresholds },
             cooldownMinutes: config.alerts.cooldownMinutes,
         },
@@ -99,6 +131,24 @@ function toPublicConfig(config: OpsConfig): OpsConfigPublic {
     return {
         alerts: {
             webhook: { enabled: clone.alerts.webhook.enabled, url: clone.alerts.webhook.url, secretSet },
+            telegram: {
+                enabled: clone.alerts.telegram.enabled,
+                chatId: clone.alerts.telegram.chatId,
+                messageThreadId: clone.alerts.telegram.messageThreadId,
+                botTokenSet: clone.alerts.telegram.botToken.length > 0,
+            },
+            email: {
+                enabled: clone.alerts.email.enabled,
+                host: clone.alerts.email.host,
+                port: clone.alerts.email.port,
+                security: clone.alerts.email.security,
+                username: clone.alerts.email.username,
+                from: clone.alerts.email.from,
+                recipients: [...clone.alerts.email.recipients],
+                timeoutSeconds: clone.alerts.email.timeoutSeconds,
+                tlsVerify: clone.alerts.email.tlsVerify,
+                passwordSet: clone.alerts.email.password.length > 0,
+            },
             thresholds: clone.alerts.thresholds,
             cooldownMinutes: clone.alerts.cooldownMinutes,
         },
@@ -279,7 +329,162 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
     return config;
 }
 
-/** Internal config including the webhook secret. Never return this to clients. */
+function alertChannelService(runtime: Runtime): AlertChannelService | null {
+    const channels = (runtime as unknown as { alertChannels?: AlertChannelService }).alertChannels;
+    return channels ?? null;
+}
+
+function parseSecretPayload(secret: string | null): Record<string, unknown> {
+    if (!secret) {
+        return {};
+    }
+    try {
+        const parsed = JSON.parse(secret) as unknown;
+        if (isPlainObject(parsed)) {
+            return parsed;
+        }
+    } catch {
+        // corrupt or unexpected secret payload; treat as unset
+    }
+    return {};
+}
+
+function applyStoredChannel(config: OpsConfig, stored: StoredAlertChannel): void {
+    const payload = parseSecretPayload(stored.secret);
+    if (stored.channel === "webhook") {
+        if (typeof payload.secret === "string") {
+            config.alerts.webhook.secret = payload.secret;
+        }
+        return;
+    }
+    if (stored.channel === "telegram") {
+        const target: OpsTelegramConfig = config.alerts.telegram;
+        if (typeof stored.config.enabled === "boolean") {
+            target.enabled = stored.config.enabled;
+        }
+        if (typeof stored.config.chatId === "string") {
+            target.chatId = stored.config.chatId;
+        }
+        if (stored.config.messageThreadId === null) {
+            target.messageThreadId = null;
+        } else if (
+            typeof stored.config.messageThreadId === "number" &&
+            Number.isInteger(stored.config.messageThreadId) &&
+            stored.config.messageThreadId > 0
+        ) {
+            target.messageThreadId = stored.config.messageThreadId;
+        }
+        target.botToken = typeof payload.botToken === "string" ? payload.botToken : "";
+        return;
+    }
+    if (stored.channel === "email") {
+        const target: OpsEmailConfig = config.alerts.email;
+        const raw = stored.config;
+        if (typeof raw.enabled === "boolean") {
+            target.enabled = raw.enabled;
+        }
+        if (typeof raw.host === "string") {
+            target.host = raw.host;
+        }
+        if (isValidOpsEmailPort(raw.port)) {
+            target.port = raw.port;
+        }
+        if (isOpsEmailSecurity(raw.security)) {
+            target.security = raw.security;
+        }
+        if (typeof raw.username === "string") {
+            target.username = raw.username;
+        }
+        if (typeof raw.from === "string") {
+            target.from = raw.from;
+        }
+        if (Array.isArray(raw.recipients) && raw.recipients.every((entry) => typeof entry === "string")) {
+            target.recipients = [...(raw.recipients as string[])];
+        }
+        if (
+            typeof raw.timeoutSeconds === "number" &&
+            Number.isInteger(raw.timeoutSeconds) &&
+            raw.timeoutSeconds >= OPS_EMAIL_MIN_TIMEOUT_SECONDS &&
+            raw.timeoutSeconds <= OPS_EMAIL_MAX_TIMEOUT_SECONDS
+        ) {
+            target.timeoutSeconds = raw.timeoutSeconds;
+        }
+        if (typeof raw.tlsVerify === "boolean") {
+            target.tlsVerify = raw.tlsVerify;
+        }
+        target.password = typeof payload.password === "string" ? payload.password : "";
+    }
+}
+
+/** Settings payload without channel secrets (or channel rows, which live in ops_alert_channel). */
+function storedSettingsPayload(config: OpsConfig, legacyWebhookSecret: string): Record<string, unknown> {
+    const clone = cloneConfig(config);
+    return {
+        alerts: {
+            webhook: {
+                enabled: clone.alerts.webhook.enabled,
+                url: clone.alerts.webhook.url,
+                secret: legacyWebhookSecret,
+            },
+            thresholds: clone.alerts.thresholds,
+            cooldownMinutes: clone.alerts.cooldownMinutes,
+        },
+        policies: clone.policies,
+        hygiene: clone.hygiene,
+        updates: clone.updates,
+        selfUpdate: clone.selfUpdate,
+        placement: clone.placement,
+    };
+}
+
+/**
+ * Move a legacy plaintext webhook secret from the ops settings JSON into the
+ * encrypted channel table, then scrub it from settings. Best-effort: a failure
+ * keeps the legacy value working and is logged without the secret.
+ */
+async function migrateLegacyWebhookSecret(
+    runtime: Runtime,
+    channels: AlertChannelService,
+    legacySecret: string,
+    config: OpsConfig,
+): Promise<void> {
+    const stored = channels.get("webhook");
+    const storedPayload = parseSecretPayload(stored?.secret ?? null);
+    if (channels.hasEncryptedSecret("webhook") && !stored?.corrupt) {
+        // Encrypted row wins; scrub any plaintext left in settings.
+        if (typeof storedPayload.secret === "string") {
+            config.alerts.webhook.secret = storedPayload.secret;
+        }
+        await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(config, ""), OPS_SETTING_TYPE);
+        return;
+    }
+    try {
+        channels.set("webhook", {}, JSON.stringify({ secret: legacySecret }));
+        config.alerts.webhook.secret = legacySecret;
+        await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(config, ""), OPS_SETTING_TYPE);
+    } catch (error) {
+        log.warn(
+            "ops",
+            "Failed to migrate legacy webhook secret into encrypted alert channel storage: " +
+                (error instanceof Error ? error.message : String(error)),
+        );
+    }
+}
+
+async function loadAlertChannels(runtime: Runtime, config: OpsConfig, legacyWebhookSecret: string): Promise<void> {
+    const channels = alertChannelService(runtime);
+    if (!channels) {
+        return;
+    }
+    for (const stored of channels.list()) {
+        applyStoredChannel(config, stored);
+    }
+    if (legacyWebhookSecret.length > 0) {
+        await migrateLegacyWebhookSecret(runtime, channels, legacyWebhookSecret, config);
+    }
+}
+
+/** Internal config including channel secrets. Never return this to clients. */
 export async function getOpsConfig(runtime: Runtime): Promise<OpsConfig> {
     let stored: unknown;
     try {
@@ -297,7 +502,10 @@ export async function getOpsConfig(runtime: Runtime): Promise<OpsConfig> {
             return defaultOpsConfig();
         }
     }
-    return normalizeStoredOpsConfig(parsed);
+    const config = normalizeStoredOpsConfig(parsed);
+    const legacyWebhookSecret = config.alerts.webhook.secret;
+    await loadAlertChannels(runtime, config, legacyWebhookSecret);
+    return config;
 }
 
 export async function getOpsConfigPublic(runtime: Runtime): Promise<OpsConfigPublic> {
@@ -382,6 +590,152 @@ function validateWebhookUrl(url: string): void {
     }
 }
 
+function applyTelegramInput(target: OpsTelegramConfig, raw: unknown): void {
+    const telegram = requireObject(raw, "alerts.telegram");
+    rejectUnknownKeys(telegram, ["enabled", "botToken", "botTokenSet", "chatId", "messageThreadId"], "alerts.telegram");
+    if (telegram.botTokenSet !== undefined) {
+        requireBoolean(telegram.botTokenSet, "alerts.telegram.botTokenSet");
+    }
+    if (telegram.enabled !== undefined) {
+        target.enabled = requireBoolean(telegram.enabled, "alerts.telegram.enabled");
+    }
+    if (telegram.botToken !== undefined) {
+        const token = requireString(telegram.botToken, "alerts.telegram.botToken").trim();
+        if (token.length > OPS_TELEGRAM_MAX_TOKEN_LENGTH) {
+            throw new ValidationError("alerts.telegram.botToken must be at most " + OPS_TELEGRAM_MAX_TOKEN_LENGTH + " characters");
+        }
+        if (token.length > 0 && !isValidOpsTelegramBotToken(token)) {
+            throw new ValidationError("alerts.telegram.botToken must be a valid Telegram bot token");
+        }
+        // An empty string clears the stored token.
+        target.botToken = token;
+    }
+    if (telegram.chatId !== undefined) {
+        let chatId: string;
+        if (typeof telegram.chatId === "number" && Number.isInteger(telegram.chatId)) {
+            chatId = String(telegram.chatId);
+        } else {
+            chatId = requireString(telegram.chatId, "alerts.telegram.chatId").trim();
+        }
+        if (chatId.length > 0 && !isValidOpsTelegramChatId(chatId)) {
+            throw new ValidationError("alerts.telegram.chatId must be a numeric chat id or @channel username");
+        }
+        target.chatId = chatId;
+    }
+    if (telegram.messageThreadId !== undefined) {
+        if (telegram.messageThreadId === null) {
+            target.messageThreadId = null;
+        } else {
+            target.messageThreadId = requireInteger(telegram.messageThreadId, "alerts.telegram.messageThreadId", 1, 10_000_000_000);
+        }
+    }
+    if (target.enabled) {
+        if (!target.botToken) {
+            throw new ValidationError("alerts.telegram.botToken is required when Telegram alerts are enabled");
+        }
+        if (!target.chatId) {
+            throw new ValidationError("alerts.telegram.chatId is required when Telegram alerts are enabled");
+        }
+    }
+}
+
+function applyEmailInput(target: OpsEmailConfig, raw: unknown): void {
+    const email = requireObject(raw, "alerts.email");
+    rejectUnknownKeys(
+        email,
+        ["enabled", "host", "port", "security", "username", "password", "passwordSet", "from", "recipients", "timeoutSeconds", "tlsVerify"],
+        "alerts.email",
+    );
+    if (email.passwordSet !== undefined) {
+        requireBoolean(email.passwordSet, "alerts.email.passwordSet");
+    }
+    if (email.enabled !== undefined) {
+        target.enabled = requireBoolean(email.enabled, "alerts.email.enabled");
+    }
+    if (email.host !== undefined) {
+        const host = requireString(email.host, "alerts.email.host").trim();
+        if (host.length > 0 && !isValidOpsEmailHost(host)) {
+            throw new ValidationError("alerts.email.host must be a valid hostname or IP address");
+        }
+        target.host = host;
+    }
+    if (email.port !== undefined) {
+        if (!isValidOpsEmailPort(email.port)) {
+            throw new ValidationError("alerts.email.port must be an integer from 1 to 65535");
+        }
+        target.port = email.port;
+    }
+    if (email.security !== undefined) {
+        if (!isOpsEmailSecurity(email.security)) {
+            throw new ValidationError("alerts.email.security must be starttls, tls or none");
+        }
+        target.security = email.security;
+    }
+    if (email.username !== undefined) {
+        const username = requireString(email.username, "alerts.email.username").trim();
+        if (username.length > 255 || /[\r\n\0]/.test(username)) {
+            throw new ValidationError("alerts.email.username must be at most 255 characters without control characters");
+        }
+        target.username = username;
+    }
+    if (email.password !== undefined) {
+        const password = requireString(email.password, "alerts.email.password");
+        if (password.length > 1024 || /[\r\n\0]/.test(password)) {
+            throw new ValidationError("alerts.email.password must be at most 1024 characters without control characters");
+        }
+        // An empty string clears the stored password.
+        target.password = password;
+    }
+    if (email.from !== undefined) {
+        const from = requireString(email.from, "alerts.email.from").trim();
+        if (from.length > 0 && !isValidOpsEmailAddress(from)) {
+            throw new ValidationError("alerts.email.from must be a valid email address");
+        }
+        target.from = from;
+    }
+    if (email.recipients !== undefined) {
+        if (!Array.isArray(email.recipients) && typeof email.recipients !== "string") {
+            throw new ValidationError("alerts.email.recipients must be a list of email addresses");
+        }
+        if (Array.isArray(email.recipients) && email.recipients.some((entry) => typeof entry !== "string")) {
+            throw new ValidationError("alerts.email.recipients must be a list of email addresses");
+        }
+        const recipients = parseOpsEmailRecipients(email.recipients);
+        if (recipients.length > OPS_EMAIL_MAX_RECIPIENTS) {
+            throw new ValidationError("alerts.email.recipients must contain at most " + OPS_EMAIL_MAX_RECIPIENTS + " addresses");
+        }
+        if (recipients.some((entry) => !isValidOpsEmailAddress(entry))) {
+            throw new ValidationError("alerts.email.recipients must contain valid email addresses");
+        }
+        target.recipients = recipients;
+    }
+    if (email.timeoutSeconds !== undefined) {
+        target.timeoutSeconds = requireInteger(
+            email.timeoutSeconds,
+            "alerts.email.timeoutSeconds",
+            OPS_EMAIL_MIN_TIMEOUT_SECONDS,
+            OPS_EMAIL_MAX_TIMEOUT_SECONDS,
+        );
+    }
+    if (email.tlsVerify !== undefined) {
+        target.tlsVerify = requireBoolean(email.tlsVerify, "alerts.email.tlsVerify");
+    }
+    if (target.enabled) {
+        if (!target.host) {
+            throw new ValidationError("alerts.email.host is required when email alerts are enabled");
+        }
+        if (!target.from) {
+            throw new ValidationError("alerts.email.from is required when email alerts are enabled");
+        }
+        if (target.recipients.length === 0) {
+            throw new ValidationError("alerts.email.recipients requires at least one address when email alerts are enabled");
+        }
+        if (target.username && !target.password) {
+            throw new ValidationError("alerts.email.password is required when a username is set");
+        }
+    }
+}
+
 function validatePolicy(value: unknown, field: string): StackOpsPolicy {
     const raw = requireObject(value, field);
     rejectUnknownKeys(raw, ["mode", "preBackup", "rollback", "heal"], field);
@@ -410,7 +764,7 @@ function validatePolicy(value: unknown, field: string): StackOpsPolicy {
 
 function applyAlertsInput(target: OpsConfig, raw: unknown): void {
     const alerts = requireObject(raw, "alerts");
-    rejectUnknownKeys(alerts, ["webhook", "thresholds", "cooldownMinutes"], "alerts");
+    rejectUnknownKeys(alerts, ["webhook", "telegram", "email", "thresholds", "cooldownMinutes"], "alerts");
     if (alerts.webhook !== undefined) {
         const webhook = requireObject(alerts.webhook, "alerts.webhook");
         // secretSet is a read-only public field; accept it so a fetched public
@@ -432,6 +786,12 @@ function applyAlertsInput(target: OpsConfig, raw: unknown): void {
         if (target.alerts.webhook.enabled) {
             validateWebhookUrl(target.alerts.webhook.url);
         }
+    }
+    if (alerts.telegram !== undefined) {
+        applyTelegramInput(target.alerts.telegram, alerts.telegram);
+    }
+    if (alerts.email !== undefined) {
+        applyEmailInput(target.alerts.email, alerts.email);
     }
     if (alerts.thresholds !== undefined) {
         const thresholds = requireObject(alerts.thresholds, "alerts.thresholds");
@@ -558,6 +918,62 @@ function applyPlacementInput(target: OpsConfig, raw: unknown): void {
 }
 
 /**
+ * Persist non-secret channel config and encrypted secrets when the input
+ * touched them. Omitted secret fields preserve the stored secret; an empty
+ * string clears it. Returns true when encrypted channel storage is in use (so
+ * the settings payload must not carry any secret).
+ */
+function persistAlertChannels(runtime: Runtime, config: OpsConfig, rawAlerts: Record<string, unknown> | null): boolean {
+    const channels = alertChannelService(runtime);
+    const rawWebhook = rawAlerts && isPlainObject(rawAlerts.webhook) ? rawAlerts.webhook : null;
+    const rawTelegram = rawAlerts && isPlainObject(rawAlerts.telegram) ? rawAlerts.telegram : null;
+    const rawEmail = rawAlerts && isPlainObject(rawAlerts.email) ? rawAlerts.email : null;
+    if (!channels) {
+        if (rawTelegram || rawEmail) {
+            throw new ValidationError("Alert channel storage is unavailable");
+        }
+        return false;
+    }
+    if (rawWebhook && rawWebhook.secret !== undefined) {
+        const secret = config.alerts.webhook.secret;
+        channels.set("webhook", {}, secret.length > 0 ? JSON.stringify({ secret }) : null);
+    }
+    if (rawTelegram) {
+        const token = config.alerts.telegram.botToken;
+        const secret = rawTelegram.botToken === undefined ? undefined : token.length > 0 ? JSON.stringify({ botToken: token }) : null;
+        channels.set(
+            "telegram",
+            {
+                enabled: config.alerts.telegram.enabled,
+                chatId: config.alerts.telegram.chatId,
+                messageThreadId: config.alerts.telegram.messageThreadId,
+            },
+            secret,
+        );
+    }
+    if (rawEmail) {
+        const password = config.alerts.email.password;
+        const secret = rawEmail.password === undefined ? undefined : password.length > 0 ? JSON.stringify({ password }) : null;
+        channels.set(
+            "email",
+            {
+                enabled: config.alerts.email.enabled,
+                host: config.alerts.email.host,
+                port: config.alerts.email.port,
+                security: config.alerts.email.security,
+                username: config.alerts.email.username,
+                from: config.alerts.email.from,
+                recipients: config.alerts.email.recipients,
+                timeoutSeconds: config.alerts.email.timeoutSeconds,
+                tlsVerify: config.alerts.email.tlsVerify,
+            },
+            secret,
+        );
+    }
+    return true;
+}
+
+/**
  * Validate and persist ops configuration. Provided sections/fields override the
  * stored values; omitted fields keep their current value. Returns the public
  * config (secret masked).
@@ -594,6 +1010,9 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     if (input.placement !== undefined) {
         applyPlacementInput(next, input.placement);
     }
-    await runtime.settings.set(OPS_SETTING_KEY, next, OPS_SETTING_TYPE);
+    const rawAlerts = isPlainObject(input.alerts) ? input.alerts : null;
+    const encryptedChannels = persistAlertChannels(runtime, next, rawAlerts);
+    const legacyWebhookSecret = encryptedChannels ? "" : next.alerts.webhook.secret;
+    await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(next, legacyWebhookSecret), OPS_SETTING_TYPE);
     return toPublicConfig(next);
 }

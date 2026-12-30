@@ -18,11 +18,37 @@ export type OpsPolicyMode = "off" | "notify" | "update";
 
 export const OPS_POLICY_MODES: OpsPolicyMode[] = ["off", "notify", "update"];
 
+export type OpsEmailSecurity = "starttls" | "tls" | "none";
+
+export const OPS_EMAIL_SECURITY_MODES: OpsEmailSecurity[] = ["starttls", "tls", "none"];
+
 /** Internal webhook shape with the signing secret (mirrors server/services/ops-types.ts). */
 export interface OpsWebhookConfig {
     enabled: boolean;
     url: string;
     secret: string;
+}
+
+/** Internal Telegram shape with the bot token (mirrors server/services/ops-types.ts). */
+export interface OpsTelegramConfig {
+    enabled: boolean;
+    botToken: string;
+    chatId: string;
+    messageThreadId: number | null;
+}
+
+/** Internal email/SMTP shape with the password (mirrors server/services/ops-types.ts). */
+export interface OpsEmailConfig {
+    enabled: boolean;
+    host: string;
+    port: number;
+    security: OpsEmailSecurity;
+    username: string;
+    password: string;
+    from: string;
+    recipients: string[];
+    timeoutSeconds: number;
+    tlsVerify: boolean;
 }
 
 export interface OpsAlertThresholds {
@@ -35,6 +61,8 @@ export interface OpsAlertThresholds {
 
 export interface OpsAlertConfig {
     webhook: OpsWebhookConfig;
+    telegram: OpsTelegramConfig;
+    email: OpsEmailConfig;
     thresholds: OpsAlertThresholds;
     cooldownMinutes: number;
 }
@@ -103,9 +131,31 @@ export interface OpsWebhookPublic {
     secretSet: boolean;
 }
 
+export interface OpsTelegramPublic {
+    enabled: boolean;
+    chatId: string;
+    messageThreadId: number | null;
+    botTokenSet: boolean;
+}
+
+export interface OpsEmailPublic {
+    enabled: boolean;
+    host: string;
+    port: number;
+    security: OpsEmailSecurity;
+    username: string;
+    from: string;
+    recipients: string[];
+    timeoutSeconds: number;
+    tlsVerify: boolean;
+    passwordSet: boolean;
+}
+
 export interface OpsConfigPublic {
     alerts: {
         webhook: OpsWebhookPublic;
+        telegram: OpsTelegramPublic;
+        email: OpsEmailPublic;
         thresholds: OpsAlertThresholds;
         cooldownMinutes: number;
     };
@@ -123,10 +173,34 @@ export interface OpsWebhookInput {
     secret?: string;
 }
 
+/** Telegram input: omit `botToken` to keep the stored one, "" clears it. */
+export interface OpsTelegramInput {
+    enabled: boolean;
+    chatId: string;
+    messageThreadId: number | null;
+    botToken?: string;
+}
+
+/** Email/SMTP input: omit `password` to keep the stored one, "" clears it. */
+export interface OpsEmailInput {
+    enabled: boolean;
+    host: string;
+    port: number;
+    security: OpsEmailSecurity;
+    username: string;
+    from: string;
+    recipients: string[];
+    timeoutSeconds: number;
+    tlsVerify: boolean;
+    password?: string;
+}
+
 /** Full config payload accepted by setOpsConfig (strictly validated server-side). */
 export interface OpsConfigInput {
     alerts: {
         webhook: OpsWebhookInput;
+        telegram: OpsTelegramInput;
+        email: OpsEmailInput;
         thresholds: OpsAlertThresholds;
         cooldownMinutes: number;
     };
@@ -195,6 +269,17 @@ export interface RunSelfUpdateRes extends BaseRes {
 
 export type OpsAlertStatus = "pending" | "sent" | "failed" | "skipped";
 
+export type OpsAlertChannel = "webhook" | "telegram" | "email";
+
+/** Per-channel delivery state stored with an alert event. */
+export interface OpsAlertDelivery {
+    channel: OpsAlertChannel;
+    status: OpsAlertStatus;
+    attempts: number;
+    error: string | null;
+    sentAt: string | null;
+}
+
 export interface OpsAlertEvent {
     id: number;
     kind: string;
@@ -207,6 +292,13 @@ export interface OpsAlertEvent {
     error: string | null;
     createdAt: string;
     sentAt: string | null;
+    deliveries: OpsAlertDelivery[];
+}
+
+export interface OpsAlertTestResult {
+    channel: OpsAlertChannel;
+    ok: boolean;
+    error?: string;
 }
 
 export interface OpsRun {
@@ -266,6 +358,7 @@ export interface OpsInventoryRes extends BaseRes {
 export interface TestAlertChannelRes extends BaseRes {
     delivered?: boolean;
     error?: string;
+    results?: OpsAlertTestResult[];
 }
 
 export type OpsTask = "update-check" | "prune";
@@ -333,6 +426,22 @@ export function opsConfigToInput(config: OpsConfigPublic): OpsConfigInput {
             webhook: {
                 enabled: config.alerts.webhook.enabled,
                 url: config.alerts.webhook.url,
+            },
+            telegram: {
+                enabled: config.alerts.telegram.enabled,
+                chatId: config.alerts.telegram.chatId,
+                messageThreadId: config.alerts.telegram.messageThreadId,
+            },
+            email: {
+                enabled: config.alerts.email.enabled,
+                host: config.alerts.email.host,
+                port: config.alerts.email.port,
+                security: config.alerts.email.security,
+                username: config.alerts.email.username,
+                from: config.alerts.email.from,
+                recipients: [...config.alerts.email.recipients],
+                timeoutSeconds: config.alerts.email.timeoutSeconds,
+                tlsVerify: config.alerts.email.tlsVerify,
             },
             thresholds: { ...config.alerts.thresholds },
             cooldownMinutes: config.alerts.cooldownMinutes,
@@ -409,12 +518,26 @@ export async function listOpsRuns(query: OpsListQuery = {}, endpoint = ""): Prom
     return { ...res, runs: Array.isArray(res.runs) ? res.runs : [] };
 }
 
-export async function testAlertChannel(endpoint = ""): Promise<TestAlertChannelRes> {
-    const res = await withOpsTimeout(opsAck<TestAlertChannelRes>(endpoint, "testAlertChannel"));
+export async function testAlertChannel(endpoint = "", channel?: OpsAlertChannel): Promise<TestAlertChannelRes> {
+    const res = channel
+        ? await withOpsTimeout(opsAck<TestAlertChannelRes>(endpoint, "testAlertChannel", { channel }))
+        : await withOpsTimeout(opsAck<TestAlertChannelRes>(endpoint, "testAlertChannel"));
     if (!res.ok) {
         return res;
     }
     const out: TestAlertChannelRes = { ...res, delivered: res.delivered === true };
+    if (Array.isArray(res.results)) {
+        out.results = res.results.filter((entry): entry is OpsAlertTestResult => {
+            if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+                return false;
+            }
+            const record = entry as unknown as Record<string, unknown>;
+            return (
+                (record.channel === "webhook" || record.channel === "telegram" || record.channel === "email") &&
+                typeof record.ok === "boolean"
+            );
+        });
+    }
     if (typeof res.error === "string" && res.error.length > 0) {
         out.error = res.error;
     } else {
