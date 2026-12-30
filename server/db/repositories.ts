@@ -1631,6 +1631,7 @@ export interface GatewayRouteRow {
     id: string;
     enabled: number;
     kind: string;
+    role: string;
     stack: string;
     service: string;
     target_port: number;
@@ -1672,6 +1673,7 @@ export class GatewayRouteRepository {
         id: string;
         enabled: boolean;
         kind: string;
+        role?: string;
         stack: string;
         service: string;
         targetPort: number;
@@ -1690,13 +1692,14 @@ export class GatewayRouteRepository {
         updatedAt: string;
     }): GatewayRouteRow {
         this.db.run(
-            "INSERT INTO gateway_route (id, enabled, kind, stack, service, target_port, upstreams, health_checks, ingress_mode, hostnames, listen_port, " +
+            "INSERT INTO gateway_route (id, enabled, kind, role, stack, service, target_port, upstreams, health_checks, ingress_mode, hostnames, listen_port, " +
                 "health_path, health_interval_ms, health_timeout_ms, algorithm, tls_mode, tls_cert_ref, created_at, updated_at) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [
                 row.id,
                 row.enabled ? 1 : 0,
                 row.kind,
+                row.role ?? "local",
                 row.stack,
                 row.service,
                 row.targetPort,

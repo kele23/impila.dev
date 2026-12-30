@@ -37,6 +37,7 @@ function route(overrides: Partial<GatewayRoute> = {}): GatewayRoute {
         id: "route-1",
         enabled: true,
         kind: "stack",
+        role: "local",
         stack: "app",
         service: "web",
         targetPort: 3000,
@@ -469,6 +470,16 @@ describe("renderGatewayConfig", () => {
         expect(first).toBe(second);
     });
 
+    it("keeps backend routes out of public listeners and TLS automation", () => {
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [item({ role: "backend", hostnames: ["dsh.example.com"], tlsMode: "acme" })],
+        });
+        expect(config.apps.http.servers).toEqual({});
+        expect(config.apps.tls).toBeUndefined();
+    });
+
     it.skipIf(!caddySupportsSchema)("is accepted by Caddy 2.11+", () => {
         validateWithCaddy(
             renderGatewayConfig({
@@ -499,6 +510,13 @@ describe("renderGatewayConfig", () => {
             }),
         );
         validateWithCaddy(renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [] }));
+        validateWithCaddy(
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [item({ role: "backend", hostnames: ["dsh.example.com"], tlsMode: "acme" })],
+            }),
+        );
     });
 
     it("renders entry routes through the impila_peer transport with weighted upstreams", () => {

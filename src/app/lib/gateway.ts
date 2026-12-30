@@ -88,6 +88,8 @@ export type GatewayRouteUpdateInput = { id: string } & Partial<GatewayRouteInput
 /** Payload used to join an announced peer route: ingress is adopted from the announcement. */
 export interface GatewayJoinRouteSaveInput {
     joinRouteId: string;
+    /** "entry" publishes a remote backend service; omit or "local" joins a shared local route. */
+    role?: "local" | "entry";
     stack: string;
     service: string;
     targetPort: number;
@@ -110,18 +112,18 @@ export function deleteGatewayRoute(stack: string, id: string, endpoint = ""): Pr
 }
 
 /** Read the node-wide gateway state: settings, stack status and all routes. */
-export function getGatewayOverview(): Promise<GatewayOverviewRes> {
-    return agentAck<GatewayOverviewRes>("", "getGatewayOverview");
+export function getGatewayOverview(endpoint = ""): Promise<GatewayOverviewRes> {
+    return agentAck<GatewayOverviewRes>(endpoint, "getGatewayOverview");
 }
 
-export function saveGatewayEndpointRoute(input: GatewayEndpointRouteSaveInput): Promise<SaveGatewayEndpointRouteRes> {
-    return agentAck<SaveGatewayEndpointRouteRes>("", "saveGatewayEndpointRoute", input);
+export function saveGatewayEndpointRoute(input: GatewayEndpointRouteSaveInput, endpoint = ""): Promise<SaveGatewayEndpointRouteRes> {
+    return agentAck<SaveGatewayEndpointRouteRes>(endpoint, "saveGatewayEndpointRoute", input);
 }
 
-export function deleteGatewayEndpointRoute(id: string): Promise<DeleteGatewayEndpointRouteRes> {
-    return agentAck<DeleteGatewayEndpointRouteRes>("", "deleteGatewayEndpointRoute", id);
+export function deleteGatewayEndpointRoute(id: string, endpoint = ""): Promise<DeleteGatewayEndpointRouteRes> {
+    return agentAck<DeleteGatewayEndpointRouteRes>(endpoint, "deleteGatewayEndpointRoute", id);
 }
 
-export function saveGatewaySettings(patch: GatewaySettingsPatch): Promise<SaveGatewaySettingsRes> {
-    return agentAck<SaveGatewaySettingsRes>("", "saveGatewaySettings", patch);
+export function saveGatewaySettings(patch: GatewaySettingsPatch, endpoint = ""): Promise<SaveGatewaySettingsRes> {
+    return agentAck<SaveGatewaySettingsRes>(endpoint, "saveGatewaySettings", patch);
 }

@@ -455,6 +455,7 @@ function participant(overrides: Partial<GatewayRouteParticipant> = {}): GatewayR
         nodeId: "node-a",
         name: "Alpha",
         isLocal: false,
+        role: null,
         online: true,
         capability: true,
         healthyTargets: 2,
@@ -468,6 +469,7 @@ function remoteRoute(overrides: Partial<GatewayRemoteRoute> = {}): GatewayRemote
     return {
         id: "route-1",
         kind: "stack",
+        role: "local",
         stack: "web",
         service: "app",
         targetPort: 8080,

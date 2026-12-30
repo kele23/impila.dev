@@ -81,7 +81,7 @@ describe("greenfield node:sqlite database", () => {
             ]),
         );
         expect(tableNames(db)).not.toContain("agent");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
         expect(db.getCell<string>("PRAGMA journal_mode")).toBe("wal");
         expect(db.getCell<number>("PRAGMA foreign_keys")).toBe(1);
         const indexes = db.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'index'").map((row) => row.name);
@@ -138,7 +138,7 @@ describe("greenfield node:sqlite database", () => {
         const usersAgain = new UserRepository(second);
         expect(usersAgain.count()).toBe(1);
         expect(usersAgain.findFirst()?.username).toBe("admin");
-        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
+        expect(second.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
         second.close();
     });
 
@@ -177,7 +177,7 @@ describe("greenfield node:sqlite database", () => {
         );
         expect(tableNames(db)).not.toContain("agent");
         expect(db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'legacy'")?.value).toBe('"value"');
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
         db.close();
     });
 
@@ -235,7 +235,7 @@ describe("greenfield node:sqlite database", () => {
             auth_version: 0,
             password_login_enabled: 1,
         });
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
         db.close();
     });
 
@@ -275,7 +275,7 @@ describe("greenfield node:sqlite database", () => {
                 "ops_run",
             ]),
         );
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(12);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(13);
         db.close();
     });
 });

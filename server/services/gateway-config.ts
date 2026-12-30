@@ -515,6 +515,11 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
 
     for (const item of enabled) {
         const { route } = item;
+        // Backend routes only serve paired entry gateways through the internal
+        // loopback listener; they never own a public listener or TLS automation.
+        if (route.role === "backend") {
+            continue;
+        }
         if (route.ingressMode === "hostname") {
             if (route.hostnames.length === 0) {
                 throw new Error(`Gateway route ${route.id} has no hostname`);

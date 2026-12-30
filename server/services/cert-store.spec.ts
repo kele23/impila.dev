@@ -261,6 +261,7 @@ function route(overrides: Partial<GatewayRoute> = {}): GatewayRoute {
         id: "route-1",
         enabled: true,
         kind: "stack",
+        role: "local",
         stack: "app",
         service: "web",
         targetPort: 3000,

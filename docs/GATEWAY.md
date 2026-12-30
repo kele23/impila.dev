@@ -1,10 +1,21 @@
 # Gateway: managed load balancing
 
-Impila can balance HTTP(S)/WebSocket traffic across the running replicas of a
-compose service, and proxy to explicit HTTP(S) endpoints (for example services
-hosted on another paired node). Balancing is opt-in per stack service or endpoint:
-enabling a route adds it to a per-node managed Caddy stack that Impila creates and
-reconciles.
+Impila publishes HTTP(S)/WebSocket services through a per-node managed Caddy
+stack. A publication (route) maps an ingress to a service backend and has a role on
+each node:
+
+- **local** (default): a stack service on this node, exposed here. Impila discovers
+  the running replicas, health-checks them and reloads Caddy without restarting.
+- **backend**: a stack service on this node kept internal for paired entry gateways.
+  It never owns a public listener or TLS automation; it only serves peer traffic.
+- **entry**: exposes a remote service through this gateway by joining a backend
+  route announced by the owner node. It needs no local stack; hostnames, TLS, health
+  and algorithm mirror the backend route (backend edits propagate), while the entry's
+  enabled flag stays local.
+
+Custom upstreams (formerly endpoint routes) remain for targets that are not stack
+services (external devices, the management UI itself): explicit `host:port`
+upstreams, admin-only.
 
 The custom Impila gateway image ships the multi-node data-plane module (peer
 credentials, QUIC/WebSocket data connections, the Caddy `impila_peer` transport,
@@ -15,40 +26,50 @@ hostname set, the replicated shared certificate store (B4) and BYO static
 certificates. Balancer-aware moves remain a later phase (see `plans/gateway.md`
 and `plans/gateway-tls.md`).
 
-## Enabling balancing
+## Publishing a service
 
-1. Open the stack detail page and select the **Balancing** tab.
-2. Pick a service and choose **Balance**.
-3. Choose the ingress mode:
-    - **Hostname**: one or more explicit hostnames (comma-separated) served by the
-      shared listeners. The DNS records pointing at this node are shown in the UI
-      and are not managed by Impila.
-    - **Port**: a dedicated host port from the managed gateway port pool. No DNS is
-      required.
-4. Set the service target port (prefilled from the compose `ports`/`expose`
-   declarations), the health check path, interval/timeout, algorithm and TLS mode.
-5. Save. Impila discovers the running replicas, generates the Caddy configuration,
-   validates it and reloads the gateway without restarting it.
+1. Open the admin **Gateway** page (`/gateway`) and choose **Publish service**.
+2. Pick the node hosting the service, then the stack, service and target port
+   (prefilled from detected container ports).
+3. Pick the **entry gateway** and the ingress:
+    - **Hostname**: one or more explicit hostnames served by the shared listeners.
+      DNS is not managed by Impila; point the names at the entry gateway.
+    - **Port**: a dedicated host port from the entry gateway's port pool. Dedicated
+      ports stay local to the service node in this phase.
+4. Set TLS (managed ACME for hostnames, or external/none), algorithm and health
+   checks under **Advanced options**.
+5. Save. For a service on the same node Impila creates a local route. For a remote
+   service it creates an internal backend route on the service node, waits for its
+   announcement, then creates the entry route on the chosen gateway. No compose or
+   host-port change is required.
+6. The stack's **Published** tab is a read-only summary of what is published (address,
+   state, TLS, entry -> backend, targets and health). All management happens on the
+   Gateway page, which lists every publication as a logical flow and can edit,
+   enable/disable or delete it.
 
 Each stack service has at most one route. Disabling a route keeps it in place (it
 still reserves its hostnames or port) and removes it from the running gateway;
 deleting it releases the hostnames/port. Routes are removed automatically when the
-stack directory is deleted.
+stack directory is deleted, except entry routes, which mirror a remote backend; the
+Gateway page removes the whole publication (entry routes and backend route together).
+Managed stacks such as `impila-gateway` stay read-only in the stack page.
 
-## Endpoint routes and the Gateway page
+## Gateway page and custom upstreams
 
-Administrators get a **Gateway** entry in the user menu (`/gateway`) showing the
-gateway stack state, all endpoint routes with targets/health, and the gateway
-settings. Stack-service routes remain managed from each stack's **Balancing** tab.
+The admin Gateway page (`/gateway`) aggregates every paired node's gateway state:
+running state, HTTP/HTTPS ports, route count and data-plane connections per node;
+all publications (stack, entry/backend and custom) merged by route id; the shared
+certificate inventory; and the settings of the node selected in the page header.
+Every route can be edited, enabled/disabled or deleted from this page; stack routes
+are no longer edited from the stack page.
 
-An endpoint route proxies to one or more explicit upstreams, given as `host:port`
-(IPv6 as `[addr]:port`) — for example `192.168.68.121:6324` for a service hosted on a
-paired node. It is node-wide (not tied to a local stack), supports multiple
-upstreams with `least_conn`/`round_robin`, the same ingress modes (hostnames or
-dedicated port), TLS modes and health-check settings as stack routes. Endpoint routes
-are kept when local stacks are removed; delete them explicitly or via the API/MCP.
-They are admin-only and can be created, edited, enabled/disabled or deleted from the
-Gateway page.
+A **custom upstream** proxies to one or more explicit upstreams, given as `host:port`
+(IPv6 as `[addr]:port`) — for example `192.168.68.129:80` for a device on the LAN.
+It is node-wide (not tied to a local stack), supports multiple upstreams with
+`least_conn`/`round_robin`, the same ingress modes (hostnames or dedicated port),
+TLS modes and health-check settings as service routes. Custom upstreams are kept
+when local stacks are removed; delete them explicitly or via the API/MCP. They are
+created on the node selected in the page header and are admin-only.
 
 ## Multi-node shared hostname routes
 
@@ -77,20 +98,32 @@ static 503, as does a shared route when every participant weight is zero.
   rejected while a shared route exists, and reconcile reports a clear error if a
   peer announcement activates a shared route under the wrong image.
 - **Joining.** `saveRoute` / `gateway_save_route` accept an optional
-  `joinRouteId` for a stack route. The id and hostname/TLS/health/algorithm
-  settings are adopted from the matching announcement (all eligible online
-  announcements for that id must agree); the request supplies the local `stack`,
-  `service`, `targetPort` and `enabled`. Local hostname conflicts and the
-  one-route-per-stack-service rule are still enforced. Endpoint routes, port
-  routes, missing announcements, own existing route ids and hostname clashes are
-  rejected. Cross-node ingress conflicts (different route ids using the same
-  hostname set, or the same route id with different ingress) are reported as
-  warnings; routes are never merged automatically.
+  `joinRouteId` and `role` for a stack route. With the default `role: "local"` the
+  route joins a shared local hostname route announced by peers running the same
+  stack/service: the id and hostname/TLS/health/algorithm settings are adopted from
+  the matching announcement (all eligible online announcements for that id must
+  agree), while the request supplies local `stack`, `service`, `targetPort` and
+  `enabled`. With `role: "entry"` the route joins a `role: "backend"` announcement
+  by id and exposes that remote service on this gateway; no local stack is
+  required, the local stack must not exist, and `stack`/`service`/`targetPort` must
+  match the announcement. Entry routes mirror backend settings on reconcile and
+  accept only `enabled` updates. Roles are immutable after creation. Endpoint
+  routes, port routes, missing announcements, own existing route ids, hostname
+  clashes and malformed roles are rejected. Cross-node ingress conflicts (different
+  route ids using the same hostname set, or the same route id with different
+  ingress) are reported as warnings; routes are never merged automatically.
+- **Role compatibility.** Local routes pair only with peer local routes, backend
+  routes only with entry routes, and entry routes only with backend routes, so a
+  backend route and its entry gateways never form a symmetric local entry. The
+  public listener and TLS automation exist only on local/entry routes; backend
+  routes are excluded from public Caddy servers and ACME policies. ACME
+  availability is checked on the entry gateway that terminates TLS, not on the
+  backend node.
 - **Lifecycle.** Route save/delete/disable, stack removal and replica scale changes
   re-announce the local snapshot after a successful reconcile. A peer disconnect
   clears that peer's announcements and re-derives entries; reconnect re-announces
   and restores participation. The overview exposes per-route `participants`
-  (`nodeId`, `name`, `isLocal`, `online`, `capability`, `healthyTargets`,
+  (`nodeId`, `name`, `isLocal`, `role`, `online`, `capability`, `healthyTargets`,
   `weight`, `hasLocalRow`), `remoteRoutes` (announced routes with peer,
   `eligible`, `conflict`, `conflictReason`, `hasLocalRow`, `joinable`),
   `warnings` and `dataPlane`; the stack gateway status includes route
@@ -98,21 +131,26 @@ static 503, as does a shared route when every participant weight is zero.
 
 ## MCP automation
 
-API tokens with the right scopes can manage balancing routes through the Impila MCP
+API tokens with the right scopes can manage publications through the Impila MCP
 endpoint (`/mcp` on the Impila port):
 
-- `gateway_status` (`stack`): read the gateway state, services, routes and targets
-  (needs `read` scope + stack view access).
+- `gateway_status` (`stack`): read the gateway state, services, routes (including
+  `role`), participants and targets (needs `read` scope + stack view access).
 - `gateway_status` (no `stack`): node-wide overview with settings and all routes
-  including route `participants`, `remoteRoutes`, `warnings` and `dataPlane`
-  (needs `read` scope + admin role).
-- `gateway_save_route` (`stack` + route fields, or `name` + `upstreams` for an
-  endpoint route, or `{ id, enabled }` for updates, or `joinRouteId` + local
-  `stack`/`service`/`targetPort` to join an announced hostname route):
-  create/update a route (stack
-  manage access for stack routes; admin for endpoint routes; needs `write` scope).
+  including route `role`, `participants`, `remoteRoutes` (including backend/entry
+  announcements), `warnings` and `dataPlane` (needs `read` scope + admin role).
+- `gateway_save_route`: create/update a publication. Stack service route: `stack` +
+  `service` + `targetPort` (`role` defaults to `local`). Custom upstream: `name` +
+  `upstreams`. Updates: `id` + changed fields (entry routes accept only `enabled`).
+  Remote publication: on the service node create a hostname route with
+  `role: "backend"`; on the entry gateway call again with `joinRouteId` +
+  `role: "entry"` + matching `stack`/`service`/`targetPort`. Shared local hostname
+  routes join with `joinRouteId` and no role (or `role: "local"`). Needs `write`
+  scope (stack manage for stack routes; admin for custom upstreams and entry
+  routes on stacks without a local copy).
 - `gateway_delete_route` (`id`, optional `stack`): delete a route (stack manage
-  access with `stack`; admin for endpoint routes).
+  access with `stack`; admin for custom upstreams). Delete entry routes and the
+  backend route separately to remove a remote publication.
 - `gateway_save_settings`: update enabled/image/ACME/DNS/HSTS/trusted-proxy settings (needs `admin`
   scope and admin role).
 
@@ -345,10 +383,12 @@ TLS is configured per route:
 
 ## Limits in v1
 
-- Stack routes balance local replicas; endpoint routes proxy to explicit addresses
-  (including endpoints hosted on paired mesh nodes) over the network. Hostname
-  routes can be joined across paired nodes and served symmetrically by every
-  participating node. Port routes stay local-only. Hostname routes share the
+- Stack routes balance local replicas; entry routes publish a remote service
+  through a paired node's internal backend route; custom upstreams proxy to explicit
+  addresses over the network. Shared local hostname routes can be joined across
+  paired nodes and served symmetrically by every participating node. Port routes
+  stay local-only, and remote (entry) publications require hostname ingress. Static
+  TLS is not supported for backend/entry routes yet. Hostname routes share the
   replicated certificate store and support static certificates; see the TLS
   sections above.
 - No autoscaling: balancing distributes traffic across existing replicas, it does
@@ -416,33 +456,41 @@ Caddy's default (`X-Forwarded-For`).
 
 ## Troubleshooting
 
-- Open the **Balancing** tab for stack routes, or the admin **Gateway** page for
-  node-wide state, endpoint routes, settings and per-target health.
+- Open the admin **Gateway** page for the cluster view (gateway nodes,
+  publications as entry -> route -> backend flows, certificates, settings and
+  per-target health). The stack's **Published** tab is a read-only summary.
 - Inspect the `impila-gateway` stack logs from the stack page or with
   `docker compose -p impila-gateway logs gateway` on the host.
 - If saving a route returns a Caddy validation error, the previous configuration is
   kept and the new one was not applied; fix the reported route/health/TLS issue.
-- Removing the gateway entirely: delete all balancing routes, then stop and remove
+- Removing the gateway entirely: delete all publications, then stop and remove
   the `impila-gateway` stack from the host (the UI refuses to delete a managed
   stack). With no routes and no managed marker, Impila does not recreate it.
 
 ## Verification checklist (host with Docker)
 
 1. Create a stack with a service scaled to 3 replicas and a known container port.
-2. Enable balancing with a hostname or a port route; verify requests reach the
-   service through the gateway and the Balancing tab lists 3 targets.
+2. Publish the service from the **Gateway** page with a hostname or a port route;
+   verify requests reach the service, the Gateway publication shows 3 targets and
+   the stack **Published** tab (read-only) shows the same publication.
 3. Stop one replica: after two failed health checks its target is marked down and
    requests keep succeeding through the remaining replicas.
 4. Scale up/down: target counts and health update without editing the gateway.
 5. Disable the route: the gateway stops serving it and detaches the stack network.
 6. Delete the route and the stack: the route disappears and the gateway config is
    empty. Confirm the gateway stack refuses delete/stop/rename/move via the UI/API.
-7. Create an endpoint route with an explicit upstream (for example another host on
+7. Add a custom upstream with an explicit upstream (for example another host on
    the LAN), enable it and confirm traffic reaches that upstream; verify health
    checks can be disabled for apps that require authentication.
-8. Pair two nodes running the custom gateway image, create a hostname route on one
-   node and join it on the other via `joinRouteId` (or the Gateway overview). Confirm
-   both hostnames serve replicas from both nodes, that the overview lists
-   participants/weights and no warnings, and that stopping one node removes it from
-   the other's entry while remaining traffic keeps working. Confirm port routes stay
-   local-only.
+8. Pair two nodes running the custom gateway image. Publish a service hosted on
+   node A through node B: the Gateway page creates a backend route on A and an entry
+   route on B with no compose or host-port change. Confirm B serves the hostname
+   while A's backend route has no public listener, edit the publication on A and
+   see hostnames/TLS/health mirror on B, and confirm the Gateway flows show entry
+   and backend nodes. Stopping A marks the publication as backend-only/unavailable
+   on B; deleting the publication removes both routes.
+9. Create a local hostname route on two nodes running the same stack and join it
+   via `joinRouteId` (or the shared announced routes card). Confirm both hostnames
+   serve replicas from both nodes, the overview lists participants/weights and no
+   warnings, and stopping one node removes it from the other's entry while
+   remaining traffic keeps working. Confirm port routes stay local-only.
