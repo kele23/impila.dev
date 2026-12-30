@@ -11,6 +11,7 @@ import { isUserRole } from "../db/repositories";
 import { generatePasswordHash } from "../password-hash";
 import { ADMIN_REQUIRED_MESSAGE } from "./authz";
 import { assertStrongPassword } from "./auth";
+import type { StepUpService } from "./step-up";
 
 export const DEFAULT_INVITE_TTL_HOURS = 24;
 export const MAX_INVITE_TTL_HOURS = 168;
@@ -107,6 +108,7 @@ export class UserService {
         private now: () => Date = () => new Date(),
         private credentials?: WebAuthnCredentialRepository,
         private recoveryCodes?: RecoveryCodeRepository,
+        private stepUp?: StepUpService,
     ) {}
 
     private nowIso(): string {
@@ -234,6 +236,7 @@ export class UserService {
         this.users.updatePassword(user.id, generatePasswordHash(strongPassword));
         this.users.setPasswordLoginEnabled(user.id, true);
         this.users.bumpAuthVersion(user.id);
+        this.stepUp?.revokeUser(user.id);
         this.invites.deleteUnusedByUser(user.id);
         return this.users.findById(user.id) as UserRow;
     }
@@ -249,6 +252,8 @@ export class UserService {
             throw new Error("At least one active administrator is required.");
         }
         this.users.updateRole(target.id, nextRole);
+        // A grant issued before a role change must not survive a promotion to admin.
+        this.stepUp?.revokeUser(target.id);
         return this.summary(this.users.findById(target.id) as UserRow);
     }
 
@@ -265,6 +270,7 @@ export class UserService {
             throw new Error("At least one active administrator is required.");
         }
         this.users.setActive(target.id, active);
+        this.stepUp?.revokeUser(target.id);
         if (!active) {
             this.invites.deleteUnusedByUser(target.id);
             this.users.bumpAuthVersion(target.id);
@@ -283,6 +289,7 @@ export class UserService {
         this.users.updatePassword(target.id, null);
         this.users.setPasswordLoginEnabled(target.id, true);
         this.users.bumpAuthVersion(target.id);
+        this.stepUp?.revokeUser(target.id);
         const invite = this.createInvite(target, actor.id, expiresInHours);
         return { user: this.summary(this.users.findById(target.id) as UserRow), invite };
     }

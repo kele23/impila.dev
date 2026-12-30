@@ -32,6 +32,21 @@ let wsAbort: AbortController | null = null;
 
 const pending = new Map<number, (args: unknown[]) => void>();
 
+export interface StepUpHandler {
+    /** Return a grant token to retry the call, or null when the user cancels. */
+    acquire(event: string, response: BaseRes): Promise<{ token: string; cached: boolean } | null>;
+    /** Drop any cached grant after the server rejected it. */
+    invalidate(): void;
+}
+
+const STEP_UP_INTERNAL_EVENTS = new Set(["startPasskeyStepUp", "finishPasskeyStepUp", "completePasswordStepUp"]);
+let stepUpHandler: StepUpHandler | null = null;
+
+/** Install (or clear) the step-up interceptor used by ack calls. */
+export function setStepUpHandler(handler: StepUpHandler | null): void {
+    stepUpHandler = handler;
+}
+
 const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 5000];
 
 function addListener(registry: Map<string, Set<Listener>>, event: string, cb: Listener): () => void {
@@ -418,20 +433,91 @@ export function emitTop(event: string, ...args: unknown[]): void {
     });
 }
 
-/** Top-level emit with an ack, resolved as a promise. */
-export function emitTopAck<T extends BaseRes = BaseRes>(event: string, ...args: unknown[]): Promise<T> {
+function stepUpCancelled<T extends BaseRes>(res: T): T {
+    return {
+        ...res,
+        code: "STEP_UP_CANCELLED",
+        stepUpRequired: false,
+        msg: "stepUp.cancelled",
+        msgi18n: true,
+    };
+}
+
+function sendTopCall<T extends BaseRes>(event: string, args: unknown[], stepUpGrant?: string): Promise<T> {
     const id = nextId++;
     return new Promise<T>((resolve) => {
         registerPending(id, (ackArgs: unknown[]) => {
             resolve(ackArgs[0] as T);
         });
-        sendFrame({
-            t: "call",
-            id,
-            event,
-            args,
-        });
+        const frame: Record<string, unknown> = { t: "call", id, event, args };
+        if (stepUpGrant) {
+            frame.stepUpGrant = stepUpGrant;
+        }
+        sendFrame(frame);
     });
+}
+
+function sendAgentCall<T extends BaseRes>(endpoint: string, event: string, args: unknown[], stepUpGrant?: string): Promise<T> {
+    const id = nextId++;
+    return new Promise<T>((resolve) => {
+        registerPending(id, (ackArgs: unknown[]) => {
+            resolve(ackArgs[0] as T);
+        });
+        const frame: Record<string, unknown> = { t: "callAgent", id, endpoint, event, args };
+        if (stepUpGrant) {
+            frame.stepUpGrant = stepUpGrant;
+        }
+        sendFrame(frame);
+    });
+}
+
+/**
+ * Retry a failed ack once after the step-up interceptor obtains a fresh grant.
+ * If a cached grant is rejected (server-side expiry or revocation), prompt once
+ * more before giving up. Cancellation returns a localized error response.
+ */
+async function withStepUpRetry<T extends BaseRes>(event: string, res: T, resend: (grant: string) => Promise<T>): Promise<T> {
+    if (!res || res.ok !== false || res.stepUpRequired !== true || STEP_UP_INTERNAL_EVENTS.has(event)) {
+        return res;
+    }
+    const handler = stepUpHandler;
+    if (!handler) {
+        return res;
+    }
+    let outcome: { token: string; cached: boolean } | null;
+    try {
+        outcome = await handler.acquire(event, res);
+    } catch {
+        outcome = null;
+    }
+    if (!outcome) {
+        return stepUpCancelled(res);
+    }
+    let retried = await resend(outcome.token);
+    if (retried && retried.ok === false && retried.stepUpRequired === true) {
+        handler.invalidate();
+        if (outcome.cached) {
+            let fresh: { token: string; cached: boolean } | null;
+            try {
+                fresh = await handler.acquire(event, retried);
+            } catch {
+                fresh = null;
+            }
+            if (!fresh) {
+                return stepUpCancelled(retried);
+            }
+            retried = await resend(fresh.token);
+            if (retried && retried.ok === false && retried.stepUpRequired === true) {
+                handler.invalidate();
+            }
+        }
+    }
+    return retried;
+}
+
+/** Top-level emit with an ack, resolved as a promise. */
+export function emitTopAck<T extends BaseRes = BaseRes>(event: string, ...args: unknown[]): Promise<T> {
+    return sendTopCall<T>(event, args).then((res) => withStepUpRetry(event, res, (grant) => sendTopCall<T>(event, args, grant)));
 }
 
 /**
@@ -456,17 +542,7 @@ export function agent(endpoint: string, event: string, ...args: unknown[]): void
 
 /** Agent emit with an ack, resolved as a promise. */
 export function agentAck<T extends BaseRes = BaseRes>(endpoint: string, event: string, ...args: unknown[]): Promise<T> {
-    const id = nextId++;
-    return new Promise<T>((resolve) => {
-        registerPending(id, (ackArgs: unknown[]) => {
-            resolve(ackArgs[0] as T);
-        });
-        sendFrame({
-            t: "callAgent",
-            id,
-            endpoint,
-            event,
-            args,
-        });
-    });
+    return sendAgentCall<T>(endpoint, event, args).then((res) =>
+        withStepUpRetry(event, res, (grant) => sendAgentCall<T>(endpoint, event, args, grant)),
+    );
 }

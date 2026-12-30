@@ -1531,6 +1531,26 @@
             "stepUpFailed": "Re-authentication with a passkey failed. Try again."
         }
     },
+    "stepUp": {
+        "title": "Confirm your identity",
+        "description": "This action requires a fresh confirmation that you are really signed in.",
+        "required": "Re-authentication is required to continue.",
+        "cancelled": "Re-authentication was cancelled.",
+        "passkey": "Use passkey",
+        "passkeyHint": "Confirm with a passkey registered to your account.",
+        "passkeyCancelled": "Passkey confirmation was cancelled.",
+        "passkeyFailed": "Passkey confirmation failed. Try again.",
+        "unsupported": "Passkeys are not available in this browser or context. They require HTTPS or localhost.",
+        "passwordLabel": "Current password",
+        "passwordPlaceholder": "Enter your current password",
+        "passwordHint": "Passwords are for accounts without a passkey. Confirm your current password to continue.",
+        "passwordRequired": "Enter your current password.",
+        "submitPassword": "Confirm with password",
+        "cancel": "Cancel",
+        "noMethods": "No passkey or password is configured for this account, so this action cannot be confirmed.",
+        "offline": "Connection lost. Re-authentication is unavailable until the connection is restored.",
+        "failed": "Re-authentication failed. Try again."
+    },
     "oauth": {
         "title": "Authorize access",
         "subtitle": "An MCP client is requesting permission to act on your impila account.",

@@ -3,10 +3,18 @@ import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequest
 import type { IngressConflict, PortConflict, PortInventoryWarning, PortRemapEntry, PortRemapMap } from "../../../common/ports";
 
 /** Normal ack envelope used by the backend socket handlers. */
+export type StepUpMethod = "passkey" | "password";
+
 export interface BaseRes {
     ok: boolean;
     msg?: string;
     msgi18n?: boolean;
+    /** Machine-readable error code, e.g. STEP_UP_REQUIRED. */
+    code?: string;
+    /** True when the RPC requires a fresh admin/privileged re-authentication. */
+    stepUpRequired?: boolean;
+    /** Re-authentication methods available to the current account. */
+    stepUpMethods?: StepUpMethod[];
 }
 
 export interface MoveStackInput {
@@ -160,6 +168,7 @@ export interface PasskeyStepUpStartRes extends BaseRes {
 export interface PasskeyStepUpFinishRes extends BaseRes {
     stepUpToken?: string;
     expiresAt?: string;
+    method?: StepUpMethod;
 }
 
 export interface PasskeyRemoveRes extends BaseRes {

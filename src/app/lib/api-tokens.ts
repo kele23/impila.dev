@@ -1,4 +1,5 @@
 import { emitTopAck } from "./socket";
+import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type { ApiTokenCreateInput, ApiTokenCreateRes, ApiTokenListRes, ApiTokenScope, BaseRes } from "./types";
 
 /** Client-side limits mirrored by the backend token contract. */
@@ -28,34 +29,10 @@ function timeoutResult<T extends BaseRes>(key: string): T {
 
 /** The socket drops pending acks on disconnect; never leave the UI spinning forever. */
 function withTimeout<T extends BaseRes>(request: Promise<T>): Promise<T> {
-    return new Promise<T>((resolve) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve(timeoutResult<T>("apiTokens.errors.timeout"));
-        }, API_TOKEN_REQUEST_TIMEOUT_MS);
-
-        request.then(
-            (res) => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(res);
-            },
-            () => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(timeoutResult<T>("apiTokens.errors.generic"));
-            },
-        );
+    return withStepUpAwareTimeout(request, {
+        timeoutMs: API_TOKEN_REQUEST_TIMEOUT_MS,
+        onTimeout: () => timeoutResult<T>("apiTokens.errors.timeout"),
+        onError: () => timeoutResult<T>("apiTokens.errors.generic"),
     });
 }
 

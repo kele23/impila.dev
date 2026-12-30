@@ -388,7 +388,8 @@ async function startSession(): Promise<void> {
                 updateState("error");
                 return;
             }
-            const created = await ackWithTimeout<BaseRes>(endpoint, "interactiveTerminal", [stackName, serviceName, shell], 3000);
+            // Allow time for the step-up modal when opening a new interactive terminal.
+            const created = await ackWithTimeout<BaseRes>(endpoint, "interactiveTerminal", [stackName, serviceName, shell], 30000);
             if (seq !== sessionSeq || !mounted) {
                 return;
             }

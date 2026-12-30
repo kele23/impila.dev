@@ -4,6 +4,7 @@
  * a peer nodeId is proxied over the peer tunnel.
  */
 import { agentAck } from "../../lib/socket";
+import { withStepUpAwareTimeout } from "../../lib/step-up-timeout";
 import type { BaseRes } from "../../lib/types";
 import type { FileMutationRes, ListStackDirRes, ReadStackFileRes, WriteStackFileRes } from "./editor-types";
 
@@ -52,33 +53,11 @@ function normalizeFileReply<T extends BaseRes>(res: T): T {
 }
 
 function withTimeout<T extends BaseRes>(request: Promise<T>): Promise<T> {
-    return new Promise<T>((resolve) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve({ ok: false, code: "timeout", message: "The server did not respond" } as unknown as T);
-        }, FILE_REQUEST_TIMEOUT_MS);
-        request.then(
-            (res) => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(normalizeFileReply(res));
-            },
-            () => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve({ ok: false, code: "error", message: "The request failed" } as unknown as T);
-            },
-        );
+    return withStepUpAwareTimeout(request, {
+        timeoutMs: FILE_REQUEST_TIMEOUT_MS,
+        onTimeout: () => ({ ok: false, code: "timeout", message: "The server did not respond" }) as unknown as T,
+        onError: () => ({ ok: false, code: "error", message: "The request failed" }) as unknown as T,
+        onResult: (res) => normalizeFileReply(res),
     });
 }
 

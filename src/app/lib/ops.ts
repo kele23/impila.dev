@@ -1,4 +1,5 @@
 import { agentAck, emitTopAck } from "./socket";
+import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type { BaseRes } from "./types";
 
 /** Standard ceiling for ops settings, event, run and inventory requests. */
@@ -299,34 +300,11 @@ export function withOpsTimeout<T extends BaseRes>(
     timeoutMs = OPS_REQUEST_TIMEOUT_MS,
     fallbackKey = "ops.errors.failed",
 ): Promise<T> {
-    return new Promise<T>((resolve) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve(failure<T>("ops.errors.timeout"));
-        }, timeoutMs);
-
-        request.then(
-            (raw) => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(normalizeOpsResult<T>(raw, fallbackKey));
-            },
-            () => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(failure<T>("ops.errors.generic"));
-            },
-        );
+    return withStepUpAwareTimeout(request, {
+        timeoutMs,
+        onTimeout: () => failure<T>("ops.errors.timeout"),
+        onError: () => failure<T>("ops.errors.generic"),
+        onResult: (raw) => normalizeOpsResult<T>(raw, fallbackKey),
     });
 }
 

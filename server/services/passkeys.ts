@@ -19,9 +19,9 @@ import type {
 } from "../db/repositories";
 import { log } from "../log";
 import { verifyPassword } from "../password-hash";
+import { StepUpService } from "./step-up";
 
 export const PASSKEY_CHALLENGE_TTL_MS = 5 * 60 * 1000;
-export const PASSKEY_STEP_UP_TTL_MS = 5 * 60 * 1000;
 export const RECOVERY_CODE_COUNT = 8;
 export const RECOVERY_CODE_LENGTH = 12;
 export const MAX_PASSKEYS_PER_USER = 20;
@@ -29,7 +29,6 @@ export const INVALID_RECOVERY_CODE_MESSAGE = "Invalid username or recovery code.
 
 const RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const MAX_CHALLENGES = 5000;
-const MAX_STEP_UPS = 5000;
 const DEFAULT_RP_NAME = "impila";
 
 export interface PasskeyConfig {
@@ -72,12 +71,14 @@ export interface AuthenticationStartResult {
 export interface StepUpResult {
     stepUpToken: string;
     expiresAt: string;
+    method: "passkey" | "password";
 }
 
 export interface SensitiveActionInput {
     currentPassword?: unknown;
     stepUpToken?: unknown;
     recoveryBypass?: boolean;
+    sessionId?: unknown;
 }
 
 export interface RegistrationInput extends SensitiveActionInput {
@@ -90,11 +91,6 @@ interface ChallengeEntry {
     expiresAt: number;
     userId?: number;
     label?: string;
-}
-
-interface StepUpEntry {
-    userId: number;
-    expiresAt: number;
 }
 
 const originsByEnv = (raw: string | undefined): string[] => {
@@ -204,13 +200,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 export class PasskeyService {
     private challenges = new Map<string, ChallengeEntry>();
-    private stepUps = new Map<string, StepUpEntry>();
 
     constructor(
         private users: UserRepository,
         private credentials: WebAuthnCredentialRepository,
         private recoveryCodes: RecoveryCodeRepository,
         private now: () => Date = () => new Date(),
+        private stepUp: StepUpService = new StepUpService(users, credentials, now),
     ) {}
 
     private nowMs(): number {
@@ -235,24 +231,12 @@ export class PasskeyService {
                 this.challenges.delete(flowId);
             }
         }
-        for (const [token, entry] of this.stepUps) {
-            if (entry.expiresAt <= now) {
-                this.stepUps.delete(token);
-            }
-        }
         while (this.challenges.size > MAX_CHALLENGES) {
             const oldest = this.challenges.keys().next().value;
             if (oldest === undefined) {
                 break;
             }
             this.challenges.delete(oldest);
-        }
-        while (this.stepUps.size > MAX_STEP_UPS) {
-            const oldest = this.stepUps.keys().next().value;
-            if (oldest === undefined) {
-                break;
-            }
-            this.stepUps.delete(oldest);
         }
     }
 
@@ -275,44 +259,43 @@ export class PasskeyService {
         return entry;
     }
 
-    private storeStepUp(userId: number): StepUpResult {
-        this.prune(this.nowMs());
-        const stepUpToken = randomBytes(32).toString("base64url");
-        const expiresAt = this.nowMs() + PASSKEY_STEP_UP_TTL_MS;
-        this.stepUps.set(stepUpToken, { userId, expiresAt });
-        return { stepUpToken, expiresAt: new Date(expiresAt).toISOString() };
-    }
-
-    private consumeStepUp(token: unknown, userId: number): void {
-        if (typeof token !== "string" || token.length < 10) {
-            throw new Error("Re-authenticate with an existing passkey to continue.");
-        }
-        const entry = this.stepUps.get(token);
-        this.stepUps.delete(token);
-        if (!entry || entry.userId !== userId || entry.expiresAt <= this.nowMs()) {
-            throw new Error("Re-authentication expired. Please try again.");
-        }
-    }
-
     private assertSensitiveAuthorization(user: UserRow, input: SensitiveActionInput): void {
+        const hasPasskeys = this.credentials.countByUser(user.id) > 0;
+        // Passkey accounts are passkey-only for sensitive passkey management even if
+        // password login is still enabled or the caller knows the old password.
+        const passwordAllowed = !hasPasskeys && user.password_login_enabled === 1 && user.password !== null;
         const currentPassword = typeof input.currentPassword === "string" ? input.currentPassword : "";
         if (currentPassword.length > 0) {
-            if (!user.password || !verifyPassword(currentPassword, user.password)) {
+            if (!passwordAllowed) {
+                if (hasPasskeys) {
+                    throw new Error("Re-authenticate with an existing passkey to continue.");
+                }
+                throw new Error("Incorrect current password");
+            }
+            if (!verifyPassword(currentPassword, user.password as string)) {
                 throw new Error("Incorrect current password");
             }
             return;
         }
-        if (user.password_login_enabled === 1 && user.password) {
+        if (passwordAllowed) {
             throw new Error("Current password is required to manage passkeys.");
         }
         if (input.recoveryBypass === true) {
             return;
         }
         if (typeof input.stepUpToken === "string" && input.stepUpToken.length > 0) {
-            this.consumeStepUp(input.stepUpToken, user.id);
+            const entry = this.stepUp.consumeGrant({
+                token: input.stepUpToken,
+                userId: user.id,
+                sessionId: typeof input.sessionId === "string" ? input.sessionId : "",
+                event: "passkey",
+            });
+            if (!entry) {
+                throw new Error("Re-authentication expired. Please try again.");
+            }
             return;
         }
-        if (this.credentials.countByUser(user.id) === 0) {
+        if (!hasPasskeys) {
             return;
         }
         throw new Error("Re-authenticate with an existing passkey to continue.");
@@ -560,6 +543,7 @@ export class PasskeyService {
         rawResponse: unknown,
         requestOrigin: string | undefined,
         expectedUserId?: number,
+        sessionId?: string,
     ): Promise<StepUpResult> {
         if (!isRecord(rawResponse) || typeof rawResponse.id !== "string") {
             throw new Error("Invalid passkey response.");
@@ -576,7 +560,10 @@ export class PasskeyService {
         }
         const newCounter = await this.verifyAssertion(row, rawResponse as unknown as AuthenticationResponseJSON, entry.challenge, config);
         this.credentials.updateUsage(row.id, newCounter, this.nowIso());
-        return this.storeStepUp(user.id);
+        if (typeof sessionId !== "string" || sessionId.length === 0) {
+            throw new Error("The session is not available.");
+        }
+        return this.stepUp.issueGrant({ userId: user.id, sessionId, method: "passkey" });
     }
 
     removePasskey(userId: number, credentialId: unknown, input: SensitiveActionInput): { user: UserRow; remaining: number } {

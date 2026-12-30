@@ -262,3 +262,126 @@ describe("frontend WebSocket adapter", () => {
         expect(MockWebSocket.instances).toHaveLength(countBefore);
     });
 });
+
+async function flushMicrotasks() {
+    for (let i = 0; i < 8; i += 1) {
+        await Promise.resolve();
+    }
+}
+
+const STEP_UP_REQUIRED = {
+    ok: false,
+    code: "STEP_UP_REQUIRED",
+    stepUpRequired: true,
+    stepUpMethods: ["passkey"],
+    msg: "stepUp.required",
+    msgi18n: true,
+};
+
+describe("step-up retry on ack calls", () => {
+    it("retries a top-level call with the grant returned by the interceptor", async () => {
+        const socket = await loadSocket();
+        socket.initSocket();
+        socket.connectSocket();
+        const ws = MockWebSocket.instances[0];
+        ws.open();
+        const acquire = vi.fn(async () => ({ token: "grant-1", cached: false }));
+        const invalidate = vi.fn();
+        socket.setStepUpHandler({ acquire, invalidate });
+
+        const pending = socket.emitTopAck("createUser", { username: "alice" });
+        expect(ws.sent).toHaveLength(1);
+        ws.message({ t: "ack", id: ws.sent[0].id, args: [STEP_UP_REQUIRED] });
+        await flushMicrotasks();
+        expect(ws.sent).toHaveLength(2);
+        expect(ws.sent[1]).toMatchObject({
+            t: "call",
+            event: "createUser",
+            args: [{ username: "alice" }],
+            stepUpGrant: "grant-1",
+        });
+        expect(acquire).toHaveBeenCalledWith("createUser", expect.objectContaining({ stepUpRequired: true }));
+        ws.message({ t: "ack", id: ws.sent[1].id, args: [{ ok: true, user: { id: 2 } }] });
+        await expect(pending).resolves.toEqual({ ok: true, user: { id: 2 } });
+        expect(invalidate).not.toHaveBeenCalled();
+    });
+
+    it("retries agent calls and reports cancellation once", async () => {
+        const socket = await loadSocket();
+        socket.initSocket();
+        socket.connectSocket();
+        const ws = MockWebSocket.instances[0];
+        ws.open();
+        const acquire = vi.fn().mockResolvedValueOnce({ token: "grant-1", cached: false }).mockResolvedValueOnce(null);
+        const invalidate = vi.fn();
+        socket.setStepUpHandler({ acquire, invalidate });
+
+        const first = socket.agentAck("node-a", "saveGatewaySettings", { tls: true });
+        expect(ws.sent[0]).toMatchObject({ t: "callAgent", endpoint: "node-a", event: "saveGatewaySettings" });
+        ws.message({ t: "ack", id: ws.sent[0].id, args: [STEP_UP_REQUIRED] });
+        await flushMicrotasks();
+        expect(ws.sent[1]).toMatchObject({ t: "callAgent", endpoint: "node-a", event: "saveGatewaySettings", stepUpGrant: "grant-1" });
+        ws.message({ t: "ack", id: ws.sent[1].id, args: [{ ok: true }] });
+        await expect(first).resolves.toEqual({ ok: true });
+
+        const cancelled = socket.emitTopAck("createUser", { username: "bob" });
+        ws.message({ t: "ack", id: ws.sent[2].id, args: [STEP_UP_REQUIRED] });
+        await flushMicrotasks();
+        expect(ws.sent).toHaveLength(3);
+        await expect(cancelled).resolves.toEqual({
+            ...STEP_UP_REQUIRED,
+            code: "STEP_UP_CANCELLED",
+            stepUpRequired: false,
+            msg: "stepUp.cancelled",
+            msgi18n: true,
+        });
+    });
+
+    it("invalidates a rejected cached grant and prompts again once", async () => {
+        const socket = await loadSocket();
+        socket.initSocket();
+        socket.connectSocket();
+        const ws = MockWebSocket.instances[0];
+        ws.open();
+        const acquire = vi
+            .fn()
+            .mockResolvedValueOnce({ token: "stale-grant", cached: true })
+            .mockResolvedValueOnce({ token: "fresh-grant", cached: false });
+        const invalidate = vi.fn();
+        socket.setStepUpHandler({ acquire, invalidate });
+
+        const pending = socket.emitTopAck("setSettings", { settings: {} });
+        ws.message({ t: "ack", id: ws.sent[0].id, args: [STEP_UP_REQUIRED] });
+        await flushMicrotasks();
+        expect(ws.sent[1]).toMatchObject({ event: "setSettings", stepUpGrant: "stale-grant" });
+        ws.message({ t: "ack", id: ws.sent[1].id, args: [STEP_UP_REQUIRED] });
+        await flushMicrotasks();
+        expect(invalidate).toHaveBeenCalledTimes(1);
+        expect(acquire).toHaveBeenCalledTimes(2);
+        expect(ws.sent[2]).toMatchObject({ event: "setSettings", stepUpGrant: "fresh-grant" });
+        ws.message({ t: "ack", id: ws.sent[2].id, args: [{ ok: true }] });
+        await expect(pending).resolves.toEqual({ ok: true });
+    });
+
+    it("does not intercept step-up acquisition calls or calls without an interceptor", async () => {
+        const socket = await loadSocket();
+        socket.initSocket();
+        socket.connectSocket();
+        const ws = MockWebSocket.instances[0];
+        ws.open();
+        const acquire = vi.fn(async () => ({ token: "grant-1", cached: false }));
+        socket.setStepUpHandler({ acquire, invalidate: vi.fn() });
+
+        const pending = socket.emitTopAck("startPasskeyStepUp");
+        ws.message({ t: "ack", id: ws.sent[0].id, args: [STEP_UP_REQUIRED] });
+        await expect(pending).resolves.toEqual(STEP_UP_REQUIRED);
+        expect(ws.sent).toHaveLength(1);
+        expect(acquire).not.toHaveBeenCalled();
+
+        socket.setStepUpHandler(null);
+        const unprotected = socket.emitTopAck("createUser", { username: "carol" });
+        ws.message({ t: "ack", id: ws.sent[1].id, args: [STEP_UP_REQUIRED] });
+        await expect(unprotected).resolves.toEqual(STEP_UP_REQUIRED);
+        expect(ws.sent).toHaveLength(2);
+    });
+});

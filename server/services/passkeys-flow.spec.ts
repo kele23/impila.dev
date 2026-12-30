@@ -124,15 +124,19 @@ describe("PasskeyService registration flow", () => {
             verified: true,
             authenticationInfo: { newCounter: 1 },
         });
-        const step = await service.finishStepUp(stepStart.flowId, { id: "cred-1" }, ORIGIN);
+        const step = await service.finishStepUp(stepStart.flowId, { id: "cred-1" }, ORIGIN, alice.id, "session-1");
         expect(step.stepUpToken.length).toBeGreaterThan(20);
         expect(credentials.findByCredentialId("cred-1")?.counter).toBe(1);
 
-        const start = await service.startRegistration(alice.id, { stepUpToken: step.stepUpToken, label: "Backup" }, ORIGIN);
-        // A step-up token authorizes exactly one passkey operation.
-        await expect(service.startRegistration(alice.id, { stepUpToken: step.stepUpToken }, ORIGIN)).rejects.toThrow(
-            "Re-authentication expired",
+        const start = await service.startRegistration(
+            alice.id,
+            { stepUpToken: step.stepUpToken, label: "Backup", sessionId: "session-1" },
+            ORIGIN,
         );
+        // A step-up token authorizes exactly one passkey operation.
+        await expect(
+            service.startRegistration(alice.id, { stepUpToken: step.stepUpToken, sessionId: "session-1" }, ORIGIN),
+        ).rejects.toThrow("Re-authentication expired");
 
         verifyRegistration.mockResolvedValue({
             verified: true,

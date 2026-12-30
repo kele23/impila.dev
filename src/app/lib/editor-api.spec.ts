@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beginStepUpActivity, endStepUpActivity, resetStepUpActivityForTests } from "./step-up-activity";
 
 const { agentAck } = vi.hoisted(() => ({ agentAck: vi.fn() }));
 
@@ -15,10 +16,12 @@ import {
 
 beforeEach(() => {
     agentAck.mockReset();
+    resetStepUpActivityForTests();
 });
 
 afterEach(() => {
     vi.useRealTimers();
+    resetStepUpActivityForTests();
 });
 
 describe("editor-api endpoint routing", () => {
@@ -103,6 +106,26 @@ describe("editor-api endpoint routing", () => {
         agentAck.mockReturnValue(new Promise(() => {}));
         const pending = listStackDir("web", "", "node-b");
         await vi.advanceTimersByTimeAsync(15000);
+        await expect(pending).resolves.toMatchObject({ ok: false, code: "timeout" });
+    });
+
+    it("pauses the file timeout while the step-up modal is active", async () => {
+        vi.useFakeTimers();
+        agentAck.mockReturnValue(new Promise(() => {}));
+        beginStepUpActivity();
+        const pending = writeStackFile("web", "compose.yaml", "services: {}", 1, "");
+        await vi.advanceTimersByTimeAsync(60000);
+        let settled = false;
+        void pending.then(() => {
+            settled = true;
+        });
+        await Promise.resolve();
+        expect(settled).toBe(false);
+        endStepUpActivity();
+        await vi.advanceTimersByTimeAsync(14999);
+        await Promise.resolve();
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
         await expect(pending).resolves.toMatchObject({ ok: false, code: "timeout" });
     });
 

@@ -10,6 +10,22 @@ Do not use the public issue tracker or discuss it in public as it will cause mor
 For the threat model, hardening changes and the deployment checklist, see
 [HARDENING.md](./HARDENING.md).
 
+## Admin step-up re-authentication
+
+High-risk admin and privileged browser RPCs (settings, session reset, user/access/token
+management, peer pairing, gateway settings/routes, Ops actions, snapshot and destructive
+stack operations) require a fresh re-authentication grant in addition to normal authorization.
+Admins with passkeys confirm with a WebAuthn assertion, including accounts with password login
+disabled; password-only admins use a current-password fallback until they enroll a passkey.
+Grants are bound to the browser session, user and auth version, expire after 5 minutes, are
+stored hashed, rate-limited and audited, and are reused across actions until expiry. Read-only
+RPCs, peer-tunnel events, MCP scoped tokens and disable-auth mode are explicit exceptions.
+Approving a write- or admin-scoped OAuth/MCP grant requires step-up as well; already-minted API
+and write/admin-scoped OAuth tokens remain standalone credentials until revoked/expired
+(planned for the session-revocation work). See
+[HARDENING.md](./HARDENING.md#admin-step-up-re-authentication) for the full RPC catalog,
+limits and lifecycle.
+
 ## Do you accept other 3rd-party bug bounty platforms?
 
 At this moment, I DO NOT accept other bug bounty platforms, because I am not familiar with these platforms and someone has tried to send a phishing link to me by doing this already. To minimize my own risk, please report through GitHub Advisories only. I will ignore all 3rd-party bug bounty platforms emails.

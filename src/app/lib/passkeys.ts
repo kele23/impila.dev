@@ -83,6 +83,10 @@ export function finishPasskeyStepUp(flowId: string, response: AuthenticationResp
     return withTimeout(emitTopAck<PasskeyStepUpFinishRes>("finishPasskeyStepUp", flowId, response));
 }
 
+export function completePasswordStepUp(password: string): Promise<PasskeyStepUpFinishRes> {
+    return withTimeout(emitTopAck<PasskeyStepUpFinishRes>("completePasswordStepUp", { password }));
+}
+
 export function removePasskey(input: PasskeyRemoveInput): Promise<PasskeyRemoveRes> {
     return withTimeout(
         emitTopAck<PasskeyRemoveRes>("removePasskey", {

@@ -1,4 +1,5 @@
 import { emitTopAck } from "./socket";
+import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type { AccessGrant, BaseRes, CreateTagRes, MyAccessRes, SetStackTagsRes, UserAccessRes } from "./types";
 
 export const ACCESS_REQUEST_TIMEOUT_MS = 15000;
@@ -12,34 +13,10 @@ function timeoutResult<T extends BaseRes>(key: string): T {
 }
 
 function withTimeout<T extends BaseRes>(request: Promise<T>): Promise<T> {
-    return new Promise<T>((resolve) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve(timeoutResult<T>("access.errors.timeout"));
-        }, ACCESS_REQUEST_TIMEOUT_MS);
-
-        request.then(
-            (res) => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(res);
-            },
-            () => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(timeoutResult<T>("access.errors.generic"));
-            },
-        );
+    return withStepUpAwareTimeout(request, {
+        timeoutMs: ACCESS_REQUEST_TIMEOUT_MS,
+        onTimeout: () => timeoutResult<T>("access.errors.timeout"),
+        onError: () => timeoutResult<T>("access.errors.generic"),
     });
 }
 

@@ -69,6 +69,20 @@ const decideOAuthConsent: RpcHandler = async (ctx, args, reply) => {
         }
         const params = readAuthorizationParams(data);
         const base = resolveConsentBase(ctx.runtime.config, sessionOrigin(ctx));
+        if (data.approve === true) {
+            const consent = ctx.runtime.oauth.getConsentInfo(params, base);
+            // Write and admin OAuth/MCP tokens can execute step-up-protected RPCs
+            // (stack/file/gateway/snapshot writes, etc.), so approving them requires
+            // a fresh step-up grant. Read-only consent stays session-gated.
+            if (consent.scopes.includes("write") || consent.scopes.includes("admin")) {
+                ctx.runtime.stepUp.requireGrant({
+                    token: ctx.stepUpGrant,
+                    userId: user.id,
+                    sessionId: ctx.session.id,
+                    event: "decideOAuthConsent",
+                });
+            }
+        }
         const result = ctx.runtime.oauth.decideConsent(params, data.approve, user.id, base);
         reply({ ok: true, redirectUrl: result.redirectUrl });
     } catch (e) {
