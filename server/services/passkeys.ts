@@ -260,14 +260,24 @@ export class PasskeyService {
     }
 
     private assertSensitiveAuthorization(user: UserRow, input: SensitiveActionInput): void {
+        const hasPasskeys = this.credentials.countByUser(user.id) > 0;
+        // Passkey accounts are passkey-only for sensitive passkey management even if
+        // password login is still enabled or the caller knows the old password.
+        const passwordAllowed = !hasPasskeys && user.password_login_enabled === 1 && user.password !== null;
         const currentPassword = typeof input.currentPassword === "string" ? input.currentPassword : "";
         if (currentPassword.length > 0) {
-            if (!user.password || !verifyPassword(currentPassword, user.password)) {
+            if (!passwordAllowed) {
+                if (hasPasskeys) {
+                    throw new Error("Re-authenticate with an existing passkey to continue.");
+                }
+                throw new Error("Incorrect current password");
+            }
+            if (!verifyPassword(currentPassword, user.password as string)) {
                 throw new Error("Incorrect current password");
             }
             return;
         }
-        if (user.password_login_enabled === 1 && user.password) {
+        if (passwordAllowed) {
             throw new Error("Current password is required to manage passkeys.");
         }
         if (input.recoveryBypass === true) {
@@ -285,7 +295,7 @@ export class PasskeyService {
             }
             return;
         }
-        if (this.credentials.countByUser(user.id) === 0) {
+        if (!hasPasskeys) {
             return;
         }
         throw new Error("Re-authenticate with an existing passkey to continue.");

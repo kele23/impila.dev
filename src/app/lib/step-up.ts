@@ -74,8 +74,12 @@ export function getCachedStepUpGrant(now: number = Date.now()): CachedStepUpGran
 }
 
 function normalizeMethods(methods: StepUpMethod[] | undefined): StepUpMethod[] {
-    const filtered = (methods ?? []).filter((method): method is StepUpMethod => method === "passkey" || method === "password");
-    return filtered.length > 0 ? filtered : ["passkey"];
+    // Preserve an explicit empty list so the modal can explain that the account has
+    // no usable factor; only a missing field falls back to the passkey flow.
+    if (methods === undefined) {
+        return ["passkey"];
+    }
+    return methods.filter((method): method is StepUpMethod => method === "passkey" || method === "password");
 }
 
 /** Open the step-up prompt (deduplicated for concurrent protected calls). */

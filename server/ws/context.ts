@@ -7,6 +7,8 @@ export type RpcSession = ClientSession | PeerSession;
 export interface RpcContext {
     runtime: Runtime;
     session: RpcSession;
+    /** Optional frame-level step-up grant supplied by the browser RPC. */
+    stepUpGrant?: string;
 }
 
 export type RpcReply = (...args: unknown[]) => void;

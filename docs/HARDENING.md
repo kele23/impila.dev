@@ -98,6 +98,8 @@ grant never elevates a non-admin account or grants access to a stack it cannot a
   revoked when the socket closes, when `resetAllSessions` runs, or when a user is reset.
 - One-time passkey-management tokens keep their old single-use semantics and are consumed
   after one registration/removal operation.
+- Revocation: grants are revoked when a user's role changes (including promotion to admin),
+  active state changes, credentials reset, password changes, or an invite is redeemed.
 - Rate limits: 30 step-up RPC attempts per IP per minute; failed password step-up is limited
   to 10 attempts per account+IP per 5 minutes. Passkey challenges remain one-time (5 minute
   TTL) and bound to the user; the WebAuthn assertion is verified against the registered
@@ -144,9 +146,21 @@ RPCs using the catalog in `server/ws/step-up.ts`:
   `saveGatewayEndpointRoute`, `deleteGatewayEndpointRoute`, `saveGatewaySettings`.
 - Ops: `setOpsConfig`, `testAlertChannel`, `runOpsTask`, `runSelfUpdate`,
   `executeGatewayPlacement`.
-- Destructive stack/node operations: `deleteStack`, `downStack`, `moveStack`, `drainNode`.
+- Stack releases and writes: `deployStack`, `saveStack`, `updateStack`, `deleteStack`,
+  `downStack`, `moveStack`, `drainNode`, plus stack file mutations `writeStackFile`,
+  `createStackFile`, `renameStackFile`, `deleteStackFile`. Admins bypass per-stack ACLs,
+  so step-up is what stops a stolen admin session from deploying or editing arbitrary stacks.
+- Interactive sessions: opening the host console (`mainTerminal`) and new container shells
+  (`interactiveTerminal`) require step-up. Established terminal streams (`terminalInput`,
+  `terminalResize`, `terminalJoin`, `leaveCombinedTerminal`) remain session/ACL-gated
+  because per-keystroke re-authentication is not practical; they are authorized by the
+  registered terminal/stack context, and the main console keeps its kill-switch and audit log.
 - Snapshots: `createStackSnapshot`, `restoreStackSnapshot`, `deleteStackSnapshot`,
   `setSnapshotSchedule`, `deleteSnapshotSchedule`.
+- OAuth consent for **admin-scoped** grants: `decideOAuthConsent` with `approve: true` and
+  an `admin` scope requires step-up in the handler (using the same frame `stepUpGrant`), so
+  a stolen admin session cannot register an OAuth client and mint an admin-scoped MCP token
+  without re-authentication. Non-admin-scoped consent and denial remain session-gated.
 
 ### Read-only and explicitly exempt RPCs
 
@@ -155,27 +169,45 @@ access lists, `listApiTokens`, peer/node lists and `pingPeer`, gateway and ops s
 inventory/port reads, snapshot lists/schedules/status targets, and previews
 (`previewGatewayPlacement`, `previewMoveStackPorts`). Self-service RPCs keep their own
 checks: login/passkey/recovery flows, invite redemption, `changePassword`, passkey
-registration/removal, OAuth consent, `getCurrentUser`/`getMyAccess`, stack/file/terminal
-operations that are governed by per-stack Manage grants, and the audited main console
-(session-gated with its own kill-switch).
+registration/removal, non-admin-scoped OAuth consent/denial, `getCurrentUser`/`getMyAccess`,
+non-destructive stack lifecycle operations (`startStack`, `stopStack`, `restartStack`,
+`startService`/`stopService`/`restartService`, `stopStackOperation`), stack/file reads,
+and terminal input/join/resize on streams opened after step-up.
 
 Documented exceptions:
 
-- **Peer-tunnel events** (`gatewayCertStore*`, `gatewayCertLock`, `snapshotStore*`,
-  `stackData*`, `stackImport*`, `migrationRestore`, `gatewayAnnounceRoutes`, node inventory/
-  ports) are authenticated by the paired-peer tunnel rather than a browser session and are not
-  dispatched through the browser step-up path. Peer capabilities/scopes still constrain them.
+- **Peer-tunnel events** are authenticated by the paired-peer tunnel rather than a browser
+  session and are not dispatched through the browser step-up path. `server/peer/manager.ts`
+  serves both peer-only handlers (`gatewayCertStore*`, `gatewayCertLock`, `snapshotStore*`,
+  `stackData*`, `stackImport*`, `migrationRestore`, `gatewayAnnounceRoutes`, node
+  inventory/ports) and relayed agent handlers (`stackHandlers` such as `deleteStack`,
+  `snapshotHandlers`, `gatewayHandlers`, `fileHandlers`, `terminalHandlers`,
+  `nodeOpsHandlers`) directly to a `PeerSession` without step-up. Browser-origin calls are
+  enforced at the originating node before forwarding (including `deployStack`, `saveStack`,
+  `updateStack`, snapshot ops, gateway and Ops events), so the target node trusts the paired
+  peer's admin scope; directly compromising or pairing a peer remains outside browser step-up.
+  Peer capabilities/scopes still constrain these events.
 - **MCP scoped tokens** authenticate with API token scopes and do not use browser sessions;
   they are governed by the MCP token/scope checks and audit trail, not admin step-up.
 - **Disable-auth mode** has no login boundary to re-authenticate against; step-up is skipped
   while `disableAuth` is active (enabling it from an authenticated mode still requires
   step-up). This mode remains documented as dangerous on exposed instances.
-- **Password step-up is not available once a passkey is enrolled**; that is intentional so a
-  compromised password cannot satisfy step-up for a passkey-protected admin.
+- **Password step-up is not available once a passkey is enrolled**, and sensitive passkey
+  management also rejects the current password once the account has a passkey. That is
+  intentional so a compromised password cannot satisfy step-up or enroll/remove passkeys for a
+  passkey-protected admin; recovery codes and existing passkey assertions remain the recovery
+  paths, so the sole admin is not locked out.
+- **Established terminal streams** are not re-authenticated after opening (see the interactive
+  sessions note above); treat an open console/terminal as root-equivalent for the lifetime of
+  the stream.
 
 Remaining limits: there is still no per-session server denylist for stolen JWTs (separate
 follow-up); a stolen browser session could use an existing grant until it expires or the
 session/auth_version changes, so protect the browser and use `resetAllSessions` when needed.
+Already-minted API and admin-scoped OAuth/MCP tokens are standalone credentials that survive
+password changes and `resetAllSessions` until their own expiry/revocation; the planned
+session-revocation work should also cover revoking those tokens (and the step-up grants on
+role/active-state changes are already revoked).
 
 ## Hardened deployment checklist
 
@@ -219,6 +251,8 @@ resolution behavior, plus the existing auth/passkey/MCP suites. Admin step-up is
 `server/services/step-up.spec.ts` (grant lifecycle/binding/expiry/replay/limits/audit),
 `server/ws/handlers/step-up.spec.ts` (password and passkey RPCs, rate limits),
 `server/ws/step-up-enforcement.spec.ts` (catalog enforcement across top-level and agent
-paths, read-only RPCs, non-admin refusal) and client tests
-(`src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`). The built server was also
-checked with `curl -I` for the new security headers.
+paths, read-only RPCs, non-admin refusal), `server/ws/handlers/oauth.spec.ts` (admin-scoped
+consent step-up), `server/services/users.spec.ts` (grant revocation on role/active/credential
+changes), `server/services/passkeys.spec.ts` (passkey-only sensitive authorization) and
+client tests (`src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`). The built server
+was also checked with `curl -I` for the new security headers.

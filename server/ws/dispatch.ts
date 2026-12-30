@@ -421,7 +421,7 @@ export async function dispatchCall(session: ClientSession, event: string, args: 
         log.debug("ws", "Unknown event: " + event);
         return;
     }
-    const ctx = { runtime: session.runtime, session };
+    const ctx: RpcContext = { runtime: session.runtime, session, stepUpGrant };
     const reply = makeReply(session, id);
     try {
         authorizeTopEvent(session, event);
@@ -444,7 +444,7 @@ export async function dispatchCallAgent(
     id?: number,
     stepUpGrant?: string,
 ) {
-    const ctx: RpcContext = { runtime: session.runtime, session };
+    const ctx: RpcContext = { runtime: session.runtime, session, stepUpGrant };
     const reply = makeReply(session, id);
 
     try {

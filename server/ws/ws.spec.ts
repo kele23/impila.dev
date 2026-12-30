@@ -533,6 +533,7 @@ describe("WS envelope handling", () => {
             endpoint: "agent:5001",
             event: "saveStack",
             args: ["demo", "services: {}", "", true, ["media"]],
+            stepUpGrant: "grant",
         });
         await flush();
         expect(call).toHaveBeenCalledTimes(1);

@@ -104,6 +104,18 @@ async function flush() {
 }
 
 function agentArgs(event: string): unknown[] {
+    if (event === "deployStack" || event === "saveStack") {
+        return ["demo", "services: {}", "", true];
+    }
+    if (event === "updateStack") {
+        return ["demo"];
+    }
+    if (["writeStackFile", "createStackFile", "renameStackFile", "deleteStackFile"].includes(event)) {
+        return ["demo", "compose.yaml", "x"];
+    }
+    if (event === "interactiveTerminal") {
+        return ["demo", "web", "sh"];
+    }
     if (event === "restoreStackSnapshot") {
         return ["demo", 1, "demo-restored", undefined];
     }
@@ -155,11 +167,20 @@ describe("step-up enforcement catalog", () => {
                 "deleteGatewayRoute",
                 "deleteSnapshotSchedule",
                 "deleteStack",
+                "deleteStackFile",
                 "deleteStackSnapshot",
                 "deleteTag",
+                "deployStack",
                 "drainNode",
                 "downStack",
                 "executeGatewayPlacement",
+                "createStackFile",
+                "interactiveTerminal",
+                "mainTerminal",
+                "renameStackFile",
+                "saveStack",
+                "updateStack",
+                "writeStackFile",
                 "gatewayMoveRoute",
                 "moveStack",
                 "resetAllSessions",

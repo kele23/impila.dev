@@ -151,6 +151,7 @@ const changePassword: RpcHandler = async (ctx, args, reply) => {
         const password = (rawPassword ?? {}) as LooseObject;
 
         const user = ctx.runtime.auth.changePassword(ctx.session.userID as number, password.currentPassword, password.newPassword);
+        ctx.runtime.stepUp.revokeUser(user.id);
 
         ctx.runtime.disconnectAllSocketClients(user.id, ctx.session.id);
 

@@ -109,6 +109,16 @@ describe("step-up prompt resolution", () => {
         expect(b).toEqual({ token: TOKEN, cached: false });
     });
 
+    it("preserves an explicit empty methods list for the no-factor guidance state", async () => {
+        const prompt = vi.fn(async () => null);
+        setStepUpPromptHandler(prompt);
+        await expect(resolveStepUp("createUser", [], NOW)).resolves.toBeNull();
+        expect(prompt).toHaveBeenCalledWith({ event: "createUser", methods: [] });
+        prompt.mockClear();
+        await expect(resolveStepUp("createUser", ["bogus" as never], NOW)).resolves.toBeNull();
+        expect(prompt).toHaveBeenCalledWith({ event: "createUser", methods: [] });
+    });
+
     it("returns null on cancellation, prompt failure or a missing prompt handler", async () => {
         await expect(promptStepUp({ event: "x", methods: ["passkey"] }, NOW)).resolves.toBeNull();
         setStepUpPromptHandler(async () => null);

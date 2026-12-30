@@ -221,8 +221,15 @@ export class Runtime {
             this.userInstanceRepo,
             this.stackTagRepo,
         );
-        this.users = new UserService(this.userRepo, this.inviteRepo, () => new Date(), this.credentialRepo, this.recoveryCodeRepo);
         this.stepUp = new StepUpService(this.userRepo, this.credentialRepo);
+        this.users = new UserService(
+            this.userRepo,
+            this.inviteRepo,
+            () => new Date(),
+            this.credentialRepo,
+            this.recoveryCodeRepo,
+            this.stepUp,
+        );
         this.passkeys = new PasskeyService(this.userRepo, this.credentialRepo, this.recoveryCodeRepo, () => new Date(), this.stepUp);
         this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
         this.oauth = new OAuthService(this.oauthClientRepo, this.oauthCodeRepo, this.oauthRefreshRepo, this.apiTokenRepo, this.userRepo);

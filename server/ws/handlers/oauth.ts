@@ -69,6 +69,19 @@ const decideOAuthConsent: RpcHandler = async (ctx, args, reply) => {
         }
         const params = readAuthorizationParams(data);
         const base = resolveConsentBase(ctx.runtime.config, sessionOrigin(ctx));
+        if (data.approve === true) {
+            const consent = ctx.runtime.oauth.getConsentInfo(params, base);
+            if (consent.scopes.includes("admin")) {
+                // Admin-scoped OAuth/MCP tokens bypass other admin step-up gates once
+                // minted, so consenting to that scope requires a fresh step-up grant.
+                ctx.runtime.stepUp.requireGrant({
+                    token: ctx.stepUpGrant,
+                    userId: user.id,
+                    sessionId: ctx.session.id,
+                    event: "decideOAuthConsent",
+                });
+            }
+        }
         const result = ctx.runtime.oauth.decideConsent(params, data.approve, user.id, base);
         reply({ ok: true, redirectUrl: result.redirectUrl });
     } catch (e) {

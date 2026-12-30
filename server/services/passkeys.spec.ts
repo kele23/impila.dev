@@ -114,7 +114,7 @@ describe("PasskeyService recovery codes", () => {
 });
 
 describe("PasskeyService passkey management", () => {
-    it("lists passkeys, requires the current password, and clears recovery codes when the last passkey goes", () => {
+    it("lists passkeys, rejects password re-auth for passkey accounts and clears recovery codes when the last passkey goes", () => {
         const { db, users, credentials, recoveryCodes, service } = setup();
         const alice = users.create("alice", generatePasswordHash("testpass1"), "user");
         addCredential(credentials, alice.id, "cred-1");
@@ -127,10 +127,16 @@ describe("PasskeyService passkey management", () => {
         expect(status.recoveryCodesRemaining).toBe(1);
         const credentialId = status.passkeys[0].id;
 
-        expect(() => service.removePasskey(alice.id, credentialId, {})).toThrow("Current password is required");
-        expect(() => service.removePasskey(alice.id, credentialId, { currentPassword: "wrong" })).toThrow("Incorrect current password");
+        expect(() => service.removePasskey(alice.id, credentialId, {})).toThrow("Re-authenticate with an existing passkey");
+        expect(() => service.removePasskey(alice.id, credentialId, { currentPassword: "wrong" })).toThrow(
+            "Re-authenticate with an existing passkey",
+        );
+        // Even the correct password cannot manage passkeys once a passkey is enrolled.
+        expect(() => service.removePasskey(alice.id, credentialId, { currentPassword: "testpass1" })).toThrow(
+            "Re-authenticate with an existing passkey",
+        );
         const before = users.findById(alice.id)?.auth_version ?? 0;
-        const removed = service.removePasskey(alice.id, credentialId, { currentPassword: "testpass1" });
+        const removed = service.removePasskey(alice.id, credentialId, { recoveryBypass: true });
         expect(removed.remaining).toBe(0);
         expect(removed.user.password_login_enabled).toBe(1);
         expect(removed.user.auth_version).toBe(before + 1);
@@ -161,7 +167,10 @@ describe("PasskeyService passkey management", () => {
         expect(removedFirst.user.password_login_enabled).toBe(0);
         expect(recoveryCodes.countUnused(alice.id)).toBe(2);
 
-        const removedLast = service.removePasskey(alice.id, second.id, { currentPassword: "testpass1" });
+        expect(() => service.removePasskey(alice.id, second.id, { currentPassword: "testpass1" })).toThrow(
+            "Re-authenticate with an existing passkey",
+        );
+        const removedLast = service.removePasskey(alice.id, second.id, { recoveryBypass: true });
         expect(removedLast.remaining).toBe(0);
         expect(removedLast.user.password_login_enabled).toBe(1);
         expect(recoveryCodes.countUnused(alice.id)).toBe(0);

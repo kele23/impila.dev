@@ -3,11 +3,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
-import { UserInviteRepository, UserRepository } from "../db/repositories";
+import { UserInviteRepository, UserRepository, WebAuthnCredentialRepository } from "../db/repositories";
 import { AuthService, WEAK_PASSWORD_MESSAGE } from "./auth";
 import { ADMIN_REQUIRED_MESSAGE } from "./authz";
 import { generatePasswordHash } from "../password-hash";
 import { DEFAULT_INVITE_TTL_HOURS, hashInviteToken, INVALID_INVITE_MESSAGE, UserService } from "./users";
+import { StepUpRequiredError, StepUpService } from "./step-up";
 
 const tempDirs: string[] = [];
 const openDbs: Database[] = [];
@@ -29,13 +30,17 @@ function setup() {
     db.open();
     const users = new UserRepository(db);
     const invites = new UserInviteRepository(db);
+    const credentials = new WebAuthnCredentialRepository(db);
     let nowMs = Date.parse("2026-01-01T00:00:00.000Z");
-    const service = new UserService(users, invites, () => new Date(nowMs));
+    const stepUp = new StepUpService(users, credentials, () => new Date(nowMs));
+    const service = new UserService(users, invites, () => new Date(nowMs), credentials, undefined, stepUp);
     const auth = new AuthService(users);
     return {
         db,
         users,
         invites,
+        credentials,
+        stepUp,
         service,
         auth,
         advance(ms: number) {
@@ -170,6 +175,39 @@ describe("UserService", () => {
         users.updatePassword(erin.id, generatePasswordHash("anotherpass1"));
         expect(auth.login("erin", "testpass1")).toBeNull();
         expect(auth.login("erin", "anotherpass1")?.id).toBe(erin.id);
+        db.close();
+    });
+
+    it("revokes step-up grants on role, active-state and credential changes", async () => {
+        const { db, users, service, stepUp, auth } = setup();
+        const admin = await auth.setupAdmin("admin", "testpass1");
+        const created = service.createUser(admin.id, { username: "frank", role: "user" });
+        service.redeemInvite(created.invite.token, "testpass1");
+        const frank = users.findByUsernameActive("frank")!;
+        const issue = () => stepUp.issueGrant({ userId: frank.id, sessionId: "session-1", method: "password" });
+        const expectRevoked = (grant: ReturnType<typeof issue>) => {
+            expect(() =>
+                stepUp.requireGrant({
+                    token: grant.stepUpToken,
+                    userId: frank.id,
+                    sessionId: "session-1",
+                    event: "createApiToken",
+                }),
+            ).toThrow(StepUpRequiredError);
+        };
+
+        // A non-admin grant (e.g. issued for createApiToken) must not survive promotion.
+        const beforePromotion = issue();
+        service.setRole(admin.id, frank.id, "admin");
+        expectRevoked(beforePromotion);
+
+        const beforeActive = issue();
+        service.setActive(admin.id, frank.id, true);
+        expectRevoked(beforeActive);
+
+        const beforeReset = issue();
+        service.resetCredentials(admin.id, frank.id);
+        expectRevoked(beforeReset);
         db.close();
     });
 });
