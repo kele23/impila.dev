@@ -92,6 +92,7 @@ function makeConfig(policy: Partial<StackOpsPolicy> = {}, overrides: Partial<Ops
             minFreePercent: 10,
             intervalHours: 24,
         },
+        logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 0, healCooldownMinutes: 30 },
         selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
         placement: {

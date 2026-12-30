@@ -2,7 +2,13 @@ import { promises as fsAsync } from "node:fs";
 import * as path from "node:path";
 import { log } from "../log";
 import { ValidationError } from "../util";
-import { isCanonicalComposeFile, isCanonicalRootFile, isReservedStackRootName } from "../../common/stack-file-policy";
+import {
+    isCanonicalComposeFile,
+    isCanonicalRootFile,
+    isGeneratedStackRootFile,
+    isReservedStackRootName,
+} from "../../common/stack-file-policy";
+import { isLogRotationOverrideFile } from "../../common/log-rotation";
 import type { StackService } from "./stacks";
 import { assertStackMutable, assertStackNameNotReserved } from "./managed-stack";
 
@@ -111,7 +117,11 @@ export class FileService {
         }
         const dirents = await fsAsync.readdir(dir, { withFileTypes: true });
         const entries: FileEntry[] = [];
+        const isRoot = dir === root;
         for (const dirent of dirents.slice(0, MAX_LIST_ENTRIES)) {
+            if (isRoot && isLogRotationOverrideFile(dirent.name)) {
+                continue;
+            }
             let s = { size: 0, mtimeMs: 0 };
             try {
                 const st = await fsAsync.stat(path.join(dir, dirent.name));
@@ -145,7 +155,11 @@ export class FileService {
         }
         const dirents = await fsAsync.readdir(dir, { withFileTypes: true });
         const entries: StackDataEntry[] = [];
+        const isRoot = dir === root;
         for (const dirent of dirents.slice(0, MAX_DATA_LIST_ENTRIES)) {
+            if (isRoot && isLogRotationOverrideFile(dirent.name)) {
+                continue;
+            }
             const entryPath = path.join(dir, dirent.name);
             const st = await fsAsync.lstat(entryPath).catch(() => null);
             if (!st) {
@@ -178,6 +192,9 @@ export class FileService {
         length: unknown,
     ): Promise<{ data: Buffer; size: number }> {
         const root = this.stackRoot(stackName);
+        if (isGeneratedStackRootFile(String(relPath ?? ""))) {
+            throw new FileApiError("reservedName", "Reserved stack file");
+        }
         const file = await resolveSafe(root, String(relPath ?? ""));
         const stat = await fsAsync.lstat(file).catch(() => null);
         if (!stat) {
@@ -205,6 +222,9 @@ export class FileService {
     async writeStackDataChunk(stackName: string, relPath: unknown, offset: unknown, data: unknown): Promise<{ size: number }> {
         const root = this.stackRoot(stackName);
         assertStackMutable(root, "modified");
+        if (isGeneratedStackRootFile(typeof relPath === "string" ? relPath : "")) {
+            throw new FileApiError("reservedName", "Reserved stack file");
+        }
         if (typeof relPath !== "string" || relPath === "" || relPath.endsWith("/") || relPath.includes("\0")) {
             throw new FileApiError("invalidName", "Invalid file path");
         }
@@ -296,6 +316,9 @@ export class FileService {
 
     async read(stackName: string, relPath: unknown): Promise<{ content: string; size: number; mtimeMs: number }> {
         const root = this.stackRoot(stackName);
+        if (isGeneratedStackRootFile(String(relPath ?? ""))) {
+            throw new FileApiError("reservedName", "Reserved stack file");
+        }
         const file = await resolveSafe(root, String(relPath ?? ""));
         const stat = await fsAsync.stat(file);
         if (!stat.isFile()) {
@@ -325,6 +348,9 @@ export class FileService {
         const root = this.stackRoot(stackName);
         assertStackMutable(root, "modified");
         const rel = String(relPath ?? "");
+        if (isGeneratedStackRootFile(rel)) {
+            throw new FileApiError("reservedName", "Reserved stack file");
+        }
         const file = await resolveSafe(root, rel);
         if (typeof content !== "string") {
             throw new FileApiError("invalidContent", "Content must be text");
@@ -359,6 +385,9 @@ export class FileService {
         if (rel === "" || rel.endsWith("/")) {
             throw new FileApiError("invalidName", "Missing file name");
         }
+        if (isGeneratedStackRootFile(rel)) {
+            throw new FileApiError("reservedName", "Reserved stack file");
+        }
         const file = await resolveSafe(root, rel);
         if (isReservedStackRootName(rel)) {
             throw new FileApiError("reservedName", "Reserved stack file");
@@ -385,6 +414,9 @@ export class FileService {
         if (from === "" || to === "" || to.endsWith("/") || to.includes("..")) {
             throw new FileApiError("invalidName", "Missing or invalid file name");
         }
+        if (isGeneratedStackRootFile(from) || isGeneratedStackRootFile(to)) {
+            throw new FileApiError("reservedName", "Reserved stack file");
+        }
         if (isReservedStackRootName(from) || isReservedStackRootName(to)) {
             throw new FileApiError("reservedName", "Reserved stack file");
         }
@@ -406,6 +438,9 @@ export class FileService {
         const rel = String(relPath ?? "");
         if (rel === "") {
             throw new FileApiError("invalidName", "Missing path");
+        }
+        if (isGeneratedStackRootFile(rel)) {
+            throw new FileApiError("reservedName", "Reserved stack file");
         }
         if (isReservedStackRootName(rel)) {
             throw new FileApiError("reservedName", "Reserved stack file");

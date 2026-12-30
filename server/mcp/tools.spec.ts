@@ -73,6 +73,11 @@ const opsHygieneMocks = vi.hoisted(() => ({
     runOpsHygiene: vi.fn(),
 }));
 
+const opsLogRotationMocks = vi.hoisted(() => ({
+    getOpsLogRotationStatus: vi.fn(),
+    runOpsLogRotation: vi.fn(),
+}));
+
 const selfUpdateMocks = vi.hoisted(() => ({
     getStatus: vi.fn(),
     check: vi.fn(),
@@ -106,6 +111,7 @@ vi.mock("../services/ops-inventory", () => opsInventoryMocks);
 vi.mock("../services/port-inventory", () => portInventoryMocks);
 vi.mock("../services/ops-policies", () => opsPolicyMocks);
 vi.mock("../services/ops-hygiene", () => opsHygieneMocks);
+vi.mock("../services/ops-log-rotation", () => opsLogRotationMocks);
 vi.mock("../services/gateway-placement-run", () => placementMocks);
 
 const tempDirs: string[] = [];
@@ -356,6 +362,7 @@ describe("MCP tool registration", () => {
             "gateway_save_settings",
             "ops_config_get",
             "ops_config_set",
+            "ops_log_rotation_status",
             "ops_events_list",
             "ops_runs_list",
             "ops_inventory",
@@ -405,6 +412,7 @@ describe("MCP tool registration", () => {
         expect(annotations.stack_move?.destructiveHint).toBe(true);
         expect(annotations.node_drain?.destructiveHint).toBe(true);
         expect(annotations.ops_config_get?.readOnlyHint).toBe(true);
+        expect(annotations.ops_log_rotation_status?.readOnlyHint).toBe(true);
         expect(annotations.ops_events_list?.readOnlyHint).toBe(true);
         expect(annotations.ops_runs_list?.readOnlyHint).toBe(true);
         expect(annotations.ops_inventory?.readOnlyHint).toBe(true);
@@ -1762,6 +1770,7 @@ const opsPublicConfig = {
         minFreePercent: 15,
         intervalHours: 24,
     },
+    logRotation: { enabled: true, maxSize: "10m", maxFiles: 3 },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
     selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
 };
@@ -1776,6 +1785,7 @@ describe("ops MCP tools", () => {
             portInventoryMocks,
             opsPolicyMocks,
             opsHygieneMocks,
+            opsLogRotationMocks,
             selfUpdateMocks,
         ]) {
             for (const fn of Object.values(mock)) {
@@ -1789,6 +1799,7 @@ describe("ops MCP tools", () => {
         const opsTools = [
             "ops_config_get",
             "ops_config_set",
+            "ops_log_rotation_status",
             "ops_events_list",
             "ops_runs_list",
             "ops_inventory",
@@ -1875,6 +1886,24 @@ describe("ops MCP tools", () => {
         expect(JSON.stringify(parseText(saved))).not.toContain("AAHsecret-bot-token");
         expect(JSON.stringify(parseText(saved))).not.toContain("smtp-secret");
         expect(mcpAudit.record).toHaveBeenCalledWith(expect.objectContaining({ tool: "ops_config_set", requiredScope: "admin", ok: true }));
+    });
+
+    it("reports log rotation compliance for local managed stacks", async () => {
+        const { runtime } = makeRuntime();
+        const status = {
+            enabled: true,
+            maxSize: "10m",
+            maxFiles: 3,
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            stacks: [{ stackName: "demo", status: "pending" }],
+        };
+        opsLogRotationMocks.getOpsLogRotationStatus.mockResolvedValue(status);
+        const result = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_log_rotation_status", arguments: {} }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result)).toEqual({ ok: true, status });
+        expect(opsLogRotationMocks.getOpsLogRotationStatus).toHaveBeenCalledWith(runtime);
     });
 
     it("validates the config argument and maps service validation errors", async () => {
@@ -2041,6 +2070,15 @@ describe("ops MCP tools", () => {
         expect(prune.isError).not.toBe(true);
         expect(parseText(prune)).toEqual({ ok: true, task: "prune", run });
         expect(opsHygieneMocks.runOpsHygiene).toHaveBeenCalledWith(runtime, expect.any(Date), { manual: true });
+
+        const rotationRun = { id: 4, kind: "log-rotation", stackName: null, status: "success" };
+        opsLogRotationMocks.runOpsLogRotation.mockResolvedValue(rotationRun);
+        const rotation = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "ops_run_task", arguments: { task: "log-rotation" } }),
+        );
+        expect(rotation.isError).not.toBe(true);
+        expect(parseText(rotation)).toEqual({ ok: true, task: "log-rotation", run: rotationRun });
+        expect(opsLogRotationMocks.runOpsLogRotation).toHaveBeenCalledWith(runtime, expect.any(Date), { manual: true });
 
         opsPolicyMocks.runOpsPolicyTick.mockClear();
         opsHygieneMocks.runOpsHygiene.mockClear();

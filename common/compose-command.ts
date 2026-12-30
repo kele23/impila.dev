@@ -16,6 +16,8 @@ export interface ComposeEnvFiles {
  * @param command Compose verb, e.g. "up" or "ps".
  * @param extraOptions Options for the verb, e.g. [ "-d", "--build" ].
  * @param env Which env files must be passed explicitly.
+ * @param composeFiles Explicit compose files (main, user override, generated
+ * logging override). Empty leaves compose's default file discovery untouched.
  * @returns Full argv after the docker binary.
  */
 export function getComposeCommandArgs(
@@ -25,15 +27,22 @@ export function getComposeCommandArgs(
         globalEnv: false,
         stackEnv: false,
     },
+    composeFiles: string[] = [],
 ): string[] {
-    const options = ["compose", command, ...extraOptions];
+    const options = ["compose"];
+
+    for (const file of composeFiles) {
+        options.push("-f", file);
+    }
 
     if (env.globalEnv) {
+        options.push("--env-file", "../global.env");
         if (env.stackEnv) {
-            options.splice(1, 0, "--env-file", "./.env");
+            options.push("--env-file", "./.env");
         }
-        options.splice(1, 0, "--env-file", "../global.env");
     }
+
+    options.push(command, ...extraOptions);
 
     return options;
 }

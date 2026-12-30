@@ -82,6 +82,7 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
             minFreePercent: 20,
             intervalHours: 12,
         },
+        logRotation: { enabled: true, maxSize: "20m", maxFiles: 5 },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 45 },
         selfUpdate: { enabled: true, autoApply: true, preBackup: false, checkIntervalMinutes: 180 },
         placement: {
@@ -123,6 +124,7 @@ function inputWithoutSecret() {
         },
         policies: full.policies,
         hygiene: full.hygiene,
+        logRotation: full.logRotation,
         updates: full.updates,
         selfUpdate: full.selfUpdate,
         placement: full.placement,
@@ -166,6 +168,7 @@ describe("ops config", () => {
                 minFreePercent: 15,
                 intervalHours: 24,
             },
+            logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
             updates: { checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 },
             selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
             placement: {
@@ -235,6 +238,7 @@ describe("ops config", () => {
                 alerts: { cooldownMinutes: -5 },
                 policies: { "bad name": { mode: "off" }, demo: { mode: "bogus", preBackup: true, rollback: true, heal: false } },
                 hygiene: { minFreePercent: 200 },
+                logRotation: { enabled: "yes", maxSize: "giant", maxFiles: 0 },
                 updates: { checkIntervalMinutes: 0, verifyDelaySeconds: -1, healCooldownMinutes: "x" },
                 selfUpdate: { enabled: "yes", autoApply: 1, checkIntervalMinutes: 0 },
                 placement: { maxStacks: 2_000_000, maxRunningStacks: 2_000_000 },
@@ -246,6 +250,7 @@ describe("ops config", () => {
         expect(config.policies["bad name"]).toBeUndefined();
         expect(config.policies.demo).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
         expect(config.hygiene.minFreePercent).toBe(15);
+        expect(config.logRotation).toEqual({ enabled: false, maxSize: "10m", maxFiles: 3 });
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 });
         expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 });
         expect(config.placement.maxStacks).toBe(50);
@@ -265,6 +270,7 @@ describe("ops config", () => {
         expect(saved.alerts.thresholds).toEqual(input.alerts.thresholds);
         expect(saved.policies).toEqual(input.policies);
         expect(saved.hygiene).toEqual(input.hygiene);
+        expect(saved.logRotation).toEqual(input.logRotation);
         expect(saved.updates).toEqual(input.updates);
         expect(saved.selfUpdate).toEqual(input.selfUpdate);
         expect(saved.placement).toEqual(input.placement);
@@ -586,6 +592,16 @@ describe("ops config", () => {
             { input: { hygiene: { intervalHours: 0 } }, error: /greater than 0/ },
             { input: { hygiene: { pruneBuildCache: "no" } }, error: /must be a boolean/ },
             { input: { hygiene: { unknown: true } }, error: /Unknown hygiene field/ },
+            { input: { logRotation: "bad" }, error: /logRotation must be an object/ },
+            { input: { logRotation: { enabled: "yes" } }, error: /logRotation\.enabled must be a boolean/ },
+            { input: { logRotation: { maxSize: 10 } }, error: /logRotation\.maxSize must be a string/ },
+            { input: { logRotation: { maxSize: "10" } }, error: /Docker size from 1m to 100g/ },
+            { input: { logRotation: { maxSize: "999k" } }, error: /Docker size from 1m to 100g/ },
+            { input: { logRotation: { maxSize: "101g" } }, error: /Docker size from 1m to 100g/ },
+            { input: { logRotation: { maxFiles: 0 } }, error: /at least 1/ },
+            { input: { logRotation: { maxFiles: 51 } }, error: /at most 50/ },
+            { input: { logRotation: { maxFiles: 1.5 } }, error: /must be an integer/ },
+            { input: { logRotation: { extra: true } }, error: /Unknown logRotation field/ },
             { input: { updates: { checkIntervalMinutes: 0 } }, error: /greater than 0/ },
             { input: { updates: { verifyDelaySeconds: -1 } }, error: /at least 0/ },
             { input: { updates: { healCooldownMinutes: "5" } }, error: /must be a number/ },

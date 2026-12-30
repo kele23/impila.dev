@@ -14,6 +14,7 @@ import {
     OPS_TASK_TIMEOUT_MS,
     defaultStackOpsPolicy,
     getOpsConfig,
+    getOpsLogRotationStatus,
     getOpsInventory,
     getSelfUpdateStatus,
     listAlertEvents,
@@ -21,6 +22,7 @@ import {
     normalizeInventory,
     normalizeInventoryNode,
     normalizeOpsResult,
+    normalizeOpsLogRotationStatus,
     opsConfigToInput,
     runOpsTask,
     runSelfUpdate,
@@ -67,6 +69,7 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
             minFreePercent: 15,
             intervalHours: 24,
         },
+        logRotation: { enabled: false, maxSize: "10m", maxFiles: 3 },
         updates: {
             checkIntervalMinutes: 60,
             verifyDelaySeconds: 30,
@@ -189,6 +192,11 @@ describe("ops RPC wrappers", () => {
         await runOpsTask({ task: "prune" }, "node-b");
         expect(agentAck).toHaveBeenLastCalledWith("node-b", "runOpsTask", { task: "prune" });
 
+        const logRotation = { enabled: true, maxSize: "10m", maxFiles: 3, checkedAt: "2026-01-01T00:00:00.000Z", stacks: [] };
+        agentAck.mockResolvedValueOnce({ ok: true, status: logRotation });
+        await getOpsLogRotationStatus("node-b");
+        expect(agentAck).toHaveBeenLastCalledWith("node-b", "getOpsLogRotationStatus");
+
         const status = { supported: true, updateAvailable: false };
         agentAck.mockResolvedValueOnce({ ok: true, status });
         await getSelfUpdateStatus("node-b");
@@ -261,6 +269,8 @@ describe("ops RPC wrappers", () => {
         expect("passwordSet" in input.alerts.email).toBe(false);
         expect(input.policies).toEqual(config.policies);
         expect(input.hygiene).toEqual(config.hygiene);
+        expect(input.logRotation).toEqual(config.logRotation);
+        expect(input.logRotation).not.toBe(config.logRotation);
         expect(input.updates).toEqual(config.updates);
         expect(input.selfUpdate).toEqual(config.selfUpdate);
         expect(input.selfUpdate.preBackup).toBe(true);
@@ -269,9 +279,11 @@ describe("ops RPC wrappers", () => {
         input.policies.demo.mode = "off";
         input.alerts.thresholds.staleBackupHours = 1;
         input.placement.enabled = true;
+        input.logRotation.enabled = true;
         expect(config.policies.demo.mode).toBe("update");
         expect(config.alerts.thresholds.staleBackupHours).toBe(24);
         expect(config.placement.enabled).toBe(false);
+        expect(config.logRotation.enabled).toBe(false);
     });
 
     it("accepts an explicit empty secret for clearing the stored secret", () => {
@@ -364,6 +376,79 @@ describe("ops RPC wrappers", () => {
 
         emitTopAck.mockResolvedValueOnce({ ok: true });
         await expect(runOpsTask({ task: "update-check" })).resolves.toEqual({ ok: true, task: "update-check", run: null });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, task: "log-rotation", run: opsRun({ kind: "log-rotation" }) });
+        await expect(runOpsTask({ task: "log-rotation" })).resolves.toEqual({
+            ok: true,
+            task: "log-rotation",
+            run: opsRun({ kind: "log-rotation" }),
+        });
+        expect(emitTopAck).toHaveBeenLastCalledWith("runOpsTask", { task: "log-rotation" });
+    });
+
+    it("normalizes log rotation status reports and falls back on malformed payloads", async () => {
+        const status = {
+            enabled: true,
+            maxSize: "10m",
+            maxFiles: 3,
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            stacks: [
+                {
+                    stackName: "demo",
+                    status: "pending",
+                    running: true,
+                    services: 2,
+                    overriddenServices: ["web", "db"],
+                    unsupportedServices: [{ service: "log", driver: "syslog" }],
+                    containers: [
+                        {
+                            name: "demo-web-1",
+                            service: "web",
+                            driver: "json-file",
+                            maxSize: "1m",
+                            maxFiles: "1",
+                            running: true,
+                            supported: true,
+                            compliant: false,
+                        },
+                    ],
+                    message: null,
+                },
+            ],
+        };
+        emitTopAck.mockResolvedValueOnce({ ok: true, status });
+        await expect(getOpsLogRotationStatus()).resolves.toEqual({ ok: true, status });
+        expect(emitTopAck).toHaveBeenLastCalledWith("getOpsLogRotationStatus");
+
+        expect(normalizeOpsLogRotationStatus(null)).toBeNull();
+        expect(normalizeOpsLogRotationStatus({})).toBeNull();
+        expect(
+            normalizeOpsLogRotationStatus({ enabled: true, stacks: [{ stackName: "demo", status: "bogus" }, { status: "pending" }] }),
+        ).toEqual({
+            enabled: true,
+            maxSize: "10m",
+            maxFiles: 3,
+            checkedAt: "",
+            stacks: [
+                {
+                    stackName: "demo",
+                    status: "error",
+                    running: false,
+                    services: 0,
+                    overriddenServices: [],
+                    unsupportedServices: [],
+                    containers: [],
+                    message: null,
+                },
+            ],
+        });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true });
+        await expect(getOpsLogRotationStatus()).resolves.toEqual({
+            ok: false,
+            msg: "ops.errors.logRotationStatus",
+            msgi18n: true,
+        });
     });
 
     it("loads self-update status and normalizes check/apply actions", async () => {

@@ -845,6 +845,33 @@ Branch `feat/ops-alert-channels`.
 - [x] Verified: `pnpm test` (133 files / 1488 passed, 1 skipped), `pnpm lint`,
       `pnpm check-ts`, `pnpm fmt:check`, `pnpm build`.
 
+## Ops container log rotation (2026-12-30)
+
+Branch `feat/log-rotation`.
+- [x] Opt-in `logRotation` Ops config (`enabled: false`, `maxSize` 1m..100g default 10m,
+      `maxFiles` 1..50 default 3), strict validation and round-trip via WS `getOpsConfig`/
+      `setOpsConfig` and MCP `ops_config_get`/`ops_config_set`; Ops Hygiene tab log rotation
+      card with validation, hints, compliance list and Apply now confirmation.
+- [x] Generated hidden `.impila-log-rotation.yaml` Compose override in managed stack
+      directories; `Stack.getComposeOptions` adds `-f main [-f user override] -f generated`
+      only when the override exists, preserving env files, project name, custom compose
+      filenames, existing user overrides, YAML anchors and byte-identical argv for stacks
+      without rotation. Explicit non-json-file/local drivers and invalid compose are skipped
+      gracefully; unsupported drivers are reported.
+- [x] Generated override excluded from file APIs (hidden/reserved), snapshots and moves;
+      refreshed on config changes, by the 5-minute scheduler sync and lazily before compose
+      commands when the service list changed; removed when disabled or unsupported.
+- [x] Explicit manual apply (`runOpsTask` task `log-rotation`) inspects
+      `HostConfig.LogConfig` and recreates only non-compliant running stacks with
+      `docker compose up -d` under the stack lock; skips active operations/locks, isolates
+      failures, records `log-rotation` ops runs and alerts `log-rotation-failed`.
+      Read-only compliance via `getOpsLogRotationStatus` (WS) and `ops_log_rotation_status`
+      (MCP).
+- [x] Tests: config validation/defaults, override generation (anchors, custom names, user
+      overrides, invalid YAML, unsupported drivers), Compose argv, status/apply decisions,
+      locks/failure isolation, disable cleanup, snapshots/moves/file visibility, WS/MCP/UI
+      helpers and i18n; docs updated (BACKUP, PLAN, SPRINTS, MCP, README).
+
 ## Open follow-ups (as of 2026-12-30)
 
 - [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
@@ -859,7 +886,7 @@ Branch `feat/ops-alert-channels`.
       subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
       pending.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
-- [ ] Ops: automatic placement thresholds, log rotation, auto-sleep.
+- [ ] Ops: automatic placement thresholds and auto-sleep.
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in
       docs/HARDENING.md.
 - [ ] Rebranding: outlined wordmark.

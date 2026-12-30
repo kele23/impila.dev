@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
+import { LOG_ROTATION_OVERRIDE_FILENAME } from "../../common/log-rotation";
 import { runCommand, type CommandResult } from "./commands";
 import * as snapshotStore from "./snapshot-store";
 import { SNAPSHOT_STORE_EVENTS, SnapshotError, validateSnapshotId, type SnapshotManifest, type SnapshotPart } from "./snapshot-types";
@@ -459,6 +460,10 @@ describe("createStackSnapshot", () => {
         await fsAsync.writeFile(path.join(stackDir, "compose.yaml"), composeContent);
         await fsAsync.writeFile(path.join(stackDir, "empty.txt"), "");
         await fsAsync.writeFile(path.join(stackDir, "sub", "deep", "app.conf"), nestedContent);
+        await fsAsync.writeFile(
+            path.join(stackDir, LOG_ROTATION_OVERRIDE_FILENAME),
+            'services:\n  app:\n    logging:\n      options: { max-size: 10m, max-file: "3" }\n',
+        );
         const stack = makeFakeStack("web", stackDir);
         harness.stacks.set("web", stack);
 

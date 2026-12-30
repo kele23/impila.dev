@@ -83,6 +83,12 @@ export interface OpsHygieneConfig {
     intervalHours: number;
 }
 
+export interface OpsLogRotationConfig {
+    enabled: boolean;
+    maxSize: string;
+    maxFiles: number;
+}
+
 export interface OpsUpdateConfig {
     checkIntervalMinutes: number;
     verifyDelaySeconds: number;
@@ -120,6 +126,7 @@ export interface OpsConfig {
     alerts: OpsAlertConfig;
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
+    logRotation: OpsLogRotationConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
@@ -161,6 +168,7 @@ export interface OpsConfigPublic {
     };
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
+    logRotation: OpsLogRotationConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
@@ -206,6 +214,7 @@ export interface OpsConfigInput {
     };
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
+    logRotation: OpsLogRotationConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
     placement: OpsPlacementConfig;
@@ -361,7 +370,7 @@ export interface TestAlertChannelRes extends BaseRes {
     results?: OpsAlertTestResult[];
 }
 
-export type OpsTask = "update-check" | "prune";
+export type OpsTask = "update-check" | "prune" | "log-rotation";
 
 export interface OpsTaskInput {
     task: OpsTask;
@@ -370,6 +379,42 @@ export interface OpsTaskInput {
 export interface OpsRunTaskRes extends BaseRes {
     task?: OpsTask;
     run?: OpsRun | null;
+}
+
+export type OpsLogRotationStackState = "compliant" | "pending" | "unsupported" | "skipped" | "error";
+
+export interface OpsLogRotationContainerStatus {
+    name: string;
+    service: string | null;
+    driver: string;
+    maxSize: string | null;
+    maxFiles: string | null;
+    running: boolean;
+    supported: boolean;
+    compliant: boolean;
+}
+
+export interface OpsLogRotationStackStatus {
+    stackName: string;
+    status: OpsLogRotationStackState;
+    running: boolean;
+    services: number;
+    overriddenServices: string[];
+    unsupportedServices: Array<{ service: string; driver: string }>;
+    containers: OpsLogRotationContainerStatus[];
+    message: string | null;
+}
+
+export interface OpsLogRotationStatus {
+    enabled: boolean;
+    maxSize: string;
+    maxFiles: number;
+    checkedAt: string;
+    stacks: OpsLogRotationStackStatus[];
+}
+
+export interface OpsLogRotationStatusRes extends BaseRes {
+    status?: OpsLogRotationStatus;
 }
 
 export interface OpsListQuery {
@@ -448,6 +493,7 @@ export function opsConfigToInput(config: OpsConfigPublic): OpsConfigInput {
         },
         policies: Object.fromEntries(Object.entries(config.policies).map(([stackName, policy]) => [stackName, { ...policy }] as const)),
         hygiene: { ...config.hygiene },
+        logRotation: { ...config.logRotation },
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
         placement: { ...config.placement },
@@ -551,8 +597,20 @@ export async function runOpsTask(input: OpsTaskInput, endpoint = ""): Promise<Op
     if (!res.ok) {
         return res;
     }
-    const task: OpsTask = res.task === "prune" || res.task === "update-check" ? res.task : input.task;
+    const task: OpsTask = res.task === "prune" || res.task === "update-check" || res.task === "log-rotation" ? res.task : input.task;
     return { ...res, task, run: res.run ?? null };
+}
+
+export async function getOpsLogRotationStatus(endpoint = ""): Promise<OpsLogRotationStatusRes> {
+    const res = await withOpsTimeout(opsAck<OpsLogRotationStatusRes>(endpoint, "getOpsLogRotationStatus"), OPS_TASK_TIMEOUT_MS);
+    if (!res.ok) {
+        return res;
+    }
+    const status = normalizeOpsLogRotationStatus(res.status);
+    if (!status) {
+        return failure<OpsLogRotationStatusRes>("ops.errors.logRotationStatus");
+    }
+    return { ...res, status };
 }
 
 export async function getSelfUpdateStatus(endpoint = ""): Promise<SelfUpdateStatusRes> {
@@ -642,6 +700,81 @@ export function normalizeInventory(raw: unknown): OpsInventoryNode[] {
         }
     }
     return nodes;
+}
+
+const LOG_ROTATION_STATES: ReadonlySet<string> = new Set(["compliant", "pending", "unsupported", "skipped", "error"]);
+
+function normalizeLogRotationContainer(raw: unknown): OpsLogRotationContainerStatus | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+    const record = raw as Record<string, unknown>;
+    return {
+        name: textOr(record.name),
+        service: typeof record.service === "string" && record.service.length > 0 ? record.service : null,
+        driver: textOr(record.driver),
+        maxSize: typeof record.maxSize === "string" ? record.maxSize : null,
+        maxFiles: typeof record.maxFiles === "string" ? record.maxFiles : null,
+        running: record.running === true,
+        supported: record.supported === true,
+        compliant: record.compliant === true,
+    };
+}
+
+function normalizeLogRotationStack(raw: unknown): OpsLogRotationStackStatus | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+    const record = raw as Record<string, unknown>;
+    const stackName = textOr(record.stackName).trim();
+    if (!stackName) {
+        return null;
+    }
+    const stateText = textOr(record.status);
+    const status: OpsLogRotationStackState = LOG_ROTATION_STATES.has(stateText) ? (stateText as OpsLogRotationStackState) : "error";
+    const overriddenServices = Array.isArray(record.overriddenServices)
+        ? record.overriddenServices.filter((entry): entry is string => typeof entry === "string")
+        : [];
+    const unsupportedServices = Array.isArray(record.unsupportedServices)
+        ? record.unsupportedServices
+              .filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === "object" && !Array.isArray(entry))
+              .map((entry) => ({ service: textOr(entry.service), driver: textOr(entry.driver) }))
+              .filter((entry) => entry.service.length > 0)
+        : [];
+    const containers = Array.isArray(record.containers)
+        ? record.containers.map(normalizeLogRotationContainer).filter((entry): entry is OpsLogRotationContainerStatus => entry !== null)
+        : [];
+    return {
+        stackName,
+        status,
+        running: record.running === true,
+        services: Math.max(0, Math.trunc(finiteNumber(record.services))),
+        overriddenServices,
+        unsupportedServices,
+        containers,
+        message: typeof record.message === "string" && record.message.length > 0 ? record.message : null,
+    };
+}
+
+/** Tolerate missing fields and malformed stack entries from older nodes. */
+export function normalizeOpsLogRotationStatus(raw: unknown): OpsLogRotationStatus | null {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+        return null;
+    }
+    const record = raw as Record<string, unknown>;
+    if (typeof record.enabled !== "boolean") {
+        return null;
+    }
+    const stacks = Array.isArray(record.stacks)
+        ? record.stacks.map(normalizeLogRotationStack).filter((entry): entry is OpsLogRotationStackStatus => entry !== null)
+        : [];
+    return {
+        enabled: record.enabled,
+        maxSize: textOr(record.maxSize, "10m") || "10m",
+        maxFiles: Math.max(1, Math.trunc(finiteNumber(record.maxFiles)) || 3),
+        checkedAt: textOr(record.checkedAt),
+        stacks,
+    };
 }
 
 export async function getOpsInventory(): Promise<OpsInventoryRes> {
