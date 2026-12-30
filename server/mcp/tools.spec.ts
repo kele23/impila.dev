@@ -2085,10 +2085,27 @@ describe("gateway MCP tools", () => {
         expect(parseText(deleted)).toMatchObject({ ok: true, route: { kind: "endpoint" }, overview: { routes: [] } });
 
         const settings = await withClient(runtime, principal(["admin"]), (client) =>
-            client.callTool({ name: "gateway_save_settings", arguments: { dnsServers: ["192.168.68.127"], acmeDisableTlsAlpn: true } }),
+            client.callTool({
+                name: "gateway_save_settings",
+                arguments: {
+                    dnsServers: ["192.168.68.127"],
+                    acmeDisableTlsAlpn: true,
+                    hstsEnabled: false,
+                    trustedProxies: ["10.0.0.0/8", "192.168.68.10"],
+                },
+            }),
         );
-        expect(gateway.saveSettings).toHaveBeenCalledWith(expect.objectContaining({ dnsServers: ["192.168.68.127"] }));
+        expect(gateway.saveSettings).toHaveBeenCalledWith(
+            expect.objectContaining({
+                dnsServers: ["192.168.68.127"],
+                hstsEnabled: false,
+                trustedProxies: ["10.0.0.0/8", "192.168.68.10"],
+            }),
+        );
         expect(parseText(settings)).toMatchObject({ ok: true, settings: { enabled: true } });
+        expect(await executeMcpToolForPeer(runtime, "gateway_save_settings", { trustedProxies: ["192.168.68.10"] })).toMatchObject({
+            ok: true,
+        });
         expect(mcpToolScopeForPeer("gateway_save_settings")).toBe("admin");
         expect(await executeMcpToolForPeer(runtime, "gateway_save_settings", { enabled: true })).toMatchObject({ ok: true });
     });

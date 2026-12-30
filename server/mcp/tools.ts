@@ -3,6 +3,7 @@ import * as path from "node:path";
 import { z } from "zod";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult, ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
+import { GATEWAY_MAX_TRUSTED_PROXIES } from "../../common/gateway";
 import { MAX_PORT_REMAP_ENTRIES } from "../../common/ports";
 import { acceptedComposeFileNames } from "../../common/util-common";
 import { isCanonicalRootFile } from "../../common/stack-file-policy";
@@ -1087,7 +1088,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "admin",
         description:
-            "Update node-wide gateway settings (admin): enabled flag, container image, custom ACME directory and trusted root PEM, TLS-ALPN toggle, DNS servers. Omitted fields keep their value; null/empty clears ACME fields. Gateway ports are allocated automatically and are not accepted.",
+            "Update node-wide gateway settings (admin): enabled flag, container image, custom ACME directory and trusted root PEM, TLS-ALPN toggle, DNS servers, HSTS toggle and trusted reverse proxies. Omitted fields keep their value; null/empty clears ACME fields. Gateway ports are allocated automatically and are not accepted.",
         inputSchema: {
             enabled: z.boolean().optional().describe("Enable or disable the managed gateway."),
             image: z.string().min(1).max(256).optional().describe("Gateway container image reference."),
@@ -1109,6 +1110,17 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 .max(8)
                 .optional()
                 .describe("DNS resolver IP addresses configured for the gateway container."),
+            hstsEnabled: z
+                .boolean()
+                .optional()
+                .describe("Emit Strict-Transport-Security (max-age=31536000) on HTTPS hostname routes. Defaults to true."),
+            trustedProxies: z
+                .array(z.string().min(1).max(64))
+                .max(GATEWAY_MAX_TRUSTED_PROXIES)
+                .optional()
+                .describe(
+                    "IP addresses or CIDR ranges of trusted reverse proxies; Caddy trusts forwarded headers only from these ranges. Empty clears the list and trusts no proxy.",
+                ),
         },
         annotations: WRITE,
         run: async (runtime, _principal, args) => {

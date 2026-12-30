@@ -4,10 +4,12 @@ import {
     GATEWAY_DEFAULT_HEALTH_PATH,
     GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
     GATEWAY_DEFAULT_IMAGE,
+    GATEWAY_MAX_TRUSTED_PROXIES,
     GATEWAY_STACK_NAME,
     isGatewayAlgorithm,
     isImpilaGatewayImage,
     normalizeGatewayUpstreams,
+    normalizeGatewayTrustedProxy,
 } from "../../../common/gateway";
 import type {
     GatewayAlgorithm,
@@ -63,11 +65,18 @@ export interface GatewaySettingsFormState {
     acmeDirectory: string;
     acmeTrustedRootPem: string;
     acmeDisableTlsAlpn: boolean;
+    hstsEnabled: boolean;
     dnsServersInput: string;
+    trustedProxiesInput: string;
 }
 
 export interface GatewayDnsParseResult {
     servers: string[];
+    invalid: string[];
+}
+
+export interface GatewayTrustedProxiesParseResult {
+    proxies: string[];
     invalid: string[];
 }
 
@@ -261,6 +270,45 @@ export function parseGatewayDnsServersInput(value: string): GatewayDnsParseResul
     return { servers, invalid };
 }
 
+/** Return true when the value is an IPv4/IPv6 address or CIDR range accepted as a trusted proxy. */
+export function isGatewayTrustedProxy(value: string): boolean {
+    return normalizeGatewayTrustedProxy(value) !== null;
+}
+
+/** Render stored trusted proxies for a newline-separated editing field. */
+export function formatGatewayTrustedProxiesForEdit(proxies: readonly string[] | null | undefined): string {
+    return (proxies ?? [])
+        .map((proxy) => String(proxy).trim())
+        .filter((proxy) => proxy.length > 0)
+        .join("\n");
+}
+
+/** Split newline or comma separated trusted proxy input into valid entries and invalid ones. */
+export function parseGatewayTrustedProxiesInput(value: string): GatewayTrustedProxiesParseResult {
+    const proxies: string[] = [];
+    const invalid: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of String(value ?? "").split(/[\n\r,]+/)) {
+        const entry = raw.trim();
+        if (entry === "") {
+            continue;
+        }
+        const normalized = normalizeGatewayTrustedProxy(entry);
+        if (!normalized) {
+            if (!invalid.includes(entry)) {
+                invalid.push(entry);
+            }
+            continue;
+        }
+        if (seen.has(normalized)) {
+            continue;
+        }
+        seen.add(normalized);
+        proxies.push(normalized);
+    }
+    return { proxies, invalid };
+}
+
 /** An empty ACME directory means "use the public default"; otherwise it must be an HTTPS URL. */
 export function isValidGatewayAcmeDirectoryUrl(value: string): boolean {
     const raw = String(value ?? "").trim();
@@ -291,7 +339,9 @@ export function defaultGatewaySettingsFormState(settings?: GatewaySettings | nul
         acmeDirectory: settings?.acmeDirectory ?? "",
         acmeTrustedRootPem: settings?.acmeTrustedRootPem ?? "",
         acmeDisableTlsAlpn: settings?.acmeDisableTlsAlpn ?? false,
+        hstsEnabled: settings?.hstsEnabled ?? true,
         dnsServersInput: formatGatewayDnsServersForEdit(settings?.dnsServers ?? []),
+        trustedProxiesInput: formatGatewayTrustedProxiesForEdit(settings?.trustedProxies ?? []),
     };
 }
 
@@ -306,6 +356,8 @@ export function buildGatewaySettingsPatch(state: GatewaySettingsFormState): Gate
         acmeTrustedRootPem: acmeTrustedRootPem === "" ? null : acmeTrustedRootPem,
         acmeDisableTlsAlpn: state.acmeDisableTlsAlpn,
         dnsServers: parseGatewayDnsServersInput(state.dnsServersInput).servers,
+        hstsEnabled: state.hstsEnabled,
+        trustedProxies: parseGatewayTrustedProxiesInput(state.trustedProxiesInput).proxies.slice(0, GATEWAY_MAX_TRUSTED_PROXIES),
     };
 }
 

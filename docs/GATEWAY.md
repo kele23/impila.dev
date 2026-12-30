@@ -113,7 +113,7 @@ endpoint (`/mcp` on the Impila port):
   manage access for stack routes; admin for endpoint routes; needs `write` scope).
 - `gateway_delete_route` (`id`, optional `stack`): delete a route (stack manage
   access with `stack`; admin for endpoint routes).
-- `gateway_save_settings`: update enabled/image/ACME/DNS settings (needs `admin`
+- `gateway_save_settings`: update enabled/image/ACME/DNS/HSTS/trusted-proxy settings (needs `admin`
   scope and admin role).
 
 All gateway tools accept the optional `node` argument to target a paired node when
@@ -224,6 +224,14 @@ TLS is configured per route:
   stored certificate and prunes the rendered files. Static is rejected for port-mode
   routes. Updating an existing static route without a new `staticCertificate` keeps
   the stored certificate and revalidates it against the current hostnames.
+- **HSTS.** With `hstsEnabled: true` (the default) every HTTPS hostname route (`acme`
+  or `static`) sends `Strict-Transport-Security: max-age=31536000` before proxying.
+  `includeSubDomains` and `preload` are deliberately not sent: they would require
+  every subdomain to stay HTTPS and are hard to undo. Plain HTTP hostname routes
+  (`none`/`external`), the ACME HTTP-to-HTTPS redirect and dedicated port routes
+  never send HSTS. Browsers cache the policy for `max-age`, so disabling
+  `hstsEnabled` stops new responses from adding the header but does not clear an
+  entry already cached by a browser until it expires.
 - Port-mode routes accept only `none` and `external`. Existing stored rows keep
   their stored TLS mode; only new/updated routes without an explicit `tlsMode` use
   the defaults above (hostname to `acme`, port to `none`).
@@ -331,8 +339,9 @@ TLS is configured per route:
   cert mounts) as before. The bearer token is only as protected as the read-only
   `caddy.json` mount and the data directory permissions. `rw_test_*` keys stay
   forbidden. DNS-01 provider modules are not included (HTTP-01 / TLS-ALPN or static
-  certificates only), DNS records are not managed by Impila, and HSTS /
-  trusted-proxy configuration is not emitted yet.
+  certificates only), and DNS records are not managed by Impila. HSTS is emitted by
+  default on HTTPS hostname routes and `trusted_proxies` is emitted only when
+  `trustedProxies` is non-empty (see Gateway settings and TLS).
 
 ## Limits in v1
 
@@ -375,7 +384,9 @@ The managed gateway uses the `gateway` setting (type `gateway`):
     "acmeDirectory": null,
     "acmeTrustedRootPem": null,
     "acmeDisableTlsAlpn": false,
-    "dnsServers": []
+    "dnsServers": [],
+    "hstsEnabled": true,
+    "trustedProxies": []
 }
 ```
 
@@ -390,6 +401,18 @@ left untouched; new saves are rejected. Settings are edited from the Gateway pag
 the ACME directory or an upstream uses a name resolved by a local DNS server). The
 ACME trusted root PEM is public certificate material; the ACME account private key
 stays in the gateway's data directory.
+
+`hstsEnabled` (default `true`) controls the `Strict-Transport-Security` header on
+HTTPS hostname routes described in the TLS section. `trustedProxies` accepts up to
+32 IPv4/IPv6 addresses or CIDR ranges, validated and deduplicated; invalid entries
+are rejected by the settings API. When non-empty it is emitted as Caddy's
+server-level `trusted_proxies` (`http.ip_sources.static`) on every HTTP server, so
+Caddy trusts forwarded headers only from those ranges; when empty the option is
+omitted and Caddy ignores client-supplied `X-Forwarded-*` headers, using the direct
+connection address. Only list proxies that really sit in front of the gateway:
+trusting a range lets clients in it spoof `X-Forwarded-For`, `X-Forwarded-Proto` and
+`X-Forwarded-Host` as seen by upstream applications. `client_ip_headers` is left at
+Caddy's default (`X-Forwarded-For`).
 
 ## Troubleshooting
 
