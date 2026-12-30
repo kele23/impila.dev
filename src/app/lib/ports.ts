@@ -248,6 +248,9 @@ export function normalizePortInventoryEntry(raw: unknown): PortInventoryEntry | 
     if (typeof record.observed === "boolean") {
         entry.observed = record.observed;
     }
+    if (record.hostListener === true) {
+        entry.hostListener = true;
+    }
     return entry;
 }
 
@@ -721,12 +724,13 @@ export interface PortInventoryServiceGroup {
 export interface PortInventoryStackGroup {
     stackName: string;
     running: boolean;
+    hostListener?: boolean;
     services: PortInventoryServiceGroup[];
 }
 
 /** Group entries by stack and service for the Ops Ports view, sorted by name. */
 export function groupInventoryByStack(entries: readonly PortInventoryEntry[]): PortInventoryStackGroup[] {
-    const stacks = new Map<string, { running: boolean; services: Map<string, PortInventoryEntry[]> }>();
+    const stacks = new Map<string, { running: boolean; hostListener: boolean; services: Map<string, PortInventoryEntry[]> }>();
     if (Array.isArray(entries)) {
         for (const entry of entries) {
             if (!entry) {
@@ -734,10 +738,11 @@ export function groupInventoryByStack(entries: readonly PortInventoryEntry[]): P
             }
             let stack = stacks.get(entry.stackName);
             if (!stack) {
-                stack = { running: false, services: new Map() };
+                stack = { running: false, hostListener: false, services: new Map() };
                 stacks.set(entry.stackName, stack);
             }
             stack.running = stack.running || entry.running === true;
+            stack.hostListener = stack.hostListener || entry.hostListener === true;
             let service = stack.services.get(entry.service);
             if (!service) {
                 service = [];
@@ -751,6 +756,7 @@ export function groupInventoryByStack(entries: readonly PortInventoryEntry[]): P
         .map(([stackName, stack]) => ({
             stackName,
             running: stack.running,
+            ...(stack.hostListener ? { hostListener: true } : {}),
             services: [...stack.services.entries()]
                 .sort(([left], [right]) => left.localeCompare(right))
                 .map(([service, list]) => ({ service, entries: list })),

@@ -491,7 +491,7 @@ describe("GatewayService", () => {
             [{ ...ROUTE_DEFAULTS, service: "nope" }, /not found in stack/],
             [{ ...ROUTE_DEFAULTS, stack: GATEWAY_STACK_NAME }, /managed gateway stack cannot be balanced/],
             [{ ...ROUTE_DEFAULTS, stack: "missing" }, /Stack not found/],
-            [{ ...ROUTE_DEFAULTS, tlsMode: "acme" }, /ports 80 and 443/],
+            [{ ...ROUTE_DEFAULTS, tlsMode: "acme" }, /port 80 \(HTTP-01\) or port 443 with TLS-ALPN/],
             [{ ...ROUTE_DEFAULTS, tlsMode: "static" }, /staticCertificate is required/],
             [{ ...ROUTE_DEFAULTS, ingressMode: "port", hostnames: [], tlsMode: "acme" }, /Port ingress supports only/],
             [{ ...ROUTE_DEFAULTS, healthPath: "health" }, /healthPath/],
@@ -519,6 +519,25 @@ describe("GatewayService", () => {
             h.service.saveRoute({ ...ROUTE_DEFAULTS, service: "api", targetPort: 4000, hostnames: ["taken.example.com"] }),
         ).rejects.toThrow(/already used by other\/proxy/);
         expect(h.repo.list()).toHaveLength(1);
+    });
+
+    it("avoids non-Docker host listeners when allocating gateway ports", async () => {
+        const hostListener = (port: number): PortInventoryEntry => ({
+            ...portEntry("host", port, "listener"),
+            declared: false,
+            observed: true,
+            hostListener: true,
+        });
+        const h = createHarness({ inventory: snapshot({ entries: [hostListener(80), hostListener(443)] }) });
+        h.state.discovery.set("web", webDiscovery());
+        const route = await h.service.saveRoute({ ...ROUTE_DEFAULTS, tlsMode: "none" });
+        expect(route.id).toBeTruthy();
+        const settings = await getGatewaySettings(h.settingsFake as unknown as SettingsService);
+        expect(settings.httpPort).toBe(8000);
+        expect(settings.httpsPort).toBe(8001);
+        expect(settings.portPool.slice(0, 2)).toEqual([8002, 8003]);
+        expect(settings.dataUdpPort).toBe(8010);
+        expect(settings.dataWsPort).toBe(8011);
     });
 
     it("skips host-occupied pool ports when allocating port routes automatically", async () => {

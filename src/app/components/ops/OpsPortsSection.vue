@@ -104,7 +104,7 @@
                                 <div class="ports-stack-title">
                                     <Icon name="layers" :size="13" class="ports-stack-icon" />
                                     <h4 :id="'ops-ports-stack-' + nodeIndex + '-' + stackIndex" class="ports-stack-name mono">
-                                        {{ stack.stackName }}
+                                        {{ stack.hostListener ? t("ops.ports.hostListeners") : stack.stackName }}
                                     </h4>
                                 </div>
                                 <BaseBadge :tone="stack.running ? 'ok' : 'neutral'" dot>
@@ -112,7 +112,9 @@
                                 </BaseBadge>
                             </header>
                             <div v-for="service in stack.services" :key="service.service" class="ports-service" data-cy="ops-ports-service">
-                                <div class="ports-service-name mono">{{ service.service }}</div>
+                                <div class="ports-service-name mono">
+                                    {{ service.rows.some((row) => row.entry.hostListener) ? t("ops.ports.hostListener") : service.service }}
+                                </div>
                                 <ul class="ports-bindings">
                                     <li
                                         v-for="row in service.rows"
@@ -125,7 +127,10 @@
                                         <span class="ports-address mono">
                                             {{ formatHostIpLabel(row.entry.hostIp) }}:{{ row.entry.hostPort }}
                                         </span>
-                                        <BaseBadge v-if="row.entry.declared === false" tone="accent" :title="t('ops.ports.liveHint')">
+                                        <BaseBadge v-if="row.entry.hostListener" tone="accent" :title="t('ops.ports.hostHint')">
+                                            {{ t("ops.ports.hostBadge") }}
+                                        </BaseBadge>
+                                        <BaseBadge v-else-if="row.entry.declared === false" tone="accent" :title="t('ops.ports.liveHint')">
                                             {{ t("ops.ports.liveBadge") }}
                                         </BaseBadge>
                                         <BaseBadge
@@ -292,6 +297,7 @@ interface ServiceGroup {
 interface StackGroup {
     stackName: string;
     running: boolean;
+    hostListener?: boolean;
     services: ServiceGroup[];
 }
 
@@ -327,6 +333,7 @@ function buildNodeView(node: OpsPortsNode, allNodes: readonly OpsPortsNode[]): N
     const groups = groupInventoryByStack(entries).map((group) => ({
         stackName: group.stackName,
         running: group.running,
+        hostListener: group.hostListener,
         services: group.services.map((service) => ({
             service: service.service,
             rows: service.entries.map((entry) => ({

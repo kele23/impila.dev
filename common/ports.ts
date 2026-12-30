@@ -33,6 +33,8 @@ export interface PortInventoryEntry extends PortBinding {
     declared?: boolean;
     /** True when a running container currently binds this host port (live discovery). */
     observed?: boolean;
+    /** True when the listener belongs to a host process rather than a managed stack. */
+    hostListener?: boolean;
 }
 
 export interface PortInventoryWarning {

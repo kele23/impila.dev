@@ -212,7 +212,7 @@ export interface CaddyAcmeIssuer {
     module: "acme";
     ca?: string;
     trusted_roots_pem_files?: string[];
-    challenges?: { "tls-alpn"?: { disabled?: boolean } };
+    challenges?: Partial<Record<"http-01" | "tls-alpn" | "dns-01", { disabled?: boolean }>>;
 }
 
 export const GATEWAY_ADMIN_LISTEN = "localhost:2019";
@@ -336,16 +336,20 @@ function redirectRoute(hostnames: string[]): CaddyRoute {
     });
 }
 
-function acmeIssuer(acme: GatewayConfigAcme | undefined): CaddyAcmeIssuer {
-    if (!acme?.directory) {
-        return { module: "acme" };
-    }
-    const issuer: CaddyAcmeIssuer = { module: "acme", ca: acme.directory };
-    if (acme.trustedRootFile) {
+function acmeIssuer(acme: GatewayConfigAcme | undefined, challenges: { disableHttp01: boolean; disableTlsAlpn: boolean }): CaddyAcmeIssuer {
+    const issuer: CaddyAcmeIssuer = acme?.directory ? { module: "acme", ca: acme.directory } : { module: "acme" };
+    if (acme?.trustedRootFile) {
         issuer.trusted_roots_pem_files = [acme.trustedRootFile];
     }
-    if (acme.disableTlsAlpn) {
-        issuer.challenges = { "tls-alpn": { disabled: true } };
+    const disabled: Partial<Record<"http-01" | "tls-alpn", { disabled?: boolean }>> = {};
+    if (challenges.disableHttp01) {
+        disabled["http-01"] = { disabled: true };
+    }
+    if (challenges.disableTlsAlpn) {
+        disabled["tls-alpn"] = { disabled: true };
+    }
+    if (Object.keys(disabled).length > 0) {
+        issuer.challenges = disabled;
     }
     return issuer;
 }
@@ -516,10 +520,6 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         throw new Error(`Unknown gateway ingress mode: ${String(route.ingressMode)}`);
     }
 
-    if (acmeRoutes.length > 0 && (httpPort !== 80 || httpsPort !== 443)) {
-        throw new Error("Managed ACME requires the gateway to listen on ports 80 and 443");
-    }
-
     const entryRoutes = enabled
         .filter((item) => item.entry !== undefined)
         .map((item) => ({ item, route: item.route }))
@@ -597,9 +597,26 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
 
     const tlsConfig: CaddyTlsConfig = {};
     if (acmeRoutes.length > 0) {
+        // HTTP-01 validation always reaches port 80; TLS-ALPN-01 reaches port 443.
+        // Each challenge can only be advertised when the matching listener is bound.
+        const httpChallenge = httpPort === 80;
+        const tlsAlpnChallenge = httpsPort === 443 && input.acme?.disableTlsAlpn !== true;
+        if (!httpChallenge && !tlsAlpnChallenge) {
+            throw new Error("Managed ACME requires the gateway to listen on port 80 (HTTP-01) or port 443 with TLS-ALPN enabled");
+        }
         const subjects = sortHostnames(acmeRoutes.flatMap((item) => item.route.hostnames));
         tlsConfig.automation = {
-            policies: [{ subjects, issuers: [acmeIssuer(input.acme)] }],
+            policies: [
+                {
+                    subjects,
+                    issuers: [
+                        acmeIssuer(input.acme, {
+                            disableHttp01: !httpChallenge,
+                            disableTlsAlpn: !tlsAlpnChallenge,
+                        }),
+                    ],
+                },
+            ],
         };
     }
     if (staticRoutes.length > 0) {

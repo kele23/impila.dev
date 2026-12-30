@@ -342,7 +342,42 @@ describe("renderGatewayConfig", () => {
                 httpsPort: 8443,
                 routes: [item({ tlsMode: "acme" })],
             }),
-        ).toThrow(/ports 80 and 443/);
+        ).toThrow(/port 80 \(HTTP-01\) or port 443 with TLS-ALPN/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 8080,
+                httpsPort: 443,
+                routes: [item({ tlsMode: "acme" })],
+                acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: true },
+            }),
+        ).toThrow(/port 80 \(HTTP-01\) or port 443 with TLS-ALPN/);
+    });
+
+    it("advertises only the ACME challenges whose listener port is bound", () => {
+        const tlsAlpnOnly = renderGatewayConfig({
+            httpPort: 8080,
+            httpsPort: 443,
+            routes: [item({ tlsMode: "acme" })],
+            acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: false },
+        });
+        expect(tlsAlpnOnly.apps.tls?.automation?.policies[0].issuers).toEqual([
+            {
+                module: "acme",
+                ca: "https://ca.internal/acme",
+                challenges: { "http-01": { disabled: true } },
+            },
+        ]);
+        expect(tlsAlpnOnly.apps.http.servers["https-443"]).toBeDefined();
+
+        const httpOnly = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 8443,
+            routes: [item({ tlsMode: "acme" })],
+        });
+        expect(httpOnly.apps.tls?.automation?.policies[0].issuers).toEqual([
+            { module: "acme", challenges: { "tls-alpn": { disabled: true } } },
+        ]);
+        expect(httpOnly.apps.http.servers["https-8443"]).toBeDefined();
     });
 
     it("is deterministic regardless of route input order", () => {

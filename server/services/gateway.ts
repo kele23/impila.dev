@@ -1302,8 +1302,12 @@ export class GatewayService {
                 }
             }
             hostnames = normalized.hostnames;
-            if (tlsRaw === "acme" && (plannedSettings.httpPort !== 80 || plannedSettings.httpsPort !== 443)) {
-                throw new ValidationError("Managed ACME requires the gateway to listen on ports 80 and 443");
+            const httpChallengeAvailable = plannedSettings.httpPort === 80;
+            const tlsAlpnAvailable = plannedSettings.httpsPort === 443 && !plannedSettings.acmeDisableTlsAlpn;
+            if (tlsRaw === "acme" && !httpChallengeAvailable && !tlsAlpnAvailable) {
+                throw new ValidationError(
+                    "Managed ACME requires the gateway to listen on port 80 (HTTP-01) or port 443 with TLS-ALPN enabled",
+                );
             }
         }
 

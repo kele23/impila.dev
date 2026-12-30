@@ -192,17 +192,23 @@ TLS is configured per route:
 - `external`: TLS is terminated by an existing proxy/load balancer that forwards
   plain HTTP to Impila; use this when 80/443 are already owned by that proxy.
 - `acme` (default for hostname routes): Caddy obtains and renews certificates through
-  ACME (HTTP-01 by default; TLS-ALPN-01 unless disabled) using Caddy's automatic
-  HTTPS on the HTTPS listener. This requires the gateway to listen on host ports 80
-  and 443. With the custom Impila gateway image, the ACME certificate store is the
-  replicated shared store below, so certmagic's distributed solver issues one
-  certificate per hostname set for the whole mesh: any entry node can issue and any
-  entry node answers HTTP-01/TLS-ALPN challenges from the shared store. By default
-  Caddy uses the public ACME directory; set `acmeDirectory` and
+  ACME using Caddy's automatic HTTPS on the HTTPS listener. HTTP-01 needs the gateway
+  to listen on host port 80; TLS-ALPN-01 needs host port 443 and TLS-ALPN enabled
+  (`acmeDisableTlsAlpn: true` turns it off for HTTP-01-only CAs). Impila emits only
+  the challenge types whose listener port is bound, so a gateway listening on 8080
+  and 443 can still issue with TLS-ALPN-01, and one listening on 80 and 8443 can
+  still issue with HTTP-01; at least one of those two combinations is required for
+  an ACME route. With the custom Impila gateway image, the ACME certificate store is
+  the replicated shared store below, so certmagic's distributed solver issues one
+  certificate per hostname set for the whole mesh: any entry node that the hostname
+  resolves to and that is reachable on the active challenge port can issue, and
+  every entry node serves the certificate from the shared store. By default Caddy
+  uses the public ACME directory; set `acmeDirectory` and
   `acmeTrustedRootPem` (and optionally disable TLS-ALPN) to use a private CA such as
   step-ca. The trusted root PEM is written to `caddy/acme-root.pem` in the gateway
   stack and mounted read-only into the container. Each hostname must resolve to the
-  entry nodes and ports 80/443 must reach the gateway containers.
+  entry nodes and the challenge port (80 for HTTP-01, 443 for TLS-ALPN-01) must
+  reach the gateway containers.
 - `static` (hostname routes only): bring your own certificate. Pass
   `staticCertificate: { certificatePem, privateKeyPem }` when saving the route (WS,
   MCP `gateway_save_route` or `saveGatewayRoute`). Impila validates that both PEMs
@@ -323,7 +329,11 @@ TLS is configured per route:
 - Gateway route hostnames are not yet included in the Ops ingress inventory (the
   gateway stack's published ports are part of the regular port inventory).
 - Route hostnames/ports are checked against Traefik/Caddy labels and the local port
-  inventory, not against arbitrary processes outside Impila's inventory.
+  inventory. The inventory includes listening sockets of host processes that no
+  managed stack owns (scanned through a short-lived `--network host` container with
+  the running Impila image, with a local `/proc/net` fallback): they appear under
+  **Host listeners** in Ops → Ports with a `host` badge and are avoided by the
+  gateway port allocator and conflict checks.
 
 ## Gateway settings
 

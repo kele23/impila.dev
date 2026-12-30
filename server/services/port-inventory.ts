@@ -33,6 +33,7 @@ import { runCommand } from "./commands";
 import { parseDotenv } from "./dotenv";
 import { STACK_NAME_RE } from "./files";
 import { extractIngressFromComposeConfig, extractIngressFromComposeText, isValidIngressHost } from "./port-ingress";
+import { collectHostListeners, HOST_LISTENER_SERVICE, HOST_LISTENER_STACK_NAME, type HostListenerCollectionResult } from "./host-listeners";
 import { collectLivePortObservations, defaultComposeProjectName, type LiveManagedStack, type LivePortObservation } from "./port-live";
 import { peerSupportsPortInventory } from "./peers";
 
@@ -47,6 +48,7 @@ const MAX_PORT_ENTRIES_PER_SERVICE = 4096;
 const INVENTORY_CONCURRENCY = 4;
 const MAX_INGRESS_PER_NODE = 1000;
 const LIVE_DISCOVERY_FAILED_WARNING = "Live container port discovery failed; only declared ports are shown.";
+const HOST_LISTENER_DISCOVERY_FAILED_WARNING = "Host listening port discovery failed; host services may be missing from this inventory.";
 
 /** How long a computed local or peer port inventory stays cached for default reads. */
 export const PORT_INVENTORY_CACHE_TTL_MS = 5_000;
@@ -674,23 +676,65 @@ function dedupeLiveObservations(observations: readonly LivePortObservation[]): L
     return unique;
 }
 
+function appendHostListeners(entries: PortInventoryEntry[], warnings: PortInventoryWarning[], result: HostListenerCollectionResult): void {
+    if (result.failed) {
+        addWarning(warnings, "", HOST_LISTENER_DISCOVERY_FAILED_WARNING);
+    }
+    for (const listener of result.listeners) {
+        const binding = {
+            protocol: listener.protocol,
+            hostIp: listener.hostIp,
+            hostStart: listener.port,
+            hostEnd: listener.port,
+            hostPort: String(listener.port),
+        };
+        // Docker-published ports already appear as stack bindings; keep only listeners
+        // that no running stack or observed container owns.
+        if (entries.some((entry) => (entry.running || entry.observed === true) && bindingsConflict(entry, binding))) {
+            continue;
+        }
+        if (entries.length >= MAX_BINDINGS_PER_NODE) {
+            addWarning(warnings, "", "Host listener inventory truncated at " + MAX_BINDINGS_PER_NODE + " bindings");
+            break;
+        }
+        entries.push({
+            ...binding,
+            stackName: HOST_LISTENER_STACK_NAME,
+            service: HOST_LISTENER_SERVICE,
+            running: true,
+            declared: false,
+            observed: true,
+            hostListener: true,
+        });
+    }
+}
+
 async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventorySnapshot> {
     const identity = localNodeIdentity(runtime);
     const entries: PortInventoryEntry[] = [];
     const warnings: PortInventoryWarning[] = [];
     const ingress: PortIngressEntry[] = [];
     const stacksDir = typeof runtime.config?.stacksDir === "string" ? runtime.config.stacksDir : "";
+    let hostListeners: HostListenerCollectionResult;
+    try {
+        hostListeners = await collectHostListeners();
+    } catch {
+        hostListeners = { listeners: [], failed: true };
+    }
     let stackList: Map<string, unknown>;
     try {
         if (typeof runtime.stackService.getStackList !== "function") {
+            appendHostListeners(entries, warnings, hostListeners);
             return { nodeId: identity.nodeId, entries, warnings, ingress };
         }
         stackList = await runtime.stackService.getStackList();
     } catch (error) {
         log.warn("ports", "Failed to list stacks for the port inventory: " + messageOf(error));
+        appendHostListeners(entries, warnings, hostListeners);
         return { nodeId: identity.nodeId, entries, warnings, ingress };
     }
     if (!(stackList instanceof Map)) {
+        appendHostListeners(entries, warnings, hostListeners);
         return { nodeId: identity.nodeId, entries, warnings, ingress };
     }
     const stacks: Array<{ name: string; stack: StackLike }> = [];
@@ -799,6 +843,7 @@ async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventor
             });
         }
     }
+    appendHostListeners(entries, warnings, hostListeners);
     return { nodeId: identity.nodeId, entries, warnings, ingress };
 }
 
@@ -871,6 +916,9 @@ function sanitizeInventoryEntry(raw: unknown): PortInventoryEntry | null {
     }
     if (raw.observed === true || raw.observed === false) {
         entry.observed = raw.observed;
+    }
+    if (raw.hostListener === true) {
+        entry.hostListener = true;
     }
     return entry;
 }
