@@ -232,7 +232,7 @@ export interface CaddyAcmeIssuer {
     module: "acme";
     ca?: string;
     trusted_roots_pem_files?: string[];
-    challenges?: Partial<Record<"http-01" | "tls-alpn" | "dns-01", { disabled?: boolean }>>;
+    challenges?: Partial<Record<"http" | "tls-alpn" | "dns", { disabled?: boolean }>>;
 }
 
 export const GATEWAY_ADMIN_LISTEN = "localhost:2019";
@@ -368,9 +368,9 @@ function acmeIssuer(acme: GatewayConfigAcme | undefined, challenges: { disableHt
     if (acme?.trustedRootFile) {
         issuer.trusted_roots_pem_files = [acme.trustedRootFile];
     }
-    const disabled: Partial<Record<"http-01" | "tls-alpn", { disabled?: boolean }>> = {};
+    const disabled: Partial<Record<"http" | "tls-alpn", { disabled?: boolean }>> = {};
     if (challenges.disableHttp01) {
-        disabled["http-01"] = { disabled: true };
+        disabled["http"] = { disabled: true };
     }
     if (challenges.disableTlsAlpn) {
         disabled["tls-alpn"] = { disabled: true };

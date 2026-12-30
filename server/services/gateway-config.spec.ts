@@ -442,7 +442,7 @@ describe("renderGatewayConfig", () => {
             {
                 module: "acme",
                 ca: "https://ca.internal/acme",
-                challenges: { "http-01": { disabled: true } },
+                challenges: { http: { disabled: true } },
             },
         ]);
         expect(tlsAlpnOnly.apps.http.servers["https-443"]).toBeDefined();
@@ -488,6 +488,14 @@ describe("renderGatewayConfig", () => {
                 httpsPort: 443,
                 hstsEnabled: false,
                 routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme" })],
+            }),
+        );
+        validateWithCaddy(
+            renderGatewayConfig({
+                httpPort: 8080,
+                httpsPort: 443,
+                routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme" })],
+                acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: false },
             }),
         );
         validateWithCaddy(renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [] }));
