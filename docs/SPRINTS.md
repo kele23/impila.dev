@@ -29,14 +29,14 @@ Steps in `../plans/p2-dockge-completion.md` (untracked). Deferred by owner: P3 f
 - Runtime kill-switch + audit trail + settings panel; E2E 11/11 PASS (`scripts/e2e-console-permissions.ts`).
 - Status: **promoted to production 2026-09-05** — :5001 runs this build; demo instances (:5051, :5052) removed; plan file closed and deleted per policy.
 
-## Sprint 3 — Compose editor assist (P3) — IN PROGRESS
+## Sprint 3 — Compose editor assist (P3) — DONE (optional step 5 open)
 Working steps in `../plans/p3-compose-editor.md` (untracked).
 - [x] Step 1: vendored compose-spec schema (pinned sha256) + pure completion module + CodeMirror bridge + vitest bootstrap — 11/11 specs, build/lint green, commit `a7a3fb2`.
 - [x] Steps 2-3: reference validation (depends_on/volumes/networks) + live inline diagnostics via @codemirror/lint — pure module `compose/diagnostics.ts` + 13 specs (24/24 total), commit `52793ed`; promoted with the P3 diagnostics checkpoint.
 - [x] Step 4: format-on-save (prettier standalone + yaml plugin, lazy chunk) and diff-before-deploy (`@codemirror/merge` unified preview modal, disk copy read via the file API) — `compose/format.ts` + 4 specs (29/29), commits this checkpoint.
 - [ ] Step 5 (optional): richer vitest fixtures — current specs already cover parse/validate/format round-trips.
 
-## Sprint 6 — Stack explorer, VSCode-style file editing (P6) — IN PROGRESS
+## Sprint 6 — Stack explorer, VSCode-style file editing (P6) — DONE
 Working steps in `../plans/p6-vscode-file-editing.md` (untracked).
 - [x] Backend file socket API (list/read/write, stack-scoped, traversal + symlink safe, conflict mtime) — commits `e53de67`, `9650674`; e2e 23 checks green.
 - [x] Explorer page shell: file tree + tabbed editors + Ctrl+S save with conflict warning — this checkpoint.
@@ -62,7 +62,7 @@ monaco-editor 0.52.2 (pinned); LAN-local serving makes the payload free.
 Terminal remains xterm.js (unrelated).
 
 
-## Sprint 4 — UI restyle, page by page (P4) — IN PROGRESS
+## Sprint 4 — UI restyle, page by page (P4) — SUPERSEDED by the frontend rewrite
 
 Progress 2026-09-07: P4 rounds 1-3 + P5 usability (deploy guard, Ctrl+P,
 Ctrl+K, tree keyboard, host resources card, file CRUD in explorer backend
@@ -582,3 +582,229 @@ stacked on `feat/port-inventory` (phase 1, `bdbad4f`). Design: `docs/PORTS.md`.
       proxy configuration management, longer-lived/persistent inventory cache, live
       discovery of ports bound outside impila/compose, variable-remap compatibility with
       old legacy peers that ignore the extra import argument.
+
+
+## Ops workspace redesign (2026-12-29)
+
+Branch `feat/ops-workspace-redesign` (784b863, merged e3b70a1).
+- [x] Ops centered on a persistent machine selector scoping capacity and port inventory
+      to the local node or a paired peer; local-only alerts, policies, hygiene and
+      activity clearly gated.
+- [x] Per-stack Ops tab in the stack workspace: edits the stack update policy and shows
+      published ports, ingress hostnames, conflicts and recent activity; the Ops
+      policies tab becomes a summary linked to the workspaces and keeps the global
+      update check.
+
+## Self-update of the Impila container (2026-12-29)
+
+Branch `feat/self-update` (447dd70, merged b06a997).
+- [x] Opt-in `selfUpdate` config (`enabled`, `autoApply`, `checkIntervalMinutes`) and
+      scheduler cadence; pull the container image, compare image IDs with the running
+      image, and recreate the Impila container through a detached helper container using
+      the Docker Engine API, restoring the previous container if the new one fails to
+      start.
+- [x] Admin WS RPCs `getSelfUpdateStatus`/`runSelfUpdate`, `selfUpdate` push event, Ops
+      Self-update tab and MCP tools `ops_self_update_status`/`ops_self_update_run`;
+      helper script copied into the release image; local builds, digest-pinned images,
+      auto-remove containers and missing socket mounts reported as unsupported.
+- [ ] Follow-ups: webhook alerts on available updates and pre-update backups.
+
+## Remote node Ops (2026-12-29)
+
+Commits c120a73 (feat/remote-node-ops) and 6591db9 (fix/stack-ops-tab).
+- [x] Node-local Ops RPCs (config, alerts, runs, tasks, self-update) exposed as
+      admin-scoped agent events reachable over the peer tunnel; the Ops page loads and
+      edits the selected machine; stack Ops policy and activity follow the stack
+      endpoint and machine selection stays usable when a node's config is unreachable.
+- [x] Stack Ops tab route guard accepts `ops`.
+
+## Backup warning feedback (2026-12-29)
+
+Commits 25cae6d (feat/backup-feedback) and 1f4a59e (fix/backup-readonly-mounts).
+- [x] Show the local backup store path in the backup modal, render snapshot warnings
+      inline, insert a freshly created snapshot immediately; stop flagging bind mounts
+      inside the stack directory as warnings.
+- [x] Read-only bind mounts (`:ro` or `read_only`) and tmpfs mounts are intentionally
+      not backed up and no longer warn; writable external bind mounts, anonymous or
+      external volumes and unknown mount types still warn.
+
+## AI discoverability assets (2026-12-29)
+
+Branch `feat/ai-discoverability` (e72a194, merged 90cf176).
+- [x] Site: `/compare/` (impila vs Dockge vs Portainer CE) and `/faq/` with FAQPage and
+      BreadcrumbList JSON-LD generated from visible content, expanded
+      SoftwareApplication JSON-LD, `/llms.txt`, explicit AI crawler allowance in
+      robots.txt, sitemap entries and an alternate Markdown link.
+- [x] Repo: README comparison table and home lab FAQ, root `llms.txt`,
+      `docs/AI-DISCOVERABILITY.md` maintainer playbook, home lab/Docker Compose/MCP
+      keywords; site tests for the public discovery files.
+
+## Managed gateway v1 (2026-12-29)
+
+Commits 53dd400 (local gateway), 1f98231 (MCP routes), 7fd34a3 (endpoint routes,
+custom ACME, admin page); docs in `docs/GATEWAY.md`.
+- [x] Persist gateway routes (migration v10) with shared DTOs and settings; generate,
+      validate and reload Caddy JSON for hostname and dedicated-port ingress; manage and
+      protect the `impila-gateway` stack with Docker event reconciliation.
+- [x] Gateway WS RPCs, peer scopes/capability and Stack detail Balancing UI.
+- [x] Node-wide endpoint routes with explicit `host:port` upstreams and a
+      `healthChecks` toggle; custom ACME directories, trusted root PEM, TLS-ALPN control
+      and gateway DNS resolvers; Gateway admin page and WS/MCP admin tools; stop the
+      managed gateway when disabled and restart it on re-enable.
+- [x] MCP tools `gateway_status`, `gateway_save_route` and `gateway_delete_route` with
+      stack view/manage access enforcement and node-aware relay.
+- [x] Verified: `pnpm test` (102 files / 1028 tests then 103 files / 1064 tests), lint
+      0 warnings, `fmt:check`, `check-ts`, `build`; ACME HTTP-01 issuance verified with
+      Caddy 2.11.9 against local Pebble. Docker acceptance not run on this host (no
+      Docker daemon).
+
+## Gateway phase 2a — peer data plane (2026-12-29)
+
+Branch `feat/gateway-data` (b94f728, merged 7b3ba95).
+- [x] `gateway/` Go module: Caddy app `impila`, `admin.api.impila` status endpoint and
+      `impila_peer` reverse_proxy transport.
+- [x] QUIC (`impila-data/1`) with mutual TLS credentials and WS+TLS+smux fallback,
+      connection manager, stream ACL/limits; node-signed gateway credentials;
+      `gateway-data-v1`/`data-ws-v1` capabilities and peer descriptors (migration v11).
+- [x] Allocate and publish `dataUdpPort`/`dataWsPort`; default to the custom gateway
+      image; render entry-route config and internal loopback listeners; poll
+      `/impila/status` into gateway status/overview.
+- [x] Go CI job and gateway image workflow; docs updated.
+- [x] Verified: `pnpm test` (103 files / 1087 tests), lint 0 warnings, `fmt:check`,
+      `check-ts`, `build`; gofmt, `go vet`, `go test ./...` in `gateway/` and Caddy
+      binary built; cross-language credentials validate with `caddy validate`.
+
+## Gateway phase 2b — route announcements and symmetric entry (2026-12-29)
+
+Branch `feat/gateway-multinode` (0f3248c, merged 1675913).
+- [x] Announce enabled hostname stack routes over the peer tunnel
+      (`gatewayAnnounceRoutes`, read scope) with capability/descriptor gating and
+      conflict checks.
+- [x] Derive per-node entry routes from compatible announcements: weighted round-robin
+      by healthy target count, peer ACLs, all-down 503, image guard.
+- [x] Join flow (`joinRouteId`) adopting route id/ingress for a local stack route,
+      validation and MCP/WS plumbing; participants, remoteRoutes, warnings and
+      data-plane status in overview with GatewayPage/StackGatewayTab join modal.
+- [x] Gateway image built natively and cross-compiled to TARGETARCH.
+- [x] Verified: `pnpm test` (105 files / 1121 tests), lint 0 warnings, `fmt:check`,
+      `check-ts`, `build`; Go tests green.
+
+## Site guides and Markdown for Agents (2026-12-29)
+
+Branch `feat/site-guides` (b0269e4, merged 3115e74).
+- [x] `/guides/` hub and five guides: home DNS with AdGuard Home and Caddy, MCP access
+      to Compose stacks, multiple Docker hosts, rootless Docker and stack backups.
+- [x] Visible homepage FAQ with FAQPage JSON-LD, generated `llms-full.txt` and
+      `<lastmod>` entries in the sitemap.
+- [x] Serve prebuilt Markdown for HTML pages on `Accept: text/markdown` with
+      `Vary: Accept`; API and non-HTML assets unchanged.
+- [x] Removed AI attribution lines and harness branding from site, repo docs and PR
+      bodies, with guards; README, root `llms.txt` and AI discoverability playbook
+      updated.
+- [x] Verified: site check 0 errors, site test 50 passed, site build 11 pages / 10
+      Markdown files.
+
+## Gateway phase 2c — shared certificate store and TLS (2026-12-29)
+
+Branch `feat/gateway-tls` (f13e8f1, merged a932104).
+- [x] Replicated `cert_store`/`cert_lock` tables (migration v12), eager replication,
+      read-through and anti-entropy over the peer tunnel, lease locks.
+- [x] Authenticated internal HTTP API exposing the local certificate store with
+      per-route hostname ACL; `impila_certstore` Caddy storage module (certmagic
+      Storage/Locker/LeaseRenewer) with disk cache fallback and Pebble contract tests.
+- [x] Render shared storage config, host-gateway compose host, disable storage
+      check/cleanup flags and shared ACME gating on certstore capability; static TLS
+      uploads (validated cert/key, rendered files, load_files), default
+      hostname→acme/port→none, certificate inventory in overview and UI.
+- [x] Reconnect fixes: connections recover after a peer restart (invalidate on failed
+      round-trip, newest same-dialer wins, IPv4 QUIC bind) and announcements are stored
+      before a peer descriptor exists and re-broadcast on descriptor change.
+- [x] Verified: `pnpm test` (108 files / 1174 passed, 1 skipped), lint 0 warnings,
+      `fmt:check`, `check-ts`, `build`; gofmt/vet clean, `go test ./...` (67 tests incl.
+      Pebble issuance and reconnect), Caddy binary built and validated.
+
+## Gateway hardening and follow-ups (2026-12-30)
+
+Commits 25ab57d, 3517869, c85401a, 3424f4a, f48e568, 12e73e1 and 2d87812 (PRs #18–#21
+and fix/gateway-followups).
+- [x] Persist route saves before applying Caddy config (rollback on failure) so the
+      certificate-store ACL sees a new hostname; scale certificate expiry warnings to
+      20% of lifetime (capped at 7 days).
+- [x] Encrypt `cert_store` values at rest with AES-256-GCM and a 0600 key file under the
+      data directory, migrate legacy plaintext rows, skip corrupt rows, fail closed when
+      the key is missing while encrypted rows exist; document key path, backup and
+      residual risks.
+- [x] Include host listeners in the port inventory (scan via a short-lived host-network
+      container, `/proc/net` fallback), merge non-stack listeners into UI/conflict checks
+      and gateway port allocation; allow managed ACME when port 80 or 443 with TLS-ALPN
+      is available and emit only matching challenge types.
+- [x] Emit HSTS on HTTPS hostname routes (`hstsEnabled`) and add `trustedProxies`
+      validation/rendering as Caddy `trusted_proxies` (IPv4/IPv6/CIDR, max 32), wired
+      through settings, MCP, UI, docs and tests.
+- [x] Fix Caddy ACME issuer challenge key to `http`; run WebSocket fallback dialing with
+      its own background budget so short request deadlines do not cancel the fallback.
+- [x] Verified: `pnpm test` (108 files / 1174 passed, 1 skipped), lint 0 warnings,
+      `fmt:check`, `check-ts`, `build`; inline host-listener fixtures.
+- [ ] Follow-up: gateway route hostnames in the Ops ingress inventory; see remaining
+      limits in `docs/GATEWAY.md`.
+
+## Gateway publications and cluster UX (2026-12-30)
+
+Commits 9e24ec3, d670da5, 29c933a and 4ca0bb9 (PRs #22–#24).
+- [x] Publication roles on gateway routes: `local` (public, balanced locally),
+      `backend` (serves only paired entry gateways, no public listener/TLS) and `entry`
+      (exposes a remote backend without a local stack); roles immutable, peer
+      announcements role-aware, entry mirrors backend settings and accepts only enabled
+      updates; backend routes excluded from public Caddy servers/ACME policies.
+- [x] Gateway page aggregates all nodes and shows entry→route→backend flows, manages all
+      routes and offers a service-first publish wizard creating backend + entry routes;
+      the stack tab becomes a read-only Published summary; managed stacks show a
+      read-only notice; custom upstreams replace endpoint routes in the UI; MCP
+      schemas/docs, GATEWAY.md and migrations updated.
+- [x] Preserve the stored backend role on route updates; report unknown health when
+      checks are disabled (hide stale Docker health); refresh the cluster on peer
+      changes and remove the legacy Shared routes card; keep the certificate list
+      scrollable.
+- [x] Verified: `pnpm test` (108 files / 1174 passed, 1 skipped), lint 0 warnings,
+      `fmt:check`, `check-ts`, `build`.
+
+## Site gateway docs, favicon and UI shell (2026-12-30)
+
+Commits d03e073, 09bd2eb, 61e8f27 and b05bb0f.
+- [x] Site: homepage Gateway section, gateway FAQs, nav/footer links, JSON-LD feature
+      list, `llms.txt`/`llms-full.txt` sources, README and AI playbook updates;
+      48/96/144 px favicon PNGs linked explicitly; remove remaining fork wording; move
+      the README compare section below the feature overview; site tests extended (52
+      passed).
+- [x] UI: lateral navigation sidebar moving account menu content out of the top bar,
+      Dashboard/Stacks links, off-canvas drawer below 900px, close on route change,
+      Escape and scrim; remove old user menu and top-bar theme switch.
+- [x] Gateway page split into Overview/Routes/Certificates/Settings tabs backed by
+      `?tab`, grouped settings with a two-column grid, certificate empty state and
+      Gateway breadcrumb; certificate merging moved to a pure helper with tests.
+- [x] Theme picker moved to the top bar; shared page-shell/header/layout tokens on a 4pt
+      scale and standardized buttons, fields, tabs, cards, popovers, modals, dashboard,
+      nodes, ops, gateway, stacks and auth views; gateway cluster headings and
+      certificate facts fixed; tab icons hidden on mobile.
+- [x] Verified: `pnpm check-ts`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm build`;
+      site check/test/build (52 passed).
+
+## Open follow-ups (as of 2026-12-30)
+
+- [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
+      `server/services/rootless-bootstrap.spec.ts`, `snapshot-store.spec.ts` and
+      `users.spec.ts` (EPERM/permission cleanup errors); `ubuntu-latest` and the gateway
+      job pass.
+- [ ] Gateway phase 3: balancer-aware drain/move (retract/zero weight, wait for
+      in-flight requests, health gate on destination) and opt-in placement; sticky
+      sessions, static TLS for backend/entry routes, autoscaling and gateway hostnames
+      in Ops ingress inventory remain open limits.
+- [ ] P2 Dockge-aware completion (terminal Tab suggestions for stacks/services/compose
+      subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
+      pending.
+- [ ] MCP settings tools remain a follow-up.
+- [ ] Ops: Telegram/email channels, automatic placement thresholds, log rotation,
+      auto-sleep; self-update webhook alerts and pre-update backups.
+- [ ] Security: universal admin step-up and per-session denylist; open medium risk in
+      docs/HARDENING.md.
+- [ ] Rebranding: outlined wordmark.
