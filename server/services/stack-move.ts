@@ -2,7 +2,7 @@ import fs from "node:fs";
 import * as path from "node:path";
 import { hasActiveConflict, type PortBinding, type PortInventoryEntry, type PortRemapEntry } from "../../common/ports";
 import { STACK_ENV_FILE_NAME, isCanonicalComposeFile, isCanonicalRootFile } from "../../common/stack-file-policy";
-import { isLogRotationOverrideFile } from "../../common/log-rotation";
+import { isGeneratedLogRotationFile } from "../../common/log-rotation";
 import { acceptedComposeFileNames } from "../../common/util-common";
 import { log } from "../log";
 import type { Runtime } from "../runtime";
@@ -225,7 +225,7 @@ async function collectSourceFiles(
         }
         for (const entry of res.entries) {
             const rel = subPath ? subPath + "/" + entry.name : entry.name;
-            if (subPath === "" && !entry.isDirectory && isLogRotationOverrideFile(entry.name)) {
+            if (subPath === "" && !entry.isDirectory && isGeneratedLogRotationFile(entry.name)) {
                 continue;
             }
             if (entry.isDirectory) {
@@ -394,7 +394,7 @@ async function collectSourceWithData(
         }
         for (const entry of res.entries) {
             const rel = subPath ? subPath + "/" + entry.name : entry.name;
-            if (subPath === "" && entry.type === "file" && isLogRotationOverrideFile(entry.name)) {
+            if (subPath === "" && entry.type === "file" && isGeneratedLogRotationFile(entry.name)) {
                 continue;
             }
             entries += 1;

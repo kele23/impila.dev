@@ -10,6 +10,8 @@
 
 /** Hidden generated Compose override; never part of the user's compose source. */
 export const LOG_ROTATION_OVERRIDE_FILENAME = ".impila-log-rotation.yaml";
+/** Prefix of in-flight atomic-write temp files (basename matches this prefix). */
+export const LOG_ROTATION_TEMP_PREFIX = LOG_ROTATION_OVERRIDE_FILENAME + ".impila-tmp-";
 
 export const OPS_LOG_ROTATION_DEFAULT_MAX_SIZE = "10m";
 export const OPS_LOG_ROTATION_DEFAULT_MAX_FILES = 3;
@@ -73,5 +75,15 @@ export function isValidLogRotationMaxFiles(value: unknown): value is number {
 }
 
 export function isLogRotationOverrideFile(name: string): boolean {
-    return name === LOG_ROTATION_OVERRIDE_FILENAME;
+    return name.toLowerCase() === LOG_ROTATION_OVERRIDE_FILENAME;
+}
+
+/** Temporary file left by an interrupted atomic write of the generated override. */
+export function isLogRotationTempFile(name: string): boolean {
+    return name.toLowerCase().startsWith(LOG_ROTATION_TEMP_PREFIX);
+}
+
+/** Generated override or its atomic-write temp file (case-insensitive for Windows/macOS). */
+export function isGeneratedLogRotationFile(name: string): boolean {
+    return isLogRotationOverrideFile(name) || isLogRotationTempFile(name);
 }

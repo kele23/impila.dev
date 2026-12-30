@@ -7,6 +7,8 @@ import { runCommand, type CommandResult } from "./commands";
 import {
     analyzeStackLogRotation,
     detectMainComposeFile,
+    hasComposeFileEnvOverride,
+    removeStackLogRotationOverride,
     writeStackLogRotationOverride,
     type LogRotationBuildResult,
 } from "./log-rotation-override";
@@ -42,6 +44,7 @@ interface OpsStack {
     managedKind?: string | null;
     getOperation?(endpoint: string): unknown;
     getComposeOptions(command: string, ...extraOptions: string[]): string[];
+    getComposeOptionsReadOnly?(command: string, ...extraOptions: string[]): string[];
     deploy?(sink: TerminalSink): Promise<unknown>;
 }
 
@@ -154,7 +157,8 @@ async function listManagedStacks(runtime: Runtime): Promise<StackTarget[]> {
 async function listContainerIdsForInspection(stack: OpsStack): Promise<{ ok: true; ids: string[] } | { ok: false; error: string }> {
     let res: CommandResult;
     try {
-        res = await runCommand("docker", stack.getComposeOptions("ps", "-a", "-q"), {
+        const composePs = stack.getComposeOptionsReadOnly?.("ps", "-a", "-q") ?? stack.getComposeOptions("ps", "-a", "-q");
+        res = await runCommand("docker", composePs, {
             cwd: stack.path,
             timeoutMs: COMMAND_TIMEOUT_MS,
         });
@@ -299,6 +303,20 @@ async function computeStackStatus(stackName: string, stack: OpsStack, settings: 
     if (mainFile === null) {
         return emptyStackStatus(stackName, "error", "Stack has no compose file");
     }
+    if (hasComposeFileEnvOverride(stack.path)) {
+        const analysis = analyzeStackLogRotation(stack.path, mainFile, settings);
+        const build = analysis.build;
+        return {
+            stackName,
+            status: "unsupported",
+            running: stack.status === RUNNING,
+            services: build.ok ? build.services.length : 0,
+            overriddenServices: build.ok ? build.overriddenServices : [],
+            unsupportedServices: build.ok ? build.unsupportedServices : [],
+            containers: [],
+            message: "COMPOSE_FILE is set; skipping the generated log rotation override",
+        };
+    }
     const analysis = analyzeStackLogRotation(stack.path, mainFile, settings);
     const build = analysis.build;
     if (!build.ok) {
@@ -353,10 +371,20 @@ async function computeStackStatus(stackName: string, stack: OpsStack, settings: 
 export async function getOpsLogRotationStatus(runtime: Runtime, now: Date = new Date()): Promise<OpsLogRotationStatus> {
     const config = await getOpsConfig(runtime);
     const settings = config.logRotation;
-    if (!settings.enabled) {
-        return { enabled: false, maxSize: settings.maxSize, maxFiles: settings.maxFiles, checkedAt: now.toISOString(), stacks: [] };
-    }
     const targets = await listManagedStacks(runtime);
+    if (!settings.enabled) {
+        const skipped: OpsLogRotationStackStatus[] = targets.map((target) => ({
+            stackName: target.stackName,
+            status: "skipped",
+            running: target.stack.status === RUNNING,
+            services: 0,
+            overriddenServices: [],
+            unsupportedServices: [],
+            containers: [],
+            message: "Log rotation is disabled",
+        }));
+        return { enabled: false, maxSize: settings.maxSize, maxFiles: settings.maxFiles, checkedAt: now.toISOString(), stacks: skipped };
+    }
     const stacks: OpsLogRotationStackStatus[] = [];
     for (const target of targets) {
         try {
@@ -408,6 +436,21 @@ async function applyStack(runtime: Runtime, target: StackTarget, settings: LogRo
         return await withStackLocks([stackName], async () => {
             if (typeof stack.getOperation === "function" && stack.getOperation("")) {
                 return skippedResult(stackName, running, "Compose operation in progress");
+            }
+            if (hasComposeFileEnvOverride(stack.path)) {
+                removeStackLogRotationOverride(stack.path);
+                return {
+                    stackName,
+                    status: "success",
+                    action: "unsupported",
+                    running,
+                    recreated: false,
+                    services: 0,
+                    overriddenServices: [],
+                    unsupportedServices: [],
+                    error: null,
+                    message: "COMPOSE_FILE is set; skipping the generated log rotation override",
+                };
             }
             const mainFile = detectMainComposeFile(stack.path);
             if (mainFile === null) {
@@ -508,6 +551,51 @@ async function applyStack(runtime: Runtime, target: StackTarget, settings: LogRo
             return skippedResult(stackName, running, "Stack lock held");
         }
         return failedResult(stackName, running, message);
+    }
+}
+
+export interface StackLogRotationSyncResult {
+    action: "written" | "removed" | "unchanged" | "skipped" | "error";
+    error?: string;
+}
+
+/**
+ * Synchronously (before a restored or imported stack is started) regenerate or
+ * remove the generated log rotation override according to the current Ops
+ * config. Never throws; failures are logged so restore/move still complete.
+ */
+export async function syncStackLogRotationOverride(runtime: Runtime, stackDir: string): Promise<StackLogRotationSyncResult> {
+    try {
+        if (!runtime.settings) {
+            return { action: "skipped" };
+        }
+        const config = await getOpsConfig(runtime);
+        const settings = config.logRotation;
+        if (!settings.enabled) {
+            const removed = removeStackLogRotationOverride(stackDir);
+            return { action: removed ? "removed" : "skipped" };
+        }
+        if (hasComposeFileEnvOverride(stackDir)) {
+            removeStackLogRotationOverride(stackDir);
+            return { action: "skipped", error: "COMPOSE_FILE is set; skipping the generated log rotation override" };
+        }
+        const mainFile = detectMainComposeFile(stackDir);
+        if (mainFile === null) {
+            return { action: "skipped" };
+        }
+        const result = writeStackLogRotationOverride(stackDir, mainFile, settings);
+        if (!result.ok) {
+            log.warn("ops", "Log rotation override skipped for " + stackDir + ": " + (result.error ?? "unknown error"));
+            return { action: "error", error: result.error ?? "unknown error" };
+        }
+        if (result.content === null) {
+            return { action: result.removed ? "removed" : "unchanged" };
+        }
+        return { action: result.changed ? "written" : "unchanged" };
+    } catch (error) {
+        const message = messageOf(error);
+        log.warn("ops", "Log rotation override sync failed for " + stackDir + ": " + message);
+        return { action: "error", error: message };
     }
 }
 

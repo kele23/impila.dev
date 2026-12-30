@@ -118,7 +118,8 @@ export const COMBINED_TERMINAL_ROWS = 20;
 
 export const ERROR_TYPE_VALIDATION = 1;
 
-export const acceptedComposeFileNames = ["compose.yaml", "docker-compose.yaml", "docker-compose.yml", "compose.yml"];
+/** Compose default base-file precedence (compose.yaml, compose.yml, docker-compose.yaml, docker-compose.yml). */
+export const acceptedComposeFileNames = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 
 /**
  * Generate a decimal integer number from a string

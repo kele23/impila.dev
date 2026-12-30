@@ -6,7 +6,7 @@ import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import type { SnapshotSummary } from "./snapshot-types";
 import { MIGRATION_RESTORE_EVENT, MOVE_PROGRESS_EVENT, SnapshotError } from "./snapshot-types";
-import { LOG_ROTATION_OVERRIDE_FILENAME } from "../../common/log-rotation";
+import { LOG_ROTATION_OVERRIDE_FILENAME, LOG_ROTATION_TEMP_PREFIX } from "../../common/log-rotation";
 import { createStackSnapshot, deleteStackSnapshot } from "./snapshots";
 import { runCommand } from "./commands";
 import { MAX_STACK_DATA_BYTES, moveStack, StackMoveError, type MoveStackInput } from "./stack-move";
@@ -206,6 +206,7 @@ describe("moveStack", () => {
                 { name: "compose.yaml", isDirectory: false, size: 32, mtimeMs: 1 },
                 { name: ".env", isDirectory: false, size: 4, mtimeMs: 1 },
                 { name: LOG_ROTATION_OVERRIDE_FILENAME, isDirectory: false, size: 48, mtimeMs: 1 },
+                { name: LOG_ROTATION_TEMP_PREFIX + "123-1", isDirectory: false, size: 12, mtimeMs: 1 },
             ],
             truncated: false,
         });

@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
-import { LOG_ROTATION_OVERRIDE_FILENAME } from "../../common/log-rotation";
+import { LOG_ROTATION_OVERRIDE_FILENAME, LOG_ROTATION_TEMP_PREFIX } from "../../common/log-rotation";
+import { setActiveLogRotationConfig } from "./log-rotation-override";
 import { runCommand, type CommandResult } from "./commands";
 import * as snapshotStore from "./snapshot-store";
 import { SNAPSHOT_STORE_EVENTS, SnapshotError, validateSnapshotId, type SnapshotManifest, type SnapshotPart } from "./snapshot-types";
@@ -138,6 +139,7 @@ function makeHarness(options: { snapshotHelperImage?: string } = {}) {
             getLocalInfo: () => ({ nodeId: "node-a", name: "node-a", url: null, fingerprint: "fp" }),
         },
         packageVersion: "1.2.3",
+        settings: { get: vi.fn(async (_key: string): Promise<unknown> => undefined) },
         stackService: {
             getStack: vi.fn(async (name: string) => {
                 const stack = stacks.get(name);
@@ -359,6 +361,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+    setActiveLogRotationConfig(null);
     vi.restoreAllMocks();
     await fsAsync.rm(root, { recursive: true, force: true });
 });
@@ -464,6 +467,7 @@ describe("createStackSnapshot", () => {
             path.join(stackDir, LOG_ROTATION_OVERRIDE_FILENAME),
             'services:\n  app:\n    logging:\n      options: { max-size: 10m, max-file: "3" }\n',
         );
+        await fsAsync.writeFile(path.join(stackDir, LOG_ROTATION_TEMP_PREFIX + "123-1"), "partial\n");
         const stack = makeFakeStack("web", stackDir);
         harness.stacks.set("web", stack);
 
@@ -963,6 +967,52 @@ describe("restoreStackSnapshot", () => {
         expect(harness.stacks.has("restored")).toBe(false);
         // Source files are untouched.
         expect(await fsAsync.readFile(path.join(sourceDir, "compose.yaml"), "utf8")).toBe(composeContent);
+    });
+
+    it("regenerates the log rotation override after restoring and before optional start", async () => {
+        const harness = makeHarness();
+        const snapshotId = "20260101-120000-abcd";
+        const composeContent = "services:\n  app:\n    image: nginx\n";
+        await writeSnapshotFixture(backupDir, "web", snapshotId, { files: { "compose.yaml": composeContent } });
+        harness.runtime.settings.get.mockImplementation(async (key: string) =>
+            key === "ops" ? { logRotation: { enabled: true, maxSize: "20m", maxFiles: 4 } } : undefined,
+        );
+        const targetDir = path.join(stacksDir, "restored");
+        const targetStack = makeFakeStack("restored", targetDir);
+        let targetLookups = 0;
+        harness.runtime.stackService.getStack.mockImplementation(async (name: string) => {
+            if (name === "restored") {
+                targetLookups += 1;
+                if (targetLookups === 1) {
+                    throw new Error("Stack not found");
+                }
+                return targetStack;
+            }
+            const stack = harness.stacks.get(name);
+            if (!stack) {
+                throw new Error("Stack not found");
+            }
+            return stack;
+        });
+        targetStack.start.mockImplementation(async () => {
+            expect(fs.existsSync(path.join(targetDir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(true);
+            return 0;
+        });
+        installDocker({
+            configs: [{ cwd: targetDir, config: { name: "restored", volumes: {}, services: {} } }],
+        });
+        const result = await restoreStackSnapshot(
+            harness.typed,
+            sink,
+            { userId: 7, endpoint: "" },
+            { stackName: "web", snapshotId, targetStackName: "restored", start: true },
+        );
+        expect(result).toEqual({ stackName: "restored" });
+        expect(targetStack.start).toHaveBeenCalledTimes(1);
+        const override = await fsAsync.readFile(path.join(targetDir, LOG_ROTATION_OVERRIDE_FILENAME), "utf8");
+        expect(override).toContain("max-size: 20m");
+        expect(override).toContain('max-file: "4"');
+        expect(harness.typed.settings.get).toHaveBeenCalledWith("ops");
     });
 
     it("creates declared target volumes with compose labels and extracts the archive", async () => {
@@ -1875,6 +1925,13 @@ describe("restoreSnapshotInPlace", () => {
         await fsAsync.writeFile(path.join(demoDir, "keep.txt"), "keep");
         const stack = makeFakeStack("demo", demoDir);
         harness.stacks.set("demo", stack);
+        harness.runtime.settings.get.mockImplementation(async (key: string) =>
+            key === "ops" ? { logRotation: { enabled: true, maxSize: "30m", maxFiles: 2 } } : undefined,
+        );
+        stack.start.mockImplementation(async () => {
+            expect(fs.existsSync(path.join(demoDir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(true);
+            return 0;
+        });
         const docker = installDocker({
             configs: [{ cwd: demoDir, config: { name: "demo", volumes: { data: {} }, services: {} } }],
             volumes: ["demo_data"],
@@ -1895,6 +1952,9 @@ describe("restoreSnapshotInPlace", () => {
         expect(await fsAsync.readFile(path.join(demoDir, "compose.yaml"), "utf8")).toBe(newCompose);
         expect(await fsAsync.readFile(path.join(demoDir, "config", "app.conf"), "utf8")).toBe("new-config\n");
         expect(await fsAsync.readFile(path.join(demoDir, "keep.txt"), "utf8")).toBe("keep");
+        const override = await fsAsync.readFile(path.join(demoDir, LOG_ROTATION_OVERRIDE_FILENAME), "utf8");
+        expect(override).toContain("max-size: 30m");
+        expect(override).toContain('max-file: "2"');
         expect(docker.createdVolumes).toHaveLength(0);
         expect(docker.volumes.has("demo_data")).toBe(true);
         expect(spawnMock).toHaveBeenCalledTimes(2);

@@ -8,7 +8,7 @@ import {
     isGeneratedStackRootFile,
     isReservedStackRootName,
 } from "../../common/stack-file-policy";
-import { isLogRotationOverrideFile } from "../../common/log-rotation";
+import { isGeneratedLogRotationFile } from "../../common/log-rotation";
 import type { StackService } from "./stacks";
 import { assertStackMutable, assertStackNameNotReserved } from "./managed-stack";
 
@@ -119,7 +119,7 @@ export class FileService {
         const entries: FileEntry[] = [];
         const isRoot = dir === root;
         for (const dirent of dirents.slice(0, MAX_LIST_ENTRIES)) {
-            if (isRoot && isLogRotationOverrideFile(dirent.name)) {
+            if (isRoot && isGeneratedLogRotationFile(dirent.name)) {
                 continue;
             }
             let s = { size: 0, mtimeMs: 0 };
@@ -157,7 +157,7 @@ export class FileService {
         const entries: StackDataEntry[] = [];
         const isRoot = dir === root;
         for (const dirent of dirents.slice(0, MAX_DATA_LIST_ENTRIES)) {
-            if (isRoot && isLogRotationOverrideFile(dirent.name)) {
+            if (isRoot && isGeneratedLogRotationFile(dirent.name)) {
                 continue;
             }
             const entryPath = path.join(dir, dirent.name);
@@ -411,11 +411,11 @@ export class FileService {
         assertStackMutable(root, "modified");
         const from = String(fromRel ?? "");
         const to = String(toRel ?? "");
-        if (from === "" || to === "" || to.endsWith("/") || to.includes("..")) {
-            throw new FileApiError("invalidName", "Missing or invalid file name");
-        }
         if (isGeneratedStackRootFile(from) || isGeneratedStackRootFile(to)) {
             throw new FileApiError("reservedName", "Reserved stack file");
+        }
+        if (from === "" || to === "" || to.endsWith("/") || to.includes("..")) {
+            throw new FileApiError("invalidName", "Missing or invalid file name");
         }
         if (isReservedStackRootName(from) || isReservedStackRootName(to)) {
             throw new FileApiError("reservedName", "Reserved stack file");
@@ -496,6 +496,9 @@ export class FileService {
             }
             if (!rel || rel.endsWith("/") || rel.includes("\0")) {
                 throw new FileApiError("invalidName", "Invalid file path");
+            }
+            if (isGeneratedStackRootFile(rel)) {
+                throw new FileApiError("reservedName", "Reserved stack file");
             }
             const target = resolveInsideStack(root, rel);
             if (target === root) {

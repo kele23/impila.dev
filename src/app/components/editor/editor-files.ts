@@ -2,7 +2,7 @@
 import type { StackDirEntry } from "./editor-types";
 
 /** Mirrors acceptedComposeFileNames in common/util-common.ts (pure, no dayjs import). */
-export const ACCEPTED_COMPOSE_NAMES: readonly string[] = ["compose.yaml", "docker-compose.yaml", "docker-compose.yml", "compose.yml"];
+export const ACCEPTED_COMPOSE_NAMES: readonly string[] = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"];
 
 /** i18n key per machine-readable file API failure code (Discovery §3.4). */
 export const FILE_ERROR_KEYS: Record<string, string> = {

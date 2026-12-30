@@ -2295,7 +2295,7 @@
             "statusTitle": "Stack compliance",
             "statusLoading": "Checking container log configuration…",
             "statusHint": "Check status to see which stacks are compliant or need a container recreate.",
-            "disabledHint": "Enable and save log rotation to inspect stack compliance.",
+            "disabledHint": "Log rotation is disabled. Save it enabled to apply limits; checking status lists stacks as skipped.",
             "statusCounts": "{total} stacks: {compliant} compliant, {pending} pending recreate.",
             "noStacks": "No managed stacks were found on this node.",
             "states": {

@@ -24,7 +24,7 @@ import { getComposeCommandArgs } from "../../common/compose-command";
 import { isCanonicalComposeFile, isCanonicalRootFile, isStackEnvFile } from "../../common/stack-file-policy";
 import { detectOwnComposeProject } from "./self-stack";
 import { assertStackMutable, assertStackNameNotReserved, readManagedStackMarker } from "./managed-stack";
-import { getLogRotationComposeFiles } from "./log-rotation-override";
+import { getActiveLogRotationConfig, getLogRotationComposeFiles } from "./log-rotation-override";
 
 async function fileExists(file: string): Promise<boolean> {
     try {
@@ -313,9 +313,22 @@ export class Stack {
                 globalEnv: fs.existsSync(path.join(this.service.stacksDir, "global.env")),
                 stackEnv: fs.existsSync(path.join(this.path, ".env")),
             },
-            getLogRotationComposeFiles(this.path, this._composeFileName),
+            getLogRotationComposeFiles(this.path, this._composeFileName, getActiveLogRotationConfig()),
         );
         return options;
+    }
+
+    /**
+     * Compose options for read-only inspection paths (for example Ops
+     * compliance status): same env files, never writes, regenerates or deletes
+     * a generated log rotation override and leaves Compose's default file
+     * discovery untouched.
+     */
+    getComposeOptionsReadOnly(command: string, ...extraOptions: string[]) {
+        return getComposeCommandArgs(command, extraOptions, {
+            globalEnv: fs.existsSync(path.join(this.service.stacksDir, "global.env")),
+            stackEnv: fs.existsSync(path.join(this.path, ".env")),
+        });
     }
 
     /**
@@ -324,7 +337,7 @@ export class Stack {
      * compose options (env files + generated logging override) when one does.
      */
     private getServiceComposeOptions(command: string, ...extraOptions: string[]) {
-        if (getLogRotationComposeFiles(this.path, this._composeFileName) === undefined) {
+        if (getLogRotationComposeFiles(this.path, this._composeFileName, getActiveLogRotationConfig()) === undefined) {
             return ["compose", command, ...extraOptions];
         }
         return this.getComposeOptions(command, ...extraOptions);

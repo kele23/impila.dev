@@ -1,6 +1,11 @@
 import { log } from "../log";
 import type { Runtime } from "../runtime";
-import { detectMainComposeFile, removeStackLogRotationOverride, writeStackLogRotationOverride } from "./log-rotation-override";
+import {
+    detectMainComposeFile,
+    hasComposeFileEnvOverride,
+    removeStackLogRotationOverride,
+    writeStackLogRotationOverride,
+} from "./log-rotation-override";
 import type { OpsLogRotationConfig } from "./ops-types";
 
 export interface LogRotationSyncStackResult {
@@ -51,6 +56,13 @@ export async function syncLogRotationOverrides(runtime: Runtime, config: OpsLogR
                 if (removeStackLogRotationOverride(stack.path)) {
                     result.stacks.push({ stackName, action: "removed" });
                 }
+                continue;
+            }
+            if (hasComposeFileEnvOverride(stack.path)) {
+                removeStackLogRotationOverride(stack.path);
+                const error = "COMPOSE_FILE is set; skipping the generated log rotation override";
+                log.warn("ops", "Log rotation override skipped for stack " + stackName + ": " + error);
+                result.stacks.push({ stackName, action: "skipped", error });
                 continue;
             }
             const mainFile = detectMainComposeFile(stack.path);

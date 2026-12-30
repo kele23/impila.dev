@@ -85,7 +85,7 @@
                         variant="secondary"
                         icon="refresh"
                         :loading="checking"
-                        :disabled="busy || checking || !config.logRotation.enabled"
+                        :disabled="busy || checking"
                         data-cy="ops-log-rotation-check"
                         @click="checkStatus"
                     >

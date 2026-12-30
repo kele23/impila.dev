@@ -390,7 +390,7 @@ describe("getOpsLogRotationStatus", () => {
         expect(recordOpsRunMock).not.toHaveBeenCalled();
     });
 
-    it("returns an empty report while disabled", async () => {
+    it("reports managed stacks as skipped while disabled", async () => {
         getOpsConfigMock.mockResolvedValue(makeConfig({ enabled: false }));
         const fake = makeStack({ name: "demo", containers: compliantContainers() });
         const runtime = makeRuntime([fake]);
@@ -399,8 +399,56 @@ describe("getOpsLogRotationStatus", () => {
             maxSize: "10m",
             maxFiles: 3,
             checkedAt: NOW.toISOString(),
-            stacks: [],
+            stacks: [
+                {
+                    stackName: "demo",
+                    status: "skipped",
+                    running: true,
+                    services: 0,
+                    overriddenServices: [],
+                    unsupportedServices: [],
+                    containers: [],
+                    message: "Log rotation is disabled",
+                },
+            ],
         });
+    });
+
+    it("uses read-only compose options while inspecting status", async () => {
+        const fake = makeStack({ name: "demo", containers: compliantContainers() });
+        const mutating = vi.fn(() => {
+            throw new Error("status must not mutate compose options");
+        });
+        const readOnly = vi.fn((command: string, ...extra: string[]) => ["compose", command, ...extra]);
+        (fake.stack as Record<string, unknown>).getComposeOptions = mutating;
+        (fake.stack as Record<string, unknown>).getComposeOptionsReadOnly = readOnly;
+        const runtime = makeRuntime([fake]);
+        const status = await getOpsLogRotationStatus(runtime, NOW);
+        expect(status.stacks[0]?.status).toBe("compliant");
+        expect(readOnly).toHaveBeenCalledWith("ps", "-a", "-q");
+        expect(mutating).not.toHaveBeenCalled();
+    });
+
+    it("skips stacks that set COMPOSE_FILE in status, apply and override sync", async () => {
+        const fake = makeStack({
+            name: "custom",
+            files: { "compose.yaml": "services:\n  web:\n    image: nginx\n", ".env": "COMPOSE_FILE=alt.yaml\n" },
+            containers: staleContainers(),
+        });
+        fs.writeFileSync(path.join(fake.dir, LOG_ROTATION_OVERRIDE_FILENAME), "stale\n", "utf8");
+        const runtime = makeRuntime([fake]);
+        const status = await getOpsLogRotationStatus(runtime, NOW);
+        expect(status.stacks[0]).toMatchObject({ status: "unsupported" });
+        expect(status.stacks[0]?.message).toMatch(/COMPOSE_FILE/);
+        const run = await runOpsLogRotation(runtime, NOW, { manual: true });
+        expect(run?.status).toBe("success");
+        expect(fake.deploy).not.toHaveBeenCalled();
+        const detail = JSON.parse(recordOpsRunMock.mock.calls[0]?.[1].detail ?? "{}");
+        expect(detail.stacks[0]).toMatchObject({ action: "unsupported" });
+        expect(fs.existsSync(path.join(fake.dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
+        const sync = await syncLogRotationOverrides(runtime, { enabled: true, maxSize: "10m", maxFiles: 3 });
+        expect(sync.stacks[0]).toMatchObject({ action: "skipped" });
+        expect(fs.existsSync(path.join(fake.dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
     });
 });
 

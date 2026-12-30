@@ -509,18 +509,27 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   to change them on an existing container. Impila therefore generates a hidden
   `.impila-log-rotation.yaml` Compose override in each local managed stack directory and
   passes it to Compose with `-f <main> [-f <matching user override>] -f .impila-log-rotation.yaml`
-  whenever it exists (preserving project directory/name, env files and the user's own
-  `compose.override.yaml`/`docker-compose.override.yml`). User compose files are never
-  rewritten and stay vanilla Dockge compatible; stacks without an override keep the exact
+  only while rotation is enabled and no `COMPOSE_FILE` is set in the shell, stack `.env` or
+  stacks `global.env` (preserving project directory/name, env files and the user's own
+  `compose.override.yaml`/`docker-compose.override.yml`; base-file detection follows
+  Compose's `compose.yaml` > `compose.yml` > `docker-compose.yaml` > `docker-compose.yml`
+  precedence). Stacks with `COMPOSE_FILE` are skipped and reported as unsupported rather
+  than silently changing their compose file selection. User compose files are never
+  rewritten and stay vanilla Dockge compatible; stacks without rotation keep the exact
   previous argv. Every service gets `logging.options.max-size`/`max-file` and, when no
   driver is set, `logging.driver: json-file`; a service that explicitly selects another
   driver (for example `syslog` or `none`) is skipped and reported as unsupported. Services
   added by an existing user override are included; YAML anchors/merge keys are resolved;
   unparseable main or override YAML removes any stale generated file and is reported
-  (never breaking stack management). The generated file is hidden and reserved in the
-  stack file APIs, excluded from snapshots and stack moves, refreshed on config changes,
-  by the 5-minute scheduler sync and before any Compose command if the compose services
-  changed, and removed when rotation is disabled. Because log limits only apply at
+  (never breaking stack management). The generated file and its atomic-write temp files
+  are hidden and reserved in the stack file APIs (normalized for `./`, backslashes, parent
+  segments and case on case-insensitive filesystems), excluded from snapshots and stack
+  moves, refreshed from the current config on config changes, by the 5-minute scheduler
+  sync and before any Compose command if the compose services changed, and removed when
+  rotation is disabled. Temp files left by an interrupted write are cleaned on the next
+  write/remove/sync. Restored and imported stacks regenerate the override synchronously
+  (respecting the current enabled setting) before they are started, so a move or restore
+  does not wait for the next sync tick. Because log limits only apply at
   container creation, an explicit manual apply (`ops_run_task` task `log-rotation`, Ops
   Hygiene tab "Apply now") inspects `HostConfig.LogConfig` of each managed stack's
   containers and recreates only running stacks with non-compliant supported containers via
@@ -529,8 +538,9 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   background tick ever restarts containers. Each apply records one structured `ops_run` of
   kind `log-rotation` (per-stack actions/errors) and alerts `log-rotation-failed` when any
   stack fails; `getOpsLogRotationStatus`/`ops_log_rotation_status` report per-stack
-  compliance (compliant, pending recreate, unsupported driver, error) without changing
-  state.
+  compliance (compliant, pending recreate, unsupported driver, error; when disabled,
+  stacks are listed as skipped) without writing, deleting or recreating anything, and the
+  apply command uses the current config rather than settings embedded in an old override.
 - **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
   load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
   the admin ops inventory merges the local node with paired peers and marks offline or

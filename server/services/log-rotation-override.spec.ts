@@ -2,14 +2,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { LOG_ROTATION_OVERRIDE_FILENAME } from "../../common/log-rotation";
+import { LOG_ROTATION_OVERRIDE_FILENAME, LOG_ROTATION_TEMP_PREFIX } from "../../common/log-rotation";
 import {
     analyzeStackLogRotation,
     buildLogRotationOverride,
     detectMainComposeFile,
-    extractLogRotationSettingsFromOverride,
     findUserOverrideFile,
     getLogRotationComposeFiles,
+    hasComposeFileEnvOverride,
     removeStackLogRotationOverride,
     writeStackLogRotationOverride,
 } from "./log-rotation-override";
@@ -34,6 +34,7 @@ function makeStack(files: Record<string, string>): string {
 }
 
 const SETTINGS = { maxSize: "10m", maxFiles: 3 };
+const CONFIG = { enabled: true, ...SETTINGS };
 
 describe("buildLogRotationOverride", () => {
     it("adds logging options for every service, sorted and pinned to json-file", () => {
@@ -137,6 +138,22 @@ describe("compose file discovery", () => {
         expect(findUserOverrideFile(dir, "docker-compose.yml")).toBe("docker-compose.override.yml");
         expect(findUserOverrideFile(dir, "compose.yaml")).toBeNull();
     });
+
+    it("matches Compose default base-file precedence when several files exist", () => {
+        const dir = makeStack({
+            "compose.yaml": "services: {}\n",
+            "compose.yml": "services: {}\n",
+            "docker-compose.yaml": "services: {}\n",
+            "docker-compose.yml": "services: {}\n",
+        });
+        expect(detectMainComposeFile(dir)).toBe("compose.yaml");
+        fs.unlinkSync(path.join(dir, "compose.yaml"));
+        expect(detectMainComposeFile(dir)).toBe("compose.yml");
+        fs.unlinkSync(path.join(dir, "compose.yml"));
+        expect(detectMainComposeFile(dir)).toBe("docker-compose.yaml");
+        fs.unlinkSync(path.join(dir, "docker-compose.yaml"));
+        expect(detectMainComposeFile(dir)).toBe("docker-compose.yml");
+    });
 });
 
 describe("stack override files", () => {
@@ -153,18 +170,18 @@ describe("stack override files", () => {
         const second = writeStackLogRotationOverride(dir, "compose.yaml", SETTINGS);
         expect(second).toMatchObject({ ok: true, changed: false });
 
-        expect(getLogRotationComposeFiles(dir, "compose.yaml")).toEqual([
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", CONFIG)).toEqual([
             "compose.yaml",
             "compose.override.yaml",
             LOG_ROTATION_OVERRIDE_FILENAME,
         ]);
 
         fs.writeFileSync(path.join(dir, "compose.yaml"), "services:\n  web:\n    image: nginx\n  db:\n    image: postgres\n");
-        expect(getLogRotationComposeFiles(dir, "compose.yaml")).toBeDefined();
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", CONFIG)).toBeDefined();
         const refreshed = fs.readFileSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME), "utf8");
         expect(refreshed).toContain("db:");
         expect(refreshed).toContain("web:");
-        expect(extractLogRotationSettingsFromOverride(refreshed)).toEqual(SETTINGS);
+        expect(refreshed).toContain("max-size: 10m");
 
         fs.writeFileSync(path.join(dir, "compose.yaml"), "services:\n  web:\n    image: nginx\n    logging:\n      driver: none\n");
         const unsupported = writeStackLogRotationOverride(dir, "compose.yaml", SETTINGS);
@@ -172,19 +189,51 @@ describe("stack override files", () => {
         expect(fs.existsSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
     });
 
-    it("returns undefined without an override and removes stale overrides on invalid compose", () => {
+    it("returns undefined without config or when disabled; regenerates on compose changes", () => {
         const dir = makeStack({ "compose.yaml": "services:\n  web:\n    image: nginx\n" });
-        expect(getLogRotationComposeFiles(dir, "compose.yaml")).toBeUndefined();
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", null)).toBeUndefined();
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", { enabled: false, ...SETTINGS })).toBeUndefined();
+        expect(fs.existsSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
 
-        expect(writeStackLogRotationOverride(dir, "compose.yaml", SETTINGS).changed).toBe(true);
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", CONFIG)).toEqual(["compose.yaml", LOG_ROTATION_OVERRIDE_FILENAME]);
         fs.writeFileSync(path.join(dir, "compose.yaml"), "services: [\n");
-        expect(getLogRotationComposeFiles(dir, "compose.yaml")).toBeUndefined();
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", CONFIG)).toBeUndefined();
         expect(fs.existsSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
 
         fs.writeFileSync(path.join(dir, "compose.yaml"), "services:\n  web:\n    image: nginx\n");
         fs.writeFileSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME), "not: [valid\n");
-        expect(getLogRotationComposeFiles(dir, "compose.yaml")).toBeUndefined();
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", { enabled: true, maxSize: "20m", maxFiles: 2 })).toEqual([
+            "compose.yaml",
+            LOG_ROTATION_OVERRIDE_FILENAME,
+        ]);
+        expect(fs.readFileSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME), "utf8")).toContain("max-size: 20m");
+    });
+
+    it("removes a stale override when disabled or when COMPOSE_FILE is set", () => {
+        const dir = makeStack({ "compose.yaml": "services:\n  web:\n    image: nginx\n", ".env": "COMPOSE_FILE=alt.yaml\n" });
+        fs.writeFileSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME), "stale\n", "utf8");
+        expect(hasComposeFileEnvOverride(dir)).toBe(true);
+        expect(writeStackLogRotationOverride(dir, "compose.yaml", SETTINGS).ok).toBe(false);
         expect(fs.existsSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
+        fs.writeFileSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME), "stale\n", "utf8");
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", CONFIG)).toBeUndefined();
+        expect(fs.existsSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
+
+        fs.unlinkSync(path.join(dir, ".env"));
+        expect(writeStackLogRotationOverride(dir, "compose.yaml", SETTINGS).changed).toBe(true);
+        expect(getLogRotationComposeFiles(dir, "compose.yaml", { enabled: false, ...SETTINGS })).toBeUndefined();
+        expect(fs.existsSync(path.join(dir, LOG_ROTATION_OVERRIDE_FILENAME))).toBe(false);
+    });
+
+    it("cleans up interrupted atomic-write temp files", () => {
+        const dir = makeStack({ "compose.yaml": "services:\n  web:\n    image: nginx\n" });
+        const temp = path.join(dir, LOG_ROTATION_TEMP_PREFIX + "999-1");
+        fs.writeFileSync(temp, "partial", "utf8");
+        expect(writeStackLogRotationOverride(dir, "compose.yaml", SETTINGS).changed).toBe(true);
+        expect(fs.existsSync(temp)).toBe(false);
+        fs.writeFileSync(temp, "partial", "utf8");
+        expect(removeStackLogRotationOverride(dir)).toBe(true);
+        expect(fs.existsSync(temp)).toBe(false);
     });
 
     it("exposes analysis results and removes overrides on request", () => {

@@ -24,6 +24,7 @@ import {
     normalizeLogRotationMaxSize,
 } from "../../common/log-rotation";
 import type { AlertChannelService, StoredAlertChannel } from "./alert-channel-store";
+import { setActiveLogRotationConfig } from "./log-rotation-override";
 import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
 import { SNAPSHOT_STACK_NAME_RE } from "./snapshot-types";
 import type {
@@ -535,7 +536,9 @@ export async function getOpsConfig(runtime: Runtime): Promise<OpsConfig> {
         stored = await runtime.settings.get(OPS_SETTING_KEY);
     } catch (error) {
         log.warn("ops", "Failed to read ops settings, using defaults: " + (error instanceof Error ? error.message : String(error)));
-        return defaultOpsConfig();
+        const fallback = defaultOpsConfig();
+        setActiveLogRotationConfig(fallback.logRotation);
+        return fallback;
     }
     let parsed = stored;
     if (typeof parsed === "string") {
@@ -543,10 +546,13 @@ export async function getOpsConfig(runtime: Runtime): Promise<OpsConfig> {
         try {
             parsed = JSON.parse(parsed);
         } catch {
-            return defaultOpsConfig();
+            const fallback = defaultOpsConfig();
+            setActiveLogRotationConfig(fallback.logRotation);
+            return fallback;
         }
     }
     const config = normalizeStoredOpsConfig(parsed);
+    setActiveLogRotationConfig(config.logRotation);
     const legacyWebhookSecret = config.alerts.webhook.secret;
     await loadAlertChannels(runtime, config, legacyWebhookSecret);
     return config;
@@ -1096,6 +1102,7 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
         webhookSecretMatchesStored(channels, next.alerts.webhook.secret);
     const legacyWebhookSecret = webhookSecretEncrypted ? "" : next.alerts.webhook.secret;
     await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(next, legacyWebhookSecret), OPS_SETTING_TYPE);
+    setActiveLogRotationConfig(next.logRotation);
     if (input.logRotation !== undefined) {
         try {
             await syncLogRotationOverrides(runtime, next.logRotation);

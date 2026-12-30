@@ -1,6 +1,8 @@
+import * as path from "node:path";
 import type { Runtime } from "../runtime";
 import { ValidationError } from "../util";
 import { log } from "../log";
+import { syncStackLogRotationOverride } from "./ops-log-rotation";
 import { applyPortRemapToFiles, parsePortRemapTransfer } from "./port-remap";
 import type { TerminalSink } from "./terminals";
 
@@ -71,26 +73,29 @@ export async function importStackFiles(
 ): Promise<void> {
     const targetFiles = applyImportRemap(stackName, files, remap);
     await runtime.fileService.importStack(stackName, targetFiles, actor);
-    if (dirs === undefined) {
-        return;
-    }
-    try {
-        if (!Array.isArray(dirs) || dirs.some((rel) => typeof rel !== "string" || rel.length === 0)) {
-            throw new ValidationError("Stack data directories must be an array of non-empty strings");
-        }
-        for (const rel of dirs) {
-            await runtime.fileService.ensureStackDataDir(stackName, rel);
-        }
-    } catch (error) {
+    if (dirs !== undefined) {
         try {
-            await runtime.fileService.removeStackDir(stackName);
-        } catch (removeError) {
-            log.warn(
-                "stack-move",
-                "Failed to clean up imported stack: " + (removeError instanceof Error ? removeError.message : String(removeError)),
-            );
+            if (!Array.isArray(dirs) || dirs.some((rel) => typeof rel !== "string" || rel.length === 0)) {
+                throw new ValidationError("Stack data directories must be an array of non-empty strings");
+            }
+            for (const rel of dirs) {
+                await runtime.fileService.ensureStackDataDir(stackName, rel);
+            }
+        } catch (error) {
+            try {
+                await runtime.fileService.removeStackDir(stackName);
+            } catch (removeError) {
+                log.warn(
+                    "stack-move",
+                    "Failed to clean up imported stack: " + (removeError instanceof Error ? removeError.message : String(removeError)),
+                );
+            }
+            throw error;
         }
-        throw error;
+    }
+    const stacksDir = (runtime as { config?: { stacksDir?: unknown } }).config?.stacksDir;
+    if (typeof stacksDir === "string" && stacksDir.length > 0) {
+        await syncStackLogRotationOverride(runtime, path.join(stacksDir, stackName));
     }
 }
 

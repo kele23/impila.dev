@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { LOG_ROTATION_OVERRIDE_FILENAME } from "../../common/log-rotation";
+import { LOG_ROTATION_OVERRIDE_FILENAME, LOG_ROTATION_TEMP_PREFIX } from "../../common/log-rotation";
 import { FileService } from "./files";
 import type { StackService } from "./stacks";
 
@@ -22,6 +22,7 @@ function makeFiles() {
     fs.writeFileSync(path.join(stackDir, "compose.yaml"), "services:\n  web:\n    image: nginx\n");
     fs.writeFileSync(path.join(stackDir, "notes.txt"), "hello");
     fs.writeFileSync(path.join(stackDir, LOG_ROTATION_OVERRIDE_FILENAME), "services: {}\n");
+    fs.writeFileSync(path.join(stackDir, LOG_ROTATION_TEMP_PREFIX + "123-1"), "partial\n");
     return { files: new FileService(stacksDir, {} as StackService), stackDir };
 }
 
@@ -48,5 +49,23 @@ describe("generated log rotation override visibility", () => {
         await expectReserved(files.delete("demo", LOG_ROTATION_OVERRIDE_FILENAME, { userId: 1 }));
         await expectReserved(files.readStackDataChunk("demo", LOG_ROTATION_OVERRIDE_FILENAME, 0, 10));
         await expectReserved(files.writeStackDataChunk("demo", LOG_ROTATION_OVERRIDE_FILENAME, 0, new Uint8Array([1])));
+    });
+
+    it("normalizes ./, backslashes, parent segments and case before checking reserved names", async () => {
+        const { files } = makeFiles();
+        const variants = [
+            "./" + LOG_ROTATION_OVERRIDE_FILENAME,
+            "sub/../" + LOG_ROTATION_OVERRIDE_FILENAME,
+            ".\\" + LOG_ROTATION_OVERRIDE_FILENAME,
+            LOG_ROTATION_OVERRIDE_FILENAME.toUpperCase(),
+            "./" + LOG_ROTATION_TEMP_PREFIX + "123-1",
+        ];
+        for (const rel of variants) {
+            await expectReserved(files.read("demo", rel));
+            await expectReserved(files.write("demo", rel, "x", undefined, { userId: 1 }));
+            await expectReserved(files.create("demo", rel, { userId: 1 }));
+            await expectReserved(files.delete("demo", rel, { userId: 1 }));
+            await expectReserved(files.rename("demo", "notes.txt", rel, { userId: 1 }));
+        }
     });
 });
