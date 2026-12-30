@@ -15,6 +15,10 @@ function tempDir(): string {
     return dir;
 }
 
+function shellPath(value: string): string {
+    return process.platform === "win32" ? value.replaceAll("\\", "/") : value;
+}
+
 afterEach(() => {
     for (const dir of tempDirs.splice(0)) {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -23,7 +27,9 @@ afterEach(() => {
 
 describe("rootless bootstrap script", () => {
     it("is executable and passes bash syntax checking", () => {
-        expect(fs.statSync(scriptPath).mode & 0o111).not.toBe(0);
+        if (process.platform !== "win32") {
+            expect(fs.statSync(scriptPath).mode & 0o111).not.toBe(0);
+        }
         const check = spawnSync("bash", ["-n", scriptPath], { encoding: "utf8" });
         expect(check.status).toBe(0);
         expect(check.stderr).toBe("");
@@ -46,12 +52,13 @@ describe("rootless bootstrap script", () => {
         const run = spawnSync("bash", [scriptPath, "--dry-run", "--data-dir", dataDir, "--stacks-dir", stacksDir, "--env-file", envFile], {
             encoding: "utf8",
         });
+        const uid = spawnSync("bash", ["-c", "id -u"], { encoding: "utf8" }).stdout.trim();
 
         expect(run.status).toBe(0);
         expect(run.stderr).toContain("Dry run: no changes will be made.");
-        expect(run.stderr).toContain(`DOCKER_SOCKET=/run/user/${process.getuid?.() ?? ""}/docker.sock`);
-        expect(run.stderr).toContain(`IMPILA_DATA_DIR=${dataDir}`);
-        expect(run.stderr).toContain(`IMPILA_STACKS_DIR=${stacksDir}`);
+        expect(run.stderr).toContain(`DOCKER_SOCKET=/run/user/${uid}/docker.sock`);
+        expect(run.stderr).toContain(`IMPILA_DATA_DIR=${shellPath(dataDir)}`);
+        expect(run.stderr).toContain(`IMPILA_STACKS_DIR=${shellPath(stacksDir)}`);
         expect(run.stderr).toContain("compose.rootless.yaml up -d");
         expect(run.stderr).toContain("export DOCKER_HOST=unix://");
         expect(fs.existsSync(dataDir)).toBe(false);
