@@ -523,13 +523,13 @@ describe("GatewayService", () => {
     });
 
     it("avoids non-Docker host listeners when allocating gateway ports", async () => {
-        const hostListener = (port: number): PortInventoryEntry => ({
+        const entries = [80, 443].map((port) => ({
             ...portEntry("host", port, "listener"),
             declared: false,
             observed: true,
             hostListener: true,
-        });
-        const h = createHarness({ inventory: snapshot({ entries: [hostListener(80), hostListener(443)] }) });
+        }));
+        const h = createHarness({ inventory: snapshot({ entries }) });
         h.state.discovery.set("web", webDiscovery());
         const route = await h.service.saveRoute({ ...ROUTE_DEFAULTS, tlsMode: "none" });
         expect(route.id).toBeTruthy();
