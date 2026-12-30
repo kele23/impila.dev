@@ -499,8 +499,38 @@
             "liveUpdated": "Live updated {seconds}s ago",
             "liveUpdatedNow": "Live updated just now"
         },
+        "managedNotice": {
+            "gateway": "Managed by Impila: compose, files and lifecycle are read-only. Publish and manage routes from the Gateway page.",
+            "other": "Managed by Impila: compose, files and lifecycle are read-only.",
+            "openGateway": "Open Gateway"
+        },
+        "publications": {
+            "title": "Published",
+            "description": "What this stack publishes through the Impila gateway and its current state. Publications are managed from the Gateway page.",
+            "refresh": "Refresh",
+            "manage": "Manage in Gateway",
+            "loading": "Loading publications…",
+            "loadError": "Could not load the stack publications.",
+            "services": "Services",
+            "readOnlyHint": "Read-only view",
+            "noServices": "No services",
+            "noServicesHint": "This stack does not define any services yet.",
+            "containerPorts": "Container ports",
+            "published": "Published",
+            "notPublished": "Not published",
+            "disabled": "Disabled",
+            "error": "Error",
+            "entry": "Entry",
+            "backend": "Backend",
+            "targets": "Targets",
+            "targetsNone": "No targets",
+            "targetsCount": "{count} target(s), {healthy} healthy",
+            "noPublications": "No gateway publication for this service.",
+            "backendOnlyNote": "Backend ready; the service is not exposed on any entry gateway yet.",
+            "healthDisabledNote": "Health checks are disabled for this publication."
+        },
         "balancing": {
-            "tab": "Balancing",
+            "tab": "Published",
             "title": "Load balancing",
             "description": "Route traffic to this stack's services through the Impila managed gateway.",
             "loading": "Loading gateway status…",
@@ -1711,20 +1741,112 @@
                 "error": "Error"
             }
         },
-        "endpoint": {
-            "title": "Endpoint routes",
-            "description": "Route hostnames or dedicated ports to explicit upstream addresses on this node.",
-            "new": "New endpoint",
-            "empty": "No endpoint routes",
-            "emptyHint": "Create an endpoint route to send a hostname or dedicated port to an explicit upstream.",
+        "nodes": {
+            "title": "Gateway nodes",
+            "description": "Managed gateways paired with this node, with their listeners, route count and data-plane connections.",
+            "thisNode": "This node",
+            "running": "Running",
+            "stopped": "Stopped",
+            "notCreated": "Not created yet",
+            "disabled": "Gateway disabled",
+            "offline": "Offline",
+            "unavailable": "Unavailable",
+            "httpPort": "HTTP port",
+            "httpsPort": "HTTPS port",
+            "routes": "Routes",
+            "version": "Version",
+            "dataPlaneUnavailable": "Data plane not available on this gateway image."
+        },
+        "publications": {
+            "title": "Publications",
+            "description": "Who publishes which service, from which entry gateway to which backend node. Manage every route here; compose files are never edited for gateway routing.",
+            "publishService": "Publish service",
+            "addCustomUpstream": "Custom upstream",
+            "customNodeHint": "Custom upstreams are created on the selected node: {node}.",
+            "empty": "No publications",
+            "emptyHint": "Publish a stack service or add a custom upstream to route traffic through the managed gateway.",
+            "custom": "Custom upstream",
+            "entry": "Entry",
+            "route": "Route",
+            "backend": "Backend",
+            "algorithm": "Algorithm",
+            "targets": "Targets",
+            "noTargets": "No targets discovered",
+            "targetsCount": "{healthy}/{count} healthy",
+            "targetsCountPlain": "{count} targets",
+            "upstreamsCount": "{count} upstreams",
+            "enabled": "Enabled",
             "actions": {
-                "toggle": "Enable endpoint route {name}"
+                "toggle": "Toggle publication {name}"
+            },
+            "statePublished": "Published",
+            "stateDisabled": "Disabled",
+            "stateError": "Error",
+            "stateNotApplied": "Not applied",
+            "stateBackendOnly": "Backend only",
+            "disabledNote": "This publication is disabled; it keeps its settings and does not receive traffic.",
+            "backendOnlyNote": "The backend service is ready, but no entry gateway publishes it yet.",
+            "confirm": {
+                "deleteTitle": "Delete publication",
+                "deleteBody": "Delete the publication for {name}? Traffic will stop being routed to it.",
+                "deleteStackBody": "Delete the publication for {name} across {count} node route(s)? The service itself is not removed."
+            },
+            "toasts": {
+                "deleted": "Publication deleted.",
+                "enabled": "Publication enabled.",
+                "disabled": "Publication disabled."
+            },
+            "errors": {
+                "toggle": "Could not update the publication.",
+                "delete": "Could not delete the publication."
+            }
+        },
+        "publish": {
+            "title": "Publish service",
+            "description": "Expose a stack service through a managed gateway. Impila creates and wires the route; the compose file is not changed.",
+            "serviceSection": "Service",
+            "ingressSection": "Publication",
+            "node": "Node hosting the service",
+            "stack": "Stack",
+            "service": "Service",
+            "entryNode": "Entry gateway",
+            "loadingServices": "Loading services…",
+            "noServices": "No publishable services were found on this node.",
+            "detectedPorts": "Detected container ports: {ports}",
+            "remoteHint": "The service stays on {node}; {entry} publishes it. No compose changes are needed.",
+            "localHint": "The service is published directly by {node}.",
+            "advanced": "Advanced options",
+            "action": "Publish",
+            "saved": "Service published.",
+            "phases": {
+                "backend": "Creating backend route…",
+                "wait": "Waiting for the backend announcement…",
+                "entry": "Creating entry route…"
+            },
+            "errors": {
+                "service": "Choose a stack service.",
+                "remoteHostnameOnly": "Remote services can only be published through a hostname.",
+                "loadServices": "Could not load the services of this node.",
+                "save": "Could not create the publication.",
+                "backend": "Could not create the backend route on the service node.",
+                "noAnnouncement": "The entry gateway {entry} did not receive the backend announcement in time.",
+                "entry": "Could not create the entry route on the gateway node."
+            }
+        },
+        "endpoint": {
+            "title": "Custom upstreams",
+            "description": "Route hostnames or dedicated ports to explicit upstream addresses on this node (for services that are not a stack).",
+            "new": "New custom upstream",
+            "empty": "No custom upstreams",
+            "emptyHint": "Create a custom upstream to send a hostname or dedicated port to explicit host:port addresses.",
+            "actions": {
+                "toggle": "Enable custom upstream {name}"
             },
             "fields": {
                 "name": "Name",
-                "nameLockedHint": "The name of an existing endpoint route cannot be changed.",
+                "nameLockedHint": "The name of an existing custom upstream cannot be changed.",
                 "upstreams": "Upstreams",
-                "upstreamsHint": "One address per line as host:port, for example 192.168.68.121:6324.",
+                "upstreamsHint": "One address per line as host:port, for example 192.168.68.129:80.",
                 "healthChecks": "Active health checks",
                 "healthChecksHint": "Send periodic health checks to every upstream.",
                 "listenPortHint": "Choose a port from the gateway port pool."
@@ -1734,25 +1856,25 @@
                 "healthChecks": "Health checks"
             },
             "modal": {
-                "createTitle": "New endpoint route",
-                "editTitle": "Edit endpoint route {name}",
-                "description": "Send traffic from the managed gateway to explicit upstreams on this node."
+                "createTitle": "New custom upstream",
+                "editTitle": "Edit custom upstream {name}",
+                "description": "Send traffic from the managed gateway to explicit upstreams on the selected node."
             },
             "confirm": {
-                "deleteTitle": "Delete endpoint route",
-                "deleteBody": "Delete endpoint route {name}? Traffic will stop being routed to its upstreams."
+                "deleteTitle": "Delete custom upstream",
+                "deleteBody": "Delete custom upstream {name}? Traffic will stop being routed to its upstreams."
             },
             "toasts": {
-                "saved": "Endpoint route saved.",
-                "deleted": "Endpoint route deleted.",
-                "enabled": "Endpoint route enabled.",
-                "disabled": "Endpoint route disabled."
+                "saved": "Custom upstream saved.",
+                "deleted": "Custom upstream deleted.",
+                "enabled": "Custom upstream enabled.",
+                "disabled": "Custom upstream disabled."
             },
             "errors": {
-                "save": "Could not save the endpoint route.",
-                "delete": "Could not delete the endpoint route.",
-                "toggle": "Could not update the endpoint route.",
-                "nameRequired": "Enter a name for the endpoint route.",
+                "save": "Could not save the custom upstream.",
+                "delete": "Could not delete the custom upstream.",
+                "toggle": "Could not update the custom upstream.",
+                "nameRequired": "Enter a name for the custom upstream.",
                 "upstreamsRequired": "Enter at least one upstream address.",
                 "upstreamsInvalid": "Invalid upstream address: {upstream}",
                 "upstreamsTooMany": "At most {max} upstreams are allowed.",
@@ -1761,7 +1883,7 @@
         },
         "settings": {
             "title": "Gateway settings",
-            "description": "TLS, ACME and container settings for the managed gateway on this node.",
+            "description": "TLS, ACME and container settings for the managed gateway on the node selected in the header.",
             "portsHint": "HTTP, HTTPS and the dedicated port pool are allocated automatically and are read-only.",
             "save": "Save settings",
             "saving": "Saving…",

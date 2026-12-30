@@ -85,6 +85,19 @@ export function defaultGatewayTlsMode(ingressMode: GatewayIngressMode): GatewayT
 export const GATEWAY_ROUTE_KINDS = ["stack", "endpoint"] as const;
 export type GatewayRouteKind = (typeof GATEWAY_ROUTE_KINDS)[number];
 
+/**
+ * Role of a stack route row on this node:
+ * - local: a normal publication with local targets, exposed on this gateway.
+ * - entry: exposes a remote service (backend route announced by a peer) on this gateway.
+ * - backend: hosts the service and serves only peer traffic, never the public listener.
+ */
+export const GATEWAY_ROUTE_ROLES = ["local", "entry", "backend"] as const;
+export type GatewayRouteRole = (typeof GATEWAY_ROUTE_ROLES)[number];
+
+export function isGatewayRouteRole(value: unknown): value is GatewayRouteRole {
+    return value === "local" || value === "entry" || value === "backend";
+}
+
 /** Peer-tunnel event used to exchange ephemeral route announcements between paired nodes. */
 export const GATEWAY_ANNOUNCE_EVENT = "gatewayAnnounceRoutes";
 /** Maximum number of route announcements accepted in one snapshot. */
@@ -146,6 +159,8 @@ export interface GatewayRoute {
     id: string;
     enabled: boolean;
     kind: GatewayRouteKind;
+    /** Publication role on this node; defaults to "local" for existing routes. */
+    role: GatewayRouteRole;
     stack: string;
     service: string;
     targetPort: number;
@@ -172,6 +187,8 @@ export interface GatewayRouteInput {
     /** Announced route id to join: adopts the id and ingress from an online peer. */
     joinRouteId?: string;
     kind?: GatewayRouteKind;
+    /** Publication role for new stack routes; cannot be changed later. */
+    role?: GatewayRouteRole;
     stack?: string;
     service?: string;
     /** Endpoint route name; stored as the route service name. */
@@ -228,6 +245,8 @@ export interface GatewayRouteParticipant {
     nodeId: string;
     name: string;
     isLocal: boolean;
+    /** Role of the route row on that node (null when the peer announced nothing). */
+    role: GatewayRouteRole | null;
     online: boolean;
     /** Peer advertises gateway-v1 and gateway-data-v1 (always true for the local node). */
     capability: boolean;
@@ -346,6 +365,8 @@ export interface GatewayDataPlaneStatus {
 export interface GatewayRouteAnnouncement {
     id: string;
     kind: GatewayRouteKind;
+    /** Role of the announcing row; absent on older peers and treated as "local". */
+    role: GatewayRouteRole;
     stack: string;
     service: string;
     targetPort: number;
@@ -785,6 +806,16 @@ export function parseGatewayRouteAnnouncement(value: unknown): GatewayRouteAnnou
         return null;
     }
     const ingressMode: GatewayIngressMode = record.ingressMode;
+    let role: GatewayRouteRole = "local";
+    if (record.role !== undefined) {
+        if (!isGatewayRouteRole(record.role)) {
+            return null;
+        }
+        role = record.role;
+    }
+    if (role !== "local" && ingressMode !== "hostname") {
+        return null;
+    }
     if (!Array.isArray(record.hostnames) || record.hostnames.length > GATEWAY_MAX_HOSTNAMES) {
         return null;
     }
@@ -846,6 +877,7 @@ export function parseGatewayRouteAnnouncement(value: unknown): GatewayRouteAnnou
     return {
         id,
         kind: "stack",
+        role,
         stack,
         service,
         targetPort,

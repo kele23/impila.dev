@@ -293,6 +293,7 @@ const props = defineProps<{
     open: boolean;
     existingRoute: GatewayRoute | null;
     overview: GatewayOverview;
+    endpoint?: string;
 }>();
 
 const emit = defineEmits<{
@@ -568,7 +569,7 @@ async function save(): Promise<void> {
     }
     saving.value = true;
     const input = buildGatewayEndpointRouteInput(form, { id: props.existingRoute?.id ?? null });
-    const res = await saveGatewayEndpointRoute(input);
+    const res = await saveGatewayEndpointRoute(input, props.endpoint ?? "");
     if (!alive) {
         return;
     }

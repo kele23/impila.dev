@@ -1039,6 +1039,7 @@ function announcementFor(routeId: string, overrides: Partial<GatewayRouteAnnounc
     return {
         id: routeId,
         kind: "stack",
+        role: "local",
         stack: "app",
         service: "web",
         targetPort: 3000,
@@ -1365,6 +1366,151 @@ describe("GatewayService announcements and join flow", () => {
         await expect(h.service.saveRoute({ joinRouteId: routeId, stack: "app", service: "web", targetPort: 3000 })).rejects.toThrow(
             /already exists/,
         );
+    });
+
+    it("joins a backend announcement as an entry route without a local stack", async () => {
+        const peerManager = fakePeerManager();
+        const h = createHarness({ peerManager: peerManager.manager });
+        addGatewayPeer(h, "node-peer");
+        const routeId = "remote-service-route";
+        const announcement = announcementFor(
+            routeId,
+            {
+                role: "backend",
+                stack: "remote",
+                service: "web",
+                hostnames: ["dsh.example.com"],
+                tlsMode: "none",
+            },
+            2,
+        );
+        h.service.receivePeerAnnouncements("node-peer", { routes: [announcement], endpoint: "node-peer" });
+
+        const joined = await h.service.saveRoute({
+            joinRouteId: routeId,
+            role: "entry",
+            stack: "remote",
+            service: "web",
+            targetPort: 3000,
+        });
+        expect(joined).toMatchObject({ id: routeId, role: "entry", stack: "remote", service: "web", targetPort: 3000 });
+        expect(h.state.discoverCalls).toEqual([]);
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["http-80"].routes[0].handle[0]).toMatchObject({
+            transport: { protocol: "impila_peer", route: routeId },
+            upstreams: [{ dial: "impila/node-peer:0" }],
+        });
+        const announced = peerManager.broadcasts[peerManager.broadcasts.length - 1].args[0] as GatewayAnnouncementSnapshot;
+        expect(announced.routes).toEqual([
+            expect.objectContaining({ id: routeId, role: "entry", hostnames: ["dsh.example.com"], healthyTargets: 0 }),
+        ]);
+        const overview = await h.service.getOverview();
+        expect(overview.routes.find((route) => route.id === routeId)).toMatchObject({
+            role: "entry",
+            targets: [],
+            error: null,
+        });
+
+        await expect(h.service.saveRoute({ id: routeId, hostnames: ["other.example.com"] })).rejects.toThrow(/mirror/);
+        const disabled = await h.service.saveRoute({ id: routeId, enabled: false });
+        expect(disabled.enabled).toBe(false);
+
+        // Backend edits propagate: entry settings mirror the latest backend announcement.
+        h.service.receivePeerAnnouncements("node-peer", {
+            routes: [{ ...announcement, hostnames: ["new.example.com"] }],
+            endpoint: "node-peer",
+        });
+        await h.service.reconcile();
+        expect(h.repo.findById(routeId)?.hostnames).toBe(JSON.stringify(["new.example.com"]));
+        expect(h.repo.findById(routeId)?.role).toBe("entry");
+        const updatedConfig = JSON.parse(h.runtime.config ?? "{}");
+        expect(updatedConfig.apps.http.servers["http-80"]).toBeUndefined();
+    });
+
+    it("keeps backend routes internal while exposing their targets to entry peers", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        addGatewayPeer(h, "node-peer");
+        const backend = await h.service.saveRoute({
+            stack: "app",
+            service: "web",
+            targetPort: 3000,
+            role: "backend",
+            ingressMode: "hostname",
+            hostnames: ["dsh.example.com"],
+            tlsMode: "none",
+        });
+        const routeId = backend.id;
+        expect(backend.role).toBe("backend");
+        const initial = JSON.parse(h.runtime.config ?? "{}");
+        expect(initial.apps.http.servers["http-80"]).toBeUndefined();
+        const entryAnnouncement = announcementFor(
+            routeId,
+            {
+                role: "entry",
+                stack: "app",
+                service: "web",
+                hostnames: ["dsh.example.com"],
+                tlsMode: "none",
+            },
+            0,
+        );
+        h.service.receivePeerAnnouncements("node-peer", { routes: [entryAnnouncement], endpoint: "node-peer" });
+        await h.service.reconcile();
+        const config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["http-80"]).toBeUndefined();
+        expect(config.apps.http.servers["internal-" + routeId].routes[0].handle[0]).toMatchObject({
+            upstreams: [{ dial: "10.0.0.5:3000" }],
+        });
+        expect(config.apps.impila.routes).toEqual([expect.objectContaining({ id: routeId, peers: ["node-peer"] })]);
+    });
+
+    it("validates publication roles and joined entry inputs", async () => {
+        const h = createHarness();
+        addGatewayPeer(h, "node-peer");
+        await expect(
+            h.service.saveRoute({ stack: "app", service: "web", targetPort: 3000, role: "backend", ingressMode: "port" }),
+        ).rejects.toThrow(/Backend routes require hostname ingress/);
+        await expect(
+            h.service.saveRoute({
+                stack: "app",
+                service: "web",
+                targetPort: 3000,
+                role: "backend",
+                ingressMode: "hostname",
+                hostnames: ["dsh.example.com"],
+                tlsMode: "static",
+                staticCertificate: { certificatePem: "pem", privateKeyPem: "key" },
+            }),
+        ).rejects.toThrow(/Static TLS certificates are not supported for backend routes/);
+        await expect(
+            h.service.saveRoute({ stack: "app", service: "web", targetPort: 3000, role: "entry", hostnames: ["dsh.example.com"] }),
+        ).rejects.toThrow(/Entry routes are created by joining/);
+        const routeId = "remote-route";
+        h.service.receivePeerAnnouncements("node-peer", {
+            routes: [
+                announcementFor(routeId, {
+                    role: "backend",
+                    stack: "remote",
+                    service: "web",
+                    hostnames: ["dsh.example.com"],
+                    tlsMode: "none",
+                }),
+            ],
+            endpoint: "node-peer",
+        });
+        await expect(
+            h.service.saveRoute({ joinRouteId: routeId, role: "entry", stack: "other", service: "web", targetPort: 3000 }),
+        ).rejects.toThrow(/adopt the stack/);
+        await expect(
+            h.service.saveRoute({ joinRouteId: routeId, role: "entry", stack: "remote", service: "other", targetPort: 3000 }),
+        ).rejects.toThrow(/adopt the service/);
+        await expect(
+            h.service.saveRoute({ joinRouteId: routeId, role: "entry", stack: "remote", service: "web", targetPort: 4000 }),
+        ).rejects.toThrow(/adopt the targetPort/);
+        await expect(
+            h.service.saveRoute({ joinRouteId: routeId, role: "local", stack: "remote", service: "web", targetPort: 3000 }),
+        ).rejects.toThrow(/No online peer announces gateway route/);
     });
 
     it("rejects join conflicts: disagreeing peers, port announcements, local hostname clashes", async () => {

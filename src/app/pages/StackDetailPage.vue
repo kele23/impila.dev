@@ -48,6 +48,13 @@
                                     {{ $t("stackTags.edit") }}
                                 </BaseButton>
                             </p>
+                            <p v-if="isManagedStack" class="managed-lock" data-cy="managed-stack-notice">
+                                <Icon name="shield" :size="13" />
+                                <span>{{ managedNotice }}</span>
+                                <RouterLink v-if="isManagedGateway" to="/gateway">
+                                    {{ $t("stacks.managedNotice.openGateway") }}
+                                </RouterLink>
+                            </p>
                         </header>
                         <template v-if="canManage">
                             <div class="m-tabs">
@@ -201,6 +208,13 @@
                                     <span class="sh-op">{{ $t("operationRunning") }}</span>
                                 </template>
                             </div>
+                            <p v-if="isManagedStack" class="managed-lock" data-cy="managed-stack-notice">
+                                <Icon name="shield" :size="13" />
+                                <span>{{ managedNotice }}</span>
+                                <RouterLink v-if="isManagedGateway" to="/gateway">
+                                    {{ $t("stacks.managedNotice.openGateway") }}
+                                </RouterLink>
+                            </p>
                         </div>
                         <div v-if="canOperate && !isManagedStack" class="sh-actions">
                             <BaseButton variant="primary" icon="play" :loading="deploying" :disabled="busy" @click="onDeploy(false)">
@@ -476,6 +490,8 @@ const endpointLabel = computed(() => (endpoint.value ? nodeLabel(endpoint.value)
 const isActive = computed(() => stack.value?.status === RUNNING);
 const canManage = computed(() => stack.value?.isManagedByDockge === true);
 const isManagedStack = computed(() => stack.value?.managedKind != null);
+const isManagedGateway = computed(() => stack.value?.managedKind === "gateway");
+const managedNotice = computed(() => (isManagedGateway.value ? t("stacks.managedNotice.gateway") : t("stacks.managedNotice.other")));
 const isAdmin = computed(() => myAccess.value?.role === "admin");
 const canOperate = computed(() => canManage.value && canManageStack(myAccess.value, stack.value?.tags));
 
@@ -1478,5 +1494,30 @@ onBeforeUnmount(() => {
     .detail-op {
         padding: 10px 14px 0;
     }
+}
+</style>
+
+<style scoped>
+.managed-lock {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin: 8px 0 0;
+    padding: 6px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    background: var(--surface-2, transparent);
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.4;
+}
+.managed-lock a {
+    color: var(--accent);
+    font-weight: 550;
+    text-decoration: none;
+}
+.managed-lock a:hover {
+    text-decoration: underline;
 }
 </style>

@@ -483,4 +483,11 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 13,
+        name: "gateway-route-roles",
+        up(db: DatabaseSync) {
+            db.exec("ALTER TABLE gateway_route ADD COLUMN role TEXT NOT NULL DEFAULT 'local';");
+        },
+    },
 ];

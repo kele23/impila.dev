@@ -11,6 +11,7 @@ import {
     type GatewayRemoteRoute,
     type GatewayRoute,
     type GatewayRouteAnnouncement,
+    type GatewayRouteRole,
     type GatewayWarning,
 } from "../../common/gateway";
 import type { PeerRow } from "../db/repositories";
@@ -76,6 +77,7 @@ export function buildLocalRouteAnnouncement(route: GatewayRoute, healthyTargets:
     return parseGatewayRouteAnnouncement({
         id: route.id,
         kind: route.kind,
+        role: route.role,
         stack: route.stack,
         service: route.service,
         targetPort: route.targetPort,
@@ -267,6 +269,7 @@ export class GatewayAnnouncements {
         if (route.kind !== "stack" || !route.enabled || route.ingressMode !== "hostname") {
             return [];
         }
+        const expectedRole: GatewayRouteRole = route.role === "entry" ? "backend" : route.role === "backend" ? "entry" : "local";
         const matches: { peerNodeId: string; route: GatewayRouteAnnouncement }[] = [];
         for (const peerNodeId of Array.from(this.peerSnapshots.keys()).sort((a, b) => a.localeCompare(b))) {
             if (!this.isPeerEligible(peerNodeId)) {
@@ -280,6 +283,7 @@ export class GatewayAnnouncements {
             if (
                 !announcement ||
                 !announcement.enabled ||
+                announcement.role !== expectedRole ||
                 announcement.ingressMode !== "hostname" ||
                 !gatewayIngressCompatible(route, announcement)
             ) {
@@ -288,6 +292,48 @@ export class GatewayAnnouncements {
             matches.push({ peerNodeId, route: announcement });
         }
         return matches;
+    }
+
+    /**
+     * Latest eligible backend announcement for a local entry route. Entry rows
+     * mirror the backend publication settings; the backend stays the source of
+     * truth and the entry row only keeps its local enabled flag.
+     */
+    entrySourceAnnouncement(route: GatewayRoute): GatewayRouteAnnouncement | undefined {
+        if (route.kind !== "stack" || route.role !== "entry") {
+            return undefined;
+        }
+        const matches: GatewayRouteAnnouncement[] = [];
+        for (const peerNodeId of Array.from(this.peerSnapshots.keys()).sort((a, b) => a.localeCompare(b))) {
+            if (!this.isPeerEligible(peerNodeId)) {
+                continue;
+            }
+            const announcement = this.peerSnapshots.get(peerNodeId)?.routes.find((candidate) => candidate.id === route.id);
+            if (
+                !announcement ||
+                announcement.role !== "backend" ||
+                !announcement.enabled ||
+                announcement.ingressMode !== "hostname" ||
+                announcement.stack !== route.stack ||
+                announcement.service !== route.service
+            ) {
+                continue;
+            }
+            if (routeRequiresCertStore(announcement.tlsMode) && !this.getPeerGatewayStatus(peerNodeId).certstoreCapable) {
+                continue;
+            }
+            matches.push(announcement);
+        }
+        if (matches.length === 0) {
+            return undefined;
+        }
+        const [first, ...rest] = matches;
+        for (const candidate of rest) {
+            if (!gatewayAnnouncementsAgree(first, candidate)) {
+                return undefined;
+            }
+        }
+        return first;
     }
 
     /** True when at least one eligible peer announces the same compatible hostname route. */
@@ -478,14 +524,14 @@ export class GatewayAnnouncements {
      * Resolve the announcement a local route joins by id. Throws a ValidationError
      * when there is no eligible online announcement or the announcements disagree.
      */
-    resolveJoinAnnouncement(joinRouteId: string): GatewayRouteAnnouncement {
+    resolveJoinAnnouncement(joinRouteId: string, peerRole: GatewayRouteRole = "local"): GatewayRouteAnnouncement {
         const candidates: GatewayRouteAnnouncement[] = [];
         for (const peerNodeId of Array.from(this.peerSnapshots.keys()).sort((a, b) => a.localeCompare(b))) {
             if (!this.isPeerEligible(peerNodeId)) {
                 continue;
             }
             const announcement = this.peerSnapshots.get(peerNodeId)?.routes.find((route) => route.id === joinRouteId);
-            if (!announcement || !announcement.enabled) {
+            if (!announcement || !announcement.enabled || announcement.role !== peerRole) {
                 continue;
             }
             if (routeRequiresCertStore(announcement.tlsMode) && !this.getPeerGatewayStatus(peerNodeId).certstoreCapable) {
@@ -494,7 +540,7 @@ export class GatewayAnnouncements {
             candidates.push(announcement);
         }
         if (candidates.length === 0) {
-            throw new ValidationError(`No online peer announces gateway route ${joinRouteId}`);
+            throw new ValidationError(`No online peer announces gateway route ${joinRouteId} as ${peerRole}`);
         }
         const [first, ...rest] = candidates;
         for (const candidate of rest) {

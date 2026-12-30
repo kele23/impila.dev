@@ -181,6 +181,7 @@ describe("gateway shared helpers", () => {
         };
         expect(parseGatewayRouteAnnouncement(announcement)).toEqual({
             ...announcement,
+            role: "local",
             hostnames: ["app.example.com"],
         });
         expect(parseGatewayRouteAnnouncement({ ...announcement, kind: "endpoint" })).toBeNull();
@@ -210,9 +211,15 @@ describe("gateway shared helpers", () => {
         expect(parseGatewayRouteAnnouncement({ ...announcement, ingressMode: "port", hostnames: [], listenPort: null })).toBeNull();
 
         expect(parseGatewayAnnouncementSnapshot({ routes: [announcement], endpoint: "node-b" })).toEqual({
-            routes: [{ ...announcement, hostnames: ["app.example.com"] }],
+            routes: [{ ...announcement, role: "local", hostnames: ["app.example.com"] }],
             endpoint: "node-b",
         });
+        expect(parseGatewayRouteAnnouncement({ ...announcement, role: "backend" })).toMatchObject({ role: "backend" });
+        expect(parseGatewayRouteAnnouncement({ ...announcement, role: "entry" })).toMatchObject({ role: "entry" });
+        expect(parseGatewayRouteAnnouncement({ ...announcement, role: "invalid" })).toBeNull();
+        expect(
+            parseGatewayRouteAnnouncement({ ...announcement, role: "backend", ingressMode: "port", hostnames: [], listenPort: 8000 }),
+        ).toBeNull();
         expect(parseGatewayAnnouncementSnapshot({ routes: [] })).toEqual({ routes: [] });
         expect(parseGatewayAnnouncementSnapshot({ routes: [announcement, announcement] })).toBeNull();
         expect(parseGatewayAnnouncementSnapshot({ routes: [announcement], endpoint: "x".repeat(81) })).toBeNull();
@@ -240,6 +247,7 @@ describe("gateway shared helpers", () => {
         const base = {
             id: "route-1",
             kind: "stack" as const,
+            role: "local" as const,
             stack: "app",
             service: "web",
             targetPort: 3000,

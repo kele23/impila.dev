@@ -23,6 +23,7 @@ import {
     isSafeGatewayStaticRouteId,
     isGatewayAlgorithm,
     isGatewayPort,
+    isGatewayRouteRole,
     isGatewayTlsMode,
     normalizeGatewayHealthPath,
     normalizeGatewayHostnames,
@@ -37,6 +38,7 @@ import {
     type GatewayRoute,
     type GatewayRouteAnnouncement,
     type GatewayRouteKind,
+    type GatewayRouteRole,
     type GatewayRouteParticipant,
     type GatewayRouteStatus,
     type GatewayServicePorts,
@@ -294,10 +296,12 @@ export function gatewayRouteFromRow(row: GatewayRouteRow): GatewayRoute {
     const algorithm: GatewayAlgorithm = isGatewayAlgorithm(row.algorithm) ? row.algorithm : GATEWAY_DEFAULT_ALGORITHM;
     const tlsMode: GatewayTlsMode = isGatewayTlsMode(row.tls_mode) ? row.tls_mode : "none";
     const kind: GatewayRouteKind = row.kind === "endpoint" ? "endpoint" : "stack";
+    const role: GatewayRouteRole = isGatewayRouteRole(row.role) ? row.role : "local";
     return {
         id: row.id,
         enabled: row.enabled === 1,
         kind,
+        role,
         stack: row.stack,
         service: row.service,
         targetPort: row.target_port,
@@ -565,6 +569,7 @@ export class GatewayService {
                 nodeId: local.nodeId,
                 name: local.name,
                 isLocal: true,
+                role: route.role,
                 online: true,
                 capability: true,
                 healthyTargets: localWeight,
@@ -596,6 +601,7 @@ export class GatewayService {
                 nodeId: row.node_id,
                 name: row.name,
                 isLocal: false,
+                role: announced?.role ?? null,
                 online: status.online,
                 capability: status.capable,
                 healthyTargets: announced?.healthyTargets ?? 0,
@@ -675,7 +681,7 @@ export class GatewayService {
     private pruneStaleRoutes(routes: GatewayRoute[]): GatewayRoute[] {
         const kept: GatewayRoute[] = [];
         for (const route of routes) {
-            if (route.kind === "endpoint" || existsSync(path.join(this.stacksDir, route.stack))) {
+            if (route.kind === "endpoint" || route.role === "entry" || existsSync(path.join(this.stacksDir, route.stack))) {
                 kept.push(route);
                 continue;
             }
@@ -686,10 +692,61 @@ export class GatewayService {
         return kept;
     }
 
+    /**
+     * Entry routes mirror the backend publication (settings, hostnames, TLS,
+     * health) while keeping their local enabled flag. The backend stays the
+     * source of truth so editing the publication updates every entry gateway.
+     */
+    private syncEntryRoutesFromAnnouncements(): void {
+        const announcements = this.getAnnouncements();
+        if (!announcements) {
+            return;
+        }
+        for (const route of this.loadRoutes()) {
+            if (route.role !== "entry") {
+                continue;
+            }
+            const source = announcements.entrySourceAnnouncement(route);
+            if (!source) {
+                continue;
+            }
+            const changed =
+                route.targetPort !== source.targetPort ||
+                route.ingressMode !== source.ingressMode ||
+                route.listenPort !== source.listenPort ||
+                route.healthChecks !== source.healthChecks ||
+                route.healthPath !== source.healthPath ||
+                route.healthIntervalMs !== source.healthIntervalMs ||
+                route.healthTimeoutMs !== source.healthTimeoutMs ||
+                route.algorithm !== source.algorithm ||
+                route.tlsMode !== source.tlsMode ||
+                route.tlsCertRef !== source.tlsCertRef ||
+                JSON.stringify(route.hostnames) !== JSON.stringify(source.hostnames);
+            if (!changed) {
+                continue;
+            }
+            this.repo.update(route.id, {
+                targetPort: source.targetPort,
+                ingressMode: source.ingressMode,
+                hostnames: JSON.stringify(source.hostnames),
+                listenPort: source.listenPort,
+                healthChecks: source.healthChecks,
+                healthPath: source.healthPath,
+                healthIntervalMs: source.healthIntervalMs,
+                healthTimeoutMs: source.healthTimeoutMs,
+                algorithm: source.algorithm,
+                tlsMode: source.tlsMode,
+                tlsCertRef: source.tlsCertRef,
+                updatedAt: new Date(this.now()).toISOString(),
+            });
+        }
+    }
+
     private async reconcileInternal(reason: string): Promise<void> {
         if (this.stopped) {
             return;
         }
+        this.syncEntryRoutesFromAnnouncements();
         const routes = this.pruneStaleRoutes(this.loadRoutes());
         try {
             await this.applyRoutes(routes, { reason });
@@ -872,6 +929,12 @@ export class GatewayService {
                     targetsByRoute.set(route.id, targets);
                     continue;
                 }
+                if (route.role === "entry") {
+                    // Entry routes expose a service living on the backend peer;
+                    // they have no local containers to discover.
+                    targetsByRoute.set(route.id, []);
+                    continue;
+                }
                 const stackDir = path.join(this.stacksDir, route.stack);
                 if (!existsSync(stackDir)) {
                     throw new Error(`Stack directory not found for ${route.stack}/${route.service}`);
@@ -897,7 +960,7 @@ export class GatewayService {
             }));
             const staticCertFiles: GatewayStaticCertificateFile[] = [];
             for (const route of enabledRoutes) {
-                if (route.ingressMode !== "hostname" || route.tlsMode !== "static") {
+                if (route.role === "backend" || route.ingressMode !== "hostname" || route.tlsMode !== "static") {
                     continue;
                 }
                 if (!this.certStore) {
@@ -917,7 +980,10 @@ export class GatewayService {
             const usesCertStore =
                 isImpilaGatewayImage(planned.image) &&
                 (enabledRoutes.some(
-                    (route) => route.ingressMode === "hostname" && (route.tlsMode === "acme" || route.tlsMode === "static"),
+                    (route) =>
+                        route.role !== "backend" &&
+                        route.ingressMode === "hostname" &&
+                        (route.tlsMode === "acme" || route.tlsMode === "static"),
                 ) ||
                     (impila !== undefined && enabledRoutes.some((route) => this.routeHasEntry(route))));
             const storage =
@@ -1063,6 +1129,31 @@ export class GatewayService {
         if (joinRouteId === undefined && id && !existing) {
             throw new ValidationError("Gateway route not found");
         }
+        if (existing?.role === "entry") {
+            // Entry routes mirror the backend publication; only the local
+            // enabled switch is editable here.
+            for (const key of Object.keys(record)) {
+                if (key !== "id" && key !== "enabled" && key !== "role") {
+                    throw new ValidationError("Entry routes mirror their backend publication; edit the publication on the backend node");
+                }
+            }
+            if (record.role !== undefined && record.role !== "entry") {
+                throw new ValidationError("The role of a gateway route cannot be changed");
+            }
+            const enabled = record.enabled === undefined ? existing.enabled : requireBoolean(record.enabled, "enabled");
+            const updatedAt = new Date(this.now()).toISOString();
+            const route: GatewayRoute = { ...existing, enabled, updatedAt };
+            const candidateRoutes = allRoutes.map((candidate) => (candidate.id === existing.id ? route : candidate));
+            const persist = () => this.repo.update(route.id, { enabled: route.enabled, updatedAt });
+            persist();
+            try {
+                await this.applyRoutes(candidateRoutes, { reason: "save-route" });
+            } catch (error) {
+                this.repo.update(existing.id, { enabled: existing.enabled, updatedAt: existing.updatedAt });
+                throw error;
+            }
+            return route;
+        }
         let kind: GatewayRouteKind;
         if (existing) {
             kind = existing.kind;
@@ -1082,34 +1173,72 @@ export class GatewayService {
                       ? "endpoint"
                       : "stack";
         }
+        let requestedRole: GatewayRouteRole | undefined;
+        if (record.role !== undefined) {
+            if (!isGatewayRouteRole(record.role)) {
+                throw new ValidationError("role must be local, entry or backend");
+            }
+            requestedRole = record.role;
+        }
+        if (existing && requestedRole !== undefined && requestedRole !== existing.role) {
+            throw new ValidationError("The role of a gateway route cannot be changed");
+        }
+        let role: GatewayRouteRole;
         let joinAnnouncement: GatewayRouteAnnouncement | null = null;
         if (joinRouteId !== undefined) {
             if (kind === "endpoint") {
                 throw new ValidationError("Endpoint routes cannot join an announced route");
             }
             kind = "stack";
+            if (requestedRole !== undefined && requestedRole !== "local" && requestedRole !== "entry") {
+                throw new ValidationError("Joined routes can only use role local or entry");
+            }
+            role = requestedRole === "entry" ? "entry" : "local";
             const announcements = this.getAnnouncements();
             if (!announcements) {
                 throw new ValidationError(`No online peer announces gateway route ${joinRouteId}`);
             }
-            joinAnnouncement = announcements.resolveJoinAnnouncement(joinRouteId);
+            joinAnnouncement = announcements.resolveJoinAnnouncement(joinRouteId, role === "entry" ? "backend" : "local");
             if (joinAnnouncement.ingressMode !== "hostname") {
                 throw new ValidationError("Only hostname gateway routes can join an announced route");
             }
-            if (joinAnnouncement.tlsCertRef !== null) {
+            if (role === "entry") {
+                if (joinAnnouncement.tlsMode === "static" || joinAnnouncement.tlsCertRef !== null) {
+                    throw new ValidationError("Static TLS certificates are not supported for remote publications yet");
+                }
+                if (record.stack !== undefined && record.stack !== joinAnnouncement.stack) {
+                    throw new ValidationError("Joined entry routes adopt the stack of the announced route");
+                }
+                if (record.service !== undefined && record.service !== joinAnnouncement.service) {
+                    throw new ValidationError("Joined entry routes adopt the service of the announced route");
+                }
+                if (record.targetPort !== undefined && record.targetPort !== joinAnnouncement.targetPort) {
+                    throw new ValidationError("Joined entry routes adopt the targetPort of the announced route");
+                }
+            } else if (joinAnnouncement.tlsCertRef !== null) {
                 throw new ValidationError("TLS certificate references are not supported yet");
             }
             const mismatch = joinInputMismatch(record, joinAnnouncement);
             if (mismatch) {
                 throw new ValidationError(`Joined routes adopt ${mismatch} from the announced route; omit it or send the same value`);
             }
+        } else {
+            role = requestedRole ?? "local";
+            if (role === "entry") {
+                throw new ValidationError("Entry routes are created by joining an announced backend route");
+            }
+            if (kind === "endpoint" && role !== "local") {
+                throw new ValidationError("Endpoint routes always use role local");
+            }
         }
         const stack =
             kind === "endpoint"
                 ? ""
-                : record.stack === undefined && existing
-                  ? existing.stack
-                  : requireNonEmptyString(record.stack, "stack");
+                : role === "entry" && joinAnnouncement
+                  ? joinAnnouncement.stack
+                  : record.stack === undefined && existing
+                    ? existing.stack
+                    : requireNonEmptyString(record.stack, "stack");
         const rawService =
             kind === "endpoint"
                 ? record.name !== undefined
@@ -1117,9 +1246,11 @@ export class GatewayService {
                     : record.service !== undefined
                       ? record.service
                       : existing?.service
-                : record.service === undefined && existing
-                  ? existing.service
-                  : record.service;
+                : role === "entry" && joinAnnouncement
+                  ? joinAnnouncement.service
+                  : record.service === undefined && existing
+                    ? existing.service
+                    : record.service;
         const service = requireNonEmptyString(rawService, kind === "endpoint" ? "name" : "service");
         if (service.length > 128) {
             throw new ValidationError((kind === "endpoint" ? "name" : "service") + " must be at most 128 characters");
@@ -1152,17 +1283,23 @@ export class GatewayService {
             if (stack === GATEWAY_STACK_NAME) {
                 throw new ValidationError("The managed gateway stack cannot be balanced");
             }
-            if (!existsSync(path.join(this.stacksDir, stack))) {
-                throw new ValidationError("Stack not found");
-            }
-            const stackResult = await this.stackService.getStack(stack).catch((error) => {
-                throw new ValidationError(messageOf(error) || "Stack not found");
-            });
-            if (stackResult.managedKind) {
-                throw new ValidationError("Managed stacks cannot be balanced");
-            }
-            if (!composeServiceExists(stackResult.composeYAML, service)) {
-                throw new ValidationError(`Service "${service}" not found in stack "${stack}"`);
+            if (role === "entry") {
+                if (existsSync(path.join(this.stacksDir, stack))) {
+                    throw new ValidationError(`Stack "${stack}" exists on this node; manage its local publication instead`);
+                }
+            } else {
+                if (!existsSync(path.join(this.stacksDir, stack))) {
+                    throw new ValidationError("Stack not found");
+                }
+                const stackResult = await this.stackService.getStack(stack).catch((error) => {
+                    throw new ValidationError(messageOf(error) || "Stack not found");
+                });
+                if (stackResult.managedKind) {
+                    throw new ValidationError("Managed stacks cannot be balanced");
+                }
+                if (!composeServiceExists(stackResult.composeYAML, service)) {
+                    throw new ValidationError(`Service "${service}" not found in stack "${stack}"`);
+                }
             }
         }
 
@@ -1187,9 +1324,11 @@ export class GatewayService {
             targetPort = 0;
         } else {
             targetPort =
-                record.targetPort === undefined && existing
-                    ? existing.targetPort
-                    : requireInteger(record.targetPort, "targetPort", 1, 65535);
+                role === "entry" && joinAnnouncement
+                    ? joinAnnouncement.targetPort
+                    : record.targetPort === undefined && existing
+                      ? existing.targetPort
+                      : requireInteger(record.targetPort, "targetPort", 1, 65535);
         }
         const ingressRaw = joinAnnouncement
             ? joinAnnouncement.ingressMode
@@ -1212,6 +1351,14 @@ export class GatewayService {
         }
         if (ingressMode === "port" && tlsRaw !== "none" && tlsRaw !== "external") {
             throw new ValidationError("Port ingress supports only none or external TLS modes");
+        }
+        if (role === "backend") {
+            if (ingressMode !== "hostname") {
+                throw new ValidationError("Backend routes require hostname ingress");
+            }
+            if (tlsRaw === "static") {
+                throw new ValidationError("Static TLS certificates are not supported for backend routes yet");
+            }
         }
         const rawTlsCertRef = record.tlsCertRef;
         if (rawTlsCertRef !== undefined && rawTlsCertRef !== null && rawTlsCertRef !== "" && tlsRaw !== "static") {
@@ -1306,7 +1453,7 @@ export class GatewayService {
             hostnames = normalized.hostnames;
             const httpChallengeAvailable = plannedSettings.httpPort === 80;
             const tlsAlpnAvailable = plannedSettings.httpsPort === 443 && !plannedSettings.acmeDisableTlsAlpn;
-            if (tlsRaw === "acme" && !httpChallengeAvailable && !tlsAlpnAvailable) {
+            if (tlsRaw === "acme" && role !== "backend" && !httpChallengeAvailable && !tlsAlpnAvailable) {
                 throw new ValidationError(
                     "Managed ACME requires the gateway to listen on port 80 (HTTP-01) or port 443 with TLS-ALPN enabled",
                 );
@@ -1409,6 +1556,7 @@ export class GatewayService {
             id: routeId,
             enabled,
             kind,
+            role,
             stack,
             service,
             targetPort,
@@ -1452,6 +1600,7 @@ export class GatewayService {
                     id: route.id,
                     enabled: route.enabled,
                     kind: route.kind,
+                    role: route.role,
                     stack: route.stack,
                     service: route.service,
                     targetPort: route.targetPort,
@@ -1812,6 +1961,12 @@ export class GatewayService {
         let discoveryError: string | null = null;
         if (route.kind === "endpoint") {
             targets = endpointTargets(route);
+        } else if (route.role === "entry") {
+            // Entry routes have no local containers; their upstream is the
+            // backend peer announced for the same route id.
+            if (!this.routeHasEntry(route)) {
+                discoveryError = "Backend route is not announced by an online peer";
+            }
         } else {
             try {
                 const selection = await this.discover({

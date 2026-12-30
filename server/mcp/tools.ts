@@ -513,7 +513,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "read",
         description:
-            "Show the managed Impila gateway status. With a stack argument: gateway stack presence/ports, compose services, balancing routes, participants, target addresses and health, and last errors (requires stack view access). Without a stack argument: node-wide overview including settings, all stack and endpoint routes with participants, remote route announcements, warnings and data plane status (requires admin).",
+            "Show the managed Impila gateway status. With a stack argument: gateway stack presence/ports, compose services, publication routes (role local/backend/entry), participants, target addresses and health, and last errors (requires stack view access). Without a stack argument: node-wide overview including settings, all stack and endpoint routes with role and participants, remote route announcements (including role backend/entry), warnings and data plane status (requires admin).",
         inputSchema: {
             stack: stackSchema.optional().describe("Stack name to inspect; omit for the node-wide overview (admin)."),
         },
@@ -788,10 +788,16 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         nodeAware: true,
         scope: "write",
         description:
-            "Create or update a gateway route. Stack route (stack+service): balances a local stack service (targetPort). Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). Both support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme/static), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). Hostname routes default to acme, port routes to none. Static TLS (hostname routes only) requires staticCertificate {certificatePem, privateKeyPem} on create or when rotating; the certificate must match the private key, cover every route hostname and not be expired. One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. To join a hostname route announced by an online peer, pass `joinRouteId` with the local stack, service and targetPort; the route id and ingress/health settings are adopted from the announcement. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
+            "Create or update a gateway route/publication. Stack route (stack+service, role local by default): balances a local stack service (targetPort) and exposes it on this gateway. Endpoint route (kind endpoint, or omit stack and pass name+upstreams): proxies to explicit host:port upstreams such as endpoints hosted on another node (admin). All routes support ingress hostnames or a dedicated gateway port, health checks, algorithm (least_conn/round_robin), TLS mode (none/external/acme/static), enabled flag, and healthChecks (disable active/passive checks for apps without an unauthenticated health path). Hostname routes default to acme, port routes to none. Static TLS (hostname routes only) requires staticCertificate {certificatePem, privateKeyPem} on create or when rotating; the certificate must match the private key, cover every route hostname and not be expired. One route per stack+service or endpoint name. For an update pass `id` and only the fields to change (for example {id, enabled}); the server fills the rest. Remote publication: create a role=backend stack route on the node that hosts the service (hostname ingress, no public listener; it is announced to peers), then on the entry gateway node pass joinRouteId with role=entry and the matching stack/service/targetPort; the entry route exposes the service (TLS/hostnames/health mirror the backend route and update automatically) and needs no local stack. To join a shared local hostname route announced by a peer with the same stack, omit role or pass role=local. Entry routes can only toggle enabled after creation. The first route creates the managed impila-gateway stack; ACME requires gateway host ports 80 and 443.",
         inputSchema: {
             stack: stackSchema.optional().describe("Stack name for a stack route; omit or use an empty string for an endpoint route."),
             kind: z.enum(["stack", "endpoint"]).optional().describe("Route kind; inferred from stack/name/upstreams when omitted."),
+            role: z
+                .enum(["local", "entry", "backend"])
+                .optional()
+                .describe(
+                    "Publication role: local (default) exposes a local stack service; backend keeps a local service internal for paired entry gateways; entry exposes a backend-announced remote service on this gateway (requires joinRouteId).",
+                ),
             id: z.string().min(1).max(80).optional().describe("Route id for an update; omit to create a new route."),
             joinRouteId: z
                 .string()
@@ -799,7 +805,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 .max(80)
                 .optional()
                 .describe(
-                    "Announced hostname route id from a peer (see gateway_status overview.remoteRoutes) to join; adopts the id and ingress.",
+                    "Announced hostname route id from a peer (see gateway_status overview.remoteRoutes) to join; adopts the id and ingress. Use role=entry to join a role=backend announcement; omit role (or role=local) for a shared local route.",
                 ),
             service: z.string().min(1).max(128).optional().describe("Compose service name (required when creating)."),
             name: z.string().min(1).max(128).optional().describe("Endpoint route name (required when creating an endpoint route)."),
@@ -864,7 +870,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         run: async (runtime, _principal, args) => {
             const route = await runtime.gateway.saveRoute(args);
             notifyStackList(runtime);
-            if (route.kind === "endpoint") {
+            if (route.kind === "endpoint" || route.role === "entry") {
                 const overview = await runtime.gateway.getOverview();
                 return { ok: true, route, overview };
             }
