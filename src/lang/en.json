@@ -2025,6 +2025,10 @@
             "update-rolled-back": "Update rolled back",
             "heal-failed": "Auto-heal failed",
             "prune-failed": "Prune failed",
+            "self-update": "Self-update",
+            "self-update-available": "Impila update available",
+            "self-update-pre-backup-failed": "Pre-update backup failed",
+            "self-update-failed": "Impila update failed",
             "placement": "Gateway placement",
             "placement-refused": "Placement refused",
             "placement-failed": "Placement failed",
@@ -2297,6 +2301,7 @@
                 "rolled-back": "Rolled back",
                 "rollback-failed": "Rollback failed",
                 "healed": "Healed",
+                "started": "Started",
                 "refused": "Refused"
             },
             "duration": "Took {duration}"
@@ -2339,6 +2344,15 @@
             "enabledHint": "Check for a new Impila image in the background on the interval below.",
             "autoApply": "Apply updates automatically",
             "autoApplyHint": "Start the update as soon as a newer image is found. The container restarts automatically.",
+            "preBackupEnabled": "Back up local stacks before updating",
+            "preBackupHint": "Snapshot every local stack into the local backup store before the Impila container is replaced. The update is aborted with an alert if a required snapshot fails.",
+            "preBackup": {
+                "success": "Pre-update backup created",
+                "failed": "Pre-update backup failed",
+                "skipped": "Pre-update backup skipped",
+                "snapshots": "Snapshots: {snapshots}",
+                "pruned": "Pruned {count} older pre-update snapshots."
+            },
             "intervalMinutes": "Check interval (minutes)",
             "intervalHint": "Minimum time between automatic checks. Default is 1440 minutes (once a day).",
             "intervalInvalid": "Enter a whole number of minutes from 5 to 525600.",

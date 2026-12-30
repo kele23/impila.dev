@@ -5,7 +5,7 @@ import path from "node:path";
 import { Database } from "../db/database";
 import { OpsRunRepository } from "../db/repositories";
 import type { Runtime } from "../runtime";
-import { listOpsRuns, recordOpsRun } from "./ops-runs";
+import { listOpsRuns, recordOpsRun, updateOpsRun } from "./ops-runs";
 
 const tempDirs: string[] = [];
 const openDbs: Database[] = [];
@@ -99,5 +99,34 @@ describe("ops runs", () => {
         expect(() => listOpsRuns(runtime, { limit: 1.5 })).toThrow(/positive integer/);
         expect(() => listOpsRuns(runtime, { kind: 42 })).toThrow(/kind must be a string/);
         expect(() => listOpsRuns(runtime, { kind: "  " })).toThrow(/non-empty/);
+    });
+
+    it("updates a started run with its final status, detail and computed duration", () => {
+        const { runtime } = makeRuntime();
+        const started = recordOpsRun(runtime, {
+            kind: "self-update",
+            status: "started",
+            detail: '{"stage":"helper-launched"}',
+            startedAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(started.finishedAt).toBeNull();
+        expect(started.durationMs).toBeNull();
+
+        const updated = updateOpsRun(runtime, started.id, {
+            status: "success",
+            detail: '{"stage":"helper-result"}',
+            finishedAt: "2026-01-01T00:00:54.000Z",
+        });
+        expect(updated).toEqual({
+            id: started.id,
+            kind: "self-update",
+            stackName: null,
+            status: "success",
+            detail: '{"stage":"helper-result"}',
+            startedAt: "2026-01-01T00:00:00.000Z",
+            finishedAt: "2026-01-01T00:00:54.000Z",
+            durationMs: 54_000,
+        });
+        expect(updateOpsRun(runtime, 9_999_999, { status: "failed" })).toBeNull();
     });
 });

@@ -1739,6 +1739,50 @@ export class OpsRunRepository {
         return this.db.get<OpsRunRow>("SELECT * FROM ops_run WHERE id = ?", [id]);
     }
 
+    update(
+        id: number,
+        patch: {
+            status?: string;
+            detail?: string | null;
+            finishedAt?: string | null;
+        },
+    ): OpsRunRow | undefined {
+        const existing = this.getById(id);
+        if (!existing) {
+            return undefined;
+        }
+        const sets: string[] = [];
+        const params: DbParams = [];
+        const add = (column: string, value: string | number | null) => {
+            sets.push(column + " = ?");
+            params.push(value);
+        };
+        if (patch.status !== undefined) {
+            add("status", patch.status);
+        }
+        if (patch.detail !== undefined) {
+            add("detail", patch.detail);
+        }
+        if (patch.finishedAt !== undefined) {
+            add("finished_at", patch.finishedAt);
+            let durationMs: number | null = null;
+            if (patch.finishedAt !== null) {
+                const startedMs = Date.parse(existing.started_at);
+                const finishedMs = Date.parse(patch.finishedAt);
+                if (Number.isFinite(startedMs) && Number.isFinite(finishedMs)) {
+                    durationMs = Math.max(0, finishedMs - startedMs);
+                }
+            }
+            add("duration_ms", durationMs);
+        }
+        if (sets.length === 0) {
+            return existing;
+        }
+        params.push(id);
+        this.db.run("UPDATE ops_run SET " + sets.join(", ") + " WHERE id = ?", params);
+        return this.getById(id);
+    }
+
     list(options: { limit?: number; kind?: string } = {}): OpsRunRow[] {
         const limit = options.limit ?? 50;
         if (options.kind !== undefined) {

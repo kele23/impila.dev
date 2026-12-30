@@ -53,6 +53,7 @@ function makeConfig(
         selfUpdate: {
             enabled: overrides.selfUpdateEnabled ?? false,
             autoApply: overrides.selfUpdateAutoApply ?? false,
+            preBackup: true,
             checkIntervalMinutes: overrides.selfUpdateIntervalMinutes ?? 1440,
         },
         placement: {

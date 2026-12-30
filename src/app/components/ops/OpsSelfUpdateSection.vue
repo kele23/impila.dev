@@ -125,6 +125,20 @@
                             <p v-if="lastResultVersions" class="ops-result-message">{{ lastResultVersions }}</p>
                             <p v-if="lastResultMessage" class="ops-result-message">{{ lastResultMessage }}</p>
                         </div>
+                        <div
+                            v-if="preUpdateSnapshot"
+                            class="ops-result"
+                            :class="preUpdateFailed ? 'ops-result-err' : 'ops-result-ok'"
+                            role="status"
+                            data-cy="ops-self-update-pre-backup"
+                        >
+                            <div class="ops-result-head">
+                                <Icon :name="preUpdateIcon" :size="14" />
+                                <span class="ops-result-title">{{ preUpdateTitle }}</span>
+                                <span class="ops-result-meta">{{ preUpdateTime }}</span>
+                            </div>
+                            <p v-if="preUpdateDetail" class="ops-result-message">{{ preUpdateDetail }}</p>
+                        </div>
                     </template>
                 </section>
 
@@ -142,6 +156,13 @@
                         <span class="ops-check-text">
                             <span class="ops-check-label">{{ t("ops.selfUpdate.autoApply") }}</span>
                             <span class="ops-check-hint">{{ t("ops.selfUpdate.autoApplyHint") }}</span>
+                        </span>
+                    </label>
+                    <label class="ops-check">
+                        <input v-model="preBackup" type="checkbox" :disabled="busy" data-cy="ops-self-update-pre-backup-toggle" />
+                        <span class="ops-check-text">
+                            <span class="ops-check-label">{{ t("ops.selfUpdate.preBackupEnabled") }}</span>
+                            <span class="ops-check-hint">{{ t("ops.selfUpdate.preBackupHint") }}</span>
                         </span>
                     </label>
                     <div class="ops-grid">
@@ -226,6 +247,7 @@ const applyRequested = ref(false);
 
 const enabled = ref(false);
 const autoApply = ref(false);
+const preBackup = ref(true);
 const intervalMinutes = ref("");
 const showErrors = ref(false);
 const saving = ref(false);
@@ -279,6 +301,57 @@ const lastResultVersions = computed(() => {
     const to = result.toVersion || shortId(result.toImageId) || t("ops.selfUpdate.unknown");
     return t("ops.selfUpdate.lastResult.versions", { from, to });
 });
+
+const preUpdateSnapshot = computed(() => status.value?.preUpdateSnapshot ?? null);
+const preUpdateFailed = computed(() => preUpdateSnapshot.value?.status === "failed");
+const preUpdateIcon = computed(() => {
+    const current = preUpdateSnapshot.value;
+    if (!current) {
+        return "info";
+    }
+    if (current.status === "failed") {
+        return "alert";
+    }
+    return current.status === "skipped" ? "info" : "check";
+});
+const preUpdateTitle = computed(() => {
+    const current = preUpdateSnapshot.value;
+    if (!current) {
+        return "";
+    }
+    if (current.status === "success") {
+        return t("ops.selfUpdate.preBackup.success");
+    }
+    if (current.status === "failed") {
+        return t("ops.selfUpdate.preBackup.failed");
+    }
+    return t("ops.selfUpdate.preBackup.skipped");
+});
+const preUpdateDetail = computed(() => {
+    const current = preUpdateSnapshot.value;
+    if (!current) {
+        return "";
+    }
+    if (current.status === "skipped") {
+        return current.skippedReason ?? "";
+    }
+    if (current.status === "failed") {
+        return [current.error, current.retentionError].filter((part): part is string => Boolean(part)).join(" ");
+    }
+    const parts: string[] = [];
+    if (current.snapshots.length > 0) {
+        const snapshots = current.snapshots.map((snapshot) => snapshot.stackName + " (" + shortId(snapshot.snapshotId) + ")").join(", ");
+        parts.push(t("ops.selfUpdate.preBackup.snapshots", { snapshots }));
+    }
+    if (current.retentionDeleted > 0) {
+        parts.push(t("ops.selfUpdate.preBackup.pruned", { count: current.retentionDeleted }));
+    }
+    if (current.retentionError) {
+        parts.push(current.retentionError);
+    }
+    return parts.join(" ");
+});
+const preUpdateTime = computed(() => timeLabel(preUpdateSnapshot.value?.at));
 
 const stateBadge = computed(() => {
     const current = status.value;
@@ -352,6 +425,7 @@ function syncFromConfig(): void {
     const selfUpdate = props.config.selfUpdate;
     enabled.value = selfUpdate.enabled;
     autoApply.value = selfUpdate.autoApply;
+    preBackup.value = selfUpdate.preBackup;
     intervalMinutes.value = String(selfUpdate.checkIntervalMinutes);
     showErrors.value = false;
     actionError.value = "";
@@ -503,6 +577,7 @@ async function save(): Promise<void> {
     input.selfUpdate = {
         enabled: enabled.value,
         autoApply: autoApply.value,
+        preBackup: preBackup.value,
         checkIntervalMinutes: interval,
     };
     saving.value = true;

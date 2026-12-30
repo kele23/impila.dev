@@ -1256,7 +1256,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_self_update_status",
         scope: "admin",
         description:
-            "Report whether this Impila container can self-update (own container, image reference and Docker socket mount), the current and latest image IDs/versions, whether an update is available, and the result of the last update attempt.",
+            "Report whether this Impila container can self-update (own container, image reference and Docker socket mount), the current and latest image IDs/versions, whether an update is available, the result of the last update attempt, and the outcome of the pre-update backup (per-stack snapshot IDs, skipped/failed reason and retention).",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {
@@ -1268,7 +1268,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_self_update_run",
         scope: "admin",
         description:
-            'Run a self-update action on this Impila node: "check" pulls the container image and reports whether a newer image is available; "apply" checks and then recreates the Impila container with the new image (the server restarts; the old container is restored when the new one fails to start).',
+            'Run a self-update action on this Impila node: "check" pulls the container image and reports whether a newer image is available (alerting per target digest when the webhook is configured); "apply" checks, snapshots local stacks into the local backup store when pre-update backups are enabled, and then recreates the Impila container with the new image (the update is aborted and alerted if a required snapshot fails; the server restarts; the old container is restored when the new one fails to start).',
         inputSchema: { action: selfUpdateActionSchema },
         annotations: WRITE,
         run: async (runtime, _principal, args) => {

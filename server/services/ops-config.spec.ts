@@ -63,7 +63,7 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
             intervalHours: 12,
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 45 },
-        selfUpdate: { enabled: true, autoApply: true, checkIntervalMinutes: 180 },
+        selfUpdate: { enabled: true, autoApply: true, preBackup: false, checkIntervalMinutes: 180 },
         placement: {
             enabled: true,
             maxCpuLoadPerCore: 1.5,
@@ -116,7 +116,7 @@ describe("ops config", () => {
                 intervalHours: 24,
             },
             updates: { checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 },
-            selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
+            selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
             placement: {
                 enabled: false,
                 maxCpuLoadPerCore: 0.85,
@@ -159,7 +159,7 @@ describe("ops config", () => {
             intervalHours: 24,
         });
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 3, healCooldownMinutes: 30 });
-        expect(config.selfUpdate).toEqual({ enabled: true, autoApply: false, checkIntervalMinutes: 30 });
+        expect(config.selfUpdate).toEqual({ enabled: true, autoApply: false, preBackup: true, checkIntervalMinutes: 30 });
         expect(config.placement).toEqual({
             enabled: false,
             maxCpuLoadPerCore: 0.85,
@@ -196,7 +196,7 @@ describe("ops config", () => {
         expect(config.policies.demo).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
         expect(config.hygiene.minFreePercent).toBe(15);
         expect(config.updates).toEqual({ checkIntervalMinutes: 360, verifyDelaySeconds: 10, healCooldownMinutes: 30 });
-        expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, checkIntervalMinutes: 1440 });
+        expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 });
         expect(config.placement.maxStacks).toBe(50);
         expect(config.placement.maxRunningStacks).toBe(25);
 
@@ -295,6 +295,7 @@ describe("ops config", () => {
             { input: { updates: { healCooldownMinutes: "5" } }, error: /must be a number/ },
             { input: { updates: { other: 1 } }, error: /Unknown updates field/ },
             { input: { selfUpdate: { enabled: "yes" } }, error: /enabled must be a boolean/ },
+            { input: { selfUpdate: { preBackup: "yes" } }, error: /preBackup must be a boolean/ },
             { input: { selfUpdate: { checkIntervalMinutes: 4 } }, error: /at least 5/ },
             { input: { selfUpdate: { checkIntervalMinutes: "60" } }, error: /must be a number/ },
             { input: { selfUpdate: { other: true } }, error: /Unknown selfUpdate field/ },
