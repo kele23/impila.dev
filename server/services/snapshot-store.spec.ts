@@ -220,15 +220,22 @@ describe("snapshot store filesystem", () => {
         await writeSnapshotChunk(store, OWNER, STACK, ID, "stack/secret.txt", 6, data.subarray(6));
         const snapshotDir = path.join(store, OWNER, STACK, ID);
         const partFile = path.join(snapshotDir, "stack", "secret.txt");
+        const posix = process.platform !== "win32";
         for (const dir of [store, path.join(store, OWNER), path.join(store, OWNER, STACK), snapshotDir]) {
             const stat = await fsAsync.stat(dir);
             expect(stat.isDirectory()).toBe(true);
-            expect(stat.mode & 0o077).toBe(0);
+            if (posix) {
+                expect(stat.mode & 0o077).toBe(0);
+            }
         }
-        expect((await fsAsync.stat(partFile)).mode & 0o077).toBe(0);
+        if (posix) {
+            expect((await fsAsync.stat(partFile)).mode & 0o077).toBe(0);
+        }
         await finalizeSnapshot(store, OWNER, STACK, ID, makeManifest([stackPart("stack/secret.txt", data)]));
         const manifestFile = path.join(snapshotDir, "manifest.json");
-        expect((await fsAsync.stat(manifestFile)).mode & 0o077).toBe(0);
+        if (posix) {
+            expect((await fsAsync.stat(manifestFile)).mode & 0o077).toBe(0);
+        }
     });
 
     it("enforces sequential offsets and chunk bounds", async () => {

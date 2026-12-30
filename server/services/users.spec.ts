@@ -10,8 +10,12 @@ import { generatePasswordHash } from "../password-hash";
 import { DEFAULT_INVITE_TTL_HOURS, hashInviteToken, INVALID_INVITE_MESSAGE, UserService } from "./users";
 
 const tempDirs: string[] = [];
+const openDbs: Database[] = [];
 
 afterEach(() => {
+    for (const db of openDbs.splice(0)) {
+        db.close();
+    }
     while (tempDirs.length) {
         fs.rmSync(tempDirs.pop() as string, { recursive: true, force: true });
     }
@@ -21,6 +25,7 @@ function setup() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "impila-users-test-"));
     tempDirs.push(dir);
     const db = new Database(dir);
+    openDbs.push(db);
     db.open();
     const users = new UserRepository(db);
     const invites = new UserInviteRepository(db);

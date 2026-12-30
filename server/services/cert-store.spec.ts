@@ -858,7 +858,9 @@ describe("certificate store encryption at rest", () => {
             await service.saveStaticCertificate("route-1", cert.certificatePem, cert.privateKeyPem);
 
             expect(existsSync(keyPath)).toBe(true);
-            expect(statSync(keyPath).mode & 0o777).toBe(CERT_STORE_KEY_FILE_MODE);
+            if (process.platform !== "win32") {
+                expect(statSync(keyPath).mode & 0o777).toBe(CERT_STORE_KEY_FILE_MODE);
+            }
             expect(readFileSync(keyPath).byteLength).toBe(CERT_STORE_KEY_BYTES);
 
             const privateKeyKey = staticCertificateStoreKeys("route-1").privateKeyKey;

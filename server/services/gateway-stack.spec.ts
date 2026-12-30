@@ -361,8 +361,10 @@ describe("GatewayStack static certificates and compose options", () => {
         const keyPath = path.join(staticDir, "route-1.key");
         expect(readFileSync(certPath, "utf8")).toBe("CERT\n");
         expect(readFileSync(keyPath, "utf8")).toBe("KEY\n");
-        expect(statSync(certPath).mode & 0o777).toBe(0o600);
-        expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32") {
+            expect(statSync(certPath).mode & 0o777).toBe(0o600);
+            expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+        }
         expect(stack.writeStaticCertificates([{ routeId: "route-1", certificatePem: "CERT", privateKeyPem: "KEY" }])).toBe(false);
 
         expect(stack.writeStaticCertificates([...files, { routeId: "route-2", certificatePem: "CERT2", privateKeyPem: "KEY2" }])).toBe(

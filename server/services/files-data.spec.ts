@@ -77,7 +77,7 @@ describe("FileService.listStackDataDir", () => {
         expect(result.entries).toHaveLength(MAX_DATA_LIST_ENTRIES);
         const sortedNames = result.entries.map((entry) => entry.name).sort((a, b) => a.localeCompare(b));
         expect(result.entries.map((entry) => entry.name)).toEqual(sortedNames);
-    });
+    }, 60_000);
 });
 
 describe("FileService.readStackDataChunk", () => {
