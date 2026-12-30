@@ -563,7 +563,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   reset the window (a broken signal never triggers sleep). After the full window has elapsed
   continuously, the stack is stopped through the existing compose `stop` under the stack
   lock (and the placement lock namespace); an operation or terminal that starts before the
-  stop skips the action. One `ops_run` of kind `auto-sleep` is recorded per sleep action
+  stop skips the action, and a start/deploy/restart that races the stop (compose terminal
+  collision) is skipped without a failed run or alert. One `ops_run` of kind `auto-sleep` is recorded per sleep action
   (status success or failed, bounded details); a failed stop records an `auto-sleep-failed`
   alert deduplicated per stack under the normal alert cooldown and re-arms the full idle
   window so repeated ticks do not spam runs or alerts. Sleeping only stops the stack: it
@@ -572,7 +573,7 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   available updates), and enabled gateway routes keep pointing at the stopped backend and
   return errors until the stack is started again. Already stopped stacks and previously
   slept stacks are never stopped or recorded again; disabling the global gate clears the
-  in-memory windows.
+  in-memory windows immediately on config save and on every scheduler sample while disabled.
 - **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
   load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
   the admin ops inventory merges the local node with paired peers and marks offline or
@@ -584,8 +585,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   webhook alerts; it is manual/API driven, not scheduled, and node bootstrap remains the
   existing documented setup path.
 - **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
-  policies and hygiene at their configured intervals and auto-sleep every 5 min while it is
-  enabled; the first tick after startup runs each
+  policies and hygiene at their configured intervals and auto-sleep every 5 min (a disabled
+  gate only clears tracked idle state); the first tick after startup runs each
   due subsystem once, then the interval applies; alerts/policy/hygiene/log-rotation-override
   sync/auto-sleep have independent in-flight guards so a long update run never blocks alerts or
   hygiene; manual runs are available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
@@ -682,8 +683,9 @@ and per-channel delivery state) and the key file `<dataDir>/ops-alert-channels.k
   automatic placement/utilisation thresholds and disk quotas are not automated. Auto-sleep
   is stop-only with manual wake: sleeping gateway-routed stacks return errors until started,
   idle tracking is in memory and restarts with Impila, and missing/failed container or
-  gateway signals fail closed (never sleep); the container activity thresholds (1 % CPU and
-  1 MiB network I/O per sample window) can keep a low-traffic busy stack awake. Container
+  gateway signals fail closed (never sleep). The activity thresholds (1 % CPU and 1 MiB
+  network I/O per sample window) can miss sub-threshold busy stacks: a stack whose containers
+  stay below both thresholds looks idle and may be slept. Container
   log rotation only applies after an explicit apply or the next
   container creation and skips services with an explicit non-json-file/local log driver;
   Compose `include:` service lists are not inspected for the override. Update detection pulls images, which downloads

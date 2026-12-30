@@ -9,6 +9,7 @@ import { getDockerStats } from "./docker";
 import { recordOpsAlert } from "./ops-alerts";
 import { getOpsConfig } from "./ops-config";
 import { recordOpsRun } from "./ops-runs";
+import { autoSleepStatesFor, resetAutoSleepState, type AutoSleepStackState } from "./ops-auto-sleep-state";
 import type { OpsConfig } from "./ops-types";
 import { acquireStackLocks, isStackLocked } from "./stack-locks";
 import type { TerminalSink } from "./terminals";
@@ -37,35 +38,20 @@ interface AutoSleepStack {
     stop(sink: TerminalSink): Promise<number>;
 }
 
-interface AutoSleepStackState {
-    /** Last sample that observed activity, an unavailable signal or an ineligible condition. */
-    lastActivityAt: number;
-    lastSampleAt: number | null;
-    /** Per-container cumulative network bytes from the previous sample. */
-    containerNet: Map<string, number>;
-    /** Cumulative gateway request counter from the previous sample, when routed. */
-    gatewayRequests: number | null;
-}
-
-/** In-memory per-runtime idle state; a restart clears it and restarts every idle window. */
-const stateByRuntime = new WeakMap<object, Map<string, AutoSleepStackState>>();
-
-/** Clear tracked idle state (used by tests and by disabling the global gate). */
-export function resetAutoSleepState(runtime: Runtime): void {
-    stateByRuntime.delete(runtime);
-}
-
-function statesFor(runtime: Runtime): Map<string, AutoSleepStackState> {
-    let states = stateByRuntime.get(runtime);
-    if (!states) {
-        states = new Map();
-        stateByRuntime.set(runtime, states);
-    }
-    return states;
-}
+export { resetAutoSleepState } from "./ops-auto-sleep-state";
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+/** Errors raised when another compose operation owns the stack terminal or lock. */
+function isOperationCollision(error: unknown): boolean {
+    const message = messageOf(error);
+    return (
+        message.includes("Another operation is already running") ||
+        message.includes("Another stack operation is already in progress") ||
+        message.includes("Another placement is already in progress")
+    );
 }
 
 function boundedDetail(value: unknown): string {
@@ -267,6 +253,13 @@ async function sleepStack(
             states.delete(stackName);
             return;
         }
+        // Final check immediately before stopping: a browser start, deploy or
+        // restart can begin while the container list was being read.
+        if (stack.getOperation("") || runtime.terminalService.hasActiveTerminalForPath(stack.path)) {
+            log.debug("ops", "Skipping auto-sleep for stack " + stackName + ": operation or terminal started before stop");
+            markActivity(state, nowMs);
+            return;
+        }
         const idleSince = new Date(state.lastActivityAt).toISOString();
         try {
             const exitCode = await stack.stop(OPS_SINK);
@@ -290,6 +283,11 @@ async function sleepStack(
         } catch (error) {
             // A failed stop re-arms the full idle window so repeated ticks do not spam runs or alerts.
             markActivity(state, nowMs);
+            if (isOperationCollision(error)) {
+                // A start/deploy/restart collision is a skip, not a failed sleep.
+                log.debug("ops", "Skipping auto-sleep for stack " + stackName + ": compose operation started before stop");
+                return;
+            }
             log.warn("ops", "Auto-sleep failed for stack " + stackName + ": " + messageOf(error));
             await recordAutoSleepFailure(runtime, config, stackName, error, nowMs);
         }
@@ -299,7 +297,7 @@ async function sleepStack(
 }
 
 async function processStack(runtime: Runtime, config: OpsConfig, stackName: string, nowMs: number): Promise<void> {
-    const states = statesFor(runtime);
+    const states = autoSleepStatesFor(runtime);
     let state = states.get(stackName);
     if (!state) {
         state = { lastActivityAt: nowMs, lastSampleAt: null, containerNet: new Map(), gatewayRequests: null };
@@ -446,7 +444,7 @@ export async function runOpsAutoSleep(runtime: Runtime, now: Date = new Date()):
     const optedIn = Object.keys(policies)
         .filter((stackName) => policies[stackName]?.autoSleep === true)
         .sort();
-    const states = statesFor(runtime);
+    const states = autoSleepStatesFor(runtime);
     for (const tracked of Array.from(states.keys())) {
         if (!optedIn.includes(tracked)) {
             states.delete(tracked);

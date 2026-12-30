@@ -306,7 +306,7 @@ describe("ops scheduler", () => {
         expect(selfUpdate.check).toHaveBeenCalledTimes(2);
     });
 
-    it("runs auto-sleep only when enabled, every 5 minutes with its own in-flight guard", async () => {
+    it("samples auto-sleep every 5 minutes with its own in-flight guard, including disabled resets", async () => {
         configMocks.getOpsConfig.mockResolvedValue(makeConfig({ autoSleepEnabled: true, checkIntervalMinutes: 5, intervalHours: 1 }));
         let resolveSleep!: () => void;
         const pending = new Promise<void>((resolve) => {
@@ -335,10 +335,10 @@ describe("ops scheduler", () => {
         await scheduler.tick(at(10 * MINUTE + 1));
         expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(3);
 
-        // Disabled: no samples even when the interval elapses.
+        // Disabled: the gate only clears tracked state, so the reset sample still runs.
         configMocks.getOpsConfig.mockResolvedValue(makeConfig({ autoSleepEnabled: false }));
         await scheduler.tick(at(20 * MINUTE));
-        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(3);
+        expect(autoSleepMocks.runOpsAutoSleep).toHaveBeenCalledTimes(4);
     });
 
     it("starts a 60s unref interval, runs the first tick immediately and stops cleanly", async () => {

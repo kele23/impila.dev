@@ -31,6 +31,7 @@ import {
 } from "../../common/ops-auto-sleep";
 import type { AlertChannelService, StoredAlertChannel } from "./alert-channel-store";
 import { setActiveLogRotationConfig } from "./log-rotation-override";
+import { resetAutoSleepState } from "./ops-auto-sleep-state";
 import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
 import { SNAPSHOT_STACK_NAME_RE } from "./snapshot-types";
 import type {
@@ -819,7 +820,7 @@ function applyEmailInput(target: OpsEmailConfig, raw: unknown): void {
     }
 }
 
-function validatePolicy(value: unknown, field: string): StackOpsPolicy {
+function validatePolicy(value: unknown, field: string, previousAutoSleep: boolean): StackOpsPolicy {
     const raw = requireObject(value, field);
     rejectUnknownKeys(raw, ["mode", "preBackup", "rollback", "heal", "autoSleep"], field);
     if (raw.mode === undefined) {
@@ -837,7 +838,9 @@ function validatePolicy(value: unknown, field: string): StackOpsPolicy {
     if (raw.heal === undefined) {
         throw new ValidationError(field + ".heal is required");
     }
-    const autoSleep = raw.autoSleep === undefined ? false : requireBoolean(raw.autoSleep, field + ".autoSleep");
+    // Older clients and MCP payloads omit autoSleep: keep the stored opt-in
+    // instead of silently clearing it; an explicit false still disables it.
+    const autoSleep = raw.autoSleep === undefined ? previousAutoSleep : requireBoolean(raw.autoSleep, field + ".autoSleep");
     return {
         mode: raw.mode as OpsPolicyMode,
         preBackup: requireBoolean(raw.preBackup, field + ".preBackup"),
@@ -1125,12 +1128,13 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     if (input.policies !== undefined) {
         const rawPolicies = requireObject(input.policies, "policies");
+        const previousPolicies = next.policies;
         const policies: Record<string, StackOpsPolicy> = {};
         for (const [stackName, rawPolicy] of Object.entries(rawPolicies)) {
             if (!SNAPSHOT_STACK_NAME_RE.test(stackName)) {
                 throw new ValidationError("Invalid stack name in policies: " + stackName);
             }
-            policies[stackName] = validatePolicy(rawPolicy, "policies." + stackName);
+            policies[stackName] = validatePolicy(rawPolicy, "policies." + stackName, previousPolicies[stackName]?.autoSleep === true);
         }
         next.policies = policies;
     }
@@ -1151,6 +1155,11 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
     }
     if (input.autoSleep !== undefined) {
         applyAutoSleepInput(next, input.autoSleep);
+    }
+    // Disabling auto-sleep clears tracked idle windows immediately; re-enabling
+    // starts every stack from a fresh observation window.
+    if (!next.autoSleep.enabled) {
+        resetAutoSleepState(runtime);
     }
     const rawAlerts = isPlainObject(input.alerts) ? input.alerts : null;
     const channels = alertChannelService(runtime);

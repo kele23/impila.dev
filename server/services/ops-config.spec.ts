@@ -8,6 +8,7 @@ import type { Runtime } from "../runtime";
 import { AlertChannelService, alertChannelKeyFilePath } from "./alert-channel-store";
 import { SettingsService } from "./settings";
 import { defaultOpsConfig, getOpsConfig, getOpsConfigPublic, setOpsConfig } from "./ops-config";
+import { autoSleepStatesFor } from "./ops-auto-sleep-state";
 import type { OpsConfigPublic } from "./ops-types";
 
 const tempDirs: string[] = [];
@@ -134,6 +135,38 @@ function inputWithoutSecret() {
 }
 
 describe("ops config", () => {
+    it("clears tracked auto-sleep windows when auto-sleep is disabled", async () => {
+        const { runtime } = makeRuntime();
+        await setOpsConfig(runtime, { autoSleep: { enabled: true, idleMinutes: 60 } });
+        autoSleepStatesFor(runtime).set("app", {
+            lastActivityAt: 1,
+            lastSampleAt: 1,
+            containerNet: new Map([["web-1", 5]]),
+            gatewayRequests: 4,
+        });
+        await setOpsConfig(runtime, { autoSleep: { enabled: false } });
+        expect(autoSleepStatesFor(runtime).size).toBe(0);
+    });
+
+    it("preserves a stored autoSleep opt-in when a policy payload omits the field", async () => {
+        const { runtime } = makeRuntime();
+        await setOpsConfig(runtime, {
+            policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: true } },
+        });
+        const legacy = await setOpsConfig(runtime, {
+            policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false } },
+        });
+        expect(legacy.policies.demo.autoSleep).toBe(true);
+        const cleared = await setOpsConfig(runtime, {
+            policies: { demo: { mode: "notify", preBackup: true, rollback: true, heal: false, autoSleep: false } },
+        });
+        expect(cleared.policies.demo.autoSleep).toBe(false);
+        const fresh = await setOpsConfig(runtime, {
+            policies: { other: { mode: "notify", preBackup: true, rollback: true, heal: false } },
+        });
+        expect(fresh.policies.other.autoSleep).toBe(false);
+    });
+
     it("returns documented defaults and deep-merges partial stored values", async () => {
         const { runtime, settings } = makeRuntime();
         expect(defaultOpsConfig()).toEqual({

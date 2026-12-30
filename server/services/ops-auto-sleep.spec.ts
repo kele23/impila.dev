@@ -417,6 +417,38 @@ describe("ops auto-sleep", () => {
         expect(recordOpsRunMock).not.toHaveBeenCalled();
     });
 
+    it("re-checks for an operation immediately before stopping", async () => {
+        const { stack } = makeStack();
+        const { runtime } = makeRuntime(stack);
+        await runOpsAutoSleep(runtime, at(0));
+        stack.getServiceStatusList
+            .mockImplementationOnce(async () => servicesFor(true))
+            .mockImplementationOnce(async () => {
+                stack.getOperation.mockReturnValue({ command: "up -d" });
+                return servicesFor(true);
+            });
+        await runOpsAutoSleep(runtime, at(5 * MINUTE));
+        expect(stack.stop).not.toHaveBeenCalled();
+        expect(recordOpsRunMock).not.toHaveBeenCalled();
+        expect(recordOpsAlertMock).not.toHaveBeenCalled();
+    });
+
+    it("treats a compose terminal collision during stop as a skip without a failed run or alert", async () => {
+        const { stack } = makeStack();
+        const { runtime } = makeRuntime(stack);
+        stack.stop.mockRejectedValue(new Error("Another operation is already running, please try again later."));
+        await runOpsAutoSleep(runtime, at(0));
+        await runOpsAutoSleep(runtime, at(5 * MINUTE));
+        expect(stack.stop).toHaveBeenCalledTimes(1);
+        expect(recordOpsRunMock).not.toHaveBeenCalled();
+        expect(recordOpsAlertMock).not.toHaveBeenCalled();
+        // The skip re-arms the window: no immediate retry, then a later idle sample retries.
+        await runOpsAutoSleep(runtime, at(6 * MINUTE));
+        expect(stack.stop).toHaveBeenCalledTimes(1);
+        await runOpsAutoSleep(runtime, at(10 * MINUTE));
+        expect(stack.stop).toHaveBeenCalledTimes(2);
+    });
+
     it("records a failed run, raises a deduplicated alert and re-arms the idle window", async () => {
         const { stack } = makeStack();
         const { runtime } = makeRuntime(stack);

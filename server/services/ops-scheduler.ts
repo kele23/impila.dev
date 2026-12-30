@@ -21,9 +21,10 @@ function messageOf(error: unknown): string {
  * Periodic ops scheduler: evaluates alerts every 5 minutes (immediately on the
  * first tick), runs update/heal policies and resource hygiene on their own
  * intervals, syncs log rotation overrides and samples idle stacks for auto-sleep
- * while it is enabled. Each subsystem has an independent in-flight guard so a
- * long policy run never delays alert evaluation, hygiene or auto-sleep. Manual runs are invoked
- * directly by the WS/MCP handlers and bypass these timers.
+ * (a disabled auto-sleep gate only clears tracked idle state). Each subsystem
+ * has an independent in-flight guard so a long policy run never delays alert
+ * evaluation, hygiene or auto-sleep. Manual runs are invoked directly by the
+ * WS/MCP handlers and bypass these timers.
  */
 export class OpsScheduler {
     private interval?: ReturnType<typeof setInterval>;
@@ -61,8 +62,8 @@ export class OpsScheduler {
             });
         }, TICK_INTERVAL_MS);
         this.interval.unref?.();
-        // Run the first tick right away; alerts, policies and hygiene all run
-        // once at startup and then follow their own intervals.
+        // Run the first tick right away; alerts, policies, hygiene and auto-sleep
+        // all run once at startup and then follow their own intervals.
         void this.tick().catch((error) => {
             log.error("ops-scheduler", error);
         });
@@ -130,7 +131,6 @@ export class OpsScheduler {
                 pending.push(this.runLogRotationSync(config));
             }
             if (
-                config.autoSleep.enabled &&
                 !this.autoSleepInFlight &&
                 (this.lastAutoSleepAt === 0 || nowMs - this.lastAutoSleepAt >= OPS_AUTO_SLEEP_SAMPLE_INTERVAL_MS)
             ) {

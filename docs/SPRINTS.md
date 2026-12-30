@@ -891,7 +891,9 @@ Branch `feat/auto-sleep`.
       updated (BACKUP, PLAN, SPRINTS, README).
 - [x] Tests: parser, idle/activity/gateway resets, fail-closed signals, continuous window,
       gaps/restart, eligibility/skips, success/failure audit/alert/dedupe, config
-      validation/round-trip, scheduler cadence/in-flight, client config and policy helpers.
+      validation/round-trip, scheduler cadence/in-flight, disabled-gate reset through the
+      scheduler and config save, pre-stop operation/terminal re-check and collision skip,
+      legacy policy writes preserving autoSleep, client config and policy helpers.
 
 ## Open follow-ups (as of 2026-12-30)
 
