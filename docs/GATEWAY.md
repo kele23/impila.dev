@@ -24,7 +24,8 @@ route announcements, joining a hostname route announced by a paired node,
 symmetric entry across every node that joined the same route id with the same
 hostname set, the replicated shared certificate store (B4), BYO static
 certificates and gateway-aware drain/move (see "Gateway-aware drain and move"
-below).
+below) and opt-in placement with preview/execute and Ops audit/rollback (see
+"Opt-in placement" below).
 
 ## Publishing a service
 
@@ -528,8 +529,10 @@ stack moves. Top-level named volumes that no service mounts do not block.
 ### Limits in phase 3a
 
 - Phase 3a defines the marker, parser and pure guard. Phase 3b enforces the guard for
-  gateway-aware drain/move with live facts (see the next section); opt-in automatic
-  placement (3c) and an admin read API/UI for eligibility (3d) are later phases.
+  gateway-aware drain/move with live facts (see the next section); phase 3c adds
+  opt-in placement with preview/execute, Ops thresholds, audit and rollback (see
+  "Opt-in placement" below). An admin UI/Ops surfacing for eligibility and placement
+  remains phase 3d.
 - Gating is stack-wide: a single-replica init or helper service blocks placement of
   the whole stack even when the published service is marked and scaled.
 - The marker is an operator assertion that the service/stack is stateless; Impila only
@@ -670,6 +673,109 @@ lock; re-running a refused or rolled-back move is safe. Structured logs use the
 - A coordinator crash or restart between route retraction and rollback/cleanup leaves the
   affected source routes persisted as disabled (retracted) until an operator re-enables
   them; the move lock is process-local and does not survive a restart.
+
+## Opt-in placement (phase 3c)
+
+Placement chooses a destination node for a local stack and, on execute, moves it with
+the phase 3b gateway-aware flow. It is opt-in in two layers: the stack must carry the
+phase 3a movable marker on every service (unmarked or guard-ineligible stacks are
+refused), and global placement in Ops must be explicitly enabled. Placement refuses
+(fails closed) when disabled, when settings are invalid, when any required live fact is
+missing, or when no paired peer satisfies the policy.
+
+### Placement settings and thresholds
+
+Placement thresholds are stored in the admin Ops configuration under `placement`
+(the same `getOpsConfig`/`setOpsConfig` admin WS events and `ops_config_get`/
+`ops_config_set` MCP tools, with the same strict validation; no UI in 3c). Defaults:
+
+| Field | Default | Metric from Ops inventory | Admission rule |
+| --- | --- | --- | --- |
+| `enabled` | `false` | — | placement executes only when explicitly `true` |
+| `maxCpuLoadPerCore` | `0.85` | 1-minute load average / CPU count (`load1 / cpus`) | value <= limit |
+| `maxMemoryUsedPercent` | `85` | `(totalMemBytes - freeMemBytes) / totalMemBytes * 100` | value <= limit |
+| `minDiskFreePercent` | `15` | minimum free percent across all inventory disks | value >= limit |
+| `maxStacks` | `50` | compose stacks on the node, counting the incoming stack | `stacks + 1 <= limit` |
+| `maxRunningStacks` | `25` | running stacks (gateway target hosts), counting the incoming stack conservatively | `runningStacks + 1 <= limit` |
+
+`maxCpuLoadPerCore` must be greater than 0 and at most 100; memory and disk
+percentages are 0-100; `maxStacks` is an integer 1-1000000; `maxRunningStacks` is an
+integer 0-1000000 (0 refuses every placement because the incoming stack is counted).
+Stored corrupt values fall back to these defaults (placement disabled); runtime
+settings that fail validation are refused with `invalid-settings`.
+
+### Candidate selection
+
+The source is always the local node and is excluded from candidates. For every paired
+peer the engine reads: Ops capacity inventory (local and peers, from the same
+`nodeInventory` admin-scope peer event as `ops_inventory`), fresh
+`port-inventory-v1` snapshots (port bindings and ingress hostnames), peer scopes and
+advertised capabilities, target stack existence (`getStack`), and, when the source
+stack has enabled local/backend gateway routes, target gateway status (`getGatewayStatus`).
+Candidate exclusions are structured and cumulative, including: source node; offline or
+unreachable peer; missing or incomplete inventory facts (old peers included; fail closed);
+missing `admin` peer scope; missing `move-v2`, or missing `gateway-v1`/`gateway-move-v1`
+when routes move; unsupported or unreachable port inventory; target stack already exists
+or cannot be verified; target gateway disabled, unreachable or already holding a route for
+the stack; missing create permission; any failed threshold; any host-port conflict
+(running or stopped target entries); any ingress hostname conflict.
+
+The stack guard is the phase 3a guard evaluated with live facts: replica counts are
+discovered from running containers and `alternativeHealthyTargets` from eligible peer
+announcements for the stack's enabled local/backend routes. Missing live facts fail closed
+as `missing-health`. A stack with no enabled local/backend route has no alternative healthy
+gateway target (0) and is therefore refused until it is published with another healthy
+target.
+
+Eligible destinations are ranked by deterministic weighted pressure (lower is better):
+`0.35 * (load1 / cpus) + 0.30 * (memoryUsedPercent / 100) + 0.15 * (diskUsedPercent / 100)
++ 0.10 * (stacks / maxStacks) + 0.10 * (runningStacks / maxRunningStacks)`, rounded to 6
+decimals; ties are broken by lexicographically smaller `nodeId`. The top candidate is
+selected; all candidates remain in the preview with rank, score, threshold facts,
+conflicts and reasons.
+
+### Preview, execute, audit and rollback
+
+Admin-only WS events `previewGatewayPlacement` and `executeGatewayPlacement` accept
+`{ stackName }`; admin-scoped MCP tools `gateway_placement_preview` and
+`gateway_placement_execute` accept `{ stack }`. All act on the local node as source.
+
+- **Preview** is read-only: it returns the full plan (effective settings, guard result,
+  per-candidate exclusion reasons and threshold facts, port/ingress conflicts, deterministic
+  ranking, selected target, route/publication impact and warnings). It does not move stacks,
+  retract or change routes, write settings, or record an Ops run.
+- **Execute** recomputes the plan, refuses when placement is disabled, the guard fails, a
+  preflight fails or no candidate is eligible, and otherwise calls the phase 3b
+  gateway-aware `moveStack` for the selected target. That flow retracts and drains the
+  source routes, moves the stack through move-v2, runs the destination route health gate,
+  applies/announces routes and rolls back the destination route/target stack and restores
+  the source routes on failure. The placement error surfaces the move error and a rollback
+  summary (`restored`, `rollback-failed`, `uncertain` or `reported-in-error`).
+  Concurrent placement executions for the same stack are rejected with a busy error before
+  any work; the move itself keeps the existing per-stack move lock.
+- **Audit**: every execute outcome (including refusals) records an Ops activity run with
+  kind `placement`, the stack name and status `success`, `failed` or `refused`. The
+  bounded JSON detail contains decision inputs/outputs: source/target, effective placement
+  settings, guard result and reasons, candidate summaries with reasons/threshold facts,
+  route impact, warnings and (for failures) the error and rollback summary. Webhook secrets
+  and other secrets are never included. Structured logs use the `gateway-placement`
+  category; the 3b move keeps `gateway-move` and `gateway`.
+
+### Limits in phase 3c
+
+- Local-source placement only; remote-source placement and moving routes between arbitrary
+  peers remain out of scope. Planned/scheduled automatic placement belongs to a later Ops
+  PR, and the admin UI/Ops surfacing plus alerts belong to phase 3d.
+- Placement is stricter than manual drain/move: any port conflict (even with a stopped
+  target stack) or ingress conflict excludes a candidate, and port remaps are not part of
+  placement (use manual drain/move with `portRemap`).
+- Old peers without `nodeInventory`, `move-v2`, `port-inventory-v1` or gateway
+  capabilities are tolerated (no crash) but excluded fail-closed with explicit reasons.
+- Placement facts are not reserved: capacity can change between preview/execute or between
+  plan and move; the 3b move re-checks target stack, ports, guard and gateway state. A
+  coordinator crash during the delegated move keeps the 3b caveats above.
+- Only phase 3b rollback is used; there is no separate placement rollback history beyond
+  the recorded Ops run and the move error/rollback summary.
 
 ## Limits in v1
 

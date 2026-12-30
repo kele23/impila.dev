@@ -34,6 +34,7 @@ import { getOpsInventory } from "../services/ops-inventory";
 import { getOpsPorts, previewMoveStackPorts } from "../services/port-inventory";
 import { runOpsPolicyTick } from "../services/ops-policies";
 import { runOpsHygiene } from "../services/ops-hygiene";
+import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../services/gateway-placement-run";
 
 export interface McpToolDefinition {
     name: string;
@@ -1140,7 +1141,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_get",
         scope: "admin",
         description:
-            "Get the ops configuration: alert webhook settings (the webhook secret is write-only and reported masked as secretSet), alert thresholds, per-stack policies, hygiene and update settings.",
+            "Get the ops configuration: alert webhook settings (the webhook secret is write-only and reported masked as secretSet), alert thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings.",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {
@@ -1152,7 +1153,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_set",
         scope: "admin",
         description:
-            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook and thresholds, per-stack policies, hygiene and update settings. Omit webhook.secret to keep the stored secret, set it to an empty string to clear it; the secret is never returned. The read-only webhook.secretSet flag from ops_config_get is accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
+            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook and thresholds, per-stack policies, hygiene, update, self-update and gateway placement threshold settings (placement.enabled defaults to false). Omit webhook.secret to keep the stored secret, set it to an empty string to clear it; the secret is never returned. The read-only webhook.secretSet flag from ops_config_get is accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
         inputSchema: {
             config: z
                 .record(z.string(), z.unknown())
@@ -1258,6 +1259,51 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             return { ok: true, action: args.action, status };
         },
     },
+    {
+        name: "gateway_placement_preview",
+        scope: "admin",
+        description:
+            "Dry-run opt-in gateway placement for a marked local stack (read-only, admin): evaluates the movable-marker guard with live gateway health/replica facts, collects Ops capacity inventory from this node and every paired peer, applies the Ops placement thresholds, checks peer scopes/capabilities, target stack and gateway route conflicts, host-port and ingress conflicts, and ranks eligible destination nodes by deterministic weighted pressure. Returns the full plan (candidates with structured exclusion reasons and threshold facts, selected target, route/publication impact, warnings) without changing any state.",
+        inputSchema: { stack: stackSchema },
+        annotations: READ,
+        run: async (runtime, principal, args) => {
+            if (!STACK_NAME_RE.test(args.stack)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            try {
+                const placement = await previewGatewayPlacement(runtime, principal.userId, { stackName: args.stack });
+                return { ok: true, placement };
+            } catch (error) {
+                if (error instanceof GatewayPlacementError) {
+                    throw new McpToolError(error.code, error.message, error.details);
+                }
+                throw error;
+            }
+        },
+    },
+    {
+        name: "gateway_placement_execute",
+        scope: "admin",
+        description:
+            "Execute opt-in gateway placement for a marked local stack (admin): recomputes the same plan as gateway_placement_preview and, only when placement is enabled in Ops, the stack passes the movable guard and an eligible destination exists, moves the stack there through the gateway-aware drain/move flow (route retraction, in-flight drain, move-v2, destination health gate, announcements, rollback on failure). Refuses disabled placement, unmarked/ineligible stacks and conflicting or over-threshold nodes. Every outcome is recorded as an Ops placement run.",
+        inputSchema: { stack: stackSchema },
+        annotations: OVERWRITE,
+        run: async (runtime, principal, args) => {
+            if (!STACK_NAME_RE.test(args.stack)) {
+                throw new McpToolError("validation", "Invalid stack name");
+            }
+            const sink = new OutputBuffer("mcp-placement-" + args.stack + "-" + Date.now());
+            try {
+                const result = await executeGatewayPlacement(runtime, sink, principal.userId, { stackName: args.stack });
+                return { ok: true, ...result };
+            } catch (error) {
+                if (error instanceof GatewayPlacementError) {
+                    throw new McpToolError(error.code, error.message, error.details);
+                }
+                throw error;
+            }
+        },
+    },
 ];
 
 const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
@@ -1316,6 +1362,8 @@ const OPS_TOOL_NAMES = new Set([
     "ops_run_task",
     "ops_self_update_status",
     "ops_self_update_run",
+    "gateway_placement_preview",
+    "gateway_placement_execute",
     // Admin-scoped move preflight is enforced like the other admin ops tools.
     "stack_move_preflight",
 ]);

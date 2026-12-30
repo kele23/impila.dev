@@ -39,6 +39,14 @@ function makeConfig(hygiene: Partial<OpsHygieneConfig> = {}): OpsConfig {
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 5, healCooldownMinutes: 30 },
         selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
+        placement: {
+            enabled: false,
+            maxCpuLoadPerCore: 0.85,
+            maxMemoryUsedPercent: 85,
+            minDiskFreePercent: 15,
+            maxStacks: 50,
+            maxRunningStacks: 25,
+        },
     };
 }
 

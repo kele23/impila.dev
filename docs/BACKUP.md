@@ -443,8 +443,10 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
 - **Inventory**: a `nodeInventory` peer event (admin peer scope) returns hostname, platform, CPU,
   load, memory, disk usage for the data/stacks/backup directories, stack counts and version;
   the admin ops inventory merges the local node with paired peers and marks offline or
-  unreachable peers. No automatic placement or utilisation-threshold admission is implemented
-  yet; node bootstrap remains the existing documented setup path.
+  unreachable peers. Phase 3c gateway placement (see docs/GATEWAY.md) adds opt-in placement
+  thresholds in the `placement` section of the Ops config (`enabled: false` by default),
+  read-only preview and execute APIs, and Ops `placement` audit runs; it is manual/API
+  driven, not scheduled, and node bootstrap remains the existing documented setup path.
 - **Scheduling and API**: an `OpsScheduler` ticks every 60 s (alerts evaluated every 5 min,
   policies and hygiene at their configured intervals; the first tick after startup runs each
   due subsystem once, then the interval applies; alerts/policy/hygiene have independent
@@ -452,7 +454,10 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   available). Admin-only WS events: `getOpsConfig`, `setOpsConfig`,
   `listAlertEvents`, `listOpsRuns`, `testAlertChannel`, `runOpsTask`, `getOpsInventory`; admin
   MCP tools: `ops_config_get`, `ops_config_set`, `ops_events_list`, `ops_runs_list`,
-  `ops_inventory`, `ops_run_task`. The admin `/ops` page exposes alerts, policies, hygiene,
+  `ops_inventory`, `ops_run_task`. Gateway placement adds admin WS events
+  `previewGatewayPlacement`/`executeGatewayPlacement` and admin MCP tools
+  `gateway_placement_preview`/`gateway_placement_execute` (records `placement` runs in
+  `ops_run`; preview writes nothing). The admin `/ops` page exposes alerts, policies, hygiene,
   inventory and activity. SQLite migration v9 adds `alert_event` and `ops_run`.
 - **Authz**: all ops WS events and MCP tools are admin-only (dispatcher and `requireAdmin`);
   `nodeInventory` is an admin-scope peer event.

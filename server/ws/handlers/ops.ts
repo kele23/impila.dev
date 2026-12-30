@@ -8,11 +8,31 @@ import { getOpsInventory } from "../../services/ops-inventory";
 import { getOpsPorts } from "../../services/port-inventory";
 import { runOpsPolicyTick } from "../../services/ops-policies";
 import { runOpsHygiene } from "../../services/ops-hygiene";
+import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../../services/gateway-placement-run";
 
 function fail(reply: RpcReply, event: string, error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     log.warn("ops", event + " failed: " + message);
+    if (error instanceof GatewayPlacementError) {
+        const body: Record<string, unknown> = { ok: false, msg: message, code: error.code };
+        if (error.details && Array.isArray(error.details.reasons)) {
+            body.reasons = error.details.reasons;
+        }
+        reply(body);
+        return;
+    }
     reply({ ok: false, msg: message });
+}
+
+function placementOptions(value: unknown): { stackName: unknown } {
+    if (value === undefined || value === null) {
+        return { stackName: undefined };
+    }
+    if (typeof value !== "object" || Array.isArray(value)) {
+        throw new ValidationError("Placement options must be an object");
+    }
+    const record = value as Record<string, unknown>;
+    return { stackName: record.stackName };
 }
 
 function optionsArg(value: unknown): { limit?: unknown; kind?: unknown } {
@@ -118,6 +138,30 @@ const getOpsPortsHandler: RpcHandler = async (ctx, _args, reply) => {
     }
 };
 
+const previewGatewayPlacementHandler: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const options = placementOptions(args[0]);
+        const user = ctx.runtime.authz.requireUser(ctx.session.userID);
+        const plan = await previewGatewayPlacement(ctx.runtime, user.id, { stackName: options.stackName });
+        reply({ ok: true, placement: plan });
+    } catch (error) {
+        fail(reply, "previewGatewayPlacement", error);
+    }
+};
+
+const executeGatewayPlacementHandler: RpcHandler = async (ctx, args, reply) => {
+    try {
+        const options = placementOptions(args[0]);
+        const user = ctx.runtime.authz.requireUser(ctx.session.userID);
+        const result = await executeGatewayPlacement(ctx.runtime, ctx.session, user.id, {
+            stackName: options.stackName,
+        });
+        reply({ ok: true, ...result });
+    } catch (error) {
+        fail(reply, "executeGatewayPlacement", error);
+    }
+};
+
 const getSelfUpdateStatus: RpcHandler = async (ctx, _args, reply) => {
     try {
         const status = await ctx.runtime.selfUpdate.getStatus();
@@ -169,4 +213,6 @@ export const opsHandlers: Record<string, RpcHandler> = {
     ...nodeOpsHandlers,
     getOpsInventory: getOpsInventoryHandler,
     getOpsPorts: getOpsPortsHandler,
+    previewGatewayPlacement: previewGatewayPlacementHandler,
+    executeGatewayPlacement: executeGatewayPlacementHandler,
 };

@@ -81,6 +81,14 @@ function makeConfig(policy: Partial<StackOpsPolicy> = {}, overrides: Partial<Ops
         },
         updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 0, healCooldownMinutes: 30 },
         selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
+        placement: {
+            enabled: false,
+            maxCpuLoadPerCore: 0.85,
+            maxMemoryUsedPercent: 85,
+            minDiskFreePercent: 15,
+            maxStacks: 50,
+            maxRunningStacks: 25,
+        },
     };
     return { ...base, ...overrides };
 }

@@ -31,6 +31,23 @@ const selfUpdateMocks = {
     check: vi.fn(),
     apply: vi.fn(),
 };
+const placementMocks = vi.hoisted(() => {
+    class GatewayPlacementError extends Error {
+        readonly code: string;
+        readonly details?: Record<string, unknown>;
+        constructor(code: string, message: string, details?: Record<string, unknown>) {
+            super(message);
+            this.name = "GatewayPlacementError";
+            this.code = code;
+            this.details = details;
+        }
+    }
+    return {
+        previewGatewayPlacement: vi.fn(),
+        executeGatewayPlacement: vi.fn(),
+        GatewayPlacementError,
+    };
+});
 
 vi.mock("../../services/ops-config", () => configMocks);
 vi.mock("../../services/ops-alerts", () => alertMocks);
@@ -39,10 +56,11 @@ vi.mock("../../services/ops-inventory", () => inventoryMocks);
 vi.mock("../../services/port-inventory", () => portsMocks);
 vi.mock("../../services/ops-policies", () => policyMocks);
 vi.mock("../../services/ops-hygiene", () => hygieneMocks);
+vi.mock("../../services/gateway-placement-run", () => placementMocks);
 
 function makeContext() {
     const ctx = {
-        runtime: { authz: {}, selfUpdate: selfUpdateMocks },
+        runtime: { authz: { requireUser: vi.fn(() => ({ id: 7, role: "admin" })) }, selfUpdate: selfUpdateMocks },
         session: { userID: 7, endpoint: "" },
     } as unknown as RpcContext;
     return ctx;
@@ -90,12 +108,14 @@ beforeEach(() => {
 describe("ops WS handlers", () => {
     it("exposes the ten top-level admin events", () => {
         expect(Object.keys(opsHandlers).sort()).toEqual([
+            "executeGatewayPlacement",
             "getOpsConfig",
             "getOpsInventory",
             "getOpsPorts",
             "getSelfUpdateStatus",
             "listAlertEvents",
             "listOpsRuns",
+            "previewGatewayPlacement",
             "runOpsTask",
             "runSelfUpdate",
             "setOpsConfig",
@@ -265,5 +285,32 @@ describe("ops WS handlers", () => {
             { ok: false, msg: "Self-update action must be check or apply" },
         ]);
         expect(await call(opsHandlers.runSelfUpdate, ctx, [null])).toEqual([{ ok: false, msg: "Self-update options must be an object" }]);
+    });
+
+    it("previews and executes gateway placement with structured replies", async () => {
+        const ctx = makeContext();
+        const plan = { stackName: "web", executable: true, selected: { nodeId: "node-a" } };
+        const result = { stackName: "web", placement: plan, target: { nodeId: "node-a" }, auditRunId: 4 };
+        placementMocks.previewGatewayPlacement.mockResolvedValue(plan);
+        placementMocks.executeGatewayPlacement.mockResolvedValue(result);
+        expect(await call(opsHandlers.previewGatewayPlacement, ctx, [{ stackName: "web" }])).toEqual([{ ok: true, placement: plan }]);
+        expect(placementMocks.previewGatewayPlacement).toHaveBeenCalledWith(ctx.runtime, 7, { stackName: "web" });
+        expect(await call(opsHandlers.executeGatewayPlacement, ctx, [{ stackName: "web" }])).toEqual([{ ok: true, ...result }]);
+        expect(placementMocks.executeGatewayPlacement).toHaveBeenCalledWith(ctx.runtime, ctx.session, 7, { stackName: "web" });
+    });
+
+    it("validates placement options and preserves refusal codes and reasons", async () => {
+        const ctx = makeContext();
+        expect(await call(opsHandlers.previewGatewayPlacement, ctx, ["bad"])).toEqual([
+            { ok: false, msg: "Placement options must be an object" },
+        ]);
+        expect(placementMocks.previewGatewayPlacement).not.toHaveBeenCalled();
+        const reasons = [{ code: "placement-disabled", message: "disabled" }];
+        placementMocks.executeGatewayPlacement.mockRejectedValue(
+            new placementMocks.GatewayPlacementError("placement-refused", "Placement refused", { reasons }),
+        );
+        expect(await call(opsHandlers.executeGatewayPlacement, ctx, [{ stackName: "web" }])).toEqual([
+            { ok: false, msg: "Placement refused", code: "placement-refused", reasons },
+        ]);
     });
 });

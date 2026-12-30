@@ -55,12 +55,33 @@ export interface OpsSelfUpdateConfig {
     checkIntervalMinutes: number;
 }
 
+/**
+ * Admission thresholds for opt-in gateway placement. Placement is disabled
+ * unless explicitly enabled; a candidate node must satisfy every threshold.
+ * Metrics match what the Ops inventory reports:
+ * - CPU: load1 divided by the reported CPU count (load per core).
+ * - Memory: used percent from total/free memory bytes.
+ * - Disk: minimum free percent across the reported inventory disks.
+ * - Stacks: compose stacks on the node, counting the incoming stack.
+ * - Running stacks: running compose stacks (gateway target hosts), counting the
+ *   incoming stack conservatively.
+ */
+export interface OpsPlacementConfig {
+    enabled: boolean;
+    maxCpuLoadPerCore: number;
+    maxMemoryUsedPercent: number;
+    minDiskFreePercent: number;
+    maxStacks: number;
+    maxRunningStacks: number;
+}
+
 export interface OpsConfig {
     alerts: OpsAlertConfig;
     policies: Record<string, StackOpsPolicy>;
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
+    placement: OpsPlacementConfig;
 }
 
 export interface OpsWebhookPublic {
@@ -79,6 +100,7 @@ export interface OpsConfigPublic {
     hygiene: OpsHygieneConfig;
     updates: OpsUpdateConfig;
     selfUpdate: OpsSelfUpdateConfig;
+    placement: OpsPlacementConfig;
 }
 
 /** Result written by the detached self-update helper after recreating the container. */

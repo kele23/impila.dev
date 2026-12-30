@@ -79,6 +79,24 @@ const selfUpdateMocks = vi.hoisted(() => ({
     apply: vi.fn(),
 }));
 
+const placementMocks = vi.hoisted(() => {
+    class GatewayPlacementError extends Error {
+        readonly code: string;
+        readonly details?: Record<string, unknown>;
+        constructor(code: string, message: string, details?: Record<string, unknown>) {
+            super(message);
+            this.name = "GatewayPlacementError";
+            this.code = code;
+            this.details = details;
+        }
+    }
+    return {
+        previewGatewayPlacement: vi.fn(),
+        executeGatewayPlacement: vi.fn(),
+        GatewayPlacementError,
+    };
+});
+
 vi.mock("../services/stack-move", () => moveMocks);
 vi.mock("../services/drain", () => drainMocks);
 vi.mock("../services/ops-config", () => opsConfigMocks);
@@ -88,6 +106,7 @@ vi.mock("../services/ops-inventory", () => opsInventoryMocks);
 vi.mock("../services/port-inventory", () => portInventoryMocks);
 vi.mock("../services/ops-policies", () => opsPolicyMocks);
 vi.mock("../services/ops-hygiene", () => opsHygieneMocks);
+vi.mock("../services/gateway-placement-run", () => placementMocks);
 
 const tempDirs: string[] = [];
 
@@ -320,6 +339,8 @@ describe("MCP tool registration", () => {
             "ops_run_task",
             "ops_self_update_status",
             "ops_self_update_run",
+            "gateway_placement_preview",
+            "gateway_placement_execute",
         ]);
 
         const readTools = await withClient(runtime, principal(["read"]), async (client) => (await client.listTools()).tools);
@@ -365,6 +386,9 @@ describe("MCP tool registration", () => {
         expect(annotations.ops_ports?.readOnlyHint).toBe(true);
         expect(annotations.stack_move_preflight?.readOnlyHint).toBe(true);
         expect(annotations.stack_move_preflight?.destructiveHint).toBe(false);
+        expect(annotations.gateway_placement_preview?.readOnlyHint).toBe(true);
+        expect(annotations.gateway_placement_preview?.destructiveHint).toBe(false);
+        expect(annotations.gateway_placement_execute?.destructiveHint).toBe(true);
         expect(annotations.ops_config_set?.readOnlyHint).toBe(false);
         expect(annotations.ops_run_task?.readOnlyHint).toBe(false);
         expect(annotations.ops_run_task?.destructiveHint).toBe(false);
@@ -1730,6 +1754,8 @@ describe("ops MCP tools", () => {
             "ops_run_task",
             "ops_self_update_status",
             "ops_self_update_run",
+            "gateway_placement_preview",
+            "gateway_placement_execute",
         ];
         for (const scopes of [["read"], ["read", "write"]] as ApiScope[][]) {
             const names = await withClient(runtime, principal(scopes), async (client) =>
@@ -1892,6 +1918,56 @@ describe("ops MCP tools", () => {
         expect(portsResult.isError).not.toBe(true);
         expect(parseText(portsResult)).toEqual({ ok: true, ports });
         expect(portInventoryMocks.getOpsPorts).toHaveBeenCalledWith(runtime);
+    });
+
+    it("exposes gateway placement preview and execute tools with admin scope and structured refusals", async () => {
+        const { runtime, mcpAudit } = makeRuntime();
+        placementMocks.previewGatewayPlacement.mockReset();
+        placementMocks.executeGatewayPlacement.mockReset();
+        const plan = { stackName: "web", executable: true };
+        placementMocks.previewGatewayPlacement.mockResolvedValue(plan);
+        const preview = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "gateway_placement_preview", arguments: { stack: "web" } }),
+        );
+        expect(preview.isError).not.toBe(true);
+        expect(parseText(preview)).toEqual({ ok: true, placement: plan });
+        expect(placementMocks.previewGatewayPlacement).toHaveBeenCalledWith(runtime, 7, { stackName: "web" });
+
+        const result = { stackName: "web", placement: plan, target: { nodeId: "node-a" }, auditRunId: 5 };
+        placementMocks.executeGatewayPlacement.mockResolvedValue(result);
+        const execute = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "gateway_placement_execute", arguments: { stack: "web" } }),
+        );
+        expect(execute.isError).not.toBe(true);
+        expect(parseText(execute)).toEqual({ ok: true, ...result });
+        expect(placementMocks.executeGatewayPlacement).toHaveBeenCalledWith(runtime, expect.anything(), 7, {
+            stackName: "web",
+        });
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({ tool: "gateway_placement_execute", requiredScope: "admin", ok: true }),
+        );
+
+        placementMocks.executeGatewayPlacement.mockRejectedValue(
+            new placementMocks.GatewayPlacementError("placement-refused", "Placement refused", {
+                reasons: [{ code: "placement-disabled", message: "disabled" }],
+            }),
+        );
+        const refused = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "gateway_placement_execute", arguments: { stack: "web" } }),
+        );
+        expect(refused.isError).toBe(true);
+        expect(parseText(refused)).toMatchObject({
+            ok: false,
+            error: { code: "placement-refused", message: "Placement refused" },
+            reasons: [{ code: "placement-disabled", message: "disabled" }],
+        });
+
+        placementMocks.previewGatewayPlacement.mockClear();
+        const invalid = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "gateway_placement_preview", arguments: { stack: "../evil" } }),
+        );
+        expect(invalid.isError).toBe(true);
+        expect(placementMocks.previewGatewayPlacement).not.toHaveBeenCalled();
     });
 
     it("routes manual ops tasks and reports task errors", async () => {
