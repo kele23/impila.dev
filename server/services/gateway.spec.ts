@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PortInventoryEntry } from "../../common/ports";
 import {
     GATEWAY_ANNOUNCE_EVENT,
@@ -78,6 +78,7 @@ class FakeRuntime implements GatewayRuntime {
     validation: GatewayConfigValidation = { ok: true, output: "" };
     counters = new Map<string, GatewayUpstreamCounters>();
     probeHealth: "healthy" | "unhealthy" | "unknown" = "healthy";
+    probeDelayMs = 0;
     probes: string[] = [];
     calls: string[] = [];
     composeUpError: Error | null = null;
@@ -241,6 +242,9 @@ class FakeRuntime implements GatewayRuntime {
     }
     async probe(ip: string, port: number, healthPath: string): Promise<"healthy" | "unhealthy" | "unknown"> {
         this.probes.push(`${ip}:${port}${healthPath}`);
+        if (this.probeDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, this.probeDelayMs));
+        }
         return this.probeHealth;
     }
 }
@@ -345,6 +349,7 @@ function createHarness(
         peers?: PeerService;
         peerManager?: GatewayPeerTransport;
         eventDebounceMs?: number;
+        now?: () => number;
         entryInfo?: (route: Parameters<NonNullable<GatewayServiceOptions["entryInfo"]>>[0]) => GatewayConfigEntry | undefined;
         onLocalGatewayInfoChange?: () => void;
     } = {},
@@ -406,6 +411,7 @@ function createHarness(
         watchEvents: false,
         eventDebounceMs: options.eventDebounceMs ?? 500,
         probeCacheTtlMs: 0,
+        now: options.now,
         identity,
         peers: peerService,
         peerManager: options.peerManager,
@@ -2134,6 +2140,7 @@ describe("GatewayService gateway-aware move primitives", () => {
         expect(unavailable).toMatchObject({ drained: false, timedOut: false });
         expect(unavailable.reason).toMatch(/in-flight request status is unavailable/);
 
+        // A responding data-plane status without the in-flight endpoint is not a drain signal.
         h.runtime.dataPlane = {
             nodeId: "node-a",
             version: "test",
@@ -2142,10 +2149,20 @@ describe("GatewayService gateway-aware move primitives", () => {
             routes: [{ id: "route-1", activeStreams: 0 }],
             activeStreams: 0,
         };
-        await expect(h.service.waitForRouteDrain(["route-1"], { timeoutMs: 50, pollMs: 5, quietMs: 1 })).resolves.toMatchObject({
-            drained: true,
-            timedOut: false,
-        });
+        const dataPlaneOnly = await h.service.waitForRouteDrain(["route-1"], { timeoutMs: 20, pollMs: 5, quietMs: 1 });
+        expect(dataPlaneOnly).toMatchObject({ drained: false, timedOut: false });
+        expect(dataPlaneOnly.reason).toMatch(/in-flight request status is unavailable/);
+
+        // Losing the in-flight signal mid-wait aborts instead of proceeding with zero counts.
+        h.runtime.inflight = new Map([["route-1", 1]]);
+        const losingSignal = h.service.waitForRouteDrain(["route-1"], { timeoutMs: 150, pollMs: 5, quietMs: 1 });
+        setTimeout(() => {
+            h.runtime.inflight = null;
+        }, 15);
+        const lost = await losingSignal;
+        expect(lost).toMatchObject({ drained: false, timedOut: false });
+        expect(lost.reason).toMatch(/in-flight request status is unavailable/);
+        expect(lost.waitedMs).toBeLessThan(150);
     });
 
     it("deploys a moved route disabled-first and enables it only after the destination health gate", async () => {
@@ -2191,5 +2208,130 @@ describe("GatewayService gateway-aware move primitives", () => {
         const config = JSON.parse(h.runtime.config ?? "{}");
         expect(config.apps?.http?.servers?.["http-80"]).toBeUndefined();
         expect(h.runtime.probes.length).toBeGreaterThan(0);
+    });
+
+    it("carries static TLS material on suspend, prunes source files, and keeps the shared cert for the destination", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        h.runtime.probeHealth = "healthy";
+        const cert = makeCert(["app.example.com"]);
+        const route = await h.service.saveRoute({
+            ...ROUTE_DEFAULTS,
+            tlsMode: "static",
+            staticCertificate: cert,
+        });
+        expect(h.runtime.staticFiles.has(route.id)).toBe(true);
+        expect(await h.certStore.loadStaticCertificate(route.id)).not.toBeNull();
+
+        const suspended = await h.service.suspendStackRoutesForMove("app");
+        expect(suspended).toHaveLength(1);
+        expect(suspended[0].staticCertificate).toEqual({
+            certificatePem: cert.certificatePem,
+            privateKeyPem: cert.privateKeyPem,
+        });
+
+        const removed = await h.service.removeStackRoutesAfterMove("app", { preserveStaticCertificates: true });
+        expect(removed).toEqual([route.id]);
+        expect(h.repo.list()).toEqual([]);
+        expect(h.runtime.staticFiles.has(route.id)).toBe(false);
+        expect(await h.certStore.loadStaticCertificate(route.id)).not.toBeNull();
+
+        const destination = await h.service.activateMovedRoute("app", {
+            route: moveSpec({
+                id: route.id,
+                tlsMode: "static",
+                tlsCertRef: route.id,
+                staticCertificate: cert,
+            }),
+        });
+        expect(destination.route).toMatchObject({
+            id: route.id,
+            enabled: true,
+            tlsMode: "static",
+            tlsCertRef: route.id,
+        });
+        expect(h.runtime.staticFiles.has(route.id)).toBe(true);
+        expect(await h.certStore.loadStaticCertificate(route.id)).not.toBeNull();
+    });
+
+    it("deletes static certificate store entries on ordinary route cleanup", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        const cert = makeCert(["app.example.com"]);
+        const route = await h.service.saveRoute({
+            ...ROUTE_DEFAULTS,
+            tlsMode: "static",
+            staticCertificate: cert,
+        });
+        expect(h.runtime.staticFiles.has(route.id)).toBe(true);
+        await h.service.removeStackRoutesAfterMove("app");
+        expect(h.repo.list()).toEqual([]);
+        expect(h.runtime.staticFiles.has(route.id)).toBe(false);
+        expect(await h.certStore.loadStaticCertificate(route.id)).toBeNull();
+    });
+
+    it("enforces one overall health-gate deadline across sequential target probes", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", {
+            targets: [
+                target("10.0.0.5:3000", "app_default"),
+                target("10.0.0.6:3000", "app_default"),
+                target("10.0.0.7:3000", "app_default"),
+            ],
+            networks: ["app_default"],
+        });
+        h.runtime.probeHealth = "healthy";
+        h.runtime.probeDelayMs = 30;
+        const started = Date.now();
+        await expect(
+            h.service.activateMovedRoute("app", { route: moveSpec({ id: "route-slow" }) }, { timeoutMs: 40, pollMs: 5 }),
+        ).rejects.toThrow(/Gateway health gate failed/);
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(h.runtime.probes.length).toBeLessThan(3);
+        expect(h.repo.list()).toEqual([]);
+    });
+
+    it("clamps oversized peer health-gate timeout inputs", async () => {
+        let now = 1_000_000;
+        const h = createHarness({
+            now: () => {
+                now += 1_000_000;
+                return now;
+            },
+        });
+        h.state.discovery.set("web", webDiscovery());
+        h.runtime.probeHealth = "unhealthy";
+        const started = Date.now();
+        await expect(
+            h.service.activateMovedRoute("app", {
+                route: moveSpec({ id: "route-clamp" }),
+                timeoutMs: 10_000_000,
+                pollMs: 10_000_000,
+            }),
+        ).rejects.toThrow(/health gate deadline 30000ms exceeded/);
+        expect(Date.now() - started).toBeLessThan(1000);
+        expect(h.repo.list()).toEqual([]);
+    });
+
+    it("clamps oversized peer health-gate poll intervals", async () => {
+        vi.useFakeTimers();
+        try {
+            const h = createHarness();
+            h.state.discovery.set("web", webDiscovery());
+            h.runtime.probeHealth = "unhealthy";
+            const promise = h.service.activateMovedRoute("app", {
+                route: moveSpec({ id: "route-poll" }),
+                timeoutMs: 20_000,
+                pollMs: 10_000_000,
+            });
+            const rejection = expect(promise).rejects.toThrow(/Gateway health gate failed/);
+            await vi.advanceTimersByTimeAsync(5_000);
+            expect(h.runtime.probes.length).toBeGreaterThanOrEqual(2);
+            await vi.advanceTimersByTimeAsync(15_000);
+            await rejection;
+            expect(h.repo.list()).toEqual([]);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

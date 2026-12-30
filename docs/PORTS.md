@@ -439,7 +439,8 @@ Every new capability is mirrored in the MCP server:
    target route and stack are rolled back, the source stack is restarted and the source
    routes are restored. Stacks without enabled gateway routes keep the steps above
    unchanged, including port remap behavior; a move from a remote source that reports
-   enabled gateway routes is refused before anything is stopped.
+   enabled local/backend gateway routes is refused before anything is stopped (disabled
+   and entry routes are ignored).
 
 ### Remap rewrite
 

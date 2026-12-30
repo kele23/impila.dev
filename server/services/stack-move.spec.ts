@@ -9,6 +9,7 @@ import { MIGRATION_RESTORE_EVENT, MOVE_PROGRESS_EVENT, SnapshotError } from "./s
 import { createStackSnapshot, deleteStackSnapshot } from "./snapshots";
 import { runCommand } from "./commands";
 import { MAX_STACK_DATA_BYTES, moveStack, StackMoveError, type MoveStackInput } from "./stack-move";
+import { assertRemoteSourceHasNoGatewayRoutes, prepareGatewayMove } from "./gateway-move";
 import type { TerminalSink } from "./terminals";
 
 vi.mock("./snapshots", async (importOriginal) => {
@@ -1956,6 +1957,7 @@ describe("moveStack gateway-aware drain/move", () => {
             "remove-source-routes",
         ]);
         expect(gateway.restoreSuspendedRoutes).not.toHaveBeenCalled();
+        expect(gateway.removeStackRoutesAfterMove).toHaveBeenCalledWith("web", { preserveStaticCertificates: true });
         expect(localStack.stop).toHaveBeenCalledTimes(1);
         expect(localStack.delete).toHaveBeenCalledTimes(1);
     });
@@ -2004,6 +2006,156 @@ describe("moveStack gateway-aware drain/move", () => {
         );
         expect(unavailable.gateway.suspendStackRoutesForMove).not.toHaveBeenCalled();
         expect(unavailable.localStack.stop).not.toHaveBeenCalled();
+    });
+
+    it("refuses target preflight failures without touching the source", async () => {
+        const cases: Array<{
+            name: string;
+            capabilities: string[];
+            scopes: string[];
+            status?: Record<string, unknown>;
+            message: RegExp;
+        }> = [
+            {
+                name: "missing gateway-move-v1 capability",
+                capabilities: ["move-v2"],
+                scopes: ["read", "write", "admin"],
+                message: /does not support gateway-aware moves/,
+            },
+            {
+                name: "missing admin scope",
+                capabilities: ["gateway-move-v1"],
+                scopes: ["read", "write"],
+                message: /does not grant the admin scope required to move stacks/,
+            },
+            {
+                name: "gateway disabled",
+                capabilities: ["gateway-move-v1"],
+                scopes: ["read", "write", "admin"],
+                status: { enabled: false, routes: [] },
+                message: /has the Impila gateway disabled/,
+            },
+            {
+                name: "target already has a stack route",
+                capabilities: ["gateway-move-v1"],
+                scopes: ["read", "write", "admin"],
+                status: { enabled: true, routes: [{ id: "route-x", kind: "stack", enabled: true }] },
+                message: /already has a gateway route for stack 'web'/,
+            },
+        ];
+        for (const entry of cases) {
+            const timeline: string[] = [];
+            const localStack = makeStack({ composeYAML: MOVABLE_COMPOSE });
+            const harness = setup(async (_endpoint, event) => {
+                timeline.push("peer:" + event);
+                if (event === "getStack") {
+                    return { ok: false, msg: "Stack not found" };
+                }
+                if (event === "getGatewayStatus") {
+                    return { ok: true, status: entry.status ?? { enabled: true, routes: [] } };
+                }
+                return { ok: false, msg: "unexpected event: " + event };
+            });
+            const gateway = fakeGateway(timeline);
+            (harness.runtime as unknown as { gateway?: unknown }).gateway = gateway;
+            harness.localStacks.set("web", localStack);
+            harness.rows.set("node-b", peerRow("node-b", "Node B", entry.scopes, entry.capabilities));
+            harness.statuses.set("node-b", "online");
+            await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT), entry.name).rejects.toThrow(entry.message);
+            expect(gateway.suspendStackRoutesForMove, entry.name).not.toHaveBeenCalled();
+            expect(gateway.waitForRouteDrain, entry.name).not.toHaveBeenCalled();
+            expect(localStack.stop, entry.name).not.toHaveBeenCalled();
+            expect(
+                harness.events.map((event) => event.event),
+                entry.name,
+            ).not.toContain("importStack");
+        }
+    });
+
+    it("ignores disabled and entry routes when checking a remote source", async () => {
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getGatewayStatus") {
+                return {
+                    ok: true,
+                    status: {
+                        enabled: true,
+                        routes: [
+                            { id: "route-off", kind: "stack", role: "local", enabled: false },
+                            { id: "route-entry", kind: "stack", role: "entry", enabled: true },
+                        ],
+                    },
+                };
+            }
+            return { ok: false, msg: "unexpected event: " + event };
+        });
+        harness.rows.set("node-a", peerRow("node-a", "Node A", ["read", "write", "admin"], ["gateway-v1", "gateway-move-v1"]));
+        await expect(assertRemoteSourceHasNoGatewayRoutes(harness.runtimeTyped, "node-a", "web")).resolves.toBeUndefined();
+
+        const enabled = setup(async (_endpoint, event) => {
+            if (event === "getGatewayStatus") {
+                return {
+                    ok: true,
+                    status: {
+                        enabled: true,
+                        routes: [{ id: "route-backend", kind: "stack", role: "backend", enabled: true }],
+                    },
+                };
+            }
+            return { ok: false, msg: "unexpected event: " + event };
+        });
+        enabled.rows.set("node-a", peerRow("node-a", "Node A", ["read", "write", "admin"], ["gateway-v1", "gateway-move-v1"]));
+        await expect(assertRemoteSourceHasNoGatewayRoutes(enabled.runtimeTyped, "node-a", "web")).rejects.toThrow(
+            /enabled local\/backend gateway route\(s\) \(route-backend\)/,
+        );
+    });
+
+    it("requires read, write and admin peer scopes explicitly in gateway-aware target preflight", async () => {
+        const timeline: string[] = [];
+        const localStack = makeStack({ composeYAML: MOVABLE_COMPOSE });
+        const harness = setup(async () => ({ ok: false, msg: "unexpected event" }));
+        const gateway = fakeGateway(timeline);
+        (harness.runtime as unknown as { gateway?: unknown }).gateway = gateway;
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", [], ["gateway-move-v1"]));
+        harness.statuses.set("node-b", "online");
+
+        await expect(prepareGatewayMove(harness.runtimeTyped, sink, "web", "node-b")).rejects.toThrow(
+            /read, write, admin scope\(s\) required for a gateway-aware move/,
+        );
+        expect(gateway.suspendStackRoutesForMove).not.toHaveBeenCalled();
+        expect(localStack.stop).not.toHaveBeenCalled();
+    });
+
+    it("restores source routes when a move fails before touching the destination", async () => {
+        const timeline: string[] = [];
+        const localStack = makeStack({ composeYAML: MOVABLE_COMPOSE });
+        const harness = setup(async (_endpoint, event) => {
+            timeline.push("peer:" + event);
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "getGatewayStatus") {
+                return { ok: true, status: { enabled: true, routes: [] } };
+            }
+            return { ok: false, msg: "unexpected event: " + event };
+        });
+        const gateway = fakeGateway(timeline);
+        (harness.runtime as unknown as { gateway?: unknown }).gateway = gateway;
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["gateway-move-v1"]));
+        harness.statuses.set("node-b", "online");
+        harness.runtime.fileService.listDir.mockRejectedValue(new Error("source read failed"));
+
+        await expect(moveStack(harness.runtimeTyped, sink, 7, INPUT)).rejects.toThrow(/source read failed/);
+        expect(timeline).toEqual(["peer:getStack", "peer:getGatewayStatus", "facts", "suspend", "drain-wait", "restore-source"]);
+        expect(gateway.removeStackRoutesAfterMove).not.toHaveBeenCalled();
+        expect(gateway.restoreSuspendedRoutes).toHaveBeenCalledTimes(1);
+        expect(localStack.stop).not.toHaveBeenCalled();
+        expect(localStack.start).not.toHaveBeenCalled();
+        expect(localStack.delete).not.toHaveBeenCalled();
+        expect(harness.events.map((event) => event.event)).not.toContain("importStack");
+        expect(harness.events.map((event) => event.event)).not.toContain("deleteGatewayRoute");
+        expect(harness.events.map((event) => event.event)).not.toContain("deleteStack");
     });
 
     it("aborts and restores source routes when the in-flight wait times out", async () => {

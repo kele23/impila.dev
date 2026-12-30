@@ -157,11 +157,20 @@ export async function assertRemoteSourceHasNoGatewayRoutes(runtime: Runtime, sou
     }
     const status = reply.status;
     const routes = isRecord(status) && Array.isArray(status.routes) ? status.routes : [];
-    const enabledRoutes = routes.filter((entry) => isRecord(entry) && entry.kind === "stack" && entry.enabled !== false);
+    // Only local/backend routes are owned by the moved stack. Entry routes mirror a
+    // remote backend and follow announcements, so they do not make the move
+    // gateway-aware (matching the coordinator-local route selection).
+    const enabledRoutes = routes.filter(
+        (entry) =>
+            isRecord(entry) &&
+            entry.kind === "stack" &&
+            entry.enabled !== false &&
+            (entry.role === undefined || entry.role === "local" || entry.role === "backend"),
+    );
     if (enabledRoutes.length > 0) {
         const ids = enabledRoutes.map((entry) => (isRecord(entry) && typeof entry.id === "string" ? entry.id : "?")).join(", ");
         throw new StackMoveError(
-            `Stack '${stackName}' has enabled gateway route(s) (${ids}) on source node '${source}'; gateway-aware moves must start from the node that owns the routes`,
+            `Stack '${stackName}' has enabled local/backend gateway route(s) (${ids}) on source node '${source}'; gateway-aware moves must start from the node that owns the routes`,
         );
     }
 }
@@ -239,7 +248,7 @@ export async function prepareGatewayMove(
             `Target node '${targetLabel}' does not support gateway-aware moves (gateway-move-v1 is required for stacks with enabled gateway routes)`,
         );
     }
-    requirePeerScopes(runtime, target, ["write", "admin"], targetLabel);
+    requirePeerScopes(runtime, target, ["read", "write", "admin"], targetLabel);
 
     // Fail closed before touching the source if the target already owns a route
     // for this stack (for example an entry route mirroring the publication).
@@ -407,7 +416,7 @@ export async function prepareGatewayMove(
                 log.info("gateway-move", `Restored source gateway route(s) ${routeIds.join(", ")} for cloned stack ${stackName}`);
                 return;
             }
-            await gateway.removeStackRoutesAfterMove(stackName);
+            await gateway.removeStackRoutesAfterMove(stackName, { preserveStaticCertificates: true });
         },
     };
     return plan;

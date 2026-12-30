@@ -144,6 +144,11 @@ export const GATEWAY_MOVE_DRAIN_QUIET_MS = 500;
 /** Bounded defaults for the destination route health gate. */
 export const GATEWAY_MOVE_HEALTH_TIMEOUT_MS = 30_000;
 export const GATEWAY_MOVE_HEALTH_POLL_MS = 1_000;
+/** Clamp bounds for peer-supplied health-gate timing so one activation cannot pin the queue. */
+export const GATEWAY_MOVE_HEALTH_TIMEOUT_MIN_MS = 10;
+export const GATEWAY_MOVE_HEALTH_TIMEOUT_MAX_MS = 30_000;
+export const GATEWAY_MOVE_HEALTH_POLL_MIN_MS = 1;
+export const GATEWAY_MOVE_HEALTH_POLL_MAX_MS = 5_000;
 
 /** Source route snapshot captured before a gateway-aware move retracts it. */
 export interface GatewaySuspendedRoute {
@@ -198,6 +203,11 @@ function delayMs(ms: number): Promise<void> {
 
 function resolvePositiveMs(value: unknown, fallback: number): number {
     return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
+}
+
+function clampMs(value: unknown, fallback: number, min: number, max: number): number {
+    const resolved = resolvePositiveMs(value, fallback);
+    return Math.min(max, Math.max(min, resolved));
 }
 
 function messageOf(error: unknown): string {
@@ -2114,8 +2124,13 @@ export class GatewayService {
         });
     }
 
-    /** Delete the moved stack's retracted source route rows after the stack left this node. */
-    async removeStackRoutesAfterMove(stackName: string): Promise<string[]> {
+    /**
+     * Delete the moved stack's retracted source route rows after the stack left
+     * this node, mirroring deleteRouteInternal cleanup: clear probe cache, prune
+     * local static certificate files and delete static TLS entries unless the
+     * destination route keeps using the same replicated route id.
+     */
+    async removeStackRoutesAfterMove(stackName: string, options: { preserveStaticCertificates?: boolean } = {}): Promise<string[]> {
         return this.enqueue(async () => {
             const routes = this.loadRoutes();
             const removed = routes.filter((route) => route.kind === "stack" && route.stack === stackName);
@@ -2131,6 +2146,26 @@ export class GatewayService {
                 this.repo.delete(route.id);
                 this.appliedRouteIds.delete(route.id);
             }
+            this.probeCache.clear();
+            const activeStaticRouteIds = this.loadRoutes()
+                .filter((route) => route.enabled && route.ingressMode === "hostname" && route.tlsMode === "static")
+                .map((route) => route.id);
+            this.runtime.pruneStaticCertificates?.(activeStaticRouteIds);
+            if (options.preserveStaticCertificates !== true) {
+                for (const route of removed) {
+                    if (route.kind !== "stack" || route.tlsMode !== "static" || !this.certStore) {
+                        continue;
+                    }
+                    try {
+                        await this.certStore.deleteStaticCertificates(route.id);
+                    } catch (cleanupError) {
+                        log.error(
+                            "gateway",
+                            `Failed to remove static TLS certificate for moved route ${route.id}: ${messageOf(cleanupError)}`,
+                        );
+                    }
+                }
+            }
             log.info("gateway", `Removed ${removed.length} gateway route(s) after stack ${stackName} moved away`);
             return removed.map((route) => route.id);
         });
@@ -2139,16 +2174,16 @@ export class GatewayService {
     private async sampleRouteActivity(routeIds: readonly string[]): Promise<{
         inflight: number;
         streams: number;
-        signals: boolean;
+        inflightAvailable: boolean;
     }> {
         let inflight = 0;
         let streams = 0;
-        let signals = false;
+        let inflightAvailable = false;
         if (typeof this.runtime.queryInflight === "function") {
             try {
                 const counts = await this.runtime.queryInflight();
                 if (counts) {
-                    signals = true;
+                    inflightAvailable = true;
                     for (const id of routeIds) {
                         const raw = counts.get(id);
                         if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
@@ -2163,7 +2198,6 @@ export class GatewayService {
         try {
             const status = await this.runtime.queryDataPlaneStatus();
             if (status) {
-                signals = true;
                 const byId = new Map(status.routes.map((entry) => [entry.id, entry.activeStreams]));
                 for (const id of routeIds) {
                     const raw = byId.get(id) ?? 0;
@@ -2175,7 +2209,7 @@ export class GatewayService {
         } catch (error) {
             log.debug("gateway", "Failed to read gateway data-plane status: " + messageOf(error));
         }
-        return { inflight, streams, signals };
+        return { inflight, streams, inflightAvailable };
     }
 
     /**
@@ -2198,14 +2232,14 @@ export class GatewayService {
         while (true) {
             const sample = await this.sampleRouteActivity(ids);
             const now = this.now();
-            if (!sample.signals) {
+            if (!sample.inflightAvailable) {
                 return {
                     drained: false,
                     waitedMs: Math.max(0, now - started),
                     remainingRequests: 0,
                     remainingStreams: 0,
                     timedOut: false,
-                    reason: "Gateway in-flight request status is unavailable (impila_inflight and data plane status both missing); cannot verify the routes drained.",
+                    reason: "Gateway in-flight request status is unavailable (impila_inflight endpoint missing, failed, or stopped responding); cannot verify the routes drained.",
                 };
             }
             lastInflight = sample.inflight;
@@ -2242,7 +2276,7 @@ export class GatewayService {
         }
     }
 
-    private async checkRouteTargetsHealth(route: GatewayRoute): Promise<GatewayRouteHealthSnapshot> {
+    private async checkRouteTargetsHealth(route: GatewayRoute, deadline: number): Promise<GatewayRouteHealthSnapshot> {
         let stack: Awaited<ReturnType<StackService["getStack"]>>;
         try {
             stack = await this.stackService.getStack(route.stack);
@@ -2275,9 +2309,23 @@ export class GatewayService {
         const targets: GatewayRouteHealthTarget[] = [];
         let healthy = true;
         for (const target of selection.targets) {
+            const remaining = deadline - this.now();
+            if (remaining <= 0) {
+                return {
+                    healthy: false,
+                    targets,
+                    error: `Gateway health gate deadline reached before probing all targets for ${route.stack}/${route.service}`,
+                };
+            }
             let probe: GatewayTargetHealth = "unknown";
             try {
-                probe = await this.runtime.probe(target.ip, target.port, route.healthPath, route.healthTimeoutMs, hostHeader);
+                probe = await this.runtime.probe(
+                    target.ip,
+                    target.port,
+                    route.healthPath,
+                    Math.max(1, Math.min(route.healthTimeoutMs, remaining)),
+                    hostHeader,
+                );
             } catch (error) {
                 log.debug("gateway", `Failed to probe moved route target ${target.address}: ${messageOf(error)}`);
             }
@@ -2353,21 +2401,32 @@ export class GatewayService {
             }
             const route = await this.saveRouteInternal(spec, { allowCreateId: true });
             try {
-                const timeoutMs = resolvePositiveMs(options.timeoutMs ?? payload.timeoutMs, GATEWAY_MOVE_HEALTH_TIMEOUT_MS);
-                const pollMs = resolvePositiveMs(options.pollMs ?? payload.pollMs, GATEWAY_MOVE_HEALTH_POLL_MS);
-                const started = this.now();
-                let health = await this.checkRouteTargetsHealth(route);
+                const timeoutMs = clampMs(
+                    options.timeoutMs ?? payload.timeoutMs,
+                    GATEWAY_MOVE_HEALTH_TIMEOUT_MS,
+                    GATEWAY_MOVE_HEALTH_TIMEOUT_MIN_MS,
+                    GATEWAY_MOVE_HEALTH_TIMEOUT_MAX_MS,
+                );
+                const pollMs = clampMs(
+                    options.pollMs ?? payload.pollMs,
+                    GATEWAY_MOVE_HEALTH_POLL_MS,
+                    GATEWAY_MOVE_HEALTH_POLL_MIN_MS,
+                    GATEWAY_MOVE_HEALTH_POLL_MAX_MS,
+                );
+                const deadline = this.now() + timeoutMs;
+                let health = await this.checkRouteTargetsHealth(route, deadline);
                 while (!health.healthy) {
-                    const elapsed = this.now() - started;
-                    if (elapsed >= timeoutMs) {
+                    const remaining = deadline - this.now();
+                    if (remaining <= 0) {
                         break;
                     }
-                    await delayMs(Math.min(pollMs, Math.max(1, timeoutMs - elapsed)));
-                    health = await this.checkRouteTargetsHealth(route);
+                    await delayMs(Math.min(pollMs, remaining));
+                    health = await this.checkRouteTargetsHealth(route, deadline);
                 }
                 if (!health.healthy) {
+                    const deadlineSuffix = this.now() >= deadline ? ` (health gate deadline ${timeoutMs}ms exceeded)` : "";
                     throw new Error(
-                        `Gateway health gate failed for moved route ${route.id} on stack ${stack}: ${health.error ?? "destination targets are not healthy"}`,
+                        `Gateway health gate failed for moved route ${route.id} on stack ${stack}: ${health.error ?? "destination targets are not healthy"}${deadlineSuffix}`,
                     );
                 }
                 const enabled = await this.saveRouteInternal({ id: route.id, enabled: true });
