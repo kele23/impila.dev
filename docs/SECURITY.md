@@ -20,11 +20,19 @@ disabled; password-only admins use a current-password fallback until they enroll
 Grants are bound to the browser session, user and auth version, expire after 5 minutes, are
 stored hashed, rate-limited and audited, and are reused across actions until expiry. Read-only
 RPCs, peer-tunnel events, MCP scoped tokens and disable-auth mode are explicit exceptions.
-Approving a write- or admin-scoped OAuth/MCP grant requires step-up as well; already-minted API
-and write/admin-scoped OAuth tokens remain standalone credentials until revoked/expired
-(planned for the session-revocation work). See
+Approving a write- or admin-scoped OAuth/MCP grant requires step-up as well. Browser JWTs now
+carry a unique server-side session id: logout, per-session revocation (admin or self),
+`resetAllSessions`, credential changes and user disable/credential resets invalidate them
+immediately, including already-connected sockets. OAuth access/refresh tokens and pending
+authorization codes are bound to the owner's auth_version and therefore cannot survive
+`resetAllSessions` or credential changes; OAuth grants created before this change must be
+re-authorized once. Personal access tokens (PATs) remain intentional standalone credentials
+until expiry or explicit revocation. Tokens issued before the per-session change lack a session
+id and are rejected so users sign in once after upgrading. See
 [HARDENING.md](./HARDENING.md#admin-step-up-re-authentication) for the full RPC catalog,
-limits and lifecycle.
+limits and lifecycle, and
+[HARDENING.md](./HARDENING.md#session-revocation-and-token-lifetimes) for session and token
+revocation details.
 
 ## Do you accept other 3rd-party bug bounty platforms?
 

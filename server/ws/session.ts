@@ -32,6 +32,8 @@ export class ClientSession implements TerminalSink {
     readonly realIp?: string;
     readonly origin?: string;
     userID?: number;
+    /** Server-side auth session id carried by the browser JWT (undefined for disable-auth auto-login). */
+    authSessionId?: string;
     /** Set after a recovery-code login so the user can enroll a replacement passkey. */
     recoverySetupUntil?: number;
     connected = true;

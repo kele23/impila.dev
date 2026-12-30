@@ -63,6 +63,9 @@ const setUserActive: RpcHandler = async (ctx, args, reply) => {
         const actor = ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const user = ctx.runtime.users.setActive(actor.id, id, active);
         log.info("auth", `User ${user.username} ${user.active ? "enabled" : "disabled"} by ${actor.username}`);
+        if (!user.active) {
+            ctx.runtime.auth.revokeSessionsForUser(user.id, "user-disabled");
+        }
         ctx.runtime.disconnectAllSocketClients(user.id);
         reply({
             ok: true,
@@ -79,6 +82,7 @@ const resetUserCredentials: RpcHandler = async (ctx, args, reply) => {
         const actor = ctx.runtime.authz.requireAdmin(ctx.session.userID);
         const result = ctx.runtime.users.resetCredentials(actor.id, id, expiresInHours);
         log.info("auth", `Credentials reset for ${result.user.username} by ${actor.username}`);
+        ctx.runtime.auth.revokeSessionsForUser(result.user.id, "credentials-reset");
         ctx.runtime.disconnectAllSocketClients(result.user.id);
         reply({
             ok: true,
@@ -132,6 +136,7 @@ const redeemInvite: RpcHandler = async (ctx, args, reply) => {
             return;
         }
         const user = ctx.runtime.users.redeemInvite(token, password);
+        ctx.runtime.auth.revokeSessionsForUser(user.id, "invite-redeemed");
         ctx.runtime.disconnectAllSocketClients(user.id);
         log.info("auth", `Invite redeemed by ${user.username}`);
         reply({

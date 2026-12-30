@@ -81,6 +81,15 @@ export async function enforceStepUp(ctx: RpcContext, event: string, grant: unkno
     if (!requiresStepUp(event)) {
         return;
     }
+    await enforceStepUpForAction(ctx, event, grant);
+}
+
+/**
+ * Enforce a fresh step-up grant for one action regardless of the catalog. Used
+ * for conditional admin operations, such as revoking another user's session,
+ * where self-service revocation must remain available without re-auth.
+ */
+export async function enforceStepUpForAction(ctx: RpcContext, event: string, grant: unknown): Promise<void> {
     const runtime = ctx.runtime as Partial<Runtime>;
     if (typeof runtime.settings?.get === "function" && (await runtime.settings.get("disableAuth"))) {
         return;

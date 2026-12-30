@@ -60,6 +60,9 @@ and opens the browser consent page where a signed-in impila user approves the re
 
 - Tokens are per user, listed only to their owner and revocable immediately; `last_used_at` is
   updated on successful authentication. The list API never returns a token value or hash.
+  Personal access tokens are standalone credentials: they survive password changes and
+  `resetAllSessions` until their own expiry or explicit revocation (OAuth tokens do not, see
+  below).
 - Tools the token's scopes do not allow are not listed in `tools/list` and are rejected if
   called directly.
 
@@ -94,7 +97,12 @@ the existing impila user accounts, passkeys/passwords, instance grants and tag p
   (theft/replay protection). Refresh requests may narrow scopes but never widen them. Access
   tokens are stored as hashed `api_token` rows with `kind='oauth'`, bound to
   `<origin>/mcp` as their resource and still enforce the token owner's live user, instance
-  and tag grants. They do not appear in the personal API token list.
+  and tag grants. They do not appear in the personal API token list. OAuth authorization codes,
+  access tokens and refresh tokens are also bound to the owner's `auth_version`: password or
+  credential changes, user disable/reset and `resetAllSessions` invalidate existing OAuth
+  access tokens, prevent pending codes from being exchanged, and make refresh attempts revoke
+  the whole token family. OAuth grants created before this binding existed are rejected and
+  must be re-authorized once.
 - **Revocation** - `POST /oauth/revoke` (RFC 7009) revokes an access token or a refresh
   token's whole family for the authenticated client and returns `200` even for unknown
   tokens.

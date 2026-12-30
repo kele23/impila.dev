@@ -2501,5 +2501,52 @@
                 "busy": "Another placement is already in progress for this stack."
             }
         }
+    },
+    "sessions": {
+        "menu": "Sessions",
+        "title": "Active sessions",
+        "description": "Browsers and devices signed in to your account. Revoke a session to sign that device out immediately.",
+        "loading": "Loading sessions…",
+        "retry": "Retry",
+        "empty": {
+            "title": "No active sessions",
+            "description": "No other browser or device is signed in."
+        },
+        "meta": {
+            "created": "Signed in {date}",
+            "lastSeen": "Last seen {date}",
+            "expires": "Expires {date}",
+            "revoked": "Revoked {date}"
+        },
+        "current": "This device",
+        "revoked": "Revoked",
+        "admin": {
+            "allUsers": "Show all users"
+        },
+        "actions": {
+            "revoke": "Revoke",
+            "signOut": "Sign out",
+            "revokeAllOthers": "Revoke other sessions"
+        },
+        "confirm": {
+            "revokeTitle": "Revoke session",
+            "revokeMessage": "Revoke this session? That browser or device will be signed out immediately.",
+            "revokeButton": "Revoke",
+            "revokeAllTitle": "Revoke other sessions",
+            "revokeAllMessage": "Revoke all other sessions? Those browsers and devices will be signed out immediately.",
+            "revokeAllButton": "Revoke all"
+        },
+        "success": {
+            "revoked": "Session revoked.",
+            "revokedAll": "Other sessions revoked."
+        },
+        "errors": {
+            "offline": "Connection lost. Session management is unavailable until the connection is restored.",
+            "notConnected": "Not connected to the server. Try again once the connection is restored.",
+            "generic": "The request failed. Try again.",
+            "timeout": "The server did not respond. Try again.",
+            "loadFailed": "Could not load sessions.",
+            "revokeFailed": "Could not revoke the session."
+        }
     }
 }

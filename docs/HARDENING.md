@@ -33,9 +33,15 @@ inside a root-with-socket container.
   returned `tokenRequired` with no handler); passkeys are the supported second factor.
 - **JWTs**: HS256 with an explicit algorithm allow-list, `exp` from
   `IMPILA_SESSION_TTL_HOURS` (default 168 hours / 7 days), `av` bound to the user's
-  auth_version, active-user check on verification. Tokens live in localStorage by default
-  (the **remember** option uses sessionStorage when unchecked); a stolen browser token is
-  valid until it expires or is revoked by a credential change/session reset.
+  auth_version, active-user check on verification, and a unique `sid` checked against the
+  server-side `auth_session` table. Tokens live in localStorage by default (the **remember**
+  option uses sessionStorage when unchecked). Each login creates a persistent SQLite session
+  row (user, auth_version, created/last-seen/expiry, revocation) so a stolen browser token can
+  be revoked immediately by logout, per-session admin/user revocation, `resetAllSessions`,
+  credential changes or user disable/role reset. Tokens signed before this change have no
+  `sid` and are rejected, so users sign in once after upgrading. Session rows are pruned on
+  write (expired rows deleted, revoked rows kept 7 days, at most 200 sessions per user), so
+  revocations survive restarts without unbounded growth.
 - **Disable-auth mode**: `disableAuth` auto-logs every new browser session as the first
   user. It is dangerous on an exposed instance; use it only on a trusted local network and
   keep the admin account active. Enabling it from the API requires admin step-up when auth
@@ -59,7 +65,8 @@ inside a root-with-socket container.
 | `reset-password` did not enforce password strength and still said Dockge | Low | **Fixed**: strong-password check applied, title updated; it continues to rotate the JWT secret, clear passkeys/recovery codes and bump auth_version (restart the server afterwards). |
 | `global.env` could be deleted by a settings save that omitted the field | Low | **Fixed**: the file is only touched when the request actually includes `globalENV`. |
 | Admin RPCs (settings, user/access/token management, peer pairing) did not all require step-up; passkey-only admins could not satisfy the current-password check required for some settings | Medium | **Fixed**: universal admin step-up enforced by the WS dispatcher for a catalog of mutating/high-risk RPCs (settings, session reset, user/access/token management, peer pairing, gateway settings/routes, Ops config/policies/self-update/placement, snapshot and destructive stack operations). Admins with passkeys confirm with a WebAuthn assertion, including passkey-only admins; password-only admins keep a current-password fallback so the sole admin cannot be locked out. Grants are short-lived (5 min), session/user/auth_version bound, hashed at rest, bounded, rate-limited and audited; `setSettings`/`resetAllSessions` no longer use the old current-password argument. Details and exceptions below. |
-| Stolen browser JWT stays valid until expiry or session reset; logout is client-side only | Medium | **Mitigated**: bounded lifetime + `resetAllSessions`/credential changes; there is no per-session server denylist. |
+| Stolen browser JWT stays valid until expiry or session reset; logout is client-side only | Medium | **Fixed**: browser JWTs carry a unique `sid` persisted in the `auth_session` table (SQLite, restart-safe). Server `logout` revokes the current session, disconnects its socket(s) and clears their step-up grants; `listSessions` / `revokeSession` let users revoke their own sessions and admins revoke any user's sessions (cross-user requires admin step-up). Token verification and every WS frame reject revoked/expired sessions immediately and affected sockets are closed. Legacy `sid`-less tokens are rejected so users re-login once on upgrade. See [Session revocation and token lifetimes](#session-revocation-and-token-lifetimes). |
+| Admin/write-scoped OAuth/MCP access or refresh tokens survived `resetAllSessions` and credential changes | Medium | **Fixed**: OAuth authorization codes, access tokens and refresh tokens are bound to the owner's `auth_version` (new columns). `resetAllSessions`, password/credential changes and user disable invalidate them immediately; refresh attempts reject and revoke the whole token family. OAuth grants created before this change lack the binding and are rejected once (re-authorize). PATs intentionally remain standalone credentials until expiry/revocation; see [Session revocation and token lifetimes](#session-revocation-and-token-lifetimes). |
 | Socket blast radius: container has the Docker socket and host filesystem access | Informational | **Deployment control**: use the rootless profile, keep `no-new-privileges`, keep the host console off, bind to loopback/Tailscale or a TLS reverse proxy, and optionally front Docker with a socket-proxy that only exposes the Compose endpoints impila needs. |
 | Audit log can be disabled by an admin or edited in the data directory | Informational | **Documented limitation**: accountability layer only; protect the data directory and ship audit logs elsewhere if required. |
 
@@ -142,6 +149,11 @@ RPCs using the catalog in `server/ws/step-up.ts`:
 - Users and access: `createUser`, `setUserRole`, `setUserActive`, `resetUserCredentials`,
   `createTag`, `deleteTag`, `setStackTags`, `setUserAccess`.
 - API tokens: `createApiToken`, `revokeApiToken`.
+- Sessions: `revokeSession` is self-service for the caller's own sessions; revoking another
+  user's session additionally requires admin authorization and a fresh step-up grant in the
+  handler (the same frame `stepUpGrant`). It is not in the static catalog because self-revoke
+  must stay available without re-authentication. `logout` and the read-only `listSessions`
+  need no step-up.
 - Peer pairing: `createPeerInvite`, `consumePeerInvite`, `updatePeer`, `revokePeer`,
   `updateLocalNode`.
 - Gateway: `saveGatewayRoute`, `deleteGatewayRoute`, `gatewayMoveRoute`,
@@ -168,14 +180,15 @@ RPCs using the catalog in `server/ws/step-up.ts`:
 ### Read-only and explicitly exempt RPCs
 
 Read-only admin RPCs remain session-gated without step-up: settings/audit reads, user and
-access lists, `listApiTokens`, peer/node lists and `pingPeer`, gateway and ops status/overview/
+access lists, `listApiTokens`, `listSessions`, peer/node lists and `pingPeer`, gateway and ops status/overview/
 inventory/port reads, snapshot lists/schedules/status targets, and previews
 (`previewGatewayPlacement`, `previewMoveStackPorts`). Self-service RPCs keep their own
 checks: login/passkey/recovery flows, invite redemption, `changePassword`, passkey
 registration/removal, read-only OAuth consent/denial, `getCurrentUser`/`getMyAccess`,
 non-destructive stack lifecycle operations (`startStack`, `stopStack`, `restartStack`,
-`startService`/`stopService`/`restartService`, `stopStackOperation`), stack/file reads,
-and terminal input/join/resize on streams opened after step-up.
+`startService`/`stopService`/`restartService`, `stopStackOperation`), `logout`, revoking
+the caller's own session, stack/file reads, and terminal input/join/resize on streams opened
+after step-up.
 
 Documented exceptions:
 
@@ -204,13 +217,49 @@ Documented exceptions:
   sessions note above); treat an open console/terminal as root-equivalent for the lifetime of
   the stream.
 
-Remaining limits: there is still no per-session server denylist for stolen JWTs (separate
-follow-up); a stolen browser session could use an existing grant until it expires or the
-session/auth_version changes, so protect the browser and use `resetAllSessions` when needed.
-Already-minted API and write/admin-scoped OAuth/MCP tokens are standalone credentials that survive
-password changes and `resetAllSessions` until their own expiry/revocation; the planned
-session-revocation work should also cover revoking those tokens (and the step-up grants on
-role/active-state changes are already revoked).
+Remaining limits: a stolen personal access token (PAT) is still a standalone credential that
+survives password changes and `resetAllSessions` until its own expiry/revocation; this is
+intentional for unattended automation, so revoke unused PATs from **API tokens** (or reset the
+owner's credentials and issue new ones). Established terminal streams remain root-equivalent
+for their lifetime as noted above.
+
+## Session revocation and token lifetimes
+
+Browser authentication is now two-part: the signed JWT carries a unique random `sid`, and the
+server keeps the corresponding row in `auth_session` (user, auth_version, created/last-seen/expiry
+timestamps and revocation metadata). The JWT signature, expiry, active-user check and
+`auth_version` binding still apply, and the session row must exist, belong to that user, match
+the current `auth_version` and be unrevoked/unexpired. Tokens signed before this change have no
+`sid` and are therefore rejected rather than treated as an indefinite bypass; upgrading signs
+every browser session out once.
+
+- **Logout**: the client calls the session-authenticated `logout` RPC best-effort before dropping
+  local state. The server revokes the current session, replies, closes every socket using that
+  session and clears their step-up grants. Logout needs no step-up because it only removes access.
+- **Per-session list/revoke**: `listSessions` returns safe metadata only (session id, user,
+  created/last-seen/expiry, revocation, current-device flag; no tokens or hashes). Users can list
+  and revoke their own sessions; admins can pass `all` or another `userId` and must satisfy admin
+  step-up to revoke another user's session. Revoking closes all affected sockets and invalidates
+  their step-up grants immediately; WS frame dispatch also re-checks the session on every RPC.
+- **Credential and admin actions**: `changePassword`, passkey enrollment/removal, recovery-code
+  login, invite redemption, credential resets, disabling a user and `resetAllSessions` revoke the
+  affected `auth_session` rows. `resetAllSessions` also rotates the JWT secret and bumps every
+  `auth_version`, keeps the caller signed in with a fresh session token, and disconnects every
+  other socket.
+- **OAuth/MCP tokens**: OAuth authorization codes, access tokens and refresh tokens record the
+  owner's `auth_version` at consent/issue time. A password/credential change,
+  `resetAllSessions`, or any other `auth_version` bump makes existing OAuth access tokens
+  unusable and makes refresh attempts fail after revoking the whole token family. Codes issued
+  before the bump cannot be exchanged. OAuth grants created before this hardening release have no
+  binding and are rejected, so the user re-authorizes the MCP client once.
+- **PATs**: personal access tokens are intentionally standalone (their `auth_version` stays
+  unset): they survive password changes and `resetAllSessions` until their own expiry or explicit
+  revocation. This preserves existing automation semantics; revoke them from **API tokens** if a
+  token may have leaked, and prefer short expiries for admin/write-scoped PATs.
+- **Bounded cleanup**: session creation/revocation prunes expired rows, keeps revoked rows for 7
+  days and trims each user to the newest 200 sessions. The store is SQLite, so sessions and
+  revocations survive server restarts; `pnpm reset-sessions` and `pnpm reset-password` also mark
+  stored sessions revoked.
 
 ## Hardened deployment checklist
 
@@ -248,7 +297,13 @@ role/active-state changes are already revoked).
 ## Verification
 
 Security-focused tests cover JWT expiry/algorithm handling, secret rotation and auth-version
-revocation (`server/services/session-security.spec.ts`), console kill-switch input denial
+revocation (`server/services/session-security.spec.ts`), per-session JWT issuance, sid-less
+token rejection, revocation/list authorization, step-up invalidation, pruning/restart persistence
+and the reset/password-change flows
+(`server/services/auth-sessions.spec.ts`, `server/ws/handlers/sessions.spec.ts`,
+`server/ws/handlers/auth-settings.spec.ts`), revoked
+sockets being rejected per frame (`server/ws/session-denylist.spec.ts`), OAuth
+auth_version binding on resets (`server/services/oauth.spec.ts`), console kill-switch input denial
 (`server/ws/handlers/terminals-console.spec.ts`), password login rate limiting and MCP IP
 resolution behavior, plus the existing auth/passkey/MCP suites. Admin step-up is covered by
 `server/services/step-up.spec.ts` (grant lifecycle/binding/expiry/replay/limits/audit),
@@ -257,7 +312,7 @@ resolution behavior, plus the existing auth/passkey/MCP suites. Admin step-up is
 paths, read-only RPCs, non-admin refusal), `server/ws/handlers/oauth.spec.ts` (write/admin
 consent step-up), `server/services/users.spec.ts` (grant revocation on role/active/credential
 changes), `server/services/passkeys.spec.ts` (passkey-only sensitive authorization) and
-client tests (`src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`,
+client tests (`src/app/lib/sessions.spec.ts`, `src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`,
 `src/app/lib/step-up-timeout.spec.ts`, `src/app/lib/editor-api.spec.ts`,
 `src/app/lib/oauth.spec.ts` for timeouts that pause during step-up). The built server was
 also checked with `curl -I` for the new security headers.

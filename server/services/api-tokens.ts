@@ -246,6 +246,19 @@ export class ApiTokenService {
             return null;
         }
 
+        // OAuth access tokens are bound to the owner's auth_version at consent
+        // time, so password/credential changes and resetAllSessions invalidate
+        // them. Personal access tokens (PATs) deliberately keep auth_version NULL
+        // and stay valid until expiry or explicit revocation.
+        if (kind === "oauth" && (matched.auth_version === null || matched.auth_version !== user.auth_version)) {
+            if (matched.oauth_family_id) {
+                this.tokens.revokeOAuthFamily(matched.oauth_family_id, now.toISOString());
+            } else {
+                this.tokens.revoke(matched.id, matched.user_id, now.toISOString());
+            }
+            return null;
+        }
+
         const scopes = parseStoredScopes(matched.scopes);
         if (!scopes) {
             return null;

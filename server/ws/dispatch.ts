@@ -20,6 +20,7 @@ import { stackMoveHandlers } from "./handlers/stack-move";
 import { snapshotHandlers } from "./handlers/snapshots";
 import { nodeOpsHandlers, opsHandlers } from "./handlers/ops";
 import { normalizeSnapshotTarget, snapshotTargetId } from "../services/snapshot-types";
+import { sessionHandlers } from "./handlers/sessions";
 import { enforceStepUp } from "./step-up";
 import { StepUpRequiredError } from "../services/step-up";
 
@@ -28,6 +29,7 @@ export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 /** Top-level C->S events (old socket.emit(event, ...args)). */
 export const topHandlers: Record<string, RpcHandler> = {
     ...mainHandlers,
+    ...sessionHandlers,
     ...peerHandlers,
     ...fileHandlers,
     ...tokenHandlers,
@@ -67,6 +69,9 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     // (invite, pair, update, revoke, ping, rename) stays admin-only by default.
     "peerList",
     "changePassword",
+    "logout",
+    "listSessions",
+    "revokeSession",
     "getCurrentUser",
     "disconnectOtherSocketClients",
     "composerize",
@@ -184,6 +189,39 @@ interface AgentCallInfo {
     isAdd?: boolean;
     tags?: unknown;
     terminal?: { endpoint: string; stackName: string };
+}
+
+/**
+ * Re-check the server-side session on every browser RPC. Revocation normally
+ * disconnects the socket immediately, but this catches races and direct DB
+ * revocations before the close frame is processed.
+ */
+function ensureSessionActive(session: ClientSession): boolean {
+    const authSessionId = session.authSessionId;
+    if (!authSessionId) {
+        return true;
+    }
+    const runtime = session.runtime;
+    if (typeof runtime.auth?.isSessionActive === "function" && runtime.auth.isSessionActive(authSessionId, session.userID)) {
+        return true;
+    }
+    runtime.stepUp?.revokeSession?.(session.id);
+    try {
+        session.sendEvent("refresh");
+    } catch {
+        // ignore
+    }
+    try {
+        session.close(1000, "session-revoked");
+    } catch {
+        // ignore
+    }
+    try {
+        runtime.removeSession?.(session.id);
+    } catch {
+        // ignore
+    }
+    return false;
 }
 
 /** Top-level events: self-service for active users, admin for everything else. */
@@ -417,6 +455,9 @@ async function invoke(table: Record<string, RpcHandler>, event: string, ctx: Rpc
 }
 
 export async function dispatchCall(session: ClientSession, event: string, args: unknown[], id?: number, stepUpGrant?: string) {
+    if (!ensureSessionActive(session)) {
+        return;
+    }
     if (!topHandlers[event]) {
         log.debug("ws", "Unknown event: " + event);
         return;
@@ -444,6 +485,9 @@ export async function dispatchCallAgent(
     id?: number,
     stepUpGrant?: string,
 ) {
+    if (!ensureSessionActive(session)) {
+        return;
+    }
     const ctx: RpcContext = { runtime: session.runtime, session, stepUpGrant };
     const reply = makeReply(session, id);
 

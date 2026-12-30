@@ -7,6 +7,7 @@ import { Database } from "./db/database";
 import {
     ApiTokenRepository,
     AlertEventRepository,
+    AuthSessionRepository,
     CertLockRepository,
     CertStoreRepository,
     ConsoleAuditRepository,
@@ -115,6 +116,7 @@ export class Runtime {
     readonly packageVersion = resolvePackageVersion();
     readonly database: Database;
     readonly userRepo: UserRepository;
+    readonly authSessionRepo: AuthSessionRepository;
     readonly nodeIdentityRepo: NodeIdentityRepository;
     readonly peerRepo: PeerRepository;
     readonly peerInviteRepo: PeerInviteRepository;
@@ -186,6 +188,7 @@ export class Runtime {
     constructor(readonly config: AppConfig) {
         this.database = new Database(config.dataDir);
         this.userRepo = new UserRepository(this.database);
+        this.authSessionRepo = new AuthSessionRepository(this.database);
         this.inviteRepo = new UserInviteRepository(this.database);
         this.credentialRepo = new WebAuthnCredentialRepository(this.database);
         this.recoveryCodeRepo = new RecoveryCodeRepository(this.database);
@@ -212,7 +215,8 @@ export class Runtime {
         this.certLockRepo = new CertLockRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
-        this.auth = new AuthService(this.userRepo, config.sessionTtlHours * 60 * 60);
+        this.auth = new AuthService(this.userRepo, this.authSessionRepo, config.sessionTtlHours * 60 * 60);
+        this.auth.pruneSessions();
         this.authz = new AuthzService(this.userRepo, this.tagRepo, this.userTagGrantRepo, this.userInstanceRepo, this.stackTagRepo);
         this.accessControl = new AccessControlService(
             this.userRepo,
@@ -531,7 +535,33 @@ export class Runtime {
         }
     }
 
-    async afterLogin(session: ClientSession, user: { id: number }) {
+    /**
+     * Close every browser socket authenticated with the given server-side
+     * session, revoking their step-up grants. Used after a session is revoked.
+     */
+    disconnectAuthSession(authSessionId: string, options: { skipRefreshSocketId?: string } = {}) {
+        for (const session of Array.from(this.sessions.values())) {
+            if (session.authSessionId !== authSessionId) {
+                continue;
+            }
+            this.stepUp.revokeSession(session.id);
+            if (session.id !== options.skipRefreshSocketId) {
+                try {
+                    session.sendEvent("refresh");
+                } catch {
+                    // ignore
+                }
+            }
+            try {
+                session.close(1000, "session-revoked");
+            } catch {
+                // ignore
+            }
+            this.removeSession(session.id);
+        }
+    }
+
+    async afterLogin(session: ClientSession, user: { id: number }, authSessionId?: string) {
         // Must happen synchronously: the login ack is sent right after this
         // call and later events must already be authenticated.
         const activeUser = this.userRepo.findByIdActive(user.id);
@@ -539,6 +569,9 @@ export class Runtime {
             return;
         }
         session.userID = activeUser.id;
+        if (authSessionId) {
+            session.authSessionId = authSessionId;
+        }
 
         await this.sendInfo(session);
 

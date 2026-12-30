@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
-import { UserInviteRepository, UserRepository, WebAuthnCredentialRepository } from "../db/repositories";
+import { AuthSessionRepository, UserInviteRepository, UserRepository, WebAuthnCredentialRepository } from "../db/repositories";
 import { AuthService, WEAK_PASSWORD_MESSAGE } from "./auth";
 import { ADMIN_REQUIRED_MESSAGE } from "./authz";
 import { generatePasswordHash } from "../password-hash";
@@ -34,7 +34,7 @@ function setup() {
     let nowMs = Date.parse("2026-01-01T00:00:00.000Z");
     const stepUp = new StepUpService(users, credentials, () => new Date(nowMs));
     const service = new UserService(users, invites, () => new Date(nowMs), credentials, undefined, stepUp);
-    const auth = new AuthService(users);
+    const auth = new AuthService(users, new AuthSessionRepository(db));
     return {
         db,
         users,

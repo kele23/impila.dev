@@ -1,6 +1,8 @@
 import { reactive } from "vue";
 import { jwtDecode } from "jwt-decode";
 import { connection, connectSocket, emitTopAck, initSocket, onEvent, resetSocket } from "../lib/socket";
+import { logoutSession } from "../lib/sessions";
+import { clearStepUpGrant } from "../lib/step-up";
 import type { BaseRes, LoginByTokenRes, LoginRes, SessionUser, UserRole } from "../lib/types";
 import { getCurrentUser, readInviteTokenFromLocation } from "../lib/users";
 import { resetNodes } from "./nodes";
@@ -219,8 +221,16 @@ export async function login(username: string, password: string, remember: boolea
     return res;
 }
 
-/** Log out: clear the token, reset app state and force an unauthenticated reconnect. */
-export function logout(): void {
+/** Log out: best-effort server revocation, then clear state and reconnect unauthenticated. */
+export async function logout(): Promise<void> {
+    if (connection.connected && session.loggedIn && session.token && session.token !== AUTO_LOGIN_TOKEN) {
+        try {
+            await logoutSession();
+        } catch {
+            // Best effort: a server-side failure must not block the local sign-out.
+        }
+    }
+    clearStepUpGrant();
     removeToken();
     clearAutoLoginTimer();
     session.loggedIn = false;
@@ -232,7 +242,6 @@ export function logout(): void {
     setError(null);
     resetStacks();
     resetNodes();
-    // There is no backend logout handler: a fresh socket handshake drops the old auth state.
     resetSocket();
 }
 
