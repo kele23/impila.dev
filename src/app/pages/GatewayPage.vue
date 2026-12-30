@@ -111,82 +111,6 @@
                     @delete="onDeletePublication"
                 />
 
-                <BaseCard padding="md" data-cy="gateway-shared-routes">
-                    <div class="gw-card-head">
-                        <div class="gw-card-heading">
-                            <h2 class="section-label gw-card-title">{{ t("gateway.shared.title") }}</h2>
-                        </div>
-                    </div>
-                    <p class="gw-desc">{{ t("gateway.shared.description") }}</p>
-                    <BaseEmptyState
-                        v-if="remoteRouteRows.length === 0"
-                        icon="link"
-                        :title="t('gateway.shared.empty')"
-                        :description="t('gateway.shared.emptyHint')"
-                    />
-                    <div v-else class="gw-routes">
-                        <article
-                            v-for="row in remoteRouteRows"
-                            :key="row.remote.id + '|' + row.remote.peerNodeId"
-                            class="gw-route gw-remote-route"
-                            :data-cy="'gateway-remote-' + row.remote.id + '-' + row.remote.peerNodeId"
-                        >
-                            <header class="gw-route-head">
-                                <div class="gw-route-title">
-                                    <span class="svc-ico"><Icon name="link" :size="15" /></span>
-                                    <span class="gw-route-name">{{ row.remote.stack }} / {{ row.remote.service }}</span>
-                                    <BaseBadge :tone="row.remote.peerOnline ? 'ok' : 'neutral'" dot>
-                                        {{ row.remote.peerName }} ·
-                                        {{ row.remote.peerOnline ? t("gateway.shared.peerOnline") : t("gateway.shared.peerOffline") }}
-                                    </BaseBadge>
-                                    <BaseBadge v-if="row.remote.joinable" tone="ok">{{ t("gateway.shared.joinable") }}</BaseBadge>
-                                    <BaseBadge v-if="row.remote.hasLocalRow" tone="accent">
-                                        {{ t("gateway.shared.hasLocalRow") }}
-                                    </BaseBadge>
-                                    <BaseBadge v-if="row.remote.conflict" tone="err">{{ t("gateway.shared.conflict") }}</BaseBadge>
-                                    <BaseBadge v-if="!row.remote.eligible" tone="warn">
-                                        {{ t("gateway.shared.notEligible") }}
-                                    </BaseBadge>
-                                </div>
-                                <div v-if="row.remote.joinable" class="gw-route-actions">
-                                    <BaseButton
-                                        size="sm"
-                                        variant="primary"
-                                        icon="link"
-                                        :disabled="offline"
-                                        :data-cy="'gateway-remote-join-' + row.remote.id"
-                                        @click="openJoin(row.remote)"
-                                    >
-                                        {{ t("gateway.shared.join") }}
-                                    </BaseButton>
-                                </div>
-                            </header>
-                            <dl class="gw-route-facts">
-                                <div class="gw-route-fact">
-                                    <dt class="label">{{ t("gateway.shared.peer") }}</dt>
-                                    <dd>{{ row.remote.peerName }}</dd>
-                                </div>
-                                <div class="gw-route-fact">
-                                    <dt class="label">{{ t("gateway.shared.ingress") }}</dt>
-                                    <dd class="mono">{{ remoteIngressLabel(row.remote) }}</dd>
-                                </div>
-                                <div class="gw-route-fact">
-                                    <dt class="label">{{ t("gateway.shared.service") }}</dt>
-                                    <dd class="mono">{{ row.remote.stack }} / {{ row.remote.service }}</dd>
-                                </div>
-                                <div class="gw-route-fact">
-                                    <dt class="label">{{ t("gateway.shared.healthyTargets") }}</dt>
-                                    <dd class="mono">{{ row.remote.healthyTargets }}</dd>
-                                </div>
-                            </dl>
-                            <p v-if="row.reason" class="gw-remote-reason" role="status">
-                                <Icon name="alert" :size="14" />
-                                <span>{{ row.reason.detail || t(row.reason.key) }}</span>
-                            </p>
-                        </article>
-                    </div>
-                </BaseCard>
-
                 <BaseCard padding="md">
                     <form class="gw-form" novalidate data-cy="gateway-settings-form" @submit.prevent="saveSettings">
                         <div class="gw-card-head">
@@ -362,8 +286,6 @@
             </template>
         </template>
 
-        <GatewayJoinRouteModal v-if="joinModal" :open="true" :remote="joinModal.remote" @saved="onJoinSaved" @close="joinModal = null" />
-
         <GatewayEndpointRouteModal
             v-if="routeModal"
             :open="true"
@@ -396,7 +318,6 @@ import { GATEWAY_MAX_TRUSTED_PROXIES } from "../../../common/gateway";
 import type {
     GatewayAlgorithm,
     GatewayOverview,
-    GatewayRemoteRoute,
     GatewayRoute,
     GatewayRouteStatus,
     GatewayServicePorts,
@@ -405,7 +326,6 @@ import type {
 } from "../../../common/gateway";
 import GatewayClusterPanel from "../components/gateway/GatewayClusterPanel.vue";
 import GatewayEndpointRouteModal from "../components/gateway/GatewayEndpointRouteModal.vue";
-import GatewayJoinRouteModal from "../components/gateway/GatewayJoinRouteModal.vue";
 import GatewayPublishModal from "../components/gateway/GatewayPublishModal.vue";
 import GatewayRouteModal from "../components/stacks/GatewayRouteModal.vue";
 import BaseBadge from "../components/ui/BaseBadge.vue";
@@ -428,21 +348,20 @@ import {
 import {
     buildGatewaySettingsPatch,
     defaultGatewaySettingsFormState,
-    gatewaySharedRouteBlockedReason,
     isValidGatewayAcmeDirectoryUrl,
     isValidGatewayImage,
     mapGatewayWarnings,
     parseGatewayDnsServersInput,
     parseGatewayTrustedProxiesInput,
 } from "../lib/gateway-admin";
-import type { GatewaySettingsFormState, GatewaySharedRouteReason } from "../lib/gateway-admin";
+import type { GatewaySettingsFormState } from "../lib/gateway-admin";
 import { buildGatewayPublications, loadGatewayCluster, publicationEditorRoute } from "../lib/gateway-cluster";
 import type { GatewayClusterNode, GatewayPublication } from "../lib/gateway-cluster";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { connection } from "../lib/socket";
 import type { BaseRes } from "../lib/types";
 import { confirm } from "../stores/confirm";
-import { currentNode } from "../stores/nodes";
+import { currentNode, endpoints } from "../stores/nodes";
 import { session } from "../stores/session";
 import { toastError, toastSuccess } from "../stores/toasts";
 
@@ -471,7 +390,6 @@ const stackRouteModal = ref<{
     status: GatewayStatus;
 } | null>(null);
 const publishModal = ref(false);
-const joinModal = ref<{ remote: GatewayRemoteRoute } | null>(null);
 const settingsForm = reactive<GatewaySettingsFormState>(defaultGatewaySettingsFormState());
 const savingSettings = ref(false);
 const settingsTouched = ref(false);
@@ -500,15 +418,6 @@ const warningViews = computed(() =>
         })),
     ),
 );
-const remoteRouteRows = computed<{ remote: GatewayRemoteRoute; reason: GatewaySharedRouteReason | null }[]>(() =>
-    (overview.value?.remoteRoutes ?? [])
-        .filter((remote) => remote.role === "local")
-        .map((remote) => ({
-            remote,
-            reason: gatewaySharedRouteBlockedReason(remote),
-        })),
-);
-
 const adminOnlyDescription = computed(() => fetchError.value || t("gateway.adminOnly.description"));
 
 function formatPort(port: number | null): string {
@@ -650,23 +559,6 @@ async function openPublicationEdit(pub: GatewayPublication): Promise<void> {
         existingRoute: editor.route,
         status: res.status,
     };
-}
-
-function openJoin(remote: GatewayRemoteRoute): void {
-    joinModal.value = { remote };
-}
-
-function onJoinSaved(): void {
-    joinModal.value = null;
-    void loadOverview();
-}
-
-function remoteIngressLabel(remote: GatewayRemoteRoute): string {
-    if (remote.ingressMode === "port") {
-        return t("stacks.balancing.services.port", { port: remote.listenPort === null ? "—" : remote.listenPort });
-    }
-    const hostnames = remote.hostnames.filter((hostname) => hostname.length > 0);
-    return hostnames.length > 0 ? hostnames.join(", ") : "—";
 }
 
 function publicationEnabledLabel(enabled: boolean): string {
@@ -835,6 +727,17 @@ watch(
     () => currentNode.value.endpoint,
     () => {
         if (isAdmin.value) {
+            void loadOverview();
+        }
+    },
+);
+
+// The peer list arrives after the first render; reload the cluster when the
+// set of nodes, their names or reachability changes so remote entries appear.
+watch(
+    () => endpoints.value.map((item) => `${item.endpoint}|${item.name}|${item.status}`).join(","),
+    () => {
+        if (isAdmin.value && !offline.value) {
             void loadOverview();
         }
     },
