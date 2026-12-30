@@ -57,7 +57,7 @@ export const main = async () => {
                     userRepo.updatePassword(user.id, generatePasswordHash(assertStrongPassword(password)));
                     userRepo.setPasswordLoginEnabled(user.id, true);
                     userRepo.bumpAuthVersion(user.id);
-                    authSessionRepo.revokeAll(new Date().toISOString(), "reset-password-script");
+                    authSessionRepo.revokeAllForUser(user.id, new Date().toISOString(), "reset-password-script");
                     // A forgotten passkey must not survive a break-glass password reset.
                     credentialRepo.deleteByUser(user.id);
                     recoveryCodeRepo.deleteByUser(user.id);

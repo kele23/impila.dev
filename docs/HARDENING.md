@@ -38,10 +38,14 @@ inside a root-with-socket container.
   option uses sessionStorage when unchecked). Each login creates a persistent SQLite session
   row (user, auth_version, created/last-seen/expiry, revocation) so a stolen browser token can
   be revoked immediately by logout, per-session admin/user revocation, `resetAllSessions`,
-  credential changes or user disable/role reset. Tokens signed before this change have no
-  `sid` and are rejected, so users sign in once after upgrading. Session rows are pruned on
-  write (expired rows deleted, revoked rows kept 7 days, at most 200 sessions per user), so
-  revocations survive restarts without unbounded growth.
+  credential changes, password changes, or disabling a user. Role changes do not revoke
+  sessions: authorization reads the role live from the database. Tokens signed before this
+  change have no `sid` and are rejected, so users sign in once after upgrading. Session rows
+  are pruned on write/startup (expired rows are deleted immediately; revoked rows are kept for
+  up to 7 days unless dropped earlier by the per-user cap below), so revocations survive
+  restarts without unbounded growth. Each user is capped at 200 sessions: on the 201st login
+  the oldest rows are deleted, including active ones, silently signing that oldest device out
+  (the next request from it is rejected and the client falls back to login).
 - **Disable-auth mode**: `disableAuth` auto-logs every new browser session as the first
   user. It is dangerous on an exposed instance; use it only on a trusted local network and
   keep the admin account active. Enabling it from the API requires admin step-up when auth
@@ -221,7 +225,10 @@ Remaining limits: a stolen personal access token (PAT) is still a standalone cre
 survives password changes and `resetAllSessions` until its own expiry/revocation; this is
 intentional for unattended automation, so revoke unused PATs from **API tokens** (or reset the
 owner's credentials and issue new ones). Established terminal streams remain root-equivalent
-for their lifetime as noted above.
+for their lifetime as noted above. Disable-auth auto-login sockets have no `auth_session`
+row and therefore stay authenticated until they disconnect even if `disableAuth` is turned
+off later (pre-existing behavior; disabling auth has no login boundary to re-check). Ping
+frames bypass the per-frame session check (they only return a pong and cannot invoke RPCs).
 
 ## Session revocation and token lifetimes
 
@@ -256,10 +263,14 @@ every browser session out once.
   unset): they survive password changes and `resetAllSessions` until their own expiry or explicit
   revocation. This preserves existing automation semantics; revoke them from **API tokens** if a
   token may have leaked, and prefer short expiries for admin/write-scoped PATs.
-- **Bounded cleanup**: session creation/revocation prunes expired rows, keeps revoked rows for 7
-  days and trims each user to the newest 200 sessions. The store is SQLite, so sessions and
-  revocations survive server restarts; `pnpm reset-sessions` and `pnpm reset-password` also mark
-  stored sessions revoked.
+- **Bounded cleanup**: session creation/revocation prunes expired rows immediately and keeps
+  revoked rows for at most 7 days. Each user is capped at 200 sessions: on the 201st login the
+  oldest rows are deleted, including active ones, silently signing that oldest device out
+  (its next token/frame check fails and returns it to the login screen). Revoked rows may
+  therefore be dropped earlier than 7 days when a user exceeds the cap. The store is SQLite,
+  so sessions and revocations survive server restarts; `pnpm reset-sessions` and
+  `pnpm reset-password` also mark stored sessions revoked (reset-password marks the reset
+  user's sessions).
 
 ## Hardened deployment checklist
 
