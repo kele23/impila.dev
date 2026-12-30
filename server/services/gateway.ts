@@ -432,9 +432,9 @@ export class GatewayService {
     }
 
     /** Fail clearly when the running gateway module reports an incompatible schema/version. */
-    private async checkRunningGatewayCompatibility(): Promise<void> {
-        const settings = await getGatewaySettings(this.settingsService);
-        if (!settings.enabled || !isImpilaGatewayImage(settings.image)) {
+    private async checkRunningGatewayCompatibility(settings?: GatewaySettings): Promise<void> {
+        const currentSettings = settings ?? (await getGatewaySettings(this.settingsService));
+        if (!currentSettings.enabled || !isImpilaGatewayImage(currentSettings.image)) {
             return;
         }
         let container: GatewayContainerInfo | null = null;
@@ -449,10 +449,10 @@ export class GatewayService {
         }
         // The configured target image differs from the running container, so a
         // reconcile will validate and replace it; do not block that upgrade.
-        if (container.image && container.image !== settings.image) {
+        if (container.image && container.image !== currentSettings.image) {
             return;
         }
-        const { compatibilityError } = await this.queryCompatibleDataPlaneStatus(settings);
+        const { compatibilityError } = await this.queryCompatibleDataPlaneStatus(currentSettings);
         if (compatibilityError) {
             this.gatewayError = compatibilityError;
             throw new Error(compatibilityError);
@@ -488,6 +488,7 @@ export class GatewayService {
         previousSettings: GatewaySettings,
         previousConfig: string | null,
         previousCompose: string | null,
+        previousStaticCertificates: readonly GatewayStaticCertificateFile[] | null,
         previousContainer: GatewayContainerInfo | null,
         planned: GatewaySettings,
         composeChanged: boolean,
@@ -500,18 +501,27 @@ export class GatewayService {
             if (previousConfig !== null) {
                 this.runtime.writeConfig(previousConfig);
             }
-            const canRestorePreviousGateway =
-                previousCompose !== null &&
-                previousSettings.httpPort !== null &&
-                previousSettings.httpsPort !== null &&
-                previousContainer?.running === true;
-            if (canRestorePreviousGateway) {
+            this.runtime.writeAcmeRoot(
+                previousSettings.acmeDirectory && previousSettings.acmeTrustedRootPem ? previousSettings.acmeTrustedRootPem : null,
+            );
+            if (previousStaticCertificates !== null && this.runtime.writeStaticCertificates) {
+                this.runtime.writeStaticCertificates(previousStaticCertificates);
+                this.runtime.pruneStaticCertificates?.(previousStaticCertificates.map((file) => file.routeId));
+            }
+            const canRestoreComposeFile =
+                previousCompose !== null && previousSettings.httpPort !== null && previousSettings.httpsPort !== null;
+            if (canRestoreComposeFile) {
                 this.runtime.writeCompose(previousSettings, this.version, {
                     extraHosts: isImpilaGatewayImage(previousSettings.image) ? ["host.docker.internal:host-gateway"] : [],
                 });
-                await this.runtime.composeUp();
+                if (previousContainer?.running === true) {
+                    await this.runtime.composeUp();
+                } else {
+                    await this.runtime.composeStop();
+                }
             } else {
                 await this.runtime.composeStop();
+                this.runtime.removeCompose?.();
             }
         } catch (rollbackError) {
             log.error("gateway", "Failed to roll back the gateway after compatibility check failed: " + messageOf(rollbackError));
@@ -838,7 +848,6 @@ export class GatewayService {
         this.syncEntryRoutesFromAnnouncements();
         const routes = this.pruneStaleRoutes(this.loadRoutes());
         try {
-            await this.checkRunningGatewayCompatibility();
             await this.applyRoutes(routes, { reason });
         } catch (error) {
             log.error("gateway", `Reconcile failed (${reason}): ${messageOf(error)}`);
@@ -963,8 +972,14 @@ export class GatewayService {
      * compose/config, validates before reload, and reconciles network attachments.
      * Throws (leaving the running gateway untouched where possible) on failure.
      */
-    private async applyRoutes(routes: GatewayRoute[], options: { plannedSettings?: GatewaySettings; reason?: string } = {}): Promise<void> {
+    private async applyRoutes(
+        routes: GatewayRoute[],
+        options: { plannedSettings?: GatewaySettings; previousSettings?: GatewaySettings; reason?: string } = {},
+    ): Promise<void> {
         const currentSettings = await getGatewaySettings(this.settingsService);
+        // Explicit rollback target: saveSettings persists the new settings before
+        // applying, so its prior settings must be passed in rather than read back.
+        const rollbackSettings = options.previousSettings ?? currentSettings;
         const enabledRoutes = routes.filter((route) => route.enabled);
         const gatewayPresent = this.runtime.hasStack();
         if (!currentSettings.enabled) {
@@ -993,6 +1008,9 @@ export class GatewayService {
             return;
         }
         try {
+            // Check an already-running gateway before planning/writing any config,
+            // including direct saveRoute/saveSettings callers that skip reconcile.
+            await this.checkRunningGatewayCompatibility(currentSettings);
             const planned = options.plannedSettings ?? (await this.planGatewaySettings(currentSettings, routes));
             if (planned.httpPort === null || planned.httpsPort === null) {
                 throw new Error("Gateway ports could not be allocated");
@@ -1100,6 +1118,7 @@ export class GatewayService {
             const configJson = JSON.stringify(config, null, 2) + "\n";
             const previousConfig = this.runtime.readConfig();
             const previousCompose = this.runtime.readCompose();
+            const previousStaticCertificates = this.runtime.readStaticCertificates?.() ?? null;
             const rootChanged = this.runtime.writeAcmeRoot(
                 planned.acmeDirectory && planned.acmeTrustedRootPem ? planned.acmeTrustedRootPem : null,
             );
@@ -1195,9 +1214,10 @@ export class GatewayService {
             const compatibility = await this.queryCompatibleDataPlaneStatus(planned);
             if (compatibility.compatibilityError) {
                 await this.rollbackGatewayCompatibilityFailure(
-                    currentSettings,
+                    rollbackSettings,
                     previousConfig,
                     previousCompose,
+                    previousStaticCertificates,
                     container,
                     planned,
                     composeChanged,
@@ -2026,13 +2046,16 @@ export class GatewayService {
         }
         await saveGatewaySettings(this.settingsService, next);
         try {
-            await this.applyRoutes(this.pruneStaleRoutes(this.loadRoutes()), { reason: "save-settings" });
+            await this.applyRoutes(this.pruneStaleRoutes(this.loadRoutes()), { previousSettings: previous, reason: "save-settings" });
         } catch (error) {
-            await saveGatewaySettings(this.settingsService, previous);
-            try {
-                await this.applyRoutes(this.pruneStaleRoutes(this.loadRoutes()), { reason: "revert-settings" });
-            } catch (revertError) {
-                log.error("gateway", "Failed to restore gateway after settings rollback: " + messageOf(revertError));
+            const stored = await getGatewaySettings(this.settingsService);
+            if (JSON.stringify(stored) !== JSON.stringify(previous)) {
+                await saveGatewaySettings(this.settingsService, previous);
+                try {
+                    await this.applyRoutes(this.pruneStaleRoutes(this.loadRoutes()), { reason: "revert-settings" });
+                } catch (revertError) {
+                    log.error("gateway", "Failed to restore gateway after settings rollback: " + messageOf(revertError));
+                }
             }
             throw error;
         }

@@ -24,7 +24,7 @@ import {
     type GatewayTargetHealth,
 } from "../../common/gateway";
 import { runCommand, type CommandResult } from "./commands";
-import { readManagedStackMarker, writeManagedStackMarker } from "./managed-stack";
+import { managedMarkerPath, readManagedStackMarker, writeManagedStackMarker } from "./managed-stack";
 
 export type GatewayCommandRunner = (
     file: string,
@@ -328,6 +328,8 @@ export interface GatewayRuntime {
     writeCompose(settings: GatewaySettings, version: string, options?: GatewayComposeOptions): boolean;
     /** Write desired static certificate/key files (mode 0600) without deleting stale ones. */
     writeStaticCertificates?(files: readonly GatewayStaticCertificateFile[]): boolean;
+    /** Read the current static certificate/key pairs so a rollback can restore them. */
+    readStaticCertificates?(): readonly GatewayStaticCertificateFile[];
     /** Remove static certificate/key files that no longer belong to an active route. */
     pruneStaticCertificates?(activeRouteIds: readonly string[]): void;
     readCompose(): string | null;
@@ -335,6 +337,8 @@ export interface GatewayRuntime {
     getContainerNetworks(id: string): Promise<string[]>;
     composeUp(): Promise<void>;
     composeStop(): Promise<void>;
+    /** Remove the managed compose file and marker (rollback of a fresh gateway stack). */
+    removeCompose?(): void;
     validateConfig(running: boolean, image: string): Promise<GatewayConfigValidation>;
     reload(): Promise<void>;
     connectNetwork(id: string, network: string): Promise<void>;
@@ -543,6 +547,37 @@ export class GatewayStack implements GatewayRuntime {
         }
     }
 
+    readStaticCertificates(): readonly GatewayStaticCertificateFile[] {
+        let entries: string[];
+        try {
+            entries = readdirSync(this.staticCertDir);
+        } catch {
+            return [];
+        }
+        const routeIds = new Set<string>();
+        for (const entry of entries) {
+            if (entry.endsWith(".crt")) {
+                const routeId = entry.slice(0, -4);
+                if (isSafeGatewayStaticRouteId(routeId)) {
+                    routeIds.add(routeId);
+                }
+            }
+        }
+        const files: GatewayStaticCertificateFile[] = [];
+        for (const routeId of routeIds) {
+            try {
+                files.push({
+                    routeId,
+                    certificatePem: readFileSync(path.join(this.staticCertDir, routeId + ".crt"), "utf8"),
+                    privateKeyPem: readFileSync(path.join(this.staticCertDir, routeId + ".key"), "utf8"),
+                });
+            } catch {
+                // Ignore incomplete certificate/key pairs.
+            }
+        }
+        return files;
+    }
+
     private composeArgs(...rest: string[]): string[] {
         return ["compose", "-p", GATEWAY_STACK_NAME, "-f", GATEWAY_COMPOSE_FILE, ...rest];
     }
@@ -564,6 +599,19 @@ export class GatewayStack implements GatewayRuntime {
         if (res.error || res.code !== 0) {
             const detail = (res.stderr || res.stdout || res.error?.message || "unknown error").trim();
             throw new Error("Failed to stop the managed gateway stack: " + detail);
+        }
+    }
+
+    removeCompose(): void {
+        try {
+            unlinkSync(this.composePath);
+        } catch {
+            // Missing compose file.
+        }
+        try {
+            unlinkSync(managedMarkerPath(this.stackDir));
+        } catch {
+            // Missing marker file.
         }
     }
 

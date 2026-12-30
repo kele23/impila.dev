@@ -175,6 +175,9 @@ class FakeRuntime implements GatewayRuntime {
             }
         }
     }
+    readStaticCertificates(): readonly GatewayStaticCertificateFile[] {
+        return Array.from(this.staticFiles.entries()).map(([routeId, value]) => ({ routeId, ...value }));
+    }
     async getContainer(): Promise<GatewayContainerInfo | null> {
         return this.container;
     }
@@ -194,6 +197,11 @@ class FakeRuntime implements GatewayRuntime {
         if (this.container) {
             this.container = { ...this.container, state: "exited", running: false };
         }
+    }
+    removeCompose(): void {
+        this.calls.push("removeCompose");
+        this.compose = null;
+        this.stackPresent = false;
     }
     async validateConfig(running: boolean): Promise<GatewayConfigValidation> {
         this.calls.push(`validate:${running}`);
@@ -981,7 +989,7 @@ describe("GatewayService", () => {
     it("surfaces gateway module schema and version mismatches in status and reconcile", async () => {
         const h = createHarness();
         h.state.discovery.set("web", webDiscovery());
-        await h.service.saveRoute(ROUTE_DEFAULTS);
+        const route = await h.service.saveRoute(ROUTE_DEFAULTS);
         h.runtime.dataPlane = {
             schemaVersion: 2,
             nodeId: "node",
@@ -1015,6 +1023,16 @@ describe("GatewayService", () => {
         await expect(h.service.reconcile()).rejects.toThrow(
             /Gateway module version 0\.0\.9 is older than the minimum supported version 0\.1\.0/,
         );
+        h.runtime.calls.length = 0;
+        await expect(h.service.saveRoute({ ...ROUTE_DEFAULTS, id: route.id, hostnames: ["changed.example.com"] })).rejects.toThrow(
+            /older than the minimum supported version 0\.1\.0/,
+        );
+        expect(h.runtime.calls).not.toContain("writeConfig");
+        expect(h.runtime.calls).not.toContain("reload");
+        h.runtime.calls.length = 0;
+        await expect(h.service.saveSettings({ hstsEnabled: false })).rejects.toThrow(/older than the minimum supported version 0\.1\.0/);
+        expect(h.runtime.calls).not.toContain("writeConfig");
+        expect(h.runtime.calls).not.toContain("reload");
 
         h.runtime.dataPlane = {
             schemaVersionError: '"2"',
@@ -1094,7 +1112,19 @@ describe("GatewayService", () => {
     it("rolls back the previous gateway image and settings when a replacement module is incompatible", async () => {
         const h = createHarness();
         h.state.discovery.set("web", webDiscovery());
-        await h.service.saveRoute(ROUTE_DEFAULTS);
+        const root1 = "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----";
+        const root2 = "-----BEGIN CERTIFICATE-----\nMIIC\n-----END CERTIFICATE-----";
+        await h.service.saveSettings({ acmeDirectory: "https://ca.home/acme", acmeTrustedRootPem: root1 });
+        const cert = makeCert(["app.example.com"]);
+        const route = await h.service.saveRoute({
+            ...ROUTE_DEFAULTS,
+            tlsMode: "static",
+            staticCertificate: { certificatePem: cert.certificatePem, privateKeyPem: cert.privateKeyPem },
+        });
+        h.runtime.staticFiles.set("legacy-route", {
+            certificatePem: cert.certificatePem,
+            privateKeyPem: cert.privateKeyPem,
+        });
         const previousImage = (await getGatewaySettings(h.settingsFake as unknown as SettingsService)).image;
         h.runtime.dataPlane = {
             schemaVersion: 1,
@@ -1106,12 +1136,38 @@ describe("GatewayService", () => {
             activeStreams: 0,
         };
         h.runtime.calls.length = 0;
-        await expect(h.service.saveSettings({ image: "ghcr.io/kele23/impila-gateway:old" })).rejects.toThrow(
+        await expect(h.service.saveSettings({ image: "ghcr.io/kele23/impila-gateway:old", acmeTrustedRootPem: root2 })).rejects.toThrow(
             /older than the minimum supported version 0\.1\.0/,
         );
-        expect((await getGatewaySettings(h.settingsFake as unknown as SettingsService)).image).toBe(previousImage);
+        const restored = await getGatewaySettings(h.settingsFake as unknown as SettingsService);
+        expect(restored.image).toBe(previousImage);
+        expect(restored.acmeTrustedRootPem).toBe(root1 + "\n");
         expect(h.runtime.container?.image).toBe(previousImage);
         expect(h.runtime.readCompose()).toContain(previousImage);
+        expect(h.runtime.acmeRoot).toBe(root1 + "\n");
+        expect(h.runtime.staticFiles.has("legacy-route")).toBe(true);
+        expect(h.runtime.staticFiles.has(route.id)).toBe(true);
+        expect(h.runtime.calls.filter((call) => call === "validate:false")).toHaveLength(1);
+        expect(h.runtime.calls.filter((call) => call === "composeUp")).toHaveLength(2);
+    });
+
+    it("cleans up compose state when a fresh gateway replacement is incompatible", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        await h.service.saveSettings({ image: "ghcr.io/kele23/impila-gateway:old" });
+        h.runtime.dataPlane = {
+            schemaVersion: 1,
+            nodeId: "node",
+            version: "0.0.9",
+            ready: true,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        };
+        await expect(h.service.saveRoute(ROUTE_DEFAULTS)).rejects.toThrow(/older than the minimum supported version 0\.1\.0/);
+        expect(h.runtime.stackPresent).toBe(false);
+        expect(h.runtime.compose).toBeNull();
+        expect(h.runtime.container?.running).toBe(false);
     });
 
     it("guards entry routes behind the custom gateway image", async () => {

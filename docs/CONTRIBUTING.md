@@ -118,7 +118,7 @@ docker run --rm ghcr.io/kele23/impila-gateway:local caddy version
 
 # Build the Impila app image for a release (injects the gateway image pin)
 docker build -f docker/Dockerfile --build-arg IMPILA_RELEASE_VERSION=1.6.0 \
-  -t ghcr.io/kele23/impila:local .
+  -t ghcr.io/kele23/impila.dev:local .
 ```
 
 `.github/workflows/gateway-image.yml` builds the same Dockerfile for amd64/arm64 on

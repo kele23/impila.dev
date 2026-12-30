@@ -250,6 +250,12 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   module, Impila rolls back the settings, compose/config and running container to
   the previous image and reports the compatibility error. Keep `:latest` only if you
   deliberately want a floating nightly.
+- **Rollback limits.** Rollback also restores the previous ACME root file and static
+  certificate files, and removes a newly created compose file/marker when there was
+  no prior gateway stack. It is best-effort: external network attachments made by
+  Impila are not replayed on the restored container, and a failure while restoring
+  is logged while the original compatibility error is still returned. The
+  background reconciler will reattach networks on the next successful apply.
 
 ## Ports and conflicts
 

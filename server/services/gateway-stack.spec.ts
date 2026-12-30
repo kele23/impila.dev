@@ -441,6 +441,19 @@ describe("GatewayStack", () => {
         expect(calls.filter((args) => args[0] === "rm" && args.includes("-f")).length).toBe(1);
     });
 
+    it("reads static certificate files and removes compose/marker state for rollback", () => {
+        const stacksDir = makeDir();
+        const stack = new GatewayStack(stacksDir, async () => result());
+        const files = [{ routeId: "route-1", certificatePem: "CERT\n", privateKeyPem: "KEY\n" }];
+        stack.writeStaticCertificates?.(files);
+        expect(stack.readStaticCertificates()).toEqual(files);
+        stack.writeCompose(settingsWith(), "1");
+        expect(stack.hasStack()).toBe(true);
+        stack.removeCompose();
+        expect(stack.hasStack()).toBe(false);
+        expect(stack.readCompose()).toBeNull();
+    });
+
     it("maps curl probes to target health and throws on failed compose up", async () => {
         const stacksDir = makeDir();
         const responses: CommandResult[] = [result(), result({ code: 22 }), result({ code: 7 }), result({ code: 28 }), result({ code: 1 })];
