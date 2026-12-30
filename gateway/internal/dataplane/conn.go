@@ -432,29 +432,38 @@ func (p *peer) getConn(ctx context.Context) (*peerConn, error) {
 		cfg := *p.cfg
 		p.mu.Unlock()
 
-		conn, err := p.dial(ctx, &cfg)
-
-		p.mu.Lock()
-		p.dialing = false
-		close(ch)
-		p.dialDone = nil
-		if err != nil {
-			p.lastError = err.Error()
-			if p.conn == nil {
-				p.state = "error"
+		// Establish the peer connection in the background with its own timeout.
+		// The QUIC attempt uses the dial timeout and the WebSocket fallback needs
+		// the full handshake timeout afterwards; tying the dial to a caller
+		// context (for example a 2s health-check request) would cancel the
+		// fallback before it can run and leave UDP-blocked peers permanently
+		// disconnected. Waiters still stop waiting when their own context ends.
+		dialCtx, cancelDial := context.WithTimeout(p.m.ctx, p.m.dialTimeout())
+		go func() {
+			defer cancelDial()
+			conn, err := p.dial(dialCtx, &cfg)
+			p.mu.Lock()
+			p.dialing = false
+			close(ch)
+			p.dialDone = nil
+			if err != nil {
+				p.lastError = err.Error()
+				if p.conn == nil {
+					p.state = "error"
+				}
 				p.mu.Unlock()
-				return nil, err
+				return
 			}
-			// An incoming connection arrived while dialing.
-			c := p.conn
+			winner := p.installLocked(conn)
 			p.mu.Unlock()
-			p.startAccept(c)
-			return c, nil
+			p.startAccept(winner)
+		}()
+		select {
+		case <-ch:
+			continue
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		winner := p.installLocked(conn)
-		p.mu.Unlock()
-		p.startAccept(winner)
-		return winner, nil
 	}
 }
 

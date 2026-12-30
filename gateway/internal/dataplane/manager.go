@@ -180,6 +180,12 @@ func (m *Manager) handshakeTimeout() time.Duration {
 	return time.Duration(DefaultHandshakeTimeoutMs) * time.Millisecond
 }
 
+// dialTimeout is the total budget for one peer connection attempt: the QUIC
+// dial timeout plus a full WebSocket/TLS handshake timeout for the fallback.
+func (m *Manager) dialTimeout() time.Duration {
+	return m.quicDialTimeout() + m.handshakeTimeout()
+}
+
 // Addrs returns the actual bound UDP (QUIC) and WebSocket listen addresses.
 func (m *Manager) Addrs() (udp, ws string) {
 	m.mu.RLock()
