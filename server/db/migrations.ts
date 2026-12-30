@@ -519,4 +519,28 @@ export const migrations: Migration[] = [
             `);
         },
     },
+    {
+        version: 15,
+        name: "mcp-audit-details",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS mcp_audit (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    token_id INTEGER,
+                    user_id INTEGER,
+                    tool TEXT NOT NULL,
+                    required_scope TEXT NOT NULL,
+                    ok INTEGER NOT NULL,
+                    error_code TEXT,
+                    duration_ms INTEGER NOT NULL,
+                    details TEXT,
+                    created_at TEXT NOT NULL
+                );
+            `);
+            const columns = db.prepare("PRAGMA table_info(mcp_audit)").all() as Array<{ name?: string }>;
+            if (!columns.some((column) => column.name === "details")) {
+                db.exec("ALTER TABLE mcp_audit ADD COLUMN details TEXT;");
+            }
+        },
+    },
 ];

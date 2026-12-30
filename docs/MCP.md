@@ -6,8 +6,9 @@ services and run bounded commands using a scoped personal access token (PAT) or 
 access token, on this instance or on paired mesh peers.
 
 > Scope: local instance and paired mesh peers selected with the optional `node` argument.
-> Settings endpoints are not exposed through MCP. The server is stateless and returns JSON
-> responses; only `POST` (and `OPTIONS`) are supported (`GET`/`DELETE` return `405`).
+> General settings have dedicated MCP tools (`settings_get`, `settings_update`); they are
+> local-only and redact secrets. The server is stateless and returns JSON responses; only
+> `POST` (and `OPTIONS`) are supported (`GET`/`DELETE` return `405`).
 
 ## Quick start
 
@@ -54,9 +55,9 @@ and opens the browser consent page where a signed-in impila user approves the re
 
 | Scope   | Meaning                                                                                                                                         |
 | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `read`  | List/inspect stacks, services, logs, stats and files; query operation status                                                                    |
+| `read`  | List/inspect stacks, services, logs, stats and files; query operation status; read redacted general settings |
 | `write` | Everything in `read`, plus stack deploy/save/start/stop/restart/update, stop an operation, service actions, and file create/write/rename/delete |
-| `admin` | Everything in `write`, plus `docker compose down`, stack deletion and `stack_exec`                                                              |
+| `admin` | Everything in `write`, plus `docker compose down`, stack deletion, `stack_exec` and allowlisted general settings updates |
 
 - Tokens are per user, listed only to their owner and revocable immediately; `last_used_at` is
   updated on successful authentication. The list API never returns a token value or hash.
@@ -141,6 +142,7 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `stack_snapshot_runs`         | `stack`, `limit?` (1–100, default 20)                | Snapshot/backup run history for the stack, newest first (manual and scheduled runs with status, size and errors)                                                                                                                                                                     |
 | `stack_snapshot_schedule_get` | `stack`                                              | Get the backup schedule of the stack, or `null` when none is configured                                                                                                                                                                                                              |
 | `gateway_status` | `stack?` | With `stack`: managed gateway state for that stack (gateway stack presence/ports/version, compose services, routes with `role`, `participants`, target addresses and health, last errors; stack view access). Without `stack`: node-wide overview with settings, every stack/custom route with `role` and `participants`, `remoteRoutes` (announced peer routes with role, peer/eligible/conflict/joinable flags), `certificates` (ACME/static certificate inventory with hostnames, issuer, validity window, source, holder nodes and shared flag), `warnings` and `dataPlane` connection state (admin) |
+| `settings_get` | `node?` (local only) | Get this node's general settings (read scope), with secret-looking fields replaced by `[redacted]` recursively. `global.env` is never returned. Settings tools are local-only and rejected over the peer tunnel. |
 
 ### Write scope
 
@@ -183,6 +185,32 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
 | `ops_run_task`           | `task` (`update-check` or `prune`)                                                                  | Run the update/heal policy tick or configured prune commands manually                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `ops_self_update_status` | —                                                                                                   | Self-update capability and state of this Impila container: support/reason, image reference, current and latest image IDs and versions, whether an update is available, in-flight flags, last check/error and the outcome of the last update attempt                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `ops_self_update_run`    | `action` (`check` or `apply`)                                                                       | Pull the Impila container image and compare it with the running image (`check`), or check and then recreate the Impila container with the new image (`apply`); the server restarts on a successful apply and restores the previous container when the new one fails to start                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `settings_update` | `settings` (object), `node?` (local only) | Update allowlisted general settings (admin scope): `checkBeta`, `checkUpdate`, `consoleAllow`, `consoleAudit`, `primaryHostname` and `trustProxy`. Omitted keys keep their value; protected settings (`disableAuth`, `globalENV`, auth/security/secret fields) and unknown keys are rejected. Uses the same persistence, `global.env` rule (not writable via MCP) and console kill-switch as the browser `setSettings` RPC. Local-only; rejected over the peer tunnel. |
+
+### Settings tools
+
+`settings_get` (read scope) and `settings_update` (admin scope) expose the local node's general
+settings without the browser step-up flow; MCP scoped tokens are a documented exception to admin
+step-up, so `settings_update` is restricted to an explicit allowlist and requires both the
+`admin` token scope and an administrator role. Only the local node is supported: `node` may be
+omitted or set to this node's id, any other node id returns `forbidden`, and neither tool is
+relayed over the peer tunnel.
+
+- `settings_get` returns `{ ok: true, settings }`. Secret-looking fields (secret, token,
+  password, key, hash, certificate/PEM, credential and passkey names) are replaced by
+  `[redacted]` at every nesting level, and PEM/JWT/API-token/hash/credential-URL values are
+  redacted as well. `global.env` contents are omitted entirely.
+- `settings_update` accepts a `settings` object patch and returns `{ ok: true, changed, settings }`
+  with the redacted settings. Writable keys and types: `checkBeta`, `checkUpdate`,
+  `consoleAllow`, `consoleAudit` and `trustProxy` (booleans) and `primaryHostname` (string,
+  empty to reset or a hostname of at most 253 characters). Protected keys such as
+  `disableAuth`, `globalENV`, auth/security/session keys and secret-like names are rejected
+  with `forbidden`; unknown keys and invalid values return `validation`. No key is written
+  unless the whole patch validates.
+- Both tools record `mcp_audit` rows with tool name, scope, ok/error code, duration and actor
+  metadata plus a safe settings summary (`node`, changed/attempted setting names or the
+  number of returned settings). Setting values, payloads and secrets are never stored; audit
+  failures never break the tool response.
 
 ### Gateway placement tools
 
@@ -267,6 +295,11 @@ the tool on that peer. See [Nodes and the peer mesh](#nodes-and-the-peer-mesh).
   cached. `previewMoveStackPorts`, `stack_move` and `node_drain` dry-run read fresh;
   `ops_ports` uses cached reads. No inventory is stored in SQLite. `ops_ports` and
   `stack_move_preflight` are admin-only like the other ops tools.
+- Settings tools are local-only and rejected over the peer tunnel. `settings_get` redacts
+  secret-looking fields recursively and omits `global.env`; `settings_update` is admin-scoped
+  and accepts only the documented allowlist, rejecting `disableAuth`, `globalENV`, auth/security
+  and secret-like keys. Writes reuse the same general-settings persistence, `global.env` handling
+  and console kill-switch as the browser `setSettings` RPC, and are audited with key names only.
 - Ops tools are admin-only. The webhook secret is never returned; alert delivery uses a 10 s
   HTTP timeout and optional HMAC-SHA256 signature (`X-Impila-Signature`). Update tasks may
   pull images and take snapshots, and prune tasks may remove unused images/build cache and
@@ -306,7 +339,8 @@ scope). `nodes_list` itself is not relayable. Stack lists and stack metadata ret
 peer are filtered with the caller's grants and tagged from the caller's database; tags passed
 to `stack_save` stay local. Remote work uses the same validation, mtime guards and operation
 limits as local work, plus a 150 s outer relay timeout. Offline nodes return `unavailable`; a
-denied peer scope returns `forbidden`. Settings are never exposed over the tunnel.
+denied peer scope returns `forbidden`. Settings tools stay local-only and are never accepted
+over the tunnel.
 
 ## Transport, auth and rate limits
 
@@ -320,8 +354,10 @@ denied peer scope returns `forbidden`. Settings are never exposed over the tunne
   proxies can add their own limits. OAuth registration, token and revocation endpoints have
   their own per-IP limits; exceeding registration/token limits returns `429`.
 - Every executed tool call is written to the `mcp_audit` table (`token_id`, `user_id`, `tool`,
-  `required_scope`, `ok`, `error_code`, `duration_ms`, `created_at`). Arguments, commands and
-  secrets are not stored. Audit failures never break a tool response.
+  `required_scope`, `ok`, `error_code`, `duration_ms`, `details`, `created_at`). Arguments,
+  commands, setting values and secrets are not stored; settings calls store only a redacted
+  summary of the target and affected key names (or returned key count). Audit failures never
+  break a tool response.
 
 ## Operational notes
 
@@ -333,8 +369,8 @@ denied peer scope returns `forbidden`. Settings are never exposed over the tunne
   `/.well-known/oauth-*`, `/oauth/*` and `/oauth/consent` for OAuth clients.
 - Tokens can be created/revoked from the account menu while logged in. There is no separate
   settings page or audit viewer yet; token metadata can be managed through the modal.
-- Settings tools remain a follow-up; see [PLAN.md](./PLAN.md). Peer-node routing is described
-  above and in [PEERING.md](./PEERING.md).
+- Peer-node routing is described above and in [PEERING.md](./PEERING.md); settings tools stay
+  local-only and are never relayed over the peer tunnel.
 
 ## Development
 
@@ -342,7 +378,8 @@ Relevant code: `server/mcp/` (handler, tools, operations, output, rate limit, er
 `oauth-routes.ts`), `server/routes/mcp.ts`, `server/routes/oauth/`,
 `server/routes/.well-known/`, `server/services/api-tokens.ts`,
 `server/services/oauth.ts`, `server/services/mcp-audit.ts`, `server/ws/handlers/tokens.ts`,
-`server/ws/handlers/oauth.ts`, `server/peer/manager.ts`, `server/db/migrations.ts` (v2, v6),
+`server/ws/handlers/oauth.ts`, `server/peer/manager.ts`, `server/services/general-settings.ts`,
+`server/services/redaction.ts`, `server/db/migrations.ts` (v2, v6, v15),
 the account `ApiTokensModal.vue` component and `src/app/pages/OAuthConsentPage.vue`. Run
 `pnpm test` for token, OAuth route/service, consent RPC, tool, rate-limit and migration
 specs; `pnpm run check-ts`, `pnpm run lint`, `pnpm run fmt:check` and `pnpm run build`

@@ -22,7 +22,7 @@ impila can pair independent instances ("nodes") with each other and manage the s
 - **Move stacks between nodes** - from a stack's actions menu, stop the stack on one node, move it to another paired node and remove the source. By default only text files are copied (binary or larger files block the move); enable **Copy local stack data** to stream all files and folders under the stack directory (up to 1 GiB and 5000 entries), including binary and large files for relative bind mounts such as `./data`. When both nodes support migration v2 (current impila), the move instead snapshots the stack directory and its named Docker volumes, restores them on the target and removes the source; the source can be kept as a clone. Older peers fall back to the text-only/file-copy path above. Images, networks and absolute bind mounts are not moved; remote endpoints need the `admin` peer scope.
 - **Node identity** - each node has a stable ID and fingerprint backed by keys stored only in its data directory. Deleting or replacing that directory creates a new identity, and existing peers will reject it until it is paired again.
 
-See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks, files, compose editing and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; settings remain local.
+See [docs/PEERING.md](./docs/PEERING.md) for the full protocol and operations guide. The mesh covers node pairing, LAN discovery, QR pairing, auto-pair, stacks, files, compose editing and terminals, and MCP clients can route node-aware tools to paired peers with the optional `node` argument; MCP settings tools stay local-only and redact secrets.
 
 ### Managed gateway (HTTPS and load balancing)
 
@@ -41,7 +41,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 
 - **OAuth 2.1** - OAuth-capable MCP clients can discover the authorization server, register dynamically, sign in with an impila account on the consent page and use short-lived access tokens with rotating refresh tokens; personal access tokens remain supported.
 - **Scoped tokens** - tokens start with `imp_`, are shown only once, stored as SHA-256 hashes and expire after 30, 90 or 365 days (or never). Scopes are hierarchical: `read`, `write`, `admin`.
-- **26 stack, file, container and node tools** - list this node and paired peers, inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion and `stack_exec`.
+- **54 stack, file, container, node, gateway, ops and settings tools** - list this node and paired peers, inspect stacks, services, logs and stats; read and write files; deploy, save, start, stop, restart and update stacks; and run bounded commands. `admin` is required for destructive actions such as `docker compose down`, stack deletion, `stack_exec` and allowlisted settings updates; `settings_get` returns redacted settings.
 - **Safe by default** - MCP always requires a token, even when normal authentication is disabled, and tokens inherit the owner's instance and tag grants. Per-token rate limits apply and calls are recorded in the `mcp_audit` table.
 - **Local and paired nodes** - tools run on the local instance by default. `nodes_list` lists paired peers available to the token's user, and any node-aware tool accepts `node` to run on that peer through the encrypted tunnel; token scopes, instance/tag grants and per-peer scopes are enforced.
 
@@ -84,7 +84,7 @@ impila is one option among several. This table lists only verified facts; "Not a
 | Multiple hosts | Native peer mesh with an encrypted tunnel, per-node read/write/admin scopes, SAS pairing and stack moves | Multiple agents (since 1.4.0) | Environments and agents |
 | Users and roles | Accounts, roles, tags and per-user instance/tag grants | No multi-user roles | Basic CE users; paid Business Edition adds roles |
 | Passkeys (WebAuthn) | Built in | Not built in | Not asserted here |
-| AI / MCP access | Built-in MCP server at `/mcp` (Streamable HTTP, OAuth 2.1 or personal access tokens, scoped, node-aware, 26 tools) | No built-in MCP server | Separate MCP server using an API key |
+| AI / MCP access | Built-in MCP server at `/mcp` (Streamable HTTP, OAuth 2.1 or personal access tokens, scoped, node-aware, 54 tools) | No built-in MCP server | Separate MCP server using an API key |
 | HTTPS gateway | Managed Caddy gateway with automatic HTTPS and cross-node routes | Not built in | Not asserted here |
 | Stacks | `compose.yaml` files on disk (default `/opt/stacks`), web editor, terminal, scan existing stacks | Compose stacks managed from the web UI | Stacks from the UI or Git |
 | Single containers, networks and other Docker objects | Out of scope; impila is Compose-first and can run alongside Portainer | Compose scope | Covered by Portainer's broader Docker/Kubernetes management |
@@ -406,7 +406,7 @@ Backend notes:
 
 - The database uses Node 24's built-in `node:sqlite` (no native sqlite dependency). The database file is `<IMPILA_DATA_DIR>/dockge.db` and schema migrations in `server/db/migrations.ts` run automatically on startup, ordered by `PRAGMA user_version`.
 - Realtime traffic uses a native WebSocket RPC endpoint at `/ws` (`server/routes/ws.ws.ts`, envelope and dispatch in `server/ws/`). Paired nodes connect through `/ws/peer` and pair through `POST /api/peer/pair`; every peer frame is application-layer encrypted and nodes must run the compatible peer protocol (v1). Legacy password-based agents and Socket.IO are removed; upgrade all nodes together. See [docs/PEERING.md](./docs/PEERING.md).
-- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens (`read`/`write`/`admin` scopes, managed from the account menu), 26 stack/file/container/node tools, per-token rate limits and an `mcp_audit` table. Any node-aware tool accepts an optional `node` nodeId to run on a paired peer through the encrypted tunnel; `nodes_list` lists this node and the peers available to the token's user. See [docs/MCP.md](./docs/MCP.md).
+- MCP: a stateless Streamable HTTP server at `/mcp` with hashed personal access tokens (`read`/`write`/`admin` scopes, managed from the account menu), 54 stack/file/container/node/gateway/ops/settings tools, per-token rate limits and an `mcp_audit` table. Any node-aware tool accepts an optional `node` nodeId to run on a paired peer through the encrypted tunnel; `nodes_list` lists this node and the peers available to the token's user. See [docs/MCP.md](./docs/MCP.md).
 - `pnpm reset-password` works directly against the SQLite database (no running impila server is needed): it resets the first user's password and the JWT secret and, when the server is reachable, disconnects existing browser sessions over `/ws`.
 
 ## Community and contributing
@@ -451,7 +451,7 @@ Yes. Pair independent impila instances ("nodes") from the **Nodes** page and man
 
 #### Does impila have an AI/MCP interface?
 
-Yes. impila includes a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`. MCP clients can authenticate with OAuth 2.1 or a scoped personal access token and use 26 stack, file, container and node tools; node-aware tools accept a `node` argument to run on a paired peer. Token scopes (`read`, `write`, `admin`) can only narrow the owner's permissions. See [docs/MCP.md](./docs/MCP.md) for client setup, tools and limits.
+Yes. impila includes a [Model Context Protocol](https://modelcontextprotocol.io/) server over Streamable HTTP at `/mcp`. MCP clients can authenticate with OAuth 2.1 or a scoped personal access token and use 54 stack, file, container, node, gateway, ops and settings tools; node-aware tools accept a `node` argument to run on a paired peer, while settings tools stay local-only. Token scopes (`read`, `write`, `admin`) can only narrow the owner's permissions. See [docs/MCP.md](./docs/MCP.md) for client setup, tools and limits.
 
 #### Does impila include a reverse proxy with automatic HTTPS?
 

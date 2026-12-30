@@ -1,5 +1,6 @@
 import type { McpAuditRepository, McpAuditRow } from "../db/repositories";
 import { log } from "../log";
+import { redactSecrets } from "./redaction";
 
 export interface McpAuditEntry {
     tokenId: number | null;
@@ -9,6 +10,8 @@ export interface McpAuditEntry {
     ok: boolean;
     errorCode?: string | null;
     durationMs: number;
+    /** Optional safe summary (for example a settings target and changed key names), never raw payloads or secrets. */
+    details?: Record<string, unknown> | null;
 }
 
 /**
@@ -23,6 +26,10 @@ export class McpAuditService {
 
     record(entry: McpAuditEntry): void {
         try {
+            const details =
+                entry.details && typeof entry.details === "object" && !Array.isArray(entry.details)
+                    ? JSON.stringify(redactSecrets(entry.details))
+                    : null;
             this.repo.insert({
                 tokenId: entry.tokenId,
                 userId: entry.userId,
@@ -31,6 +38,7 @@ export class McpAuditService {
                 ok: entry.ok,
                 errorCode: entry.errorCode ?? null,
                 durationMs: Math.max(0, Math.round(entry.durationMs)),
+                details,
                 createdAt: this.now().toISOString(),
             });
         } catch (error) {

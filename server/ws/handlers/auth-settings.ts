@@ -1,17 +1,14 @@
 import * as fs from "node:fs";
-import { promises as fsAsync } from "node:fs";
 import * as path from "node:path";
 import { callbackError, checkLogin, ValidationError } from "../../util";
 import type { RpcHandler } from "../context";
 import type { ClientSession } from "../session";
 import { passwordLoginFailureLimiter, passwordLoginIpLimiter } from "../../rate-limiter";
 import { composerizeDockerRun } from "../../services/composerize";
-import { MainTerminal } from "../../services/terminals";
 import { log } from "../../log";
 import type { LooseObject } from "../../../common/util-common";
 import { revokeAllSessions, rotateJwtSecret } from "../../services/session-security";
-
-const GLOBAL_ENV_PLACEHOLDER = "# VARIABLE=value #comment";
+import { applyGeneralSettings, GLOBAL_ENV_PLACEHOLDER } from "../../services/general-settings";
 
 const setup: RpcHandler = async (ctx, args, reply) => {
     const [username, password] = args;
@@ -229,34 +226,12 @@ const setSettings: RpcHandler = async (ctx, args, reply) => {
     const [rawData] = args;
     try {
         checkLogin(ctx.session);
-        const data = rawData as LooseObject;
         const runtime = ctx.runtime;
         const session = ctx.session as ClientSession;
 
         // Every settings write is protected by universal admin step-up in the
         // RPC dispatcher; the old current-password check for disableAuth is superseded.
-
-        // Handle global.env only when the caller actually provided it.
-        if (Object.prototype.hasOwnProperty.call(data, "globalENV")) {
-            const envPath = path.join(runtime.stacksDir, "global.env");
-            if (data.globalENV && data.globalENV !== GLOBAL_ENV_PLACEHOLDER) {
-                await fsAsync.writeFile(envPath, data.globalENV);
-            } else {
-                await fsAsync.rm(envPath, {
-                    recursive: true,
-                    force: true,
-                });
-            }
-            delete data.globalENV;
-        }
-
-        await runtime.settings.setSettings("general", data);
-        if (data.consoleAllow === false) {
-            const terminal = runtime.terminalService.getTerminal("console");
-            if (terminal instanceof MainTerminal) {
-                terminal.forceKill();
-            }
-        }
+        await applyGeneralSettings(runtime, rawData);
 
         reply({
             ok: true,

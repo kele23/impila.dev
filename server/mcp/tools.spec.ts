@@ -194,6 +194,29 @@ function realFileRuntime() {
     return { dir, runtime, sendStackList, mcpAudit };
 }
 
+function settingsRuntime(initial: Record<string, unknown>, extras: Record<string, unknown> = {}) {
+    const state: Record<string, unknown> = { ...initial };
+    const getSettings = vi.fn(async (type: string) => {
+        if (type !== "general") {
+            throw new Error("unexpected settings type");
+        }
+        return structuredClone(state);
+    });
+    const setSettings = vi.fn(async (type: string, data: Record<string, unknown>) => {
+        if (type !== "general") {
+            throw new Error("unexpected settings type");
+        }
+        Object.assign(state, data);
+    });
+    const terminalService = { getTerminal: vi.fn() };
+    const made = makeRuntime({
+        settings: { getSettings, setSettings },
+        terminalService,
+        ...extras,
+    });
+    return { ...made, state, getSettings, setSettings, terminalService };
+}
+
 async function withClient<T>(runtime: Runtime, who: ApiTokenPrincipal, fn: (client: Client) => Promise<T>): Promise<T> {
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     const server = buildMcpServer(runtime, who);
@@ -296,6 +319,7 @@ describe("MCP tool registration", () => {
             "stack_snapshot_schedule_get",
             "stack_snapshot_runs",
             "gateway_status",
+            "settings_get",
         ];
         const writeOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "write").map((tool) => tool.name);
         const adminOnlyNames = MCP_TOOLS.filter((tool) => tool.scope === "admin").map((tool) => tool.name);
@@ -341,6 +365,7 @@ describe("MCP tool registration", () => {
             "ops_self_update_run",
             "gateway_placement_preview",
             "gateway_placement_execute",
+            "settings_update",
         ]);
 
         const readTools = await withClient(runtime, principal(["read"]), async (client) => (await client.listTools()).tools);
@@ -395,6 +420,10 @@ describe("MCP tool registration", () => {
         expect(annotations.ops_self_update_status?.readOnlyHint).toBe(true);
         expect(annotations.ops_self_update_run?.readOnlyHint).toBe(false);
         expect(annotations.ops_self_update_run?.destructiveHint).toBe(false);
+        expect(annotations.settings_get?.readOnlyHint).toBe(true);
+        expect(annotations.settings_get?.destructiveHint).toBe(false);
+        expect(annotations.settings_update?.readOnlyHint).toBe(false);
+        expect(annotations.settings_update?.destructiveHint).toBe(false);
     });
 });
 
@@ -2184,5 +2213,210 @@ describe("gateway MCP tools", () => {
         });
         expect(mcpToolScopeForPeer("gateway_save_settings")).toBe("admin");
         expect(await executeMcpToolForPeer(runtime, "gateway_save_settings", { enabled: true })).toMatchObject({ ok: true });
+    });
+});
+
+describe("MCP settings tools", () => {
+    it("returns redacted settings and never exposes secrets or global.env", async () => {
+        const { runtime, mcpAudit } = settingsRuntime({
+            trustProxy: true,
+            primaryHostname: "impila.example.com",
+            consoleAllow: true,
+            consoleAudit: false,
+            checkUpdate: true,
+            checkBeta: false,
+            disableAuth: false,
+            globalENV: "API_KEY=topsecret\nFOO=bar",
+            apiToken: "imp_secret_token_value",
+            jwtSecret: "jwt-secret-value",
+            passwordHash: "0123456789abcdef0123456789abcdef",
+            nested: { password: "hunter2", public: "visible", privateKeyPem: "-----BEGIN PRIVATE KEY-----\\nabc" },
+            certificates: [{ certificatePem: "cert", privateKey: "key" }],
+            entries: [{ certificatePem: "cert", privateKey: "key" }],
+            passkey: { credentialId: "cred", publicKey: "pk" },
+            token: "opaque-token",
+            bearer: "some-bearer-value",
+        });
+
+        const result = await withClient(runtime, principal(["read"]), (client) => client.callTool({ name: "settings_get", arguments: {} }));
+        expect(result.isError).not.toBe(true);
+        const body = parseText(result) as { ok: boolean; settings: Record<string, unknown> };
+        expect(body.ok).toBe(true);
+        const settings = body.settings as Record<string, unknown>;
+        expect(settings.trustProxy).toBe(true);
+        expect(settings.primaryHostname).toBe("impila.example.com");
+        expect(settings.disableAuth).toBe(false);
+        expect(settings.globalENV).toBeUndefined();
+        expect(settings.apiToken).toBe("[redacted]");
+        expect(settings.jwtSecret).toBe("[redacted]");
+        expect(settings.passwordHash).toBe("[redacted]");
+        expect(settings.token).toBe("[redacted]");
+        expect(settings.bearer).toBe("[redacted]");
+        expect(settings.passkey).toBe("[redacted]");
+        expect(settings.nested).toEqual({ password: "[redacted]", public: "visible", privateKeyPem: "[redacted]" });
+        expect(settings.certificates).toBe("[redacted]");
+        expect(settings.entries).toEqual([{ certificatePem: "[redacted]", privateKey: "[redacted]" }]);
+
+        const serialized = JSON.stringify(body);
+        for (const secret of [
+            "topsecret",
+            "FOO=bar",
+            "imp_secret_token_value",
+            "jwt-secret-value",
+            "hunter2",
+            "PRIVATE KEY",
+            "opaque-token",
+            "some-bearer-value",
+            "credentialId",
+        ]) {
+            expect(serialized).not.toContain(secret);
+        }
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                tool: "settings_get",
+                requiredScope: "read",
+                ok: true,
+                details: { node: "local", count: expect.any(Number) },
+            }),
+        );
+        expect(JSON.stringify(mcpAudit.record.mock.calls)).not.toContain("jwt-secret-value");
+    });
+
+    it("updates allowlisted settings with admin scope and audits key names only", async () => {
+        const { runtime, setSettings, terminalService, mcpAudit } = settingsRuntime({
+            trustProxy: false,
+            primaryHostname: "old.example",
+            consoleAllow: true,
+        });
+
+        const result = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({
+                name: "settings_update",
+                arguments: {
+                    settings: { trustProxy: true, primaryHostname: "new.example.com", consoleAllow: false },
+                },
+            }),
+        );
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result)).toMatchObject({
+            ok: true,
+            changed: ["trustProxy", "primaryHostname", "consoleAllow"],
+            settings: { trustProxy: true, primaryHostname: "new.example.com", consoleAllow: false },
+        });
+        expect(setSettings).toHaveBeenCalledWith("general", {
+            trustProxy: true,
+            primaryHostname: "new.example.com",
+            consoleAllow: false,
+        });
+        expect(terminalService.getTerminal).toHaveBeenCalledWith("console");
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({
+                tool: "settings_update",
+                requiredScope: "admin",
+                ok: true,
+                details: {
+                    node: "local",
+                    changed: ["trustProxy", "primaryHostname", "consoleAllow"],
+                    attempted: ["trustProxy", "primaryHostname", "consoleAllow"],
+                },
+            }),
+        );
+    });
+
+    it("filters settings tools by scope and rejects non-admin updates", async () => {
+        const { runtime, setSettings, authz, mcpAudit } = settingsRuntime({ trustProxy: false });
+        const readTools = await withClient(runtime, principal(["read"]), async (client) =>
+            (await client.listTools()).tools.map((tool) => tool.name),
+        );
+        expect(readTools).toContain("settings_get");
+        expect(readTools).not.toContain("settings_update");
+
+        const writeUpdate = await withClient(runtime, principal(["read", "write"]), (client) =>
+            client.callTool({ name: "settings_update", arguments: { settings: { trustProxy: true } } }),
+        );
+        expect(writeUpdate.isError).toBe(true);
+        expect(JSON.stringify(writeUpdate)).toContain("settings_update");
+        expect(setSettings).not.toHaveBeenCalled();
+
+        authz.requireAdmin.mockImplementation(() => {
+            throw new Error("Administrator access required");
+        });
+        const denied = await withClient(runtime, principal(["admin"]), (client) =>
+            client.callTool({ name: "settings_update", arguments: { settings: { trustProxy: true } } }),
+        );
+        expect(denied.isError).toBe(true);
+        expect(parseText(denied)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: "Administrator access required" },
+        });
+        expect(setSettings).not.toHaveBeenCalled();
+        expect(mcpAudit.record).toHaveBeenCalledWith(
+            expect.objectContaining({ tool: "settings_update", requiredScope: "admin", ok: false, errorCode: "forbidden" }),
+        );
+    });
+
+    it("rejects unknown, protected and malformed settings updates without logging secret values", async () => {
+        const { runtime, setSettings, mcpAudit } = settingsRuntime({ trustProxy: false });
+        const cases: Array<[Record<string, unknown>, string, string]> = [
+            [{ bogus: true }, "validation", "Unknown setting: bogus"],
+            [{ disableAuth: true }, "forbidden", "Setting cannot be changed through MCP: disableAuth"],
+            [{ apiToken: "top-secret-token" }, "forbidden", "Setting cannot be changed through MCP: apiToken"],
+            [{ globalENV: "SECRET=value" }, "forbidden", "Setting cannot be changed through MCP: globalENV"],
+            [{ requireAuth: true }, "forbidden", "Setting cannot be changed through MCP: requireAuth"],
+            [{ trustProxy: "yes" }, "validation", "Invalid value for trustProxy: expected a boolean"],
+            [{ primaryHostname: "bad host" }, "validation", "Invalid value for primaryHostname: must be a valid hostname"],
+            [{}, "validation", "No settings provided"],
+        ];
+        for (const [settings, code, message] of cases) {
+            const result = await withClient(runtime, principal(["admin"]), (client) =>
+                client.callTool({ name: "settings_update", arguments: { settings } }),
+            );
+            expect(result.isError).toBe(true);
+            expect(parseText(result)).toMatchObject({ ok: false, error: { code, message: expect.stringContaining(message) } });
+        }
+        expect(setSettings).not.toHaveBeenCalled();
+        const auditText = JSON.stringify(mcpAudit.record.mock.calls);
+        expect(auditText).not.toContain("top-secret-token");
+        expect(auditText).not.toContain("SECRET=value");
+    });
+
+    it("rejects remote node routing and peer relay for settings tools", async () => {
+        const { runtime } = settingsRuntime({ trustProxy: true }, { peerManager: { localNodeId: "local-node" } });
+        expect(mcpToolScopeForPeer("settings_get")).toBeUndefined();
+        expect(mcpToolScopeForPeer("settings_update")).toBeUndefined();
+
+        const local = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "settings_get", arguments: { node: "local-node" } }),
+        );
+        expect(local.isError).not.toBe(true);
+        expect(parseText(local)).toMatchObject({ ok: true, settings: { trustProxy: true } });
+
+        const remote = await withClient(runtime, principal(["read"]), (client) =>
+            client.callTool({ name: "settings_get", arguments: { node: "peer-a" } }),
+        );
+        expect(remote.isError).toBe(true);
+        expect(parseText(remote)).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: expect.stringContaining("local") },
+        });
+
+        expect(await executeMcpToolForPeer(runtime, "settings_get", {})).toMatchObject({
+            ok: false,
+            error: { code: "forbidden", message: expect.stringContaining("peer tunnel") },
+        });
+    });
+
+    it("does not let audit failures break settings responses", async () => {
+        const { runtime } = settingsRuntime({ trustProxy: true });
+        Object.assign(runtime, {
+            mcpAudit: {
+                record() {
+                    throw new Error("audit database is down");
+                },
+            },
+        });
+        const result = await withClient(runtime, principal(["read"]), (client) => client.callTool({ name: "settings_get", arguments: {} }));
+        expect(result.isError).not.toBe(true);
+        expect(parseText(result)).toMatchObject({ ok: true, settings: { trustProxy: true } });
     });
 });

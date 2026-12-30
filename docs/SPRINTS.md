@@ -802,7 +802,7 @@ Commits d03e073, 09bd2eb, 61e8f27 and b05bb0f.
 - [ ] P2 Dockge-aware completion (terminal Tab suggestions for stacks/services/compose
       subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
       pending.
-- [ ] MCP settings tools remain a follow-up.
+- [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
 - [ ] Ops: Telegram/email channels, automatic placement thresholds, log rotation,
       auto-sleep; self-update webhook alerts and pre-update backups.
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in

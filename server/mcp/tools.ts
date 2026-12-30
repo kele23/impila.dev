@@ -35,6 +35,8 @@ import { getOpsPorts, previewMoveStackPorts } from "../services/port-inventory";
 import { runOpsPolicyTick } from "../services/ops-policies";
 import { runOpsHygiene } from "../services/ops-hygiene";
 import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../services/gateway-placement-run";
+import { applyGeneralSettings, getMcpGeneralSettings } from "../services/general-settings";
+import type { McpAuditEntry } from "../services/mcp-audit";
 
 export interface McpToolDefinition {
     name: string;
@@ -61,6 +63,12 @@ const NODE_SCHEMA = z
     .max(128)
     .optional()
     .describe("Target node id from nodes_list; omit or use this node's id for local operations.");
+
+const SETTINGS_NODE_SCHEMA = z
+    .string()
+    .max(128)
+    .optional()
+    .describe("Settings tools run on this node only; omit or pass this node's id. Remote node ids are rejected.");
 
 const PEER_PRINCIPAL: ApiTokenPrincipal = {
     tokenId: 0,
@@ -526,6 +534,18 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             }
             const overview = await runtime.gateway.getOverview();
             return { ok: true, overview };
+        },
+    },
+    {
+        name: "settings_get",
+        scope: "read",
+        description:
+            "Get this node's general settings with secret-looking fields redacted (read scope). global.env contents are never returned. Settings tools are local to this node and cannot be relayed to paired peers.",
+        inputSchema: { node: SETTINGS_NODE_SCHEMA },
+        annotations: READ,
+        run: async (runtime) => {
+            const settings = await getMcpGeneralSettings(runtime);
+            return { ok: true, settings };
         },
     },
     {
@@ -1304,6 +1324,22 @@ export const MCP_TOOLS: McpToolDefinition[] = [
             }
         },
     },
+    {
+        name: "settings_update",
+        scope: "admin",
+        description:
+            "Update allowlisted general settings on this node (admin): checkBeta, checkUpdate, consoleAllow, consoleAudit, primaryHostname and trustProxy. Omitted settings keep their value. Protected settings (disableAuth, global.env, auth/security/secret fields) and unknown keys are rejected. Settings tools are local to this node and cannot be relayed to paired peers.",
+        inputSchema: {
+            settings: z.record(z.string(), z.unknown()).describe("Object mapping allowlisted setting names to their new values."),
+            node: SETTINGS_NODE_SCHEMA,
+        },
+        annotations: WRITE,
+        run: async (runtime, _principal, args) => {
+            const { changed } = await applyGeneralSettings(runtime, args.settings, { mcp: true });
+            const settings = await getMcpGeneralSettings(runtime);
+            return { ok: true, changed, settings };
+        },
+    },
 ];
 
 const MCP_STACK_ACCESS: Record<string, "view" | "manage"> = {
@@ -1367,6 +1403,8 @@ const OPS_TOOL_NAMES = new Set([
     // Admin-scoped move preflight is enforced like the other admin ops tools.
     "stack_move_preflight",
 ]);
+
+const SETTINGS_TOOL_NAMES = new Set(["settings_get", "settings_update"]);
 
 /** Scope a paired peer needs to relay a node-aware MCP tool; undefined when it may not be relayed. */
 export function mcpToolScopeForPeer(toolName: string): ApiScope | undefined {
@@ -1508,6 +1546,53 @@ function resolveTargetNode(runtime: Runtime, principal: ApiTokenPrincipal, rawNo
     return nodeId;
 }
 
+function resolveLocalOnlyNode(runtime: Runtime, rawNode: unknown): void {
+    if (rawNode === undefined || rawNode === null || rawNode === "") {
+        return;
+    }
+    if (typeof rawNode !== "string") {
+        throw new McpToolError("validation", "Node must be a string");
+    }
+    const nodeId = rawNode.trim();
+    if (nodeId.length === 0) {
+        return;
+    }
+    const localNodeId = (runtime as { peerManager?: { localNodeId?: string } }).peerManager?.localNodeId;
+    if (localNodeId && nodeId === localNodeId) {
+        return;
+    }
+    throw new McpToolError("forbidden", "Settings tools are local to this node; remote node routing is not supported.");
+}
+
+function settingsAuditDetails(
+    toolName: string,
+    args: Record<string, unknown>,
+    payload?: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+    if (!SETTINGS_TOOL_NAMES.has(toolName)) {
+        return undefined;
+    }
+    if (toolName === "settings_get") {
+        const settings = payload?.settings;
+        const count =
+            settings !== null && typeof settings === "object" && !Array.isArray(settings)
+                ? Object.keys(settings as Record<string, unknown>).length
+                : undefined;
+        return count === undefined ? { node: "local" } : { node: "local", count };
+    }
+    const raw = args.settings;
+    const attempted =
+        raw !== null && typeof raw === "object" && !Array.isArray(raw) ? Object.keys(raw as Record<string, unknown>).slice(0, 50) : [];
+    if (!payload) {
+        return { node: "local", attempted };
+    }
+    const changedRaw = payload.changed;
+    const changed = Array.isArray(changedRaw)
+        ? changedRaw.filter((value): value is string => typeof value === "string").slice(0, 50)
+        : attempted;
+    return { node: "local", changed, attempted };
+}
+
 async function remoteStackExists(runtime: Runtime, nodeId: string, stackName: string): Promise<boolean> {
     const result = await callRemoteTool(runtime, nodeId, "stacks_list", {});
     const stacks = Array.isArray(result.stacks) ? result.stacks : [];
@@ -1587,11 +1672,15 @@ async function executeTool(
     const startedAt = Date.now();
     let ok = true;
     let errorCode: string | null = null;
+    let auditDetails: Record<string, unknown> | undefined;
     try {
         if (!hasScope(principal.scopes, tool.scope)) {
             throw new McpToolError("forbidden", "Token lacks required scope: " + tool.scope);
         }
         const { node: rawNode, ...toolArgs } = args;
+        if (SETTINGS_TOOL_NAMES.has(tool.name)) {
+            resolveLocalOnlyNode(runtime, rawNode);
+        }
         const endpoint = tool.nodeAware ? resolveTargetNode(runtime, principal, rawNode) : "";
         if (SNAPSHOT_TOOL_NAMES.has(tool.name)) {
             const rawTarget = toolArgs.target;
@@ -1622,7 +1711,7 @@ async function executeTool(
                 createdStack = stackName;
                 createdTags = toolArgs.tags;
             }
-        } else if (tool.name === "docker_stats" || tool.name === "gateway_save_settings") {
+        } else if (tool.name === "docker_stats" || tool.name === "gateway_save_settings" || tool.name === "settings_update") {
             requireMcpAdmin(runtime, principal.userId);
         } else if (OPS_TOOL_NAMES.has(tool.name)) {
             requireMcpAdmin(runtime, principal.userId);
@@ -1696,6 +1785,7 @@ async function executeTool(
                 runtime.authz.getStackTags(endpoint, sourceStack),
             );
         }
+        auditDetails = settingsAuditDetails(tool.name, args, payload);
         return { content: [{ type: "text", text: JSON.stringify(payload) }] };
     } catch (error) {
         const toolError = toToolError(error);
@@ -1709,7 +1799,7 @@ async function executeTool(
         return { isError: true, content: [{ type: "text", text: JSON.stringify(body) }] };
     } finally {
         try {
-            runtime.mcpAudit?.record({
+            const entry: McpAuditEntry = {
                 tokenId: principal.tokenId,
                 userId: principal.userId,
                 tool: tool.name,
@@ -1717,7 +1807,12 @@ async function executeTool(
                 ok,
                 errorCode,
                 durationMs: Date.now() - startedAt,
-            });
+            };
+            const details = auditDetails ?? settingsAuditDetails(tool.name, args);
+            if (details) {
+                entry.details = details;
+            }
+            runtime.mcpAudit?.record(entry);
         } catch {
             // Auditing must never break a tool response.
         }

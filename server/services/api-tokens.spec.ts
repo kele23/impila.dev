@@ -244,4 +244,32 @@ describe("McpAuditService", () => {
         ).not.toThrow();
         db.close();
     });
+
+    it("redacts settings audit details before storing them", async () => {
+        const { db } = openTemp();
+        const repo = new McpAuditRepository(db);
+        const service = new McpAuditService(repo, () => new Date("2026-01-01T00:00:00.000Z"));
+        service.record({
+            tokenId: 7,
+            userId: 1,
+            tool: "settings_update",
+            requiredScope: "admin",
+            ok: true,
+            errorCode: null,
+            durationMs: 4,
+            details: {
+                node: "local",
+                changed: ["trustProxy"],
+                apiToken: "topsecret-audit-token",
+                nested: { password: "hunter2" },
+            },
+        });
+        const page = await service.list(10, 0);
+        const details = String(page.list[0].details);
+        expect(details).toContain("trustProxy");
+        expect(details).not.toContain("topsecret-audit-token");
+        expect(details).not.toContain("hunter2");
+        expect(JSON.parse(details)).toMatchObject({ node: "local", changed: ["trustProxy"], apiToken: "[redacted]" });
+        db.close();
+    });
 });
