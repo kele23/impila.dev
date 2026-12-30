@@ -32,6 +32,7 @@ function makeAnalysis(
     extra: {
         parsed?: boolean;
         parseError?: string | null;
+        unresolved?: string[];
         issues?: GatewayPlacementMarkerIssue[];
         stack?: GatewayStackPlacementMarker;
     } = {},
@@ -39,6 +40,7 @@ function makeAnalysis(
     return {
         parsed: extra.parsed ?? true,
         parseError: extra.parseError ?? null,
+        unresolved: extra.unresolved ?? [],
         marker: {
             stack: extra.stack ?? { value: "unmarked", raw: null },
             services: services.map((service) => service.marker),
@@ -51,9 +53,9 @@ function makeAnalysis(
 function serviceReasonCodes(
     analysis: GatewayPlacementComposeAnalysis,
     service: string,
-    health: GatewayPlacementHealth = { replicas: 2, alternativeHealthyTargets: 1 },
+    health: GatewayPlacementHealth | null = { replicas: 2, alternativeHealthyTargets: 1 },
 ) {
-    const result = evaluateGatewayPlacementAnalysis(analysis, { [service]: health });
+    const result = evaluateGatewayPlacementAnalysis(analysis, health ? { [service]: health } : {});
     return result.services.find((entry) => entry.service === service)?.reasons.map((reason) => reason.code) ?? [];
 }
 
@@ -223,25 +225,56 @@ describe("evaluateGatewayPlacementAnalysis", () => {
         expect(statefulReasons[2].message).toContain("(anonymous)");
     });
 
-    it("uses declared replicas as fallback and lets live health override them", () => {
+    it("requires live health facts and ignores compose declared replicas for eligibility", () => {
         const analysis = makeAnalysis([
             makeService("declared-two", { declaredReplicas: 2 }),
             makeService("declared-one", { declaredReplicas: 1 }),
-            makeService("declared-unknown", { declaredReplicas: null }),
         ]);
-        const result = evaluateGatewayPlacementAnalysis(analysis, {
-            "declared-two": { alternativeHealthyTargets: 1 },
-            "declared-one": { alternativeHealthyTargets: 1 },
-            "declared-unknown": { replicas: 4, alternativeHealthyTargets: 1 },
-        });
-        expect(serviceReasonCodes(analysis, "declared-two", { alternativeHealthyTargets: 1 })).toEqual([]);
-        expect(serviceReasonCodes(analysis, "declared-one", { alternativeHealthyTargets: 1 })).toEqual(["sole-replica"]);
-        expect(serviceReasonCodes(analysis, "declared-unknown", { replicas: 4, alternativeHealthyTargets: 1 })).toEqual([]);
-        expect(serviceReasonCodes(analysis, "declared-unknown", {})).toEqual(["sole-replica", "no-alternative-healthy-target"]);
-        const declaredOneReason = result.reasons.find((reason) => reason.code === "sole-replica");
-        expect(declaredOneReason).toMatchObject({ service: "declared-one", details: { replicas: 1 } });
-        expect(declaredOneReason?.message).toContain("at least 2 replicas");
-        expect(result.services.find((entry) => entry.service === "declared-two")?.eligible).toBe(true);
+        const missing = evaluateGatewayPlacementAnalysis(analysis);
+        expect(missing.eligible).toBe(false);
+        expect(missing.reasons.map((reason) => ({ code: reason.code, service: reason.service }))).toEqual([
+            { code: "missing-health", service: "declared-two" },
+            { code: "missing-health", service: "declared-one" },
+        ]);
+        expect(missing.reasons[0].message).toContain("replicas and alternativeHealthyTargets are required");
+        expect(serviceReasonCodes(analysis, "declared-two")).toEqual([]);
+        expect(serviceReasonCodes(analysis, "declared-one", { replicas: 2, alternativeHealthyTargets: 1 })).toEqual([]);
+        expect(serviceReasonCodes(analysis, "declared-two", null)).toEqual(["missing-health"]);
+    });
+
+    it("blocks present-but-invalid live health values and zero counts fall through to threshold checks", () => {
+        const analysis = makeAnalysis([makeService("api", { declaredReplicas: 2 })]);
+        const invalid: Array<{ health: GatewayPlacementHealth; fields: string[] }> = [
+            { health: { replicas: Number.NaN, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: Number.POSITIVE_INFINITY, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: -1, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: 2.5, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: "2" as unknown as number, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { alternativeHealthyTargets: 1 } as GatewayPlacementHealth, fields: ["replicas"] },
+            { health: { replicas: 2, alternativeHealthyTargets: Number.NaN }, fields: ["alternativeHealthyTargets"] },
+            { health: { replicas: 2, alternativeHealthyTargets: -1 }, fields: ["alternativeHealthyTargets"] },
+            { health: { replicas: 2, alternativeHealthyTargets: 1.5 }, fields: ["alternativeHealthyTargets"] },
+            { health: { replicas: 2 } as GatewayPlacementHealth, fields: ["alternativeHealthyTargets"] },
+            {
+                health: { replicas: Number.NaN, alternativeHealthyTargets: Number.NEGATIVE_INFINITY },
+                fields: ["replicas", "alternativeHealthyTargets"],
+            },
+        ];
+        for (const entry of invalid) {
+            const result = evaluateGatewayPlacementAnalysis(analysis, { api: entry.health });
+            expect(result.eligible).toBe(false);
+            expect(result.reasons).toHaveLength(1);
+            expect(result.reasons[0]).toMatchObject({
+                code: "invalid-health",
+                service: "api",
+                details: { invalidFields: entry.fields },
+            });
+            expect(result.reasons[0].message).toContain("non-negative finite integers");
+        }
+        expect(serviceReasonCodes(analysis, "api", { replicas: 0, alternativeHealthyTargets: 1 })).toEqual(["sole-replica"]);
+        expect(serviceReasonCodes(analysis, "api", { replicas: 2, alternativeHealthyTargets: 0 })).toEqual([
+            "no-alternative-healthy-target",
+        ]);
     });
 
     it("requires at least one alternative healthy target", () => {
@@ -249,7 +282,7 @@ describe("evaluateGatewayPlacementAnalysis", () => {
         expect(serviceReasonCodes(analysis, "api", { replicas: 2, alternativeHealthyTargets: 0 })).toEqual([
             "no-alternative-healthy-target",
         ]);
-        const result = evaluateGatewayPlacementAnalysis(analysis, { api: { replicas: 2 } });
+        const result = evaluateGatewayPlacementAnalysis(analysis, { api: { replicas: 2, alternativeHealthyTargets: 0 } });
         expect(result.eligible).toBe(false);
         expect(result.reasons[0]).toMatchObject({
             code: "no-alternative-healthy-target",
@@ -257,9 +290,7 @@ describe("evaluateGatewayPlacementAnalysis", () => {
             details: { alternativeHealthyTargets: 0 },
         });
         expect(result.reasons[0].message).toContain("at least one healthy target must remain available");
-        expect(serviceReasonCodes(analysis, "api", { replicas: 2, alternativeHealthyTargets: -3 })).toEqual([
-            "no-alternative-healthy-target",
-        ]);
+        expect(serviceReasonCodes(analysis, "api", { replicas: 2, alternativeHealthyTargets: -3 })).toEqual(["invalid-health"]);
         expect(serviceReasonCodes(analysis, "api", { replicas: 2, alternativeHealthyTargets: 1 })).toEqual([]);
     });
 
@@ -270,7 +301,7 @@ describe("evaluateGatewayPlacementAnalysis", () => {
                 volumes: [{ service: "api", kind: "named-volume", source: "data", target: "/data", stateful: true }],
             }),
         ]);
-        const result = evaluateGatewayPlacementAnalysis(analysis, {});
+        const result = evaluateGatewayPlacementAnalysis(analysis, { api: { replicas: 1, alternativeHealthyTargets: 0 } });
         expect(result.eligible).toBe(false);
         expect(result.reasons.map((reason) => reason.code)).toEqual(["stateful-volume", "sole-replica", "no-alternative-healthy-target"]);
         expect(result.services[0].eligible).toBe(false);
@@ -289,6 +320,22 @@ describe("evaluateGatewayPlacementAnalysis", () => {
         expect(empty.eligible).toBe(false);
         expect(empty.reasons[0]).toMatchObject({ code: "no-services", service: null });
         expect(empty.reasons[0].message).toContain("declares no services");
+    });
+
+    it("fails closed when compose uses constructs that require the resolved config", () => {
+        const unresolved = evaluateGatewayPlacementAnalysis(
+            makeAnalysis([makeService("api")], { unresolved: ["include", "services.api.extends"] }),
+            { api: { replicas: 2, alternativeHealthyTargets: 1 } },
+        );
+        expect(unresolved.eligible).toBe(false);
+        expect(unresolved.reasons).toHaveLength(1);
+        expect(unresolved.reasons[0]).toMatchObject({
+            code: "compose-unresolved",
+            service: null,
+            details: { unresolved: ["include", "services.api.extends"] },
+        });
+        expect(unresolved.reasons[0].message).toContain("resolved compose config");
+        expect(unresolved.services).toEqual([]);
     });
 
     it("does not mutate the analysis passed by the caller", () => {

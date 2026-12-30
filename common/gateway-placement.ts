@@ -60,24 +60,27 @@ export interface GatewayPlacementServiceAnalysis {
     service: string;
     marker: GatewayServicePlacementMarker;
     volumes: GatewayPlacementVolume[];
-    /** Compose deploy.replicas when it is a positive integer; null otherwise. */
+    /** Compose deploy.replicas when it is a positive integer; null otherwise. Informational only: never used as live eligibility input. */
     declaredReplicas: number | null;
 }
 
 export interface GatewayPlacementComposeAnalysis {
     parsed: boolean;
     parseError: string | null;
+    /** Constructs (extends/include/unresolved merge keys) that require the resolved compose config. */
+    unresolved: string[];
     marker: GatewayPlacementMarker;
     services: GatewayPlacementServiceAnalysis[];
 }
 
 /**
- * Live facts passed by the caller (3b/3c). Omitted values fall back conservatively:
- * replicas use compose deploy.replicas (then 1); alternative healthy targets use 0.
+ * Live facts passed by the caller (3b/3c). Both fields are required for every marked
+ * service: absent entries and missing/invalid values fail closed instead of falling
+ * back to compose deploy.replicas.
  */
 export interface GatewayPlacementHealth {
-    replicas?: number;
-    alternativeHealthyTargets?: number;
+    replicas: number;
+    alternativeHealthyTargets: number;
 }
 
 export interface GatewayPlacementInput {
@@ -87,11 +90,14 @@ export interface GatewayPlacementInput {
 
 export type GatewayPlacementReasonCode =
     | "compose-unparseable"
+    | "compose-unresolved"
     | "no-services"
     | "not-marked"
     | "marker-disabled"
     | "invalid-marker"
     | "stateful-volume"
+    | "missing-health"
+    | "invalid-health"
     | "sole-replica"
     | "no-alternative-healthy-target";
 
@@ -101,6 +107,8 @@ export interface GatewayPlacementReasonDetails {
     target?: string;
     field?: string;
     value?: string;
+    unresolved?: string[];
+    invalidFields?: string[];
     replicas?: number;
     alternativeHealthyTargets?: number;
 }
@@ -197,11 +205,8 @@ function statefulVolumeReason(volume: GatewayPlacementVolume): GatewayPlacementR
     };
 }
 
-function normalizeReplicas(value: number | undefined, fallback: number): number {
-    if (typeof value === "number" && Number.isFinite(value)) {
-        return Math.max(0, Math.trunc(value));
-    }
-    return fallback;
+function isNonNegativeInteger(value: unknown): boolean {
+    return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
 /**
@@ -219,6 +224,21 @@ export function evaluateGatewayPlacementAnalysis(
         return {
             eligible: false,
             reasons: [{ code: "compose-unparseable", service: null, message }],
+            services: [],
+            marker: analysis.marker,
+        };
+    }
+    if (analysis.unresolved.length > 0) {
+        return {
+            eligible: false,
+            reasons: [
+                {
+                    code: "compose-unresolved",
+                    service: null,
+                    message: `Compose configuration uses constructs that require the resolved compose config (${analysis.unresolved.join(", ")}), so placement eligibility cannot be established from the raw file.`,
+                    details: { unresolved: [...analysis.unresolved] },
+                },
+            ],
             services: [],
             marker: analysis.marker,
         };
@@ -297,24 +317,48 @@ export function evaluateGatewayPlacementAnalysis(
                         addServiceReason(statefulVolumeReason(volume));
                     }
                 }
-                const declaredHealth = health[service.service] ?? {};
-                const replicas = normalizeReplicas(declaredHealth.replicas, service.declaredReplicas ?? 1);
-                if (replicas < 2) {
+                const declaredHealth = health[service.service];
+                if (!declaredHealth) {
                     addServiceReason({
-                        code: "sole-replica",
+                        code: "missing-health",
                         service: service.service,
-                        message: `Service "${service.service}" has ${replicas} replica(s); at least 2 replicas are required for placement.`,
-                        details: { replicas },
+                        message: `Service "${service.service}" has no live health facts; replicas and alternativeHealthyTargets are required for placement.`,
                     });
-                }
-                const alternatives = normalizeReplicas(declaredHealth.alternativeHealthyTargets, 0);
-                if (alternatives < 1) {
-                    addServiceReason({
-                        code: "no-alternative-healthy-target",
-                        service: service.service,
-                        message: `Service "${service.service}" has no alternative healthy target while moving; at least one healthy target must remain available.`,
-                        details: { alternativeHealthyTargets: alternatives },
-                    });
+                } else {
+                    const invalidFields: string[] = [];
+                    if (!isNonNegativeInteger(declaredHealth.replicas)) {
+                        invalidFields.push("replicas");
+                    }
+                    if (!isNonNegativeInteger(declaredHealth.alternativeHealthyTargets)) {
+                        invalidFields.push("alternativeHealthyTargets");
+                    }
+                    if (invalidFields.length > 0) {
+                        addServiceReason({
+                            code: "invalid-health",
+                            service: service.service,
+                            message: `Service "${service.service}" has invalid live health facts (${invalidFields.join(", ")}); replicas and alternativeHealthyTargets must be non-negative finite integers.`,
+                            details: { invalidFields },
+                        });
+                    } else {
+                        const replicas = declaredHealth.replicas;
+                        if (replicas < 2) {
+                            addServiceReason({
+                                code: "sole-replica",
+                                service: service.service,
+                                message: `Service "${service.service}" has ${replicas} replica(s); at least 2 replicas are required for placement.`,
+                                details: { replicas },
+                            });
+                        }
+                        const alternatives = declaredHealth.alternativeHealthyTargets;
+                        if (alternatives < 1) {
+                            addServiceReason({
+                                code: "no-alternative-healthy-target",
+                                service: service.service,
+                                message: `Service "${service.service}" has no alternative healthy target while moving; at least one healthy target must remain available.`,
+                                details: { alternativeHealthyTargets: alternatives },
+                            });
+                        }
+                    }
                 }
             }
         }

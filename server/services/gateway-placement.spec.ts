@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import yaml from "yaml";
-import { GATEWAY_MOVABLE_LABEL } from "../../common/gateway-placement";
+import { GATEWAY_MOVABLE_LABEL, type GatewayPlacementHealth } from "../../common/gateway-placement";
 import { analyzeGatewayPlacementCompose, evaluateGatewayPlacement, parseGatewayPlacementMarker } from "./gateway-placement";
 
 function lines(...parts: string[]): string {
@@ -514,7 +514,7 @@ describe("gateway placement volume guards", () => {
 });
 
 describe("gateway placement replica and healthy-target guards", () => {
-    it("uses compose deploy.replicas as the declared replica fallback", () => {
+    it("keeps compose deploy.replicas informational and requires live health for every service", () => {
         const compose = lines(
             "x-impila:",
             "  movable: true",
@@ -542,27 +542,27 @@ describe("gateway placement replica and healthy-target guards", () => {
             ["scaled", 2],
             ["single", 1],
         ]);
-        const result = evaluateGatewayPlacement({
+        const missing = evaluateGatewayPlacement({ compose });
+        expect(missing.eligible).toBe(false);
+        expect(missing.reasons.map((reason) => ({ code: reason.code, service: reason.service }))).toEqual([
+            { code: "missing-health", service: "defaulted" },
+            { code: "missing-health", service: "global" },
+            { code: "missing-health", service: "scaled" },
+            { code: "missing-health", service: "single" },
+        ]);
+        const complete = evaluateGatewayPlacement({
             compose,
             health: {
-                scaled: { alternativeHealthyTargets: 1 },
-                single: { alternativeHealthyTargets: 1 },
-                defaulted: { alternativeHealthyTargets: 1 },
-                global: { alternativeHealthyTargets: 1 },
+                defaulted: { replicas: 2, alternativeHealthyTargets: 1 },
+                global: { replicas: 2, alternativeHealthyTargets: 1 },
+                scaled: { replicas: 2, alternativeHealthyTargets: 1 },
+                single: { replicas: 2, alternativeHealthyTargets: 1 },
             },
         });
-        expect(result.eligible).toBe(false);
-        expect(
-            result.reasons.map((reason) => ({ code: reason.code, service: reason.service, replicas: reason.details?.replicas })),
-        ).toEqual([
-            { code: "sole-replica", service: "defaulted", replicas: 1 },
-            { code: "sole-replica", service: "global", replicas: 1 },
-            { code: "sole-replica", service: "single", replicas: 1 },
-        ]);
-        expect(result.services.find((service) => service.service === "scaled")?.eligible).toBe(true);
+        expect(complete.eligible).toBe(true);
     });
 
-    it("lets live replica counts override compose deploy.replicas", () => {
+    it("validates live health facts and never falls back to compose deploy.replicas", () => {
         const compose = lines(
             "x-impila:",
             "  movable: true",
@@ -577,6 +577,32 @@ describe("gateway placement replica and healthy-target guards", () => {
         expect(single.eligible).toBe(false);
         expect(single.reasons).toEqual([expect.objectContaining({ code: "sole-replica", service: "api", details: { replicas: 1 } })]);
         expect(single.reasons[0].message).toBe('Service "api" has 1 replica(s); at least 2 replicas are required for placement.');
+        const missing = evaluateGatewayPlacement({ compose });
+        expect(missing.eligible).toBe(false);
+        expect(missing.reasons).toEqual([expect.objectContaining({ code: "missing-health", service: "api" })]);
+        expect(missing.reasons[0].message).toContain("replicas and alternativeHealthyTargets are required");
+        const invalid: Array<{ health: GatewayPlacementHealth; fields: string[] }> = [
+            { health: { replicas: Number.NaN, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: Number.POSITIVE_INFINITY, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: -1, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: 2.5, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { replicas: "2" as unknown as number, alternativeHealthyTargets: 1 }, fields: ["replicas"] },
+            { health: { alternativeHealthyTargets: 1 } as GatewayPlacementHealth, fields: ["replicas"] },
+            { health: { replicas: 2, alternativeHealthyTargets: Number.NaN }, fields: ["alternativeHealthyTargets"] },
+            { health: { replicas: 2, alternativeHealthyTargets: -1 }, fields: ["alternativeHealthyTargets"] },
+            { health: { replicas: 2 } as GatewayPlacementHealth, fields: ["alternativeHealthyTargets"] },
+        ];
+        for (const entry of invalid) {
+            const result = evaluateGatewayPlacement({ compose, health: { api: entry.health } });
+            expect(result.eligible).toBe(false);
+            expect(result.reasons).toEqual([
+                expect.objectContaining({
+                    code: "invalid-health",
+                    service: "api",
+                    details: { invalidFields: entry.fields },
+                }),
+            ]);
+        }
     });
 
     it("requires at least one alternative healthy target and reports its message", () => {
@@ -589,7 +615,7 @@ describe("gateway placement replica and healthy-target guards", () => {
             "    deploy:",
             "      replicas: 2",
         );
-        const missing = evaluateGatewayPlacement({ compose, health: { api: { replicas: 2 } } });
+        const missing = evaluateGatewayPlacement({ compose, health: { api: { replicas: 2, alternativeHealthyTargets: 0 } } });
         expect(missing.eligible).toBe(false);
         expect(missing.reasons).toEqual([
             expect.objectContaining({ code: "no-alternative-healthy-target", service: "api", details: { alternativeHealthyTargets: 0 } }),
@@ -598,7 +624,7 @@ describe("gateway placement replica and healthy-target guards", () => {
             'Service "api" has no alternative healthy target while moving; at least one healthy target must remain available.',
         );
         expect(evaluateGatewayPlacement({ compose, health: { api: { replicas: 2, alternativeHealthyTargets: 1 } } }).eligible).toBe(true);
-        expect(evaluateGatewayPlacement({ compose }).reasons.map((reason) => reason.code)).toEqual(["no-alternative-healthy-target"]);
+        expect(evaluateGatewayPlacement({ compose }).reasons.map((reason) => reason.code)).toEqual(["missing-health"]);
     });
 
     it("reports all blockers for a marked service when volume, replica and health fail together", () => {
@@ -611,10 +637,111 @@ describe("gateway placement replica and healthy-target guards", () => {
             "    volumes:",
             "      - data:/data",
         );
-        const result = evaluateGatewayPlacement({ compose });
+        const result = evaluateGatewayPlacement({ compose, health: { api: { replicas: 1, alternativeHealthyTargets: 0 } } });
         expect(result.eligible).toBe(false);
         expect(result.reasons.map((reason) => reason.code)).toEqual(["stateful-volume", "sole-replica", "no-alternative-healthy-target"]);
         expect(result.services[0].reasons).toEqual(result.reasons);
+    });
+});
+
+describe("gateway placement YAML merge and unresolved compose handling", () => {
+    it("resolves YAML anchors and merge keys for marker overrides and volume declarations", () => {
+        const compose = lines(
+            "x-impila:",
+            "  movable: true",
+            "x-marker: &marker",
+            "  labels:",
+            '    impila.movable: "false"',
+            "x-stateful: &stateful",
+            "  labels:",
+            '    impila.movable: "true"',
+            "  volumes:",
+            "    - data:/data",
+            "services:",
+            "  opted-out:",
+            "    <<: *marker",
+            "  stateful:",
+            "    <<: *stateful",
+        );
+        const marker = parseGatewayPlacementMarker(compose);
+        expect(marker.services).toEqual([
+            { service: "opted-out", value: "immovable", movable: false, source: "service", raw: "false" },
+            { service: "stateful", value: "movable", movable: true, source: "service", raw: "true" },
+        ]);
+        const analysis = analyzeGatewayPlacementCompose(compose);
+        expect(analysis.unresolved).toEqual([]);
+        expect(analysis.services.find((service) => service.service === "stateful")?.volumes).toEqual([
+            { service: "stateful", kind: "named-volume", source: "data", target: "/data", stateful: true },
+        ]);
+        const result = evaluateGatewayPlacement({
+            compose,
+            health: { "opted-out": HEALTH, stateful: HEALTH },
+        });
+        expect(result.eligible).toBe(false);
+        expect(result.reasons).toEqual([
+            expect.objectContaining({ code: "marker-disabled", service: "opted-out" }),
+            expect.objectContaining({
+                code: "stateful-volume",
+                service: "stateful",
+                details: { kind: "named-volume", source: "data", target: "/data" },
+            }),
+        ]);
+    });
+
+    it("fails closed for raw compose with extends/include or malformed merge keys", () => {
+        const includeCompose = lines(
+            "include:",
+            "  - ./base.yaml",
+            "x-impila:",
+            "  movable: true",
+            "services:",
+            "  api:",
+            "    image: nginx",
+        );
+        const includeAnalysis = analyzeGatewayPlacementCompose(includeCompose);
+        expect(includeAnalysis.parsed).toBe(true);
+        expect(includeAnalysis.unresolved).toEqual(["include"]);
+        const includeResult = evaluateGatewayPlacement({ compose: includeCompose, health: { api: HEALTH } });
+        expect(includeResult.eligible).toBe(false);
+        expect(includeResult.reasons).toEqual([
+            expect.objectContaining({
+                code: "compose-unresolved",
+                service: null,
+                details: { unresolved: ["include"] },
+            }),
+        ]);
+        expect(includeResult.reasons[0].message).toContain("resolved compose config");
+        expect(includeResult.services).toEqual([]);
+
+        const extendsCompose = lines(
+            "x-impila:",
+            "  movable: true",
+            "services:",
+            "  api:",
+            "    image: nginx",
+            "    extends:",
+            "      file: base.yaml",
+            "      service: base",
+        );
+        const extendsAnalysis = analyzeGatewayPlacementCompose(extendsCompose);
+        expect(extendsAnalysis.unresolved).toEqual(["services.api.extends"]);
+        const extendsResult = evaluateGatewayPlacement({ compose: extendsCompose, health: { api: HEALTH } });
+        expect(extendsResult.eligible).toBe(false);
+        expect(extendsResult.reasons[0]).toMatchObject({
+            code: "compose-unresolved",
+            service: null,
+            details: { unresolved: ["services.api.extends"] },
+        });
+        const unresolvedObject = yaml.parse(extendsCompose, { merge: true }) as Record<string, unknown>;
+        expect(evaluateGatewayPlacement({ compose: unresolvedObject, health: { api: HEALTH } }).reasons[0].code).toBe("compose-unresolved");
+
+        const brokenMerge = evaluateGatewayPlacement({
+            compose: lines("x-impila:", "  movable: true", "services:", "  api:", "    image: nginx", "    <<: not-a-map"),
+            health: { api: HEALTH },
+        });
+        expect(brokenMerge.eligible).toBe(false);
+        expect(brokenMerge.reasons[0].code).toBe("compose-unparseable");
+        expect(brokenMerge.reasons[0].message).toContain("Merge sources");
     });
 });
 

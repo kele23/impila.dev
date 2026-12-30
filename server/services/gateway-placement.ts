@@ -52,7 +52,9 @@ function parseComposeDocument(compose: string | Record<string, unknown>): Parsed
         }
         let parsed: unknown;
         try {
-            parsed = yaml.parse(compose);
+            // Enable YAML merge keys so anchors with `<<: *alias` are resolved
+            // instead of being left as a literal "<<" property.
+            parsed = yaml.parse(compose, { merge: true });
         } catch (error) {
             return { root: null, parseError: errorMessage(error) || "invalid YAML" };
         }
@@ -352,6 +354,54 @@ function parseDeclaredReplicas(config: Record<string, unknown>): number | null {
 }
 
 /**
+ * Raw compose cannot resolve external extends/include, and any leftover merge key
+ * means YAML merging left uncertainty. Report these constructs so eligibility fails
+ * closed until the resolved compose config is supplied.
+ */
+function collectUnresolvedConstructs(root: Record<string, unknown>): string[] {
+    const unresolved: string[] = [];
+    if (root.include !== undefined && root.include !== null) {
+        unresolved.push("include");
+    }
+    if (root.extends !== undefined && root.extends !== null) {
+        unresolved.push("extends");
+    }
+    const services = root.services;
+    if (isPlainObject(services)) {
+        const serviceNames = Object.keys(services).sort((a, b) => a.localeCompare(b));
+        for (const service of serviceNames) {
+            const config = services[service];
+            if (isPlainObject(config) && config.extends !== undefined && config.extends !== null) {
+                unresolved.push(`services.${service}.extends`);
+            }
+        }
+    }
+    const seen = new WeakSet<object>();
+    const walk = (value: unknown, path: string) => {
+        if (typeof value !== "object" || value === null || seen.has(value)) {
+            return;
+        }
+        seen.add(value);
+        if (Array.isArray(value)) {
+            value.forEach((entry, index) => walk(entry, `${path}[${index}]`));
+            return;
+        }
+        if (!isPlainObject(value)) {
+            return;
+        }
+        for (const key of Object.keys(value)) {
+            const childPath = path.length > 0 ? `${path}.${key}` : key;
+            if (key === "<<") {
+                unresolved.push(childPath);
+            }
+            walk(value[key], childPath);
+        }
+    };
+    walk(root, "");
+    return unresolved;
+}
+
+/**
  * Analyze a raw compose YAML document or a resolved compose config object
  * (`docker compose config --format json`). Never mutates the input.
  */
@@ -361,6 +411,7 @@ export function analyzeGatewayPlacementCompose(compose: string | Record<string, 
         return {
             parsed: false,
             parseError: parseError ?? "Compose configuration could not be parsed",
+            unresolved: [],
             marker: emptyGatewayPlacementMarker(),
             services: [],
         };
@@ -369,6 +420,7 @@ export function analyzeGatewayPlacementCompose(compose: string | Record<string, 
         return {
             parsed: false,
             parseError: "Compose services must be a mapping",
+            unresolved: [],
             marker: emptyGatewayPlacementMarker(),
             services: [],
         };
@@ -393,6 +445,7 @@ export function analyzeGatewayPlacementCompose(compose: string | Record<string, 
     return {
         parsed: true,
         parseError: null,
+        unresolved: collectUnresolvedConstructs(root),
         marker: { stack: stackResult.marker, services: serviceMarkers, issues },
         services,
     };

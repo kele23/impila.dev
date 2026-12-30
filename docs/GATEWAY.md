@@ -472,10 +472,12 @@ services:
   default, and blocks the stack even if a service has a valid override. Invalid
   service labels block that service; an invalid stack default blocks the whole stack.
 - **Raw vs resolved compose:** labels are plain strings in the resolved config; the
-  top-level `x-impila` mapping is preserved. Both forms produce the same marker and
-  guard result. Raw compose parsing cannot resolve `extends`/`include` or variable
-  substitution for volumes/markers; pass the resolved config when available for an
-  accurate check.
+  top-level `x-impila` mapping is preserved. YAML anchors and merge keys
+  (`<<: *alias`) are resolved for both forms, and direct declarations produce the
+  same marker and guard result. Raw compose containing `extends` or `include` (or a
+  merge construct that cannot be resolved) fails closed with `compose-unresolved`;
+  pass the resolved `docker compose config --format json` output for those stacks.
+  Variable substitution in volume sources also follows the resolved config.
 
 ### Placement semantics
 
@@ -488,12 +490,15 @@ reported). A marker on some services does not imply the whole stack is movable.
 The pure guard lives in `common/gateway-placement.ts` and the compose parser in
 `server/services/gateway-placement.ts` (`analyzeGatewayPlacementCompose`,
 `parseGatewayPlacementMarker`, `evaluateGatewayPlacement`). `evaluateGatewayPlacement`
-takes `{ compose, health }` where `health` supplies live facts per service:
-`replicas` (defaults to compose `deploy.replicas`, then 1) and
-`alternativeHealthyTargets` (healthy targets that remain serving while the moved
-stack's targets are withdrawn; defaults to 0). Phase 3b/3c pass live replica/target
-facts (including peers' healthy targets) through this input; the guard module does not
-need to change.
+takes `{ compose, health }` where `health` must supply live facts for every marked
+service: `replicas` (running replicas) and `alternativeHealthyTargets` (healthy
+targets that remain serving while the moved stack's targets are withdrawn). Both are
+required: a missing entry reports `missing-health`, and missing, non-finite,
+negative or non-integer fields report `invalid-health`. The guard never falls back
+to compose `deploy.replicas` (kept in the analysis as informational desired state
+only). Zero values fall through to the threshold checks (`sole-replica`,
+`no-alternative-healthy-target`). Phase 3b/3c pass live replica/target facts
+through this input; the guard module does not need to change.
 
 ### Guards and reasons
 
@@ -502,14 +507,17 @@ Each reason has a stable `code`, optional `service`, a human-readable English
 
 | Code | Blocks when |
 | --- | --- |
-| `compose-unparseable` | The compose file/config is invalid or has a non-mapping `services`. |
+| `compose-unparseable` | The compose file/config is invalid YAML, has a non-mapping `services`, or contains a broken YAML merge key. |
+| `compose-unresolved` | Compose uses `extends`, `include` or an unresolved merge construct; pass the resolved compose config. |
 | `no-services` | The compose file declares no services. |
 | `not-marked` | A service is not marked movable and has no stack default. |
 | `marker-disabled` | A service is explicitly marked `false`. |
 | `invalid-marker` | A marker value or `x-impila` extension has an invalid shape/value. |
 | `stateful-volume` | A marked service declares a stateful mount: named volume, bind mount, anonymous volume, `volumes_from`, or an unknown/unresolved mount type. Read-only bind mounts block too. |
-| `sole-replica` | A marked service has fewer than 2 replicas (live value if supplied, otherwise compose `deploy.replicas`, otherwise 1). |
-| `no-alternative-healthy-target` | No healthy target remains available for the marked service while the stack is moved (`alternativeHealthyTargets < 1`). |
+| `missing-health` | A marked service has no live `replicas`/`alternativeHealthyTargets` entry. |
+| `invalid-health` | Live health facts are present but missing a field or not non-negative finite integers (including `NaN`, `Infinity`, negatives and fractions). |
+| `sole-replica` | A marked service has fewer than 2 live replicas. |
+| `no-alternative-healthy-target` | No healthy target remains available for the marked service while the stack is moved (live `alternativeHealthyTargets < 1`). |
 
 Only `tmpfs` mounts are allowed for movable services (service `tmpfs:` key or long
 syntax `type: tmpfs`): they are in-memory and ephemeral, so they do not travel with the
@@ -522,16 +530,20 @@ stack moves. Top-level named volumes that no service mounts do not block.
 - This phase defines the marker, parser and pure guard only. Drain/move orchestration
   (3b) and opt-in placement with audit/rollback (3c) do not enforce the guard yet, and
   there is no admin read API/UI for eligibility (3d).
+- Gating is stack-wide: a single-replica init or helper service blocks placement of
+  the whole stack even when the published service is marked and scaled.
 - The marker is an operator assertion that the service/stack is stateless; Impila only
-  checks declared compose volume syntax, replica counts and supplied health facts.
-  State kept outside compose volumes (external databases, host paths not declared,
-  application config files in the image, etc.) is not detected.
-- Replica counts and healthy-target facts must be supplied by the caller; when omitted
-  the guard fails closed (replica count from `deploy.replicas` or 1, zero alternative
-  healthy targets).
-- Raw compose parsing evaluates only what is declared in the stack file; use resolved
-  compose (`docker compose config --format json`) for `extends`/`include` and
-  variable-substituted volume sources.
+  checks declared compose volume syntax, live replica counts and supplied health
+  facts. State kept outside compose volumes (external databases, host paths not
+  declared, application config files in the image, etc.) is not detected, and compose
+  `devices`, `configs` and `secrets` are not inspected.
+- Live `replicas` and `alternativeHealthyTargets` are required for every marked
+  service; missing or invalid values fail closed (`missing-health`/`invalid-health`)
+  and compose `deploy.replicas` is informational only.
+- Raw compose is rejected with `compose-unresolved` when it uses `extends`, `include`
+  or an unresolved merge construct; resolve it with `docker compose config --format
+  json` before checking eligibility. Raw YAML anchors and valid merge keys are
+  supported; variable substitution uses resolved values.
 
 ## Limits in v1
 
