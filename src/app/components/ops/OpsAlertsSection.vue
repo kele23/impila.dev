@@ -305,6 +305,10 @@ const ALERT_KINDS = new Set([
     "update-rolled-back",
     "heal-failed",
     "prune-failed",
+    "placement-refused",
+    "placement-failed",
+    "gateway-move-refused",
+    "gateway-move-failed",
     "test",
 ]);
 

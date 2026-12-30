@@ -531,8 +531,9 @@ stack moves. Top-level named volumes that no service mounts do not block.
 - Phase 3a defines the marker, parser and pure guard. Phase 3b enforces the guard for
   gateway-aware drain/move with live facts (see the next section); phase 3c adds
   opt-in placement with preview/execute, Ops thresholds, audit and rollback (see
-  "Opt-in placement" below). An admin UI/Ops surfacing for eligibility and placement
-  remains phase 3d.
+  "Opt-in placement" below). Phase 3d adds the admin UI/Ops surfacing for
+  eligibility, preview/execute, audit history and alerts (see "UI, Ops surface and
+  alerts (phase 3d)" below).
 - Gating is stack-wide: a single-replica init or helper service blocks placement of
   the whole stack even when the published service is marked and scaled.
 - The marker is an operator assertion that the service/stack is stateless; Impila only
@@ -668,8 +669,10 @@ lock; re-running a refused or rolled-back move is safe. Structured logs use the
   matching Impila gateway image; with an older image the required drain signal is
   unavailable and gateway-aware moves fail closed. A signal that disappears mid-wait
   also aborts the move.
-- Drain dry-run, the Move preview and UI/Ops surfacing are unchanged in 3b (3d); a real
-  drain stops at the first gateway-aware refusal just like other per-stack failures.
+- Drain dry-run and the Move preview do not evaluate the gateway guard; phase 3d adds a
+  gateway-aware note in the Move and Drain dialogs and surfaces server refusal/rollback
+  results there. A real drain stops at the first gateway-aware refusal just like other
+  per-stack failures.
 - A coordinator crash or restart between route retraction and rollback/cleanup leaves the
   affected source routes persisted as disabled (retracted) until an operator re-enables
   them; the move lock is process-local and does not survive a restart.
@@ -766,7 +769,7 @@ Admin-only WS events `previewGatewayPlacement` and `executeGatewayPlacement` acc
 
 - Local-source placement only; remote-source placement and moving routes between arbitrary
   peers remain out of scope. Planned/scheduled automatic placement belongs to a later Ops
-  PR, and the admin UI/Ops surfacing plus alerts belong to phase 3d.
+  PR; phase 3d adds the admin UI/Ops surfacing and alerts described in the next section.
 - Placement is stricter than manual drain/move: any port conflict (even with a stopped
   target stack) or ingress conflict excludes a candidate, and port remaps are not part of
   placement (use manual drain/move with `portRemap`).
@@ -777,6 +780,90 @@ Admin-only WS events `previewGatewayPlacement` and `executeGatewayPlacement` acc
   coordinator crash during the delegated move keeps the 3b caveats above.
 - Only phase 3b rollback is used; there is no separate placement rollback history beyond
   the recorded Ops run and the move error/rollback summary.
+
+## UI, Ops surface and alerts (phase 3d)
+
+Phase 3d exposes the phase 3a-3c placement features without changing their safety
+rules. The web app and Ops settings stay admin-only, and the UI calls the existing
+admin WS events (`getOpsConfig`, `setOpsConfig`, `previewGatewayPlacement`,
+`executeGatewayPlacement`) and Ops run listing; the MCP tools are unchanged.
+
+### Ops Placement tab
+
+- The admin **Ops** page adds a **Placement** tab scoped to the selected machine.
+  It loads the node-local `placement` config through `getOpsConfig` and saves only
+  the `placement` section through `setOpsConfig`, so other config sections round-trip
+  unchanged. Fields: enable toggle (default off), max CPU load per core, max memory
+  used percent, min disk free percent, max stacks and max running stacks. The client
+  validates the same bounds as the server and shows per-field errors; server
+  validation remains authoritative. A limits-and-safety note explains that placement
+  moves whole stacks, is stricter than manual move/drain, never runs automatically,
+  and that live facts can change between preview and execute.
+- **Preview/execute**: pick a local stack from the node's stack list, call
+  `previewGatewayPlacement`, then `executeGatewayPlacement` after a confirmation
+  dialog. The panel renders the full plan: readiness status, refusal reasons, guard
+  result (stack marker, per-service marker and eligibility, guard reasons, live
+  replicas and alternative healthy targets), route impact (gateway-aware flag,
+  retracted/announced flags, per-route role/ingress/moved), warnings, and every
+  candidate ordered by rank then score with exclusion reasons, threshold facts
+  (value/limit/pass-fail), port/ingress conflict counts and warnings. Execute is
+  enabled only for an executable plan; concurrent executions surface the server
+  `busy` error. Success shows the destination, rank/score, move mode and audit run
+  id; failures show the server error plus a rollback summary derived from the error
+  (`restored`, `rollback-failed`, `uncertain` or `reported-in-error`).
+  Preview, execute and placement history run from this node as the source: when a
+  paired machine is selected the panel says to switch to **This node**, while that
+  machine's placement settings remain editable.
+- **Stack Ops tab**: local stacks get a **Gateway placement** card in the stack
+  workspace Ops tab. It runs one preview on open/refresh (no polling) to show
+  movable-marker and guard eligibility plus placement actions, links to the Ops
+  Placement tab with the stack preselected, and refreshes the stack activity list
+  after an execution.
+- **History**: the Placement tab lists recent Ops runs with kind `placement`
+  (`listOpsRuns` with `kind: "placement"`) showing status, stack, time, duration,
+  parsed outcome/target/error/rollback/refusal codes and a collapsible raw audit
+  detail. The Ops Activity tab and the stack Ops recent activity list label
+  `placement` runs and the `refused` status. Preview stays read-only and records no
+  run.
+- **Move and drain dialogs**: the Move and Drain modals show a gateway-aware note
+  when a destination is selected. Existing manual flows still work: stacks without
+  enabled local/backend gateway routes keep the normal move/drain behavior, and
+  guard/health-gate/drain refusal reasons returned by the server appear as the dialog
+  error or per-stack drain reason with the phase 3b source restoration/rollback.
+
+### Placement and gateway-move alerts
+
+- Four webhook alert kinds are recorded through the existing Ops alert pipeline
+  (`alert_event`, signing, cooldown, retry) and rendered in the Ops Alerts events table
+  with dedicated labels: `placement-refused`, `placement-failed`,
+  `gateway-move-refused` and `gateway-move-failed`.
+- Placement records an alert for a refused execute (refusal reason codes plus audit
+  run id) and for a failed execute (target, error, rollback summary and audit run id).
+  Gateway-aware moves and drains record `gateway-move-refused` for
+  preflight/guard/drain refusals and `gateway-move-failed` for execution failures,
+  including the error and rollback summary. Placement suppresses the nested
+  gateway-move alert because it records its own placement alert.
+- Dedupe keys are `placement-refused:<stack>`, `placement-failed:<stack>`,
+  `gateway-move-refused:<stack>` and `gateway-move-failed:<stack>`. Repeated
+  outcomes for the same stack and kind are suppressed by the existing minimum
+  60-minute window (or the configured cooldown when longer). Payloads never include
+  webhook secrets. Telegram/email channels remain out of scope (separate PR).
+
+### Limits in phase 3d
+
+- Placement preview/execute and placement history are local-source only. A paired
+  machine's placement settings can be edited from Ops, but executing from it requires
+  being on the source node because the placement WS events are top-level admin events.
+- The UI does not poll for placement results and does not auto-refresh plans; re-run
+  preview after settings or live facts change. Execute always recomputes the plan
+  server-side.
+- Alerts use the configured webhook only; there is no per-kind enable/disable switch
+  beyond the existing webhook toggle and thresholds.
+- Rollback summaries shown in the UI and alerts are derived from the move error text
+  with the same classification as the server; there is still no separate placement
+  rollback history.
+- Two-node live acceptance is documented below and was not executed on the
+  development host used for phase 3d (no Docker daemon or Go toolchain).
 
 ## Limits in v1
 
@@ -907,3 +994,107 @@ Caddy's default (`X-Forwarded-For`).
    serve replicas from both nodes, the overview lists participants/weights and no
    warnings, and stopping one node removes it from the other's entry while
    remaining traffic keeps working. Confirm port routes stay local-only.
+
+## Phase 3 two-node manual acceptance runbook
+
+Two live nodes are required (A = source node with the stack, B = destination):
+both run the same Impila release with the matching managed gateway image, Docker
+is available on both, the nodes are paired with read/write/admin scopes, and the
+gateway is enabled on both. The development host used for phase 3d has no Docker
+daemon and no Go toolchain, so this runbook is **pending**; the automated evidence
+is listed at the end.
+
+### Preparation
+
+1. On A create stack `web-demo` with a stateless service scaled to two replicas and
+   marked movable:
+
+   ```yaml
+   x-impila:
+     movable: true
+   services:
+     web:
+       image: nginx
+       deploy:
+         replicas: 2
+   ```
+
+2. Publish a hostname route for `web-demo`/`web` on A. On B run a healthy copy of
+   the same stack and join/share the same local route (or otherwise ensure B
+   announces healthy alternative targets for the source route). Confirm requests to
+   the hostname succeed and both gateways list healthy targets.
+3. Confirm the negative marker cases on A before any move: remove `x-impila` to see
+   `not-marked`; add `impila.movable: "false"` to see `marker-disabled`; add a bind
+   mount to see `stateful-volume`; set a service to one replica to see
+   `sole-replica`. Restore the valid marker and two replicas afterward.
+
+### Settings and preview
+
+4. Open **Ops -> Placement** on A. Confirm placement is disabled by default, invalid
+   values (CPU 0 or >100, memory >100, stacks 0, non-integers) show field errors and
+   block save, and a valid save persists through `setOpsConfig`. Confirm other Ops
+   sections are unchanged.
+5. Keep placement disabled: preview a marked stack and confirm readiness reports
+   placement disabled and execute is unavailable.
+6. Enable placement on A. Preview `web-demo`: check the guard result, per-service
+   marker, live replicas (2) and alternative healthy targets (>=1), route impact and
+   ranked candidates with threshold facts. Confirm preview records no Ops run and
+   changes no stack, route or setting.
+7. Tighten one threshold (for example max CPU load per core below B's load) and
+   re-preview: B must be excluded with the matching `threshold-*` reason and failed
+   threshold fact. Also verify a port/ingress conflict on B excludes B. Restore
+   usable thresholds.
+
+### Execute and audit
+
+8. Execute placement for `web-demo` from A after the confirmation dialog. Confirm the
+   stack is moved to B, the source routes are retracted/drained and the destination
+   routes are health-gated and enabled, and hostname traffic keeps succeeding.
+9. Confirm a `placement` Ops run with status `success` appears in the Placement
+   history and Ops Activity (kind and status labels) and in the stack Ops activity,
+   with target, move mode and audit run id; the raw detail is valid JSON and contains
+   no secrets.
+10. From the stack Ops tab on A, open the placement card for a local stack: confirm
+    eligibility appears without polling and the link opens Ops Placement with the
+    stack preselected.
+
+### Refusals, alerts and rollback
+
+11. Configure an Ops webhook, execute placement on an unmarked stack: the run is
+    `refused`, the UI shows refusal reasons, and a `placement-refused` alert is
+    recorded (also check repeat suppression inside 60 minutes and the Alerts table
+    label).
+12. Move a stack with an enabled local/backend gateway route using the normal Move
+    or Drain dialog: confirm the gateway-aware note is shown, the move succeeds for a
+    marked eligible stack, and an unmarked/guard-failing stack fails with the guard
+    reason. Drain must stop at that first failure and restore source routes.
+13. Force a destination health-gate failure (for example make the target service
+    unhealthy on B). Confirm rollback of the target route/stack and restoration of the
+    source stack/routes, the error + rollback summary in the dialog/UI, a
+    `placement-failed` (or `gateway-move-failed` for a manual move) alert, and a
+    failed/rollback audit run. Where possible also force a rollback failure and check
+    the `rollback-failed` summary.
+14. Re-run a placement immediately twice to confirm the second concurrent request
+    returns the busy error and no duplicate work or alerts occur.
+
+### Automated verification in this PR (no live nodes)
+
+- `pnpm test` (new client placement form/normalization/summary/rollback/i18n specs;
+  server alert, placement-run and gateway-aware move specs), `pnpm lint`,
+  `pnpm check-ts`, `pnpm fmt:check` and `pnpm build` were run in the worktree.
+- **Not verified here (pending two live nodes):** real Docker Compose moves, route
+  retraction and in-flight drain through the Go gateway, destination health-gate
+  rollback with live containers, webhook delivery to a real endpoint, and end-to-end
+  traffic continuity across nodes.
+
+### Pass checklist
+
+- [ ] Marker/guard reasons match the table above for negative fixtures.
+- [ ] Placement settings validate, persist and stay off by default.
+- [ ] Preview is read-only; execute requires enabling, confirmation and an eligible
+      candidate; success is audited and surfaced in history/activity.
+- [ ] Gateway-aware move/drain refusals and failures surface reasons, restore source
+      state on failure and record the expected alert kind.
+- [ ] No traffic loss during a successful placement or gateway-aware move.
+- [ ] Alerts dedupe per stack/kind within the suppression window and contain no
+      secrets.

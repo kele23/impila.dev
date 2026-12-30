@@ -63,6 +63,14 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
             autoApply: false,
             checkIntervalMinutes: 1440,
         },
+        placement: {
+            enabled: false,
+            maxCpuLoadPerCore: 0.85,
+            maxMemoryUsedPercent: 85,
+            minDiskFreePercent: 15,
+            maxStacks: 50,
+            maxRunningStacks: 25,
+        },
         ...overrides,
     };
 }
@@ -214,10 +222,14 @@ describe("ops RPC wrappers", () => {
         expect(input.policies).toEqual(config.policies);
         expect(input.hygiene).toEqual(config.hygiene);
         expect(input.updates).toEqual(config.updates);
+        expect(input.placement).toEqual(config.placement);
+        expect(input.placement).not.toBe(config.placement);
         input.policies.demo.mode = "off";
         input.alerts.thresholds.staleBackupHours = 1;
+        input.placement.enabled = true;
         expect(config.policies.demo.mode).toBe("update");
         expect(config.alerts.thresholds.staleBackupHours).toBe(24);
+        expect(config.placement.enabled).toBe(false);
     });
 
     it("accepts an explicit empty secret for clearing the stored secret", () => {

@@ -22,6 +22,7 @@ const portMocks = vi.hoisted(() => ({
     redactHostPaths: (message: string) => message.replace(/(?:\/[A-Za-z0-9._-]+){2,}/g, "[path]"),
 }));
 const runMocks = vi.hoisted(() => ({ recordOpsRun: vi.fn() }));
+const alertMocks = vi.hoisted(() => ({ notifyPlacementIssue: vi.fn(), notifyGatewayMoveIssue: vi.fn() }));
 const moveMocks = vi.hoisted(() => {
     class StackMoveError extends Error {
         constructor(message: string) {
@@ -35,6 +36,7 @@ const moveMocks = vi.hoisted(() => {
 vi.mock("./ops-inventory", () => inventoryMocks);
 vi.mock("./port-inventory", () => portMocks);
 vi.mock("./ops-runs", () => runMocks);
+vi.mock("./ops-alerts", () => alertMocks);
 vi.mock("./stack-move", () => moveMocks);
 
 const SETTINGS: OpsPlacementConfig = {
@@ -273,6 +275,8 @@ beforeEach(() => {
     inventoryMocks.getOpsInventory.mockReset();
     portMocks.getNodePortInventory.mockReset();
     runMocks.recordOpsRun.mockReset();
+    alertMocks.notifyPlacementIssue.mockReset();
+    alertMocks.notifyGatewayMoveIssue.mockReset();
     moveMocks.moveStack.mockReset();
 });
 
@@ -345,11 +349,18 @@ describe("gateway placement integration", () => {
         expect(result.target).toMatchObject({ nodeId: "node-a", name: "Node node-a", rank: 1 });
         expect(result.move).toMatchObject({ target: "node-a", mode: "v2" });
         expect(result.placement.routeImpact.movedRouteIds).toEqual(["r1"]);
-        expect(moveMocks.moveStack).toHaveBeenCalledWith(harness.runtime, sink, 7, {
-            stackName: "web",
-            source: "",
-            target: "node-a",
-        });
+        expect(moveMocks.moveStack).toHaveBeenCalledWith(
+            harness.runtime,
+            sink,
+            7,
+            {
+                stackName: "web",
+                source: "",
+                target: "node-a",
+            },
+            { suppressGatewayAlerts: true },
+        );
+        expect(alertMocks.notifyPlacementIssue).not.toHaveBeenCalled();
         expect(runMocks.recordOpsRun).toHaveBeenCalledTimes(1);
         const entry = runMocks.recordOpsRun.mock.calls[0]?.[1] as Record<string, unknown>;
         expect(entry).toMatchObject({ kind: "placement", stackName: "web", status: "success" });
@@ -385,6 +396,16 @@ describe("gateway placement integration", () => {
         const placementError = caught as GatewayPlacementError;
         expect(placementError.code).toBe("placement-failed");
         expect(placementError.details).toMatchObject({ rollback: "restored", target: expect.objectContaining({ nodeId: "node-a" }) });
+        expect(alertMocks.notifyPlacementIssue).toHaveBeenCalledWith(
+            harness.runtime,
+            expect.objectContaining({
+                stackName: "web",
+                status: "failed",
+                target: expect.objectContaining({ nodeId: "node-a" }),
+                rollback: "restored",
+                auditRunId: 1,
+            }),
+        );
         expect(runMocks.recordOpsRun).toHaveBeenCalledTimes(1);
         const entry = runMocks.recordOpsRun.mock.calls[0]?.[1] as Record<string, unknown>;
         expect(entry).toMatchObject({ kind: "placement", stackName: "web", status: "failed" });
@@ -421,6 +442,15 @@ describe("gateway placement integration", () => {
         });
         expect(moveMocks.moveStack).not.toHaveBeenCalled();
         expect(runMocks.recordOpsRun).toHaveBeenCalledTimes(1);
+        expect(alertMocks.notifyPlacementIssue).toHaveBeenCalledWith(
+            harness.runtime,
+            expect.objectContaining({
+                stackName: "web",
+                status: "refused",
+                reasons: expect.arrayContaining(["placement-disabled"]),
+                auditRunId: 1,
+            }),
+        );
         const entry = runMocks.recordOpsRun.mock.calls[0]?.[1] as Record<string, unknown>;
         expect(entry.status).toBe("refused");
         const detail = JSON.parse(String(entry.detail));
@@ -438,6 +468,10 @@ describe("gateway placement integration", () => {
             code: "placement-refused",
         });
         expect(moveMocks.moveStack).not.toHaveBeenCalled();
+        expect(alertMocks.notifyPlacementIssue).toHaveBeenCalledWith(
+            harness.runtime,
+            expect.objectContaining({ status: "refused", reasons: expect.arrayContaining(["guard-ineligible"]) }),
+        );
 
         const marked = makeHarness();
         marked.addPeer("node-a");

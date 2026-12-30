@@ -23,6 +23,7 @@ import {
     validatePortRemap,
 } from "./port-inventory";
 import { applyPortRemap, applyPortRemapToFiles, parsePortRemapInput, type PortRemapTransfer } from "./port-remap";
+import { notifyGatewayMoveIssue } from "./ops-alerts";
 import { clearStackBackupState } from "./snapshot-jobs";
 import { isReservedStackName } from "./managed-stack";
 import { MIGRATION_RESTORE_EVENT } from "./snapshot-types";
@@ -54,6 +55,12 @@ export interface MoveStackInput {
     portRemap?: unknown;
 }
 
+/** Internal call options; not accepted from WS/MCP callers. */
+export interface MoveStackOptions {
+    /** Placement records its own placement alerts instead of gateway-move alerts. */
+    suppressGatewayAlerts?: boolean;
+}
+
 interface MoveContext {
     stackName: string;
     source: string;
@@ -81,6 +88,19 @@ interface CollectedSource {
 
 function messageOf(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
+}
+
+function gatewayRollbackSummary(message: string): string {
+    if (/rollback also failed/i.test(message) || /restoring the source gateway routes also failed/i.test(message)) {
+        return "rollback-failed";
+    }
+    if (/target state is uncertain|check the target/i.test(message)) {
+        return "uncertain";
+    }
+    if (/restored|restarted/i.test(message)) {
+        return "restored";
+    }
+    return "reported-in-error";
 }
 
 function errorText(reply: Record<string, unknown>): string {
@@ -1054,7 +1074,13 @@ async function moveStackV2(
  * Move a compose stack between the local node and paired peers: stop the
  * source, import and start the stack on the target, then remove the source.
  */
-export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: number, input: MoveStackInput): Promise<MoveStackResult> {
+export async function moveStack(
+    runtime: Runtime,
+    sink: TerminalSink,
+    userId: number,
+    input: MoveStackInput,
+    options: MoveStackOptions = {},
+): Promise<MoveStackResult> {
     const stackName = typeof input.stackName === "string" ? input.stackName.trim() : "";
     const source = typeof input.source === "string" ? input.source : null;
     const target = typeof input.target === "string" ? input.target : null;
@@ -1082,6 +1108,19 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
     const keepSource = input.keepSource === true;
     const copyData = input.copyData === true;
     const ctx: MoveContext = { stackName, source, target, userId };
+    const alertGateway = async (status: "refused" | "failed", message: string, rollback?: string | null): Promise<void> => {
+        if (options.suppressGatewayAlerts) {
+            return;
+        }
+        await notifyGatewayMoveIssue(runtime, {
+            stackName,
+            source: source ?? "",
+            target: target ?? "",
+            status,
+            message,
+            ...(rollback ? { rollback } : {}),
+        });
+    };
     if (source) {
         requireRemoteEndpoint(runtime, source, "source");
     }
@@ -1110,6 +1149,7 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
         throw error;
     }
     let gatewayPlan: GatewayMovePlan | null = null;
+    let gatewayAlerted = false;
     try {
         runtime.authz.requireStackAccess(userId, source, stackName, "manage");
         const tags = runtime.authz.getStackTags(source, stackName);
@@ -1120,9 +1160,19 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
         await verifyTargetPorts(runtime, ctx, remapEntries);
         const sourceRemap = await verifyRemapApplicable(runtime, ctx, remapEntries);
         if (source) {
-            await assertRemoteSourceHasNoGatewayRoutes(runtime, source, stackName);
+            try {
+                await assertRemoteSourceHasNoGatewayRoutes(runtime, source, stackName);
+            } catch (error) {
+                await alertGateway("refused", messageOf(error));
+                throw error;
+            }
         } else {
-            gatewayPlan = await prepareGatewayMove(runtime, sink, stackName, target);
+            try {
+                gatewayPlan = await prepareGatewayMove(runtime, sink, stackName, target);
+            } catch (error) {
+                await alertGateway("refused", messageOf(error));
+                throw error;
+            }
         }
         if (useV2) {
             return await moveStackV2(runtime, sink, ctx, userId, tags, keepSource, remapEntries, sourceRemap.carriedEnv, gatewayPlan);
@@ -1202,28 +1252,41 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
                   ? ". Restarting the source stack also failed: " + rollbackError
                   : ". The source stack was restarted.";
             const prefix = copyData ? "Failed to copy the stack to the target node: " : "Failed to start the stack on the target node: ";
-            throw new StackMoveError(prefix + messageOf(error) + suffix);
+            const failureMessage = prefix + messageOf(error) + suffix;
+            if (gatewayPlan) {
+                await alertGateway("failed", failureMessage, rollbackError ? "rollback-failed" : "restored");
+                gatewayAlerted = true;
+            }
+            throw new StackMoveError(failureMessage);
         }
 
         runtime.accessControl.setStackTagsInternal(userId, target, stackName, tags);
         try {
             await deleteSourceStack(ctx, runtime, sink);
         } catch (error) {
-            throw new StackMoveError("Stack is running on the target node, but removing the source failed: " + messageOf(error));
+            const failureMessage = "Stack is running on the target node, but removing the source failed: " + messageOf(error);
+            if (gatewayPlan) {
+                await alertGateway("failed", failureMessage);
+                gatewayAlerted = true;
+            }
+            throw new StackMoveError(failureMessage);
         }
         runtime.accessControl.clearStackTags(source, stackName);
         if (gatewayPlan) {
             try {
                 await gatewayPlan.completeSourceAfterMove(false);
             } catch (error) {
-                throw new StackMoveError(
-                    "Stack is running on the target node, but cleaning up the source gateway routes failed: " + messageOf(error),
-                );
+                const failureMessage =
+                    "Stack is running on the target node, but cleaning up the source gateway routes failed: " + messageOf(error);
+                await alertGateway("failed", failureMessage);
+                gatewayAlerted = true;
+                throw new StackMoveError(failureMessage);
             }
         }
         notifyStackList(runtime);
         return { stackName, source, target };
     } catch (error) {
+        let finalError: unknown = error;
         if (gatewayPlan && !gatewayPlan.committed) {
             let note = "";
             try {
@@ -1232,13 +1295,18 @@ export async function moveStack(runtime: Runtime, sink: TerminalSink, userId: nu
                 note = " Restoring the source gateway routes also failed: " + messageOf(restoreError);
             }
             if (note) {
-                if (error instanceof StackMoveError) {
-                    throw new StackMoveError(error.message + note);
-                }
-                throw new StackMoveError(messageOf(error) + note);
+                finalError =
+                    error instanceof StackMoveError
+                        ? new StackMoveError(error.message + note)
+                        : new StackMoveError(messageOf(error) + note);
             }
         }
-        throw error;
+        if (gatewayPlan && !gatewayAlerted) {
+            const failureMessage = messageOf(finalError);
+            await alertGateway("failed", failureMessage, gatewayRollbackSummary(failureMessage));
+            gatewayAlerted = true;
+        }
+        throw finalError;
     } finally {
         releaseStackLock();
     }
