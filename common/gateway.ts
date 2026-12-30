@@ -58,6 +58,8 @@ export const GATEWAY_MIN_HEALTH_TIMEOUT_MS = 500;
 export const GATEWAY_MAX_HEALTH_TIMEOUT_MS = 60000;
 export const GATEWAY_MAX_HEALTH_PATH_LENGTH = 512;
 export const GATEWAY_MAX_HOSTNAMES = 32;
+export const GATEWAY_MAX_TRUSTED_PROXIES = 32;
+export const GATEWAY_MAX_TRUSTED_PROXY_LENGTH = 64;
 
 export const GATEWAY_INGRESS_MODES = ["hostname", "port"] as const;
 export type GatewayIngressMode = (typeof GATEWAY_INGRESS_MODES)[number];
@@ -70,6 +72,10 @@ export type GatewayTlsMode = (typeof GATEWAY_TLS_MODES)[number];
 
 export const GATEWAY_DEFAULT_ALGORITHM: GatewayAlgorithm = "least_conn";
 export const GATEWAY_DEFAULT_TLS_MODE: GatewayTlsMode = "none";
+
+/** HSTS value emitted on HTTPS hostname routes (one year, no includeSubDomains/preload). */
+export const GATEWAY_HSTS_HEADER = "Strict-Transport-Security";
+export const GATEWAY_HSTS_VALUE = "max-age=31536000";
 
 /** Default TLS mode for a newly created route: ACME for hostnames, none for dedicated ports. */
 export function defaultGatewayTlsMode(ingressMode: GatewayIngressMode): GatewayTlsMode {
@@ -291,6 +297,10 @@ export interface GatewaySettings {
     acmeDisableTlsAlpn: boolean;
     /** Resolvers configured for the gateway container (IP addresses only). */
     dnsServers: string[];
+    /** Emit Strict-Transport-Security on HTTPS hostname routes. */
+    hstsEnabled: boolean;
+    /** IP addresses or CIDR ranges whose forwarded headers Caddy trusts. */
+    trustedProxies: string[];
     /** Published host port for the peer data plane QUIC listener; null means auto-allocate. */
     dataUdpPort: number | null;
     /** Published host port for the peer data plane WebSocket listener; null means auto-allocate. */
@@ -442,6 +452,8 @@ export function defaultGatewaySettings(): GatewaySettings {
         acmeTrustedRootPem: null,
         acmeDisableTlsAlpn: false,
         dnsServers: [],
+        hstsEnabled: true,
+        trustedProxies: [],
         dataUdpPort: null,
         dataWsPort: null,
     };
@@ -547,6 +559,63 @@ function isGatewayIpv4(host: string): boolean {
 
 function isGatewayIpv6(host: string): boolean {
     return host.includes(":") && /^[0-9a-f:]+$/i.test(host) && host.length <= 45;
+}
+
+function isGatewayStrictIpv4(value: string): boolean {
+    const parts = value.split(".");
+    return parts.length === 4 && parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
+}
+
+function isGatewayStrictIpv6(value: string): boolean {
+    if (!value.includes(":") || value.length > 45 || !/^[0-9a-f:.]+$/i.test(value)) {
+        return false;
+    }
+    try {
+        const url = new URL("http://[" + value + "]/");
+        return url.hostname.startsWith("[") && url.hostname.endsWith("]");
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Normalize one trusted proxy entry: an IPv4/IPv6 address or CIDR range.
+ * Returns null for hostnames, invalid addresses and out-of-range prefixes.
+ */
+export function normalizeGatewayTrustedProxy(value: unknown): string | null {
+    if (typeof value !== "string") {
+        return null;
+    }
+    const raw = value.trim().toLowerCase();
+    if (!raw || raw.length > GATEWAY_MAX_TRUSTED_PROXY_LENGTH || /\s/.test(raw)) {
+        return null;
+    }
+    const slash = raw.indexOf("/");
+    let address = raw;
+    let prefix: number | null = null;
+    if (slash !== -1) {
+        if (raw.indexOf("/", slash + 1) !== -1) {
+            return null;
+        }
+        address = raw.slice(0, slash);
+        const prefixText = raw.slice(slash + 1);
+        if (!/^\d{1,3}$/.test(prefixText)) {
+            return null;
+        }
+        prefix = Number(prefixText);
+    }
+    const family = isGatewayStrictIpv4(address) ? 4 : isGatewayStrictIpv6(address) ? 6 : 0;
+    if (family === 0) {
+        return null;
+    }
+    if (prefix !== null) {
+        const max = family === 4 ? 32 : 128;
+        if (prefix < 0 || prefix > max) {
+            return null;
+        }
+        return address + "/" + prefix;
+    }
+    return address;
 }
 
 /**

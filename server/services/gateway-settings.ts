@@ -1,5 +1,11 @@
 import { isIP } from "node:net";
-import { defaultGatewaySettings, isGatewayPort, type GatewaySettings } from "../../common/gateway";
+import {
+    GATEWAY_MAX_TRUSTED_PROXIES,
+    defaultGatewaySettings,
+    isGatewayPort,
+    normalizeGatewayTrustedProxy,
+    type GatewaySettings,
+} from "../../common/gateway";
 import type { SettingsService } from "./settings";
 import { ValidationError } from "../util";
 
@@ -85,6 +91,30 @@ function normalizeDnsServersValue(value: unknown): string[] | undefined {
         return undefined;
     }
     return servers;
+}
+
+function normalizeTrustedProxiesValue(value: unknown): string[] | undefined {
+    if (!Array.isArray(value) || value.length > GATEWAY_MAX_TRUSTED_PROXIES) {
+        return undefined;
+    }
+    const proxies: string[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "string") {
+            return undefined;
+        }
+        const trimmed = entry.trim();
+        if (!trimmed) {
+            continue;
+        }
+        const normalized = normalizeGatewayTrustedProxy(trimmed);
+        if (!normalized) {
+            return undefined;
+        }
+        if (!proxies.includes(normalized)) {
+            proxies.push(normalized);
+        }
+    }
+    return proxies;
 }
 
 /**
@@ -174,10 +204,36 @@ export function normalizeGatewaySettings(raw: unknown): GatewaySettings {
         }
         result.dnsServers = servers.slice(0, MAX_DNS_SERVERS);
     }
+    if (typeof raw.hstsEnabled === "boolean") {
+        result.hstsEnabled = raw.hstsEnabled;
+    }
+    if (Array.isArray(raw.trustedProxies)) {
+        const proxies: string[] = [];
+        for (const entry of raw.trustedProxies) {
+            if (typeof entry !== "string") {
+                continue;
+            }
+            const normalized = normalizeGatewayTrustedProxy(entry);
+            if (!normalized || proxies.includes(normalized)) {
+                continue;
+            }
+            proxies.push(normalized);
+        }
+        result.trustedProxies = proxies.slice(0, GATEWAY_MAX_TRUSTED_PROXIES);
+    }
     return result;
 }
 
-const SETTINGS_PATCH_KEYS = new Set(["enabled", "image", "acmeDirectory", "acmeTrustedRootPem", "acmeDisableTlsAlpn", "dnsServers"]);
+const SETTINGS_PATCH_KEYS = new Set([
+    "enabled",
+    "image",
+    "acmeDirectory",
+    "acmeTrustedRootPem",
+    "acmeDisableTlsAlpn",
+    "dnsServers",
+    "hstsEnabled",
+    "trustedProxies",
+]);
 
 /** Parse and validate an admin-supplied settings patch; throws ValidationError on bad input. */
 export function parseGatewaySettingsPatch(raw: unknown): Partial<GatewaySettings> {
@@ -234,6 +290,24 @@ export function parseGatewaySettingsPatch(raw: unknown): Partial<GatewaySettings
             throw new ValidationError("dnsServers must contain at most " + MAX_DNS_SERVERS + " valid IP addresses");
         }
         patch.dnsServers = servers;
+    }
+    if (raw.hstsEnabled !== undefined) {
+        if (typeof raw.hstsEnabled !== "boolean") {
+            throw new ValidationError("hstsEnabled must be a boolean");
+        }
+        patch.hstsEnabled = raw.hstsEnabled;
+    }
+    if (raw.trustedProxies !== undefined) {
+        if (!Array.isArray(raw.trustedProxies) || raw.trustedProxies.some((entry) => typeof entry !== "string")) {
+            throw new ValidationError("trustedProxies must be an array of IP addresses or CIDRs");
+        }
+        const proxies = normalizeTrustedProxiesValue(raw.trustedProxies);
+        if (proxies === undefined) {
+            throw new ValidationError(
+                "trustedProxies must contain valid IP addresses or CIDRs (at most " + GATEWAY_MAX_TRUSTED_PROXIES + ")",
+            );
+        }
+        patch.trustedProxies = proxies;
     }
     return patch;
 }

@@ -8,6 +8,7 @@ import {
     defaultGatewayJoinRouteFormState,
     defaultGatewaySettingsFormState,
     formatGatewayDnsServersForEdit,
+    formatGatewayTrustedProxiesForEdit,
     formatGatewayUpstreamsForEdit,
     formatGatewayCertificateDate,
     gatewayCertificateExpiryTone,
@@ -20,12 +21,14 @@ import {
     gatewayWarningsForRoute,
     isGatewayDataPlaneUnavailable,
     isGatewayDnsServer,
+    isGatewayTrustedProxy,
     isValidGatewayAcmeDirectoryUrl,
     isValidGatewayImage,
     mapGatewayDataPlaneStatus,
     mapGatewayCertificates,
     mapGatewayWarnings,
     parseGatewayDnsServersInput,
+    parseGatewayTrustedProxiesInput,
     parseGatewayUpstreamInput,
     summarizeGatewayRouteParticipants,
     validateGatewayJoinRouteFormState,
@@ -266,6 +269,18 @@ describe("gateway settings helpers", () => {
         expect(formatGatewayDnsServersForEdit(null)).toBe("");
     });
 
+    it("parses trusted proxy IPs and CIDRs, dedupes and reports invalid entries", () => {
+        expect(parseGatewayTrustedProxiesInput("10.0.0.0/8, 192.168.1.10\n10.0.0.0/8\nFD00::/64\nproxy.home\n10.0.0.0/33")).toEqual({
+            proxies: ["10.0.0.0/8", "192.168.1.10", "fd00::/64"],
+            invalid: ["proxy.home", "10.0.0.0/33"],
+        });
+        expect(isGatewayTrustedProxy("10.0.0.0/8")).toBe(true);
+        expect(isGatewayTrustedProxy("::1")).toBe(true);
+        expect(isGatewayTrustedProxy("proxy.home")).toBe(false);
+        expect(formatGatewayTrustedProxiesForEdit(["10.0.0.0/8", " 192.168.1.10 ", ""])).toBe("10.0.0.0/8\n192.168.1.10");
+        expect(formatGatewayTrustedProxiesForEdit(null)).toBe("");
+    });
+
     it("validates ACME directory URLs and gateway images", () => {
         expect(isValidGatewayAcmeDirectoryUrl("")).toBe(true);
         expect(isValidGatewayAcmeDirectoryUrl("  ")).toBe(true);
@@ -285,7 +300,9 @@ describe("gateway settings helpers", () => {
             acmeDirectory: "",
             acmeTrustedRootPem: "",
             acmeDisableTlsAlpn: false,
+            hstsEnabled: true,
             dnsServersInput: "",
+            trustedProxiesInput: "",
         });
         expect(
             defaultGatewaySettingsFormState({
@@ -298,6 +315,8 @@ describe("gateway settings helpers", () => {
                 acmeTrustedRootPem: "-----BEGIN CERTIFICATE-----\nabc",
                 acmeDisableTlsAlpn: true,
                 dnsServers: ["1.1.1.1", "9.9.9.9"],
+                hstsEnabled: false,
+                trustedProxies: ["10.0.0.0/8", "192.168.1.10"],
                 dataUdpPort: null,
                 dataWsPort: null,
             }),
@@ -307,7 +326,9 @@ describe("gateway settings helpers", () => {
             acmeDirectory: "https://ca.home/acme",
             acmeTrustedRootPem: "-----BEGIN CERTIFICATE-----\nabc",
             acmeDisableTlsAlpn: true,
+            hstsEnabled: false,
             dnsServersInput: "1.1.1.1\n9.9.9.9",
+            trustedProxiesInput: "10.0.0.0/8\n192.168.1.10",
         });
     });
 
@@ -319,7 +340,9 @@ describe("gateway settings helpers", () => {
                 acmeDirectory: " https://ca.home/acme ",
                 acmeTrustedRootPem: " -----BEGIN CERTIFICATE-----\nabc \n",
                 acmeDisableTlsAlpn: true,
+                hstsEnabled: false,
                 dnsServersInput: "1.1.1.1, 2606:4700:4700::1111\nbad",
+                trustedProxiesInput: "10.0.0.0/8, 10.0.0.0/8\n192.168.1.10\nbad",
             }),
         ).toEqual({
             enabled: false,
@@ -327,7 +350,9 @@ describe("gateway settings helpers", () => {
             acmeDirectory: "https://ca.home/acme",
             acmeTrustedRootPem: "-----BEGIN CERTIFICATE-----\nabc",
             acmeDisableTlsAlpn: true,
+            hstsEnabled: false,
             dnsServers: ["1.1.1.1", "2606:4700:4700::1111"],
+            trustedProxies: ["10.0.0.0/8", "192.168.1.10"],
         });
         expect(
             buildGatewaySettingsPatch({
@@ -336,7 +361,9 @@ describe("gateway settings helpers", () => {
                 acmeDirectory: "   ",
                 acmeTrustedRootPem: "  ",
                 acmeDisableTlsAlpn: false,
+                hstsEnabled: true,
                 dnsServersInput: "",
+                trustedProxiesInput: "",
             }),
         ).toEqual({
             enabled: true,
@@ -344,7 +371,9 @@ describe("gateway settings helpers", () => {
             acmeDirectory: null,
             acmeTrustedRootPem: null,
             acmeDisableTlsAlpn: false,
+            hstsEnabled: true,
             dnsServers: [],
+            trustedProxies: [],
         });
     });
 });

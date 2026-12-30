@@ -931,6 +931,8 @@ export class GatewayService {
                 httpPort: planned.httpPort,
                 httpsPort: planned.httpsPort,
                 routes: configRoutes,
+                hstsEnabled: planned.hstsEnabled,
+                trustedProxies: planned.trustedProxies,
                 acme: {
                     directory: planned.acmeDirectory,
                     trustedRootFile: planned.acmeDirectory && planned.acmeTrustedRootPem ? GATEWAY_ACME_ROOT_PATH : null,
