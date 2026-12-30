@@ -1778,12 +1778,18 @@
                 "acmeDisableTlsAlpn": "Disable TLS-ALPN-01",
                 "acmeDisableTlsAlpnHint": "Use HTTP-01 only. Enable this for CAs that do not support TLS-ALPN-01.",
                 "dnsServers": "DNS servers",
-                "dnsServersHint": "Resolver IP addresses for the gateway container, one per line or comma separated."
+                "dnsServersHint": "Resolver IP addresses for the gateway container, one per line or comma separated.",
+                "hstsEnabled": "Emit HSTS on HTTPS routes",
+                "hstsEnabledHint": "Send Strict-Transport-Security (max-age=31536000) on HTTPS hostname routes. Subdomains and preload are not included by default.",
+                "trustedProxies": "Trusted proxies",
+                "trustedProxiesHint": "IP addresses or CIDR ranges whose forwarded headers are trusted, one per line or comma separated. Leave empty to trust no proxy."
             },
             "errors": {
                 "image": "Enter a gateway image.",
                 "acmeDirectory": "Enter an HTTPS URL without spaces, or leave the field empty.",
                 "dnsServers": "Invalid DNS server IP address: {server}",
+                "trustedProxies": "Invalid trusted proxy IP address or CIDR: {proxy}",
+                "trustedProxiesLimit": "At most {count} trusted proxies are allowed.",
                 "save": "Could not save the gateway settings.",
                 "fixErrors": "Fix the highlighted fields before saving."
             }
@@ -2059,6 +2065,10 @@
             "ingressConflictTarget": "Also on {stack} / {service}",
             "ingressConflictTargetNode": "Also on {stack} / {service} on {node}",
             "duplicateHostBadge": "Duplicate host",
+            "hostBadge": "Host",
+            "hostHint": "Listening socket owned by a host process, not by a managed stack.",
+            "hostListeners": "Host listeners",
+            "hostListener": "Host process",
             "liveBadge": "Live",
             "liveHint": "Observed on a running container but not declared in compose.",
             "observedBadge": "Observed",

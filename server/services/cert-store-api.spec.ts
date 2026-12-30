@@ -19,6 +19,7 @@ function setup(overrides: Partial<CertStoreApiDeps> = {}) {
     const service = new CertStoreService({
         storeRepo: new CertStoreRepository(db),
         lockRepo: new CertLockRepository(db),
+        dataDir: dir,
         nodeId: "node-a",
     });
     const deps: CertStoreApiDeps = {

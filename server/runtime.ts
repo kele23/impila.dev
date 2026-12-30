@@ -235,6 +235,7 @@ export class Runtime {
         this.certStore = new CertStoreService({
             storeRepo: this.certStoreRepo,
             lockRepo: this.certLockRepo,
+            dataDir: config.dataDir,
             nodeId: () => this.nodeIdentity.getLocalInfo().nodeId,
             peers: this.peers,
             peerManager: this.peerManager,

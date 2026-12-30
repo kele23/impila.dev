@@ -43,6 +43,7 @@ function setup(capabilities: string[]) {
     const service = new CertStoreService({
         storeRepo: new CertStoreRepository(db),
         lockRepo: new CertLockRepository(db),
+        dataDir: dir,
         nodeId: "node-a",
     });
     const runtime = {

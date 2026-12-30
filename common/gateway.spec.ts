@@ -17,6 +17,7 @@ import {
     normalizeGatewayHealthPath,
     normalizeGatewayHostname,
     normalizeGatewayHostnames,
+    normalizeGatewayTrustedProxy,
     normalizeGatewayUpstreams,
     parseGatewayUpstream,
     parseGatewayAnnouncementSnapshot,
@@ -121,9 +122,29 @@ describe("gateway shared helpers", () => {
     it("defaults to the custom image with unallocated data ports", () => {
         expect(defaultGatewaySettings()).toMatchObject({
             image: GATEWAY_CUSTOM_IMAGE_REPO + ":latest",
+            hstsEnabled: true,
+            trustedProxies: [],
             dataUdpPort: null,
             dataWsPort: null,
         });
+    });
+
+    it("normalizes trusted proxy addresses and CIDR ranges", () => {
+        expect(normalizeGatewayTrustedProxy(" 10.0.0.0/8 ")).toBe("10.0.0.0/8");
+        expect(normalizeGatewayTrustedProxy("192.168.68.10")).toBe("192.168.68.10");
+        expect(normalizeGatewayTrustedProxy("FD00::1/64")).toBe("fd00::1/64");
+        expect(normalizeGatewayTrustedProxy("::1")).toBe("::1");
+        expect(normalizeGatewayTrustedProxy("10.0.0.0/08")).toBe("10.0.0.0/8");
+        expect(normalizeGatewayTrustedProxy("proxy.home")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("10.0.0.0/33")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("fd00::1/129")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("10.0.0.0/")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("10.0.0.0/8/9")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("10.0.0.256")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("10.0.0.01")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("10.0.0.0/8 bad")).toBeNull();
+        expect(normalizeGatewayTrustedProxy("")).toBeNull();
+        expect(normalizeGatewayTrustedProxy(42)).toBeNull();
     });
 
     it("builds the canonical gateway credential signing string", () => {

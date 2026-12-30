@@ -9,6 +9,8 @@ import {
     GATEWAY_DEFAULT_HEALTH_INTERVAL_MS,
     GATEWAY_DEFAULT_HEALTH_PATH,
     GATEWAY_DEFAULT_HEALTH_TIMEOUT_MS,
+    GATEWAY_HSTS_HEADER,
+    GATEWAY_HSTS_VALUE,
     type GatewayPeerDescriptor,
     type GatewayRoute,
 } from "../../common/gateway";
@@ -64,7 +66,8 @@ function findHandler(config: ReturnType<typeof renderGatewayConfig>, serverName:
     if (!server) {
         throw new Error(`missing server ${serverName}`);
     }
-    const handler = server.routes[routeIndex]?.handle[0];
+    const handlers = server.routes[routeIndex]?.handle ?? [];
+    const handler = handlers.find((entry) => entry.handler !== "headers") ?? handlers[0];
     if (!handler) {
         throw new Error(`missing route ${routeIndex} in ${serverName}`);
     }
@@ -244,6 +247,81 @@ describe("renderGatewayConfig", () => {
         });
     });
 
+    it("emits HSTS on HTTPS hostname routes only and can disable it", () => {
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [
+                item({ id: "acme-1", hostnames: ["acme.example.com"], tlsMode: "acme" }),
+                item({ id: "static-1", hostnames: ["static.example.com"], tlsMode: "static" }),
+                item({ id: "plain-1", hostnames: ["plain.example.com"], tlsMode: "none" }),
+                item({ id: "port-1", ingressMode: "port", hostnames: [], listenPort: 8080, tlsMode: "none" }),
+            ],
+        });
+        expect(config.apps.http.servers["https-443"].routes).toHaveLength(2);
+        for (const entry of config.apps.http.servers["https-443"].routes) {
+            expect(entry.handle).toHaveLength(2);
+            expect(entry.handle[0]).toEqual({
+                handler: "headers",
+                response: { set: { [GATEWAY_HSTS_HEADER]: [GATEWAY_HSTS_VALUE] } },
+            });
+            expect(entry.handle[1]).toMatchObject({ handler: "reverse_proxy" });
+        }
+        for (const serverName of ["http-80", "port-8080"]) {
+            for (const entry of config.apps.http.servers[serverName].routes) {
+                expect(entry.handle.some((handler) => handler.handler === "headers")).toBe(false);
+            }
+        }
+
+        const disabled = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            hstsEnabled: false,
+            routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme" })],
+        });
+        expect(disabled.apps.http.servers["https-443"].routes[0].handle).toHaveLength(1);
+        expect(disabled.apps.http.servers["https-443"].routes[0].handle[0]).toMatchObject({ handler: "reverse_proxy" });
+    });
+
+    it("emits trusted_proxies only when configured and validates entries", () => {
+        const without = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            routes: [
+                item({ hostnames: ["app.example.com"], tlsMode: "acme" }),
+                item({ id: "port-1", ingressMode: "port", hostnames: [], listenPort: 8080 }),
+            ],
+        });
+        for (const server of Object.values(without.apps.http.servers)) {
+            expect(server).not.toHaveProperty("trusted_proxies");
+        }
+
+        const config = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 443,
+            trustedProxies: ["10.0.0.0/8", "10.0.0.0/8", "192.168.1.5", "FD00::/8"],
+            routes: [
+                item({ hostnames: ["app.example.com"], tlsMode: "acme" }),
+                item({ id: "port-1", ingressMode: "port", hostnames: [], listenPort: 8080 }),
+            ],
+        });
+        expect(Object.keys(config.apps.http.servers)).toEqual(["http-80", "https-443", "port-8080"]);
+        for (const server of Object.values(config.apps.http.servers)) {
+            expect(server.trusted_proxies).toEqual({ source: "static", ranges: ["10.0.0.0/8", "192.168.1.5", "fd00::/8"] });
+        }
+        expect(() => renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [], trustedProxies: ["proxy.home"] })).toThrow(
+            /Invalid gateway trusted proxy/,
+        );
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                routes: [],
+                trustedProxies: Array.from({ length: 33 }, (_v, i) => "10.0.0." + (i + 1)),
+            }),
+        ).toThrow(/Too many gateway trusted proxies/);
+    });
+
     it("renders a custom ACME issuer and can disable route health checks", () => {
         const config = renderGatewayConfig({
             httpPort: 80,
@@ -342,7 +420,42 @@ describe("renderGatewayConfig", () => {
                 httpsPort: 8443,
                 routes: [item({ tlsMode: "acme" })],
             }),
-        ).toThrow(/ports 80 and 443/);
+        ).toThrow(/port 80 \(HTTP-01\) or port 443 with TLS-ALPN/);
+        expect(() =>
+            renderGatewayConfig({
+                httpPort: 8080,
+                httpsPort: 443,
+                routes: [item({ tlsMode: "acme" })],
+                acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: true },
+            }),
+        ).toThrow(/port 80 \(HTTP-01\) or port 443 with TLS-ALPN/);
+    });
+
+    it("advertises only the ACME challenges whose listener port is bound", () => {
+        const tlsAlpnOnly = renderGatewayConfig({
+            httpPort: 8080,
+            httpsPort: 443,
+            routes: [item({ tlsMode: "acme" })],
+            acme: { directory: "https://ca.internal/acme", trustedRootFile: null, disableTlsAlpn: false },
+        });
+        expect(tlsAlpnOnly.apps.tls?.automation?.policies[0].issuers).toEqual([
+            {
+                module: "acme",
+                ca: "https://ca.internal/acme",
+                challenges: { "http-01": { disabled: true } },
+            },
+        ]);
+        expect(tlsAlpnOnly.apps.http.servers["https-443"]).toBeDefined();
+
+        const httpOnly = renderGatewayConfig({
+            httpPort: 80,
+            httpsPort: 8443,
+            routes: [item({ tlsMode: "acme" })],
+        });
+        expect(httpOnly.apps.tls?.automation?.policies[0].issuers).toEqual([
+            { module: "acme", challenges: { "tls-alpn": { disabled: true } } },
+        ]);
+        expect(httpOnly.apps.http.servers["https-8443"]).toBeDefined();
     });
 
     it("is deterministic regardless of route input order", () => {
@@ -361,11 +474,20 @@ describe("renderGatewayConfig", () => {
             renderGatewayConfig({
                 httpPort: 80,
                 httpsPort: 443,
+                trustedProxies: ["10.0.0.0/8", "fd00::/8"],
                 routes: [
                     item({ hostnames: ["app.example.com"], tlsMode: "acme", algorithm: "round_robin" }),
                     item({ id: "plain", hostnames: ["plain.example.com"], tlsMode: "none" }),
                     item({ id: "port", ingressMode: "port", hostnames: [], listenPort: 8080, tlsMode: "external" }, []),
                 ],
+            }),
+        );
+        validateWithCaddy(
+            renderGatewayConfig({
+                httpPort: 80,
+                httpsPort: 443,
+                hstsEnabled: false,
+                routes: [item({ hostnames: ["app.example.com"], tlsMode: "acme" })],
             }),
         );
         validateWithCaddy(renderGatewayConfig({ httpPort: 80, httpsPort: 443, routes: [] }));

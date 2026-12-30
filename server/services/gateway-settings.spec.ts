@@ -29,6 +29,8 @@ describe("normalizeGatewaySettings", () => {
             acmeTrustedRootPem: null,
             acmeDisableTlsAlpn: false,
             dnsServers: [],
+            hstsEnabled: true,
+            trustedProxies: [],
             dataUdpPort: null,
             dataWsPort: null,
         });
@@ -79,6 +81,21 @@ describe("normalizeGatewaySettings", () => {
             defaultGatewaySettings(),
         );
     });
+
+    it("normalizes HSTS and trusted proxy settings", () => {
+        const normalized = normalizeGatewaySettings({
+            hstsEnabled: false,
+            trustedProxies: ["10.0.0.0/8", "bad", "10.0.0.0/8", "192.168.68.10", "fd00::1/64", 42],
+        });
+        expect(normalized.hstsEnabled).toBe(false);
+        expect(normalized.trustedProxies).toEqual(["10.0.0.0/8", "192.168.68.10", "fd00::1/64"]);
+        expect(normalizeGatewaySettings({ hstsEnabled: "no", trustedProxies: "x" })).toEqual(defaultGatewaySettings());
+        expect(
+            normalizeGatewaySettings({
+                trustedProxies: Array.from({ length: 40 }, (_v, i) => "10.0.0." + (i + 1)),
+            }).trustedProxies,
+        ).toHaveLength(32);
+    });
 });
 
 describe("parseGatewaySettingsPatch", () => {
@@ -93,6 +110,8 @@ describe("parseGatewaySettingsPatch", () => {
                 acmeTrustedRootPem: pem,
                 acmeDisableTlsAlpn: true,
                 dnsServers: ["192.168.68.127", "192.168.68.127"],
+                hstsEnabled: false,
+                trustedProxies: ["10.0.0.0/8", "10.0.0.0/8", "192.168.68.10"],
             }),
         ).toEqual({
             enabled: false,
@@ -101,6 +120,8 @@ describe("parseGatewaySettingsPatch", () => {
             acmeTrustedRootPem: pem,
             acmeDisableTlsAlpn: true,
             dnsServers: ["192.168.68.127"],
+            hstsEnabled: false,
+            trustedProxies: ["10.0.0.0/8", "192.168.68.10"],
         });
         expect(parseGatewaySettingsPatch({ acmeDirectory: null, acmeTrustedRootPem: "" })).toEqual({
             acmeDirectory: null,
@@ -123,6 +144,16 @@ describe("parseGatewaySettingsPatch", () => {
         expect(() => parseGatewaySettingsPatch({ dnsServers: ["not-an-ip"] })).toThrow(/valid IP addresses/);
         expect(() => parseGatewaySettingsPatch({ dnsServers: Array.from({ length: 9 }, (_v, i) => "10.0.0." + (i + 1)) })).toThrow(
             /at most 8 valid IP addresses/,
+        );
+        expect(() => parseGatewaySettingsPatch({ hstsEnabled: "yes" })).toThrow(/hstsEnabled must be a boolean/);
+        expect(() => parseGatewaySettingsPatch({ trustedProxies: "10.0.0.0/8" })).toThrow(
+            /trustedProxies must be an array of IP addresses or CIDRs/,
+        );
+        expect(() => parseGatewaySettingsPatch({ trustedProxies: ["proxy.home"] })).toThrow(/valid IP addresses or CIDRs/);
+        expect(() => parseGatewaySettingsPatch({ trustedProxies: ["10.0.0.0/33"] })).toThrow(/valid IP addresses or CIDRs/);
+        expect(() => parseGatewaySettingsPatch({ trustedProxies: [42] })).toThrow(/must be an array/);
+        expect(() => parseGatewaySettingsPatch({ trustedProxies: Array.from({ length: 33 }, (_v, i) => "10.0.0." + (i + 1)) })).toThrow(
+            /at most 32/,
         );
     });
 });

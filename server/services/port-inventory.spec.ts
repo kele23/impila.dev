@@ -7,6 +7,7 @@ import { RUNNING, UNKNOWN } from "../../common/util-common";
 import type { PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import { runCommand } from "./commands";
+import { collectHostListeners } from "./host-listeners";
 import {
     applyPortRemapToBindings,
     describeActiveConflicts,
@@ -20,12 +21,19 @@ import {
 } from "./port-inventory";
 
 vi.mock("./commands", () => ({ runCommand: vi.fn() }));
+vi.mock("./host-listeners", async (importOriginal) => {
+    const actual = await importOriginal<typeof import("./host-listeners")>();
+    return { ...actual, collectHostListeners: vi.fn() };
+});
 
 const runCommandMock = vi.mocked(runCommand);
+const collectHostListenersMock = vi.mocked(collectHostListeners);
 const tempDirs: string[] = [];
 
 beforeEach(() => {
     runCommandMock.mockReset();
+    collectHostListenersMock.mockReset();
+    collectHostListenersMock.mockResolvedValue({ listeners: [], failed: false });
 });
 
 afterEach(() => {
@@ -360,6 +368,47 @@ describe("getLocalPortInventory", () => {
         expect(snapshot.warnings.some((warning) => warning.stackName === "broken" && /No compose file found/.test(warning.message))).toBe(
             true,
         );
+    });
+
+    it("adds host-process listeners that no running stack owns", async () => {
+        const web = makeStack("web", "/virtual/stacks/web", RUNNING);
+        const harness = makeHarness({ stacks: [web] });
+        collectHostListenersMock.mockResolvedValue({
+            listeners: [
+                { protocol: "tcp", hostIp: null, port: 80 },
+                { protocol: "tcp", hostIp: null, port: 8080 },
+                { protocol: "udp", hostIp: null, port: 5353 },
+            ],
+            failed: false,
+        });
+        runCommandMock.mockImplementation(async (_file, args, options) => {
+            if (args[0] === "ps") {
+                return { stdout: "", stderr: "", code: 0, signal: null };
+            }
+            if (options?.cwd === web.path) {
+                return composeResult({ services: { app: { ports: [{ target: 80, published: "8080" }] } } });
+            }
+            return failedResult();
+        });
+
+        const snapshot = await getLocalPortInventory(harness.typed);
+        expect(snapshot.entries.map((entry) => [entry.stackName, entry.service, entry.protocol, entry.hostPort])).toEqual([
+            ["web", "app", "tcp", "8080"],
+            ["host", "listener", "tcp", "80"],
+            ["host", "listener", "udp", "5353"],
+        ]);
+        expect(snapshot.entries[1]).toMatchObject({ running: true, declared: false, observed: true, hostListener: true });
+        expect(snapshot.warnings).toEqual([]);
+    });
+
+    it("warns when host listener discovery fails but keeps the stack inventory", async () => {
+        const harness = makeHarness();
+        collectHostListenersMock.mockResolvedValue({ listeners: [], failed: true });
+        const snapshot = await getLocalPortInventory(harness.typed);
+        expect(snapshot.entries).toEqual([]);
+        expect(snapshot.warnings).toEqual([
+            { stackName: "", message: "Host listening port discovery failed; host services may be missing from this inventory." },
+        ]);
     });
 });
 

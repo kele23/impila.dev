@@ -347,6 +347,7 @@ function createHarness(
     const certStore = new CertStoreService({
         storeRepo: new CertStoreRepository(db),
         lockRepo: new CertLockRepository(db),
+        dataDir: root,
         nodeId: () => identity.getLocalInfo().nodeId,
     });
     const settingsFake = new FakeSettings();
@@ -491,7 +492,7 @@ describe("GatewayService", () => {
             [{ ...ROUTE_DEFAULTS, service: "nope" }, /not found in stack/],
             [{ ...ROUTE_DEFAULTS, stack: GATEWAY_STACK_NAME }, /managed gateway stack cannot be balanced/],
             [{ ...ROUTE_DEFAULTS, stack: "missing" }, /Stack not found/],
-            [{ ...ROUTE_DEFAULTS, tlsMode: "acme" }, /ports 80 and 443/],
+            [{ ...ROUTE_DEFAULTS, tlsMode: "acme" }, /port 80 \(HTTP-01\) or port 443 with TLS-ALPN/],
             [{ ...ROUTE_DEFAULTS, tlsMode: "static" }, /staticCertificate is required/],
             [{ ...ROUTE_DEFAULTS, ingressMode: "port", hostnames: [], tlsMode: "acme" }, /Port ingress supports only/],
             [{ ...ROUTE_DEFAULTS, healthPath: "health" }, /healthPath/],
@@ -519,6 +520,25 @@ describe("GatewayService", () => {
             h.service.saveRoute({ ...ROUTE_DEFAULTS, service: "api", targetPort: 4000, hostnames: ["taken.example.com"] }),
         ).rejects.toThrow(/already used by other\/proxy/);
         expect(h.repo.list()).toHaveLength(1);
+    });
+
+    it("avoids non-Docker host listeners when allocating gateway ports", async () => {
+        const entries = [80, 443].map((port) => ({
+            ...portEntry("host", port, "listener"),
+            declared: false,
+            observed: true,
+            hostListener: true,
+        }));
+        const h = createHarness({ inventory: snapshot({ entries }) });
+        h.state.discovery.set("web", webDiscovery());
+        const route = await h.service.saveRoute({ ...ROUTE_DEFAULTS, tlsMode: "none" });
+        expect(route.id).toBeTruthy();
+        const settings = await getGatewaySettings(h.settingsFake as unknown as SettingsService);
+        expect(settings.httpPort).toBe(8000);
+        expect(settings.httpsPort).toBe(8001);
+        expect(settings.portPool.slice(0, 2)).toEqual([8002, 8003]);
+        expect(settings.dataUdpPort).toBe(8010);
+        expect(settings.dataWsPort).toBe(8011);
     });
 
     it("skips host-occupied pool ports when allocating port routes automatically", async () => {
@@ -739,11 +759,15 @@ describe("GatewayService", () => {
             acmeTrustedRootPem: pem,
             acmeDisableTlsAlpn: true,
             dnsServers: ["192.168.68.127"],
+            hstsEnabled: false,
+            trustedProxies: ["10.0.0.0/8", "192.168.68.10"],
         });
         expect(saved).toMatchObject({
             acmeDirectory: "https://ca.home:9000/acme/acme/directory",
             acmeDisableTlsAlpn: true,
             dnsServers: ["192.168.68.127"],
+            hstsEnabled: false,
+            trustedProxies: ["10.0.0.0/8", "192.168.68.10"],
         });
         expect(h.runtime.stackPresent).toBe(false);
 
@@ -770,11 +794,19 @@ describe("GatewayService", () => {
             disable_storage_clean: true,
         });
         expect(config.apps.http.servers["https-443"].automatic_https).toBeUndefined();
+        expect(config.apps.http.servers["https-443"].trusted_proxies).toEqual({
+            source: "static",
+            ranges: ["10.0.0.0/8", "192.168.68.10"],
+        });
+        expect(config.apps.http.servers["https-443"].routes[0].handle).toHaveLength(1);
+        expect(config.apps.http.servers["https-443"].routes[0].handle[0]).toMatchObject({ handler: "reverse_proxy" });
         expect(h.runtime.compose).toContain("dns:");
         expect(h.runtime.compose).toContain("192.168.68.127");
 
         await expect(h.service.saveSettings({ acmeDirectory: null })).rejects.toThrow(/requires acmeDirectory/);
         await expect(h.service.saveSettings({ dnsServers: ["not-an-ip"] })).rejects.toThrow(/valid IP addresses/);
+        await expect(h.service.saveSettings({ trustedProxies: ["proxy.home"] })).rejects.toThrow(/valid IP addresses or CIDRs/);
+        await expect(h.service.saveSettings({ hstsEnabled: "yes" })).rejects.toThrow(/hstsEnabled must be a boolean/);
         await expect(h.service.saveSettings({ unknown: true })).rejects.toThrow(/Unknown gateway setting/);
 
         h.runtime.validation = { ok: false, output: "rejected by caddy" };
@@ -784,6 +816,25 @@ describe("GatewayService", () => {
         const persisted = await getGatewaySettings(h.settingsFake as unknown as SettingsService);
         expect(persisted.acmeDirectory).toBe("https://ca.home:9000/acme/acme/directory");
         expect(persisted.dnsServers).toEqual(["192.168.68.127"]);
+    });
+
+    it("emits HSTS on HTTPS routes by default and omits trusted proxies when empty", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        await h.service.saveRoute({ ...ROUTE_DEFAULTS, tlsMode: "acme" });
+        let config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["https-443"].routes[0].handle[0]).toEqual({
+            handler: "headers",
+            response: { set: { "Strict-Transport-Security": ["max-age=31536000"] } },
+        });
+        expect(config.apps.http.servers["https-443"].routes[0].handle[1]).toMatchObject({ handler: "reverse_proxy" });
+        expect(config.apps.http.servers["https-443"].trusted_proxies).toBeUndefined();
+
+        await h.service.saveSettings({ hstsEnabled: false, trustedProxies: ["10.0.0.0/8"] });
+        config = JSON.parse(h.runtime.config ?? "{}");
+        expect(config.apps.http.servers["https-443"].routes[0].handle).toHaveLength(1);
+        expect(config.apps.http.servers["https-443"].routes[0].handle[0]).toMatchObject({ handler: "reverse_proxy" });
+        expect(config.apps.http.servers["https-443"].trusted_proxies).toEqual({ source: "static", ranges: ["10.0.0.0/8"] });
     });
 
     it("stops and restarts the gateway when the enabled setting changes", async () => {

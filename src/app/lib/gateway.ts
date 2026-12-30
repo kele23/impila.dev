@@ -78,6 +78,8 @@ export interface GatewaySettingsPatch {
     acmeTrustedRootPem?: string | null;
     acmeDisableTlsAlpn?: boolean;
     dnsServers?: string[];
+    hstsEnabled?: boolean;
+    trustedProxies?: string[];
 }
 
 /** Partial update payload accepted by saveGatewayRoute for an existing route. */

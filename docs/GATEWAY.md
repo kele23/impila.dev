@@ -113,7 +113,7 @@ endpoint (`/mcp` on the Impila port):
   manage access for stack routes; admin for endpoint routes; needs `write` scope).
 - `gateway_delete_route` (`id`, optional `stack`): delete a route (stack manage
   access with `stack`; admin for endpoint routes).
-- `gateway_save_settings`: update enabled/image/ACME/DNS settings (needs `admin`
+- `gateway_save_settings`: update enabled/image/ACME/DNS/HSTS/trusted-proxy settings (needs `admin`
   scope and admin role).
 
 All gateway tools accept the optional `node` argument to target a paired node when
@@ -192,17 +192,23 @@ TLS is configured per route:
 - `external`: TLS is terminated by an existing proxy/load balancer that forwards
   plain HTTP to Impila; use this when 80/443 are already owned by that proxy.
 - `acme` (default for hostname routes): Caddy obtains and renews certificates through
-  ACME (HTTP-01 by default; TLS-ALPN-01 unless disabled) using Caddy's automatic
-  HTTPS on the HTTPS listener. This requires the gateway to listen on host ports 80
-  and 443. With the custom Impila gateway image, the ACME certificate store is the
-  replicated shared store below, so certmagic's distributed solver issues one
-  certificate per hostname set for the whole mesh: any entry node can issue and any
-  entry node answers HTTP-01/TLS-ALPN challenges from the shared store. By default
-  Caddy uses the public ACME directory; set `acmeDirectory` and
+  ACME using Caddy's automatic HTTPS on the HTTPS listener. HTTP-01 needs the gateway
+  to listen on host port 80; TLS-ALPN-01 needs host port 443 and TLS-ALPN enabled
+  (`acmeDisableTlsAlpn: true` turns it off for HTTP-01-only CAs). Impila emits only
+  the challenge types whose listener port is bound, so a gateway listening on 8080
+  and 443 can still issue with TLS-ALPN-01, and one listening on 80 and 8443 can
+  still issue with HTTP-01; at least one of those two combinations is required for
+  an ACME route. With the custom Impila gateway image, the ACME certificate store is
+  the replicated shared store below, so certmagic's distributed solver issues one
+  certificate per hostname set for the whole mesh: any entry node that the hostname
+  resolves to and that is reachable on the active challenge port can issue, and
+  every entry node serves the certificate from the shared store. By default Caddy
+  uses the public ACME directory; set `acmeDirectory` and
   `acmeTrustedRootPem` (and optionally disable TLS-ALPN) to use a private CA such as
   step-ca. The trusted root PEM is written to `caddy/acme-root.pem` in the gateway
   stack and mounted read-only into the container. Each hostname must resolve to the
-  entry nodes and ports 80/443 must reach the gateway containers.
+  entry nodes and the challenge port (80 for HTTP-01, 443 for TLS-ALPN-01) must
+  reach the gateway containers.
 - `static` (hostname routes only): bring your own certificate. Pass
   `staticCertificate: { certificatePem, privateKeyPem }` when saving the route (WS,
   MCP `gateway_save_route` or `saveGatewayRoute`). Impila validates that both PEMs
@@ -218,6 +224,14 @@ TLS is configured per route:
   stored certificate and prunes the rendered files. Static is rejected for port-mode
   routes. Updating an existing static route without a new `staticCertificate` keeps
   the stored certificate and revalidates it against the current hostnames.
+- **HSTS.** With `hstsEnabled: true` (the default) every HTTPS hostname route (`acme`
+  or `static`) sends `Strict-Transport-Security: max-age=31536000` before proxying.
+  `includeSubDomains` and `preload` are deliberately not sent: they would require
+  every subdomain to stay HTTPS and are hard to undo. Plain HTTP hostname routes
+  (`none`/`external`), the ACME HTTP-to-HTTPS redirect and dedicated port routes
+  never send HSTS. Browsers cache the policy for `max-age`, so disabling
+  `hstsEnabled` stops new responses from adding the header but does not clear an
+  entry already cached by a browser until it expires.
 - Port-mode routes accept only `none` and `external`. Existing stored rows keep
   their stored TLS mode; only new/updated routes without an explicit `tlsMode` use
   the defaults above (hostname to `acme`, port to `none`).
@@ -293,16 +307,41 @@ TLS is configured per route:
   local node plus online store members; `shared` is true when more than one node
   holds a copy. Overview `warnings` add `certificate-expiring` (expires within 7
   days) and `certificate-expired`.
-- **Security and limitations.** Store values, including leaf private keys and ACME
-  account keys, live unencrypted in Impila's SQLite database under the data
-  directory and replicate over the existing encrypted peer tunnel. Leaf private keys
-  necessarily exist on every member gateway; revoking a peer does not retract keys
-  already replicated; reissue affected certificates after a security incident.
-  `rw_test_*` keys stay forbidden. DNS-01 provider modules are not included (HTTP-01
-  / TLS-ALPN or static certificates only), DNS records are not managed by Impila,
-  and HSTS / trusted-proxy configuration is not emitted yet. The bearer token is
-  only as protected as the read-only `caddy.json` mount and the data directory
-  permissions.
+- **Encryption at rest.** `cert_store.value` is encrypted with AES-256-GCM (12-byte
+  random nonce per write, 16-byte auth tag; versioned binary envelope `IMPILACS` +
+  version `1` + nonce + ciphertext + tag, AAD bound to the record key). The 32-byte
+  key lives outside SQLite at `<dataDir>/gateway-certstore.key`, mode `0600`,
+  created atomically on first use (owner-only; never logged). Values are decrypted
+  on read and for the overview inventory; peers and the internal gateway API keep
+  exchanging plaintext values inside the existing encrypted peer tunnel / bearer
+  API, and each node encrypts locally with its own key before persisting. Tombstones
+  remain empty/unencrypted; versions, writers, locks, ACLs and pruning semantics are
+  unchanged. Legacy plaintext rows are re-encrypted on startup and lazily on first
+  read with their version/writer/updated_at preserved. Corrupt or undecryptable
+  rows are skipped with a value-free warning so reads and the overview do not crash.
+  If the key file is missing while encrypted rows exist, Impila does **not** generate
+  a replacement: non-gateway startup continues, certificate-store operations fail
+  closed with a clear error (internal API `503 store_unavailable`), and the key file
+  must be restored from backup. If no encrypted rows exist, the key is created on
+  first use.
+- **Backups and recovery.** Any backup of the Impila data directory (or SQLite
+  database) must include `<dataDir>/gateway-certstore.key` alongside `dockge.db`; a
+  database backup without the key cannot decrypt `cert_store` values. Protect the
+  key file as a secret and restore it at the same path. Losing the key means losing
+  the stored ACME/static keys, so re-provision or reissue affected certificates.
+- **Security and limitations.** Leaf private keys necessarily exist on every member
+  gateway; revoking a peer does not retract keys already replicated; reissue affected
+  certificates after a security incident. The key file sits on the same host and
+  filesystem as the SQLite database: host root or anyone who can read the data
+  directory can read both the database and the key, so `0600` only isolates other
+  OS users and at-rest protection ends once the host/key is compromised. Gateway
+  containers still receive leaf private keys (rendered into `caddy.json` / static
+  cert mounts) as before. The bearer token is only as protected as the read-only
+  `caddy.json` mount and the data directory permissions. `rw_test_*` keys stay
+  forbidden. DNS-01 provider modules are not included (HTTP-01 / TLS-ALPN or static
+  certificates only), and DNS records are not managed by Impila. HSTS is emitted by
+  default on HTTPS hostname routes and `trusted_proxies` is emitted only when
+  `trustedProxies` is non-empty (see Gateway settings and TLS).
 
 ## Limits in v1
 
@@ -323,7 +362,11 @@ TLS is configured per route:
 - Gateway route hostnames are not yet included in the Ops ingress inventory (the
   gateway stack's published ports are part of the regular port inventory).
 - Route hostnames/ports are checked against Traefik/Caddy labels and the local port
-  inventory, not against arbitrary processes outside Impila's inventory.
+  inventory. The inventory includes listening sockets of host processes that no
+  managed stack owns (scanned through a short-lived `--network host` container with
+  the running Impila image, with a local `/proc/net` fallback): they appear under
+  **Host listeners** in Ops → Ports with a `host` badge and are avoided by the
+  gateway port allocator and conflict checks.
 
 ## Gateway settings
 
@@ -341,7 +384,9 @@ The managed gateway uses the `gateway` setting (type `gateway`):
     "acmeDirectory": null,
     "acmeTrustedRootPem": null,
     "acmeDisableTlsAlpn": false,
-    "dnsServers": []
+    "dnsServers": [],
+    "hstsEnabled": true,
+    "trustedProxies": []
 }
 ```
 
@@ -356,6 +401,18 @@ left untouched; new saves are rejected. Settings are edited from the Gateway pag
 the ACME directory or an upstream uses a name resolved by a local DNS server). The
 ACME trusted root PEM is public certificate material; the ACME account private key
 stays in the gateway's data directory.
+
+`hstsEnabled` (default `true`) controls the `Strict-Transport-Security` header on
+HTTPS hostname routes described in the TLS section. `trustedProxies` accepts up to
+32 IPv4/IPv6 addresses or CIDR ranges, validated and deduplicated; invalid entries
+are rejected by the settings API. When non-empty it is emitted as Caddy's
+server-level `trusted_proxies` (`http.ip_sources.static`) on every HTTP server, so
+Caddy trusts forwarded headers only from those ranges; when empty the option is
+omitted and Caddy ignores client-supplied `X-Forwarded-*` headers, using the direct
+connection address. Only list proxies that really sit in front of the gateway:
+trusting a range lets clients in it spoof `X-Forwarded-For`, `X-Forwarded-Proto` and
+`X-Forwarded-Host` as seen by upstream applications. `client_ip_headers` is left at
+Caddy's default (`X-Forwarded-For`).
 
 ## Troubleshooting
 

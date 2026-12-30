@@ -7,12 +7,16 @@ import {
     GATEWAY_DATA_DEFAULT_LIMITS,
     GATEWAY_HEALTH_FAILS,
     GATEWAY_HEALTH_PASSES,
+    GATEWAY_HSTS_HEADER,
+    GATEWAY_HSTS_VALUE,
     GATEWAY_INTERNAL_PORT_BASE,
+    GATEWAY_MAX_TRUSTED_PROXIES,
     GATEWAY_PASSIVE_FAIL_DURATION_MS,
     GATEWAY_PASSIVE_MAX_FAILS,
     GATEWAY_PASSIVE_UNHEALTHY_STATUS,
     isSafeGatewayStaticRouteId,
     normalizeGatewayHostname,
+    normalizeGatewayTrustedProxy,
     type GatewayCredential,
     type GatewayPeerDescriptor,
     type GatewayRoute,
@@ -67,6 +71,10 @@ export interface GatewayConfigInput {
     impila?: GatewayConfigImpila;
     /** Present when the shared Impila certificate store backs this gateway. */
     storage?: GatewayConfigStorage;
+    /** Emit Strict-Transport-Security on HTTPS hostname routes (default true). */
+    hstsEnabled?: boolean;
+    /** IP addresses or CIDRs trusted for forwarded headers; empty omits Caddy's option. */
+    trustedProxies?: string[];
 }
 
 /** Shared certificate store connection written to caddy.json (never sent to browsers). */
@@ -121,7 +129,14 @@ export interface CaddyServer {
     listen: string[];
     automatic_https?: { disable: boolean };
     tls_connection_policies?: Record<string, never>[];
+    trusted_proxies?: CaddyTrustedProxies;
     routes: CaddyRoute[];
+}
+
+/** Caddy's static IP range source for server-level trusted_proxies. */
+export interface CaddyTrustedProxies {
+    source: "static";
+    ranges: string[];
 }
 
 export interface CaddyRoute {
@@ -130,7 +145,7 @@ export interface CaddyRoute {
     terminal?: boolean;
 }
 
-export type CaddyHandler = CaddyReverseProxyHandler | CaddyStaticResponseHandler;
+export type CaddyHandler = CaddyReverseProxyHandler | CaddyStaticResponseHandler | CaddyHeadersHandler;
 
 export type CaddySelectionPolicy = { policy: "least_conn" | "round_robin" } | { policy: "weighted_round_robin"; weights: number[] };
 
@@ -168,6 +183,11 @@ export interface CaddyStaticResponseHandler {
     handler: "static_response";
     status_code: number;
     headers?: { Location: string[] };
+}
+
+export interface CaddyHeadersHandler {
+    handler: "headers";
+    response: { set: Record<string, string[]> };
 }
 
 export interface CaddyImpilaPeer {
@@ -212,7 +232,7 @@ export interface CaddyAcmeIssuer {
     module: "acme";
     ca?: string;
     trusted_roots_pem_files?: string[];
-    challenges?: { "tls-alpn"?: { disabled?: boolean } };
+    challenges?: Partial<Record<"http-01" | "tls-alpn" | "dns-01", { disabled?: boolean }>>;
 }
 
 export const GATEWAY_ADMIN_LISTEN = "localhost:2019";
@@ -320,10 +340,17 @@ function routeHandler(item: GatewayConfigRoute, route: GatewayRoute): CaddyHandl
     return item.entry ? entryReverseProxyHandler(route, item.entry) : reverseProxyHandler(route, item.upstreams);
 }
 
-function hostRoute(hostnames: string[], handler: CaddyHandler): CaddyRoute {
+function hstsHandler(): CaddyHeadersHandler {
+    return {
+        handler: "headers",
+        response: { set: { [GATEWAY_HSTS_HEADER]: [GATEWAY_HSTS_VALUE] } },
+    };
+}
+
+function hostRoute(hostnames: string[], handler: CaddyHandler, leadingHandlers: CaddyHandler[] = []): CaddyRoute {
     return {
         match: [{ host: hostnames }],
-        handle: [handler],
+        handle: [...leadingHandlers, handler],
         terminal: true,
     };
 }
@@ -336,16 +363,20 @@ function redirectRoute(hostnames: string[]): CaddyRoute {
     });
 }
 
-function acmeIssuer(acme: GatewayConfigAcme | undefined): CaddyAcmeIssuer {
-    if (!acme?.directory) {
-        return { module: "acme" };
-    }
-    const issuer: CaddyAcmeIssuer = { module: "acme", ca: acme.directory };
-    if (acme.trustedRootFile) {
+function acmeIssuer(acme: GatewayConfigAcme | undefined, challenges: { disableHttp01: boolean; disableTlsAlpn: boolean }): CaddyAcmeIssuer {
+    const issuer: CaddyAcmeIssuer = acme?.directory ? { module: "acme", ca: acme.directory } : { module: "acme" };
+    if (acme?.trustedRootFile) {
         issuer.trusted_roots_pem_files = [acme.trustedRootFile];
     }
-    if (acme.disableTlsAlpn) {
-        issuer.challenges = { "tls-alpn": { disabled: true } };
+    const disabled: Partial<Record<"http-01" | "tls-alpn", { disabled?: boolean }>> = {};
+    if (challenges.disableHttp01) {
+        disabled["http-01"] = { disabled: true };
+    }
+    if (challenges.disableTlsAlpn) {
+        disabled["tls-alpn"] = { disabled: true };
+    }
+    if (Object.keys(disabled).length > 0) {
+        issuer.challenges = disabled;
     }
     return issuer;
 }
@@ -438,6 +469,29 @@ function buildImpilaApp(impila: GatewayConfigImpila, entries: { item: GatewayCon
     };
 }
 
+function resolveTrustedProxies(values: string[] | undefined): string[] {
+    if (!values || values.length === 0) {
+        return [];
+    }
+    if (!Array.isArray(values)) {
+        throw new Error("Gateway trusted proxies must be an array");
+    }
+    const proxies: string[] = [];
+    for (const value of values) {
+        const normalized = normalizeGatewayTrustedProxy(value);
+        if (!normalized) {
+            throw new Error(`Invalid gateway trusted proxy: ${String(value)}`);
+        }
+        if (!proxies.includes(normalized)) {
+            proxies.push(normalized);
+        }
+    }
+    if (proxies.length > GATEWAY_MAX_TRUSTED_PROXIES) {
+        throw new Error(`Too many gateway trusted proxies (at most ${GATEWAY_MAX_TRUSTED_PROXIES})`);
+    }
+    return proxies;
+}
+
 /**
  * Render the complete Caddy JSON config for the managed gateway. Pure and deterministic.
  * Routes with ``enabled === false`` are ignored. Throws on ingress collisions/invalid routes
@@ -446,6 +500,10 @@ function buildImpilaApp(impila: GatewayConfigImpila, entries: { item: GatewayCon
 export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig {
     const { httpPort, httpsPort } = input;
     const enabled = input.routes.filter(({ route }) => route.enabled);
+    const hstsEnabled = input.hstsEnabled ?? true;
+    const trustedProxies = resolveTrustedProxies(input.trustedProxies);
+    const trustedProxiesConfig: Pick<CaddyServer, "trusted_proxies"> =
+        trustedProxies.length > 0 ? { trusted_proxies: { source: "static", ranges: trustedProxies } } : {};
 
     const seenHostnames = new Set<string>();
     const seenPorts = new Set<string>();
@@ -516,10 +574,6 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         throw new Error(`Unknown gateway ingress mode: ${String(route.ingressMode)}`);
     }
 
-    if (acmeRoutes.length > 0 && (httpPort !== 80 || httpsPort !== 443)) {
-        throw new Error("Managed ACME requires the gateway to listen on ports 80 and 443");
-    }
-
     const entryRoutes = enabled
         .filter((item) => item.entry !== undefined)
         .map((item) => ({ item, route: item.route }))
@@ -548,6 +602,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         servers[`http-${httpPort}`] = {
             listen: [`:${httpPort}`],
             automatic_https: { disable: true },
+            ...trustedProxiesConfig,
             routes: httpRoutes,
         };
     }
@@ -555,9 +610,12 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
     if (acmeRoutes.length > 0 || staticRoutes.length > 0) {
         const httpsRoutes = [...acmeRoutes, ...staticRoutes]
             .sort((a, b) => a.route.hostnames[0].localeCompare(b.route.hostnames[0]))
-            .map((item) => hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route)));
+            .map((item) =>
+                hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route), hstsEnabled ? [hstsHandler()] : []),
+            );
         servers[`https-${httpsPort}`] = {
             listen: [`:${httpsPort}`],
+            ...trustedProxiesConfig,
             routes: httpsRoutes,
         };
     }
@@ -566,6 +624,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         servers[`port-${listenPort}`] = {
             listen: [`:${listenPort}`],
             automatic_https: { disable: true },
+            ...trustedProxiesConfig,
             routes: [
                 {
                     handle: [routeHandler(item, route)],
@@ -579,6 +638,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         servers[`internal-${route.id}`] = {
             listen: [`127.0.0.1:${port}`],
             automatic_https: { disable: true },
+            ...trustedProxiesConfig,
             routes: [
                 {
                     handle: [reverseProxyHandler(route, item.upstreams)],
@@ -597,9 +657,26 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
 
     const tlsConfig: CaddyTlsConfig = {};
     if (acmeRoutes.length > 0) {
+        // HTTP-01 validation always reaches port 80; TLS-ALPN-01 reaches port 443.
+        // Each challenge can only be advertised when the matching listener is bound.
+        const httpChallenge = httpPort === 80;
+        const tlsAlpnChallenge = httpsPort === 443 && input.acme?.disableTlsAlpn !== true;
+        if (!httpChallenge && !tlsAlpnChallenge) {
+            throw new Error("Managed ACME requires the gateway to listen on port 80 (HTTP-01) or port 443 with TLS-ALPN enabled");
+        }
         const subjects = sortHostnames(acmeRoutes.flatMap((item) => item.route.hostnames));
         tlsConfig.automation = {
-            policies: [{ subjects, issuers: [acmeIssuer(input.acme)] }],
+            policies: [
+                {
+                    subjects,
+                    issuers: [
+                        acmeIssuer(input.acme, {
+                            disableHttp01: !httpChallenge,
+                            disableTlsAlpn: !tlsAlpnChallenge,
+                        }),
+                    ],
+                },
+            ],
         };
     }
     if (staticRoutes.length > 0) {

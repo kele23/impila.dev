@@ -678,6 +678,25 @@
                                     data-cy="gateway-settings-dns"
                                 ></textarea>
                             </BaseField>
+                            <BaseField
+                                id="gateway-settings-trusted-proxies"
+                                class="gw-field-wide"
+                                :label="t('gateway.settings.fields.trustedProxies')"
+                                :hint="t('gateway.settings.fields.trustedProxiesHint')"
+                                :error="settingsErrorFor('trustedProxies')"
+                            >
+                                <textarea
+                                    id="gateway-settings-trusted-proxies"
+                                    v-model="settingsForm.trustedProxiesInput"
+                                    class="field-input gw-textarea"
+                                    rows="3"
+                                    spellcheck="false"
+                                    placeholder="10.0.0.0/8, 192.168.1.10"
+                                    :disabled="savingSettings || offline"
+                                    :aria-invalid="settingsErrorFor('trustedProxies') ? 'true' : undefined"
+                                    data-cy="gateway-settings-trusted-proxies"
+                                ></textarea>
+                            </BaseField>
                             <label class="gw-check gw-field-wide">
                                 <input
                                     v-model="settingsForm.acmeDisableTlsAlpn"
@@ -688,6 +707,18 @@
                                 <span class="gw-check-body">
                                     <span class="gw-check-label">{{ t("gateway.settings.fields.acmeDisableTlsAlpn") }}</span>
                                     <span class="gw-check-hint">{{ t("gateway.settings.fields.acmeDisableTlsAlpnHint") }}</span>
+                                </span>
+                            </label>
+                            <label class="gw-check gw-field-wide">
+                                <input
+                                    v-model="settingsForm.hstsEnabled"
+                                    type="checkbox"
+                                    :disabled="savingSettings || offline"
+                                    data-cy="gateway-settings-hsts-enabled"
+                                />
+                                <span class="gw-check-body">
+                                    <span class="gw-check-label">{{ t("gateway.settings.fields.hstsEnabled") }}</span>
+                                    <span class="gw-check-hint">{{ t("gateway.settings.fields.hstsEnabledHint") }}</span>
                                 </span>
                             </label>
                             <label class="gw-check gw-field-wide">
@@ -743,6 +774,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { GATEWAY_MAX_TRUSTED_PROXIES } from "../../../common/gateway";
 import type {
     GatewayAlgorithm,
     GatewayOverview,
@@ -778,6 +810,7 @@ import {
     mapGatewayDataPlaneStatus,
     mapGatewayWarnings,
     parseGatewayDnsServersInput,
+    parseGatewayTrustedProxiesInput,
 } from "../lib/gateway-admin";
 import type { GatewaySettingsFormState, GatewaySharedRouteReason } from "../lib/gateway-admin";
 import { translateMessage, useI18n } from "../lib/i18n";
@@ -1140,6 +1173,12 @@ const settingsErrors = computed<Record<string, string>>(() => {
     const dns = parseGatewayDnsServersInput(settingsForm.dnsServersInput);
     if (dns.invalid.length > 0) {
         out.dnsServers = t("gateway.settings.errors.dnsServers", { server: dns.invalid[0] });
+    }
+    const trustedProxies = parseGatewayTrustedProxiesInput(settingsForm.trustedProxiesInput);
+    if (trustedProxies.invalid.length > 0) {
+        out.trustedProxies = t("gateway.settings.errors.trustedProxies", { proxy: trustedProxies.invalid[0] });
+    } else if (trustedProxies.proxies.length > GATEWAY_MAX_TRUSTED_PROXIES) {
+        out.trustedProxies = t("gateway.settings.errors.trustedProxiesLimit", { count: GATEWAY_MAX_TRUSTED_PROXIES });
     }
     return out;
 });

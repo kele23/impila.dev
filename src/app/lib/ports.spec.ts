@@ -985,5 +985,26 @@ describe("inventory normalization and grouping", () => {
         expect(groups[0].services[1].entries.map((item) => item.hostPort)).toEqual(["8080", "8082"]);
         expect(groups[1].running).toBe(false);
         expect(groupInventoryByStack([])).toEqual([]);
+
+        const host = normalizePortInventoryEntry({
+            stackName: "host",
+            service: "listener",
+            protocol: "tcp",
+            hostPort: "80",
+            running: true,
+            declared: false,
+            observed: true,
+            hostListener: true,
+        });
+        expect(host).toMatchObject({ hostListener: true });
+        const hostGroups = groupInventoryByStack([host as PortInventoryEntry]);
+        expect(hostGroups).toEqual([
+            {
+                stackName: "host",
+                running: true,
+                hostListener: true,
+                services: [{ service: "listener", entries: [host] }],
+            },
+        ]);
     });
 });
