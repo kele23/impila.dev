@@ -5,6 +5,9 @@ on:
     branches: [main]
     tags:
       - "v*"
+      # Release script tags bare versions (for example 1.6.0); both forms must
+      # publish the version tag pinned by Impila's default gateway image.
+      - "[0-9]*"
   pull_request:
     branches: [main]
     paths:

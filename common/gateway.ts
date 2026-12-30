@@ -3,6 +3,10 @@
  * Keep this module free of runtime imports: it is used by server services and the web app.
  */
 
+// Injected by Vite at build time from the Impila release tag (empty for
+// local/unreleased builds). Declared locally so direct test imports stay safe.
+declare const IMPILA_RELEASE_VERSION: string | undefined;
+
 export const GATEWAY_STACK_NAME = "impila-gateway";
 export const GATEWAY_COMPOSE_SERVICE = "gateway";
 export const GATEWAY_MARKER_FILE = ".impila-managed.json";
@@ -17,9 +21,41 @@ export const GATEWAY_CONFIG_FILE = "caddy.json";
 export const GATEWAY_ACME_ROOT_FILE = "acme-root.pem";
 export const GATEWAY_ACME_ROOT_PATH = "/etc/caddy/acme-root.pem";
 export const GATEWAY_CUSTOM_IMAGE_REPO = "ghcr.io/kele23/impila-gateway";
-export const GATEWAY_DEFAULT_IMAGE = GATEWAY_CUSTOM_IMAGE_REPO + ":latest";
+export const GATEWAY_LEGACY_DEFAULT_IMAGE = GATEWAY_CUSTOM_IMAGE_REPO + ":latest";
+/** Release version baked into the Impila build from the git tag, or "". */
+export function impilaReleaseVersion(): string {
+    const baked = typeof IMPILA_RELEASE_VERSION === "string" ? IMPILA_RELEASE_VERSION.trim() : "";
+    if (baked) {
+        return baked.replace(/^v/, "");
+    }
+    if (typeof process !== "undefined" && process.env && typeof process.env.IMPILA_RELEASE_VERSION === "string") {
+        return process.env.IMPILA_RELEASE_VERSION.trim().replace(/^v/, "");
+    }
+    return "";
+}
+/**
+ * Default gateway image tag for an Impila release build. Release builds bake the
+ * version from the git tag at image build time and pin the matching Caddy module
+ * image; local/unreleased and nightly builds have no matching published tag and
+ * keep following latest.
+ */
+export function defaultGatewayImage(version: string = impilaReleaseVersion()): string {
+    const normalized = String(version ?? "")
+        .trim()
+        .replace(/^v/, "");
+    if (/^\d+\.\d+\.\d+$/.test(normalized)) {
+        return `${GATEWAY_CUSTOM_IMAGE_REPO}:${normalized}`;
+    }
+    return GATEWAY_LEGACY_DEFAULT_IMAGE;
+}
+export const GATEWAY_DEFAULT_IMAGE = defaultGatewayImage();
 /** Upstream Caddy image kept for local-only deployments without shared routes. */
 export const GATEWAY_UPSTREAM_IMAGE = "caddy:2.11.9-alpine";
+
+/** Config schema version of the apps.impila Caddy app emitted by Impila. */
+export const GATEWAY_CONFIG_SCHEMA_VERSION = 1;
+/** Minimum gateway module version expected by the status handshake. */
+export const GATEWAY_MODULE_MIN_VERSION = "0.1.0";
 
 /** Base port used for the internal loopback listener of entry routes. */
 export const GATEWAY_INTERNAL_PORT_BASE = 21000;
@@ -150,6 +186,57 @@ export function isImpilaGatewayImage(value: unknown): boolean {
         return /^[a-z0-9_][a-z0-9_.-]{0,127}$/.test(tag);
     }
     return false;
+}
+
+function parseGatewayModuleVersion(value: string): [number, number, number] | null {
+    const match = /^v?(\d+)\.(\d+)\.(\d+)/.exec(value.trim());
+    if (!match) {
+        return null;
+    }
+    return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * Check the gateway module status handshake against this Impila release.
+ * Returns an actionable error message on mismatch, or null when compatible.
+ * Older gateway images without schema_version are treated as schema 1, and
+ * non-semver module versions are treated as legacy and only schema-checked.
+ */
+export function gatewayCompatibilityError(
+    status: { schemaVersion?: number | null; schemaVersionError?: string | null; version?: string | null },
+    options: { image?: string; expectedSchemaVersion?: number; minModuleVersion?: string } = {},
+): string | null {
+    const expectedSchema = options.expectedSchemaVersion ?? GATEWAY_CONFIG_SCHEMA_VERSION;
+    const minModuleVersion = options.minModuleVersion ?? GATEWAY_MODULE_MIN_VERSION;
+    const image = options.image ?? GATEWAY_DEFAULT_IMAGE;
+    if (typeof status.schemaVersionError === "string" && status.schemaVersionError) {
+        return (
+            `Gateway module config schema version ${status.schemaVersionError} is not compatible with this Impila release ` +
+            `(requires schema version ${expectedSchema}). Set the gateway image to ${image} in Gateway settings, ` +
+            "or upgrade Impila to a release that supports this gateway module. See docs/GATEWAY.md."
+        );
+    }
+    if (status.schemaVersion !== undefined && status.schemaVersion !== null && status.schemaVersion !== expectedSchema) {
+        return (
+            `Gateway module config schema version ${status.schemaVersion} is not compatible with this Impila release ` +
+            `(requires schema version ${expectedSchema}). Set the gateway image to ${image} in Gateway settings, ` +
+            "or upgrade Impila to a release that supports this gateway module. See docs/GATEWAY.md."
+        );
+    }
+    const version = typeof status.version === "string" ? status.version.trim() : "";
+    const parsed = version ? parseGatewayModuleVersion(version) : null;
+    const minimum = parseGatewayModuleVersion(minModuleVersion);
+    if (parsed && minimum) {
+        const older =
+            parsed[0] !== minimum[0] ? parsed[0] < minimum[0] : parsed[1] !== minimum[1] ? parsed[1] < minimum[1] : parsed[2] < minimum[2];
+        if (older) {
+            return (
+                `Gateway module version ${version} is older than the minimum supported version ${minModuleVersion}. ` +
+                `Set the gateway image to ${image} in Gateway settings, or upgrade Impila. See docs/GATEWAY.md.`
+            );
+        }
+    }
+    return null;
 }
 
 export const GATEWAY_MAX_UPSTREAMS = 32;
@@ -300,9 +387,13 @@ export interface GatewayOverview {
     certificates: GatewayCertificate[];
 }
 
+export type GatewayImageMode = "default" | "custom";
+
 export interface GatewaySettings {
     enabled: boolean;
     image: string;
+    /** "default" follows the release image pin; "custom" preserves an explicit image override. */
+    imageMode?: GatewayImageMode;
     /** null means auto-allocate when the gateway stack is first created. */
     httpPort: number | null;
     httpsPort: number | null;
@@ -353,6 +444,10 @@ export interface GatewayPeerConnection {
 }
 
 export interface GatewayDataPlaneStatus {
+    /** apps.impila config schema reported by the gateway; absent on legacy payloads. */
+    schemaVersion?: number;
+    /** Raw malformed schema value reported by the gateway, surfaced by the compatibility check. */
+    schemaVersionError?: string;
     nodeId: string;
     version: string;
     ready: boolean;
@@ -466,6 +561,7 @@ export function defaultGatewaySettings(): GatewaySettings {
     return {
         enabled: true,
         image: GATEWAY_DEFAULT_IMAGE,
+        imageMode: "default",
         httpPort: null,
         httpsPort: null,
         portPool: [],

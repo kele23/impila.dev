@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
     GATEWAY_ACME_ROOT_FILE,
     GATEWAY_COMPOSE_SERVICE,
+    GATEWAY_DEFAULT_IMAGE,
     GATEWAY_DEFAULT_PORT_POOL_SIZE,
     GATEWAY_KIND,
     GATEWAY_STACK_NAME,
@@ -14,6 +15,7 @@ import {
 import type { CommandResult } from "./commands";
 import {
     allocateGatewayPorts,
+    GATEWAY_VALIDATION_LABEL,
     GatewayStack,
     parseGatewayDataPlaneStatus,
     renderGatewayCompose,
@@ -204,6 +206,7 @@ describe("parseGatewayDataPlaneStatus", () => {
             active_streams: 6,
         });
         expect(status).toEqual({
+            schemaVersion: 1,
             nodeId: "node-a",
             version: "0.1.0",
             ready: true,
@@ -212,6 +215,7 @@ describe("parseGatewayDataPlaneStatus", () => {
             activeStreams: 6,
         });
         expect(parseGatewayDataPlaneStatus({ node_id: "node-a", version: "1", ready: false, active_streams: 0 })).toEqual({
+            schemaVersion: 1,
             nodeId: "node-a",
             version: "1",
             ready: false,
@@ -224,7 +228,6 @@ describe("parseGatewayDataPlaneStatus", () => {
     it("returns null for malformed payloads", () => {
         expect(parseGatewayDataPlaneStatus(null)).toBeNull();
         expect(parseGatewayDataPlaneStatus("nope")).toBeNull();
-        expect(parseGatewayDataPlaneStatus({ schema_version: 2, node_id: "a", version: "1", ready: true, active_streams: 0 })).toBeNull();
         expect(parseGatewayDataPlaneStatus({ node_id: "a", version: "1", ready: true, active_streams: "x" })).toBeNull();
         expect(
             parseGatewayDataPlaneStatus({
@@ -245,6 +248,26 @@ describe("parseGatewayDataPlaneStatus", () => {
             }),
         ).toBeNull();
     });
+
+    it("keeps a reported schema mismatch for the compatibility check", () => {
+        expect(
+            parseGatewayDataPlaneStatus({ schema_version: 2, node_id: "a", version: "0.2.0", ready: true, active_streams: 0 }),
+        ).toMatchObject({ schemaVersion: 2, nodeId: "a", version: "0.2.0" });
+        expect(
+            parseGatewayDataPlaneStatus({ schema_version: "2", node_id: "a", version: "0.2.0", ready: true, active_streams: 0 }),
+        ).toEqual({
+            schemaVersionError: '"2"',
+            nodeId: "a",
+            version: "0.2.0",
+            ready: true,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        });
+        expect(
+            parseGatewayDataPlaneStatus({ schema_version: 1.5, node_id: "a", version: "0.2.0", ready: true, active_streams: 0 }),
+        ).toMatchObject({ schemaVersionError: "1.5" });
+    });
 });
 
 describe("GatewayStack", () => {
@@ -257,7 +280,7 @@ describe("GatewayStack", () => {
         expect(stack.writeCompose(settings, "2.0.0")).toBe(false);
         expect(stack.hasStack()).toBe(true);
         expect(readManagedStackMarker(stack.stackDir)).toMatchObject({ managed: true, kind: "gateway", version: "2.0.0" });
-        expect(stack.readCompose()).toContain("ghcr.io/kele23/impila-gateway:latest");
+        expect(stack.readCompose()).toContain(GATEWAY_DEFAULT_IMAGE);
         expect(stack.readConfig()).toBeNull();
         expect(stack.writeConfig("{}\n")).toBe(true);
         expect(stack.writeConfig("{}\n")).toBe(false);
@@ -314,11 +337,12 @@ describe("GatewayStack", () => {
         const container = await stack.getContainer();
         expect(container).toEqual({ id: "gw", state: "running", running: true, image: "caddy:2.11.9-alpine" });
         expect(await stack.getContainerNetworks("gw")).toEqual(["app_default", "bridge"]);
-        expect(await stack.validateConfig(true, settings.image)).toEqual({ ok: true, output: "" });
-        expect(await stack.validateConfig(false, settings.image)).toEqual({ ok: true, output: "" });
+        expect(await stack.validateConfig(true, settings.image)).toEqual({ ok: true, kind: "ok", output: "" });
+        expect(await stack.validateConfig(false, settings.image)).toEqual({ ok: true, kind: "ok", output: "" });
         await stack.reload();
         expect(await stack.queryUpstreams()).toEqual(new Map([["10.0.0.5:3000", { requests: 4, fails: 1 }]]));
         expect(await stack.queryDataPlaneStatus()).toEqual({
+            schemaVersion: 1,
             nodeId: "node-a",
             version: "0.1.0",
             ready: true,
@@ -329,8 +353,105 @@ describe("GatewayStack", () => {
         expect(calls.map((call) => call.args[0])).toContain("ps");
         expect(calls.some((call) => call.args[0] === "compose" && call.args.includes("up"))).toBe(true);
         expect(calls.some((call) => call.args[0] === "compose" && call.args.includes("reload"))).toBe(true);
-        expect(calls.some((call) => call.args[0] === "run")).toBe(true);
+        const createCall = calls.find((call) => call.args[0] === "create");
+        expect(createCall?.args).toContain("--label");
+        expect(createCall?.args).toContain(`${GATEWAY_VALIDATION_LABEL}=true`);
+        const validationName = createCall?.args[createCall.args.indexOf("--name") + 1];
+        expect(validationName).toBeTruthy();
+        expect(calls.some((call) => call.args[0] === "start" && call.args.includes(validationName as string))).toBe(true);
+        expect(
+            calls.some((call) => call.args[0] === "rm" && call.args.includes("-f") && call.args.includes(validationName as string)),
+        ).toBe(true);
+        expect(calls.some((call) => call.args[0] === "run")).toBe(false);
         expect(calls.some((call) => call.args.some((arg) => arg.includes("/impila/status")))).toBe(true);
+    });
+
+    it("pulls a missing image before validating and classifies pull failures separately", async () => {
+        const stacksDir = makeDir();
+        const calls: string[][] = [];
+        const runner: GatewayCommandRunner = async (_file, args) => {
+            calls.push(args);
+            if (args[0] === "image") {
+                return result({ code: 1, stderr: "No such image" });
+            }
+            if (args[0] === "pull") {
+                return result({ code: 1, stderr: "manifest unknown" });
+            }
+            return result();
+        };
+        const stack = new GatewayStack(stacksDir, runner);
+        stack.writeConfig("{}\n");
+        expect(await stack.validateConfig(false, "ghcr.io/kele23/impila-gateway:missing")).toEqual({
+            ok: false,
+            kind: "image-unavailable",
+            output: "manifest unknown",
+        });
+        expect(calls.some((args) => args[0] === "create")).toBe(false);
+
+        calls.length = 0;
+        const successfulRunner: GatewayCommandRunner = async (_file, args) => {
+            calls.push(args);
+            if (args[0] === "image") {
+                return result({ code: 1 });
+            }
+            return result();
+        };
+        const pulled = new GatewayStack(makeDir(), successfulRunner);
+        pulled.writeConfig("{}\n");
+        expect(await pulled.validateConfig(false, "ghcr.io/kele23/impila-gateway:present")).toEqual({
+            ok: true,
+            kind: "ok",
+            output: "",
+        });
+        expect(calls.some((args) => args[0] === "pull")).toBe(true);
+        expect(calls.some((args) => args[0] === "create")).toBe(true);
+    });
+
+    it("classifies config rejection vs timeouts and always removes the validation container", async () => {
+        const stacksDir = makeDir();
+        const calls: string[][] = [];
+        let startResult: CommandResult = result({ code: 1, stderr: "invalid config" });
+        const runner: GatewayCommandRunner = async (_file, args) => {
+            calls.push(args);
+            if (args[0] === "image") {
+                return result({ stdout: "[]" });
+            }
+            if (args[0] === "start") {
+                return startResult;
+            }
+            return result();
+        };
+        const stack = new GatewayStack(stacksDir, runner);
+        stack.writeConfig("{}\n");
+        expect(await stack.validateConfig(false, "image:1")).toEqual({
+            ok: false,
+            kind: "invalid-config",
+            output: "invalid config",
+        });
+        expect(calls.filter((args) => args[0] === "rm").length).toBe(1);
+
+        calls.length = 0;
+        startResult = result({ code: null, error: new Error("killed"), timedOut: true });
+        expect(await stack.validateConfig(false, "image:1")).toMatchObject({ ok: false, kind: "runtime-error" });
+        expect(calls.filter((args) => args[0] === "rm" && args.includes("-f")).length).toBe(1);
+
+        calls.length = 0;
+        startResult = result({ code: 1, stderr: "Error response from daemon: failed to create task" });
+        expect(await stack.validateConfig(false, "image:1")).toMatchObject({ ok: false, kind: "runtime-error" });
+        expect(calls.filter((args) => args[0] === "rm" && args.includes("-f")).length).toBe(1);
+    });
+
+    it("reads static certificate files and removes compose/marker state for rollback", () => {
+        const stacksDir = makeDir();
+        const stack = new GatewayStack(stacksDir, async () => result());
+        const files = [{ routeId: "route-1", certificatePem: "CERT\n", privateKeyPem: "KEY\n" }];
+        stack.writeStaticCertificates?.(files);
+        expect(stack.readStaticCertificates()).toEqual(files);
+        stack.writeCompose(settingsWith(), "1");
+        expect(stack.hasStack()).toBe(true);
+        stack.removeCompose();
+        expect(stack.hasStack()).toBe(false);
+        expect(stack.readCompose()).toBeNull();
     });
 
     it("maps curl probes to target health and throws on failed compose up", async () => {

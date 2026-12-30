@@ -54,6 +54,9 @@ COPY server ./server
 COPY public ./public
 COPY common ./common
 COPY vite.config.ts nitro.config.ts tsconfig.json tsconfig.app.json ./
+# Release tag injected by the release workflow; empty for local/unreleased builds.
+ARG IMPILA_RELEASE_VERSION=""
+ENV IMPILA_RELEASE_VERSION=${IMPILA_RELEASE_VERSION}
 RUN pnpm build
 
 ############################################
@@ -61,6 +64,8 @@ RUN pnpm build
 ############################################
 FROM base AS release
 WORKDIR /app
+ARG IMPILA_RELEASE_VERSION=""
+ENV IMPILA_RELEASE_VERSION=${IMPILA_RELEASE_VERSION}
 # The container stays root by design. Under rootless Docker, container UID 0 is
 # mapped to the unprivileged host user, and the user-owned socket, data and stack
 # bind mounts appear root-owned inside. See compose.rootless.yaml and README
