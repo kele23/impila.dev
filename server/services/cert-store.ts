@@ -5,6 +5,22 @@ import {
     type GatewayRoute,
     type GatewayWarning,
 } from "../../common/gateway";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+    chmodSync,
+    closeSync,
+    existsSync,
+    fchmodSync,
+    fsyncSync,
+    linkSync,
+    mkdirSync,
+    openSync,
+    readFileSync,
+    statSync,
+    unlinkSync,
+    writeSync,
+} from "node:fs";
+import * as path from "node:path";
 import type { CertLockRepository, CertLockRow, CertStoreRepository, CertStoreRow } from "../db/repositories";
 import { log } from "../log";
 import { certificateHostnames, parseCertificatePem } from "./cert-crypto";
@@ -27,6 +43,16 @@ export const CERT_STORE_DEFAULT_LOCK_TTL_MS = 60_000;
 export const CERT_STORE_DEFAULT_TOMBSTONE_RETENTION_MS = 24 * 60 * 60 * 1000;
 export const CERT_STORE_STATIC_PREFIX = "impila_static";
 export const CERT_STORE_CERTIFICATE_EXPIRY_WARNING_MS = 7 * 24 * 60 * 60 * 1000;
+export const CERT_STORE_KEY_FILE_NAME = "gateway-certstore.key";
+export const CERT_STORE_KEY_BYTES = 32;
+export const CERT_STORE_KEY_FILE_MODE = 0o600;
+
+const CERT_STORE_VALUE_MAGIC = Buffer.from("IMPILACS", "ascii");
+const CERT_STORE_VALUE_VERSION = 1;
+const CERT_STORE_NONCE_BYTES = 12;
+const CERT_STORE_AUTH_TAG_BYTES = 16;
+const CERT_STORE_VALUE_HEADER_BYTES = CERT_STORE_VALUE_MAGIC.length + 1 + CERT_STORE_NONCE_BYTES;
+const CERT_STORE_AAD_PREFIX = "impila-certstore-value-v1:";
 
 export class CertStoreValidationError extends Error {
     readonly name = "CertStoreValidationError";
@@ -44,6 +70,189 @@ export class CertStoreLockLostError extends Error {
     constructor() {
         super("lost");
     }
+}
+
+export class CertStoreEncryptionError extends Error {
+    readonly name = "CertStoreEncryptionError";
+}
+
+class CertStoreDecryptError extends Error {
+    readonly name = "CertStoreDecryptError";
+}
+
+function errnoCode(error: unknown): string {
+    if (typeof error === "object" && error !== null && "code" in error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (typeof code === "string") {
+            return code;
+        }
+    }
+    return "unknown";
+}
+
+function isErrno(error: unknown, code: string): boolean {
+    return errnoCode(error) === code;
+}
+
+/** Path of the certificate store encryption key (kept outside SQLite). */
+export function certStoreKeyFilePath(dataDir: string): string {
+    return path.join(dataDir, CERT_STORE_KEY_FILE_NAME);
+}
+
+/** True when a stored value uses the encrypted cert-store envelope (including corrupt/unsupported versions). */
+export function hasCertStoreEncryptionMagic(value: Uint8Array): boolean {
+    const buffer = Buffer.from(value);
+    return (
+        buffer.length >= CERT_STORE_VALUE_MAGIC.length && buffer.subarray(0, CERT_STORE_VALUE_MAGIC.length).equals(CERT_STORE_VALUE_MAGIC)
+    );
+}
+
+function certStoreAad(storeKey: string): Buffer {
+    return Buffer.from(CERT_STORE_AAD_PREFIX + storeKey, "utf8");
+}
+
+/** Encrypt a certificate store value with AES-256-GCM using magic/version + nonce + ciphertext + tag. */
+export function encryptCertStoreValue(key: Buffer, storeKey: string, plaintext: Uint8Array): Buffer {
+    if (key.length !== CERT_STORE_KEY_BYTES) {
+        throw new CertStoreEncryptionError("certificate store encryption key must be " + CERT_STORE_KEY_BYTES + " bytes");
+    }
+    const nonce = randomBytes(CERT_STORE_NONCE_BYTES);
+    const cipher = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: CERT_STORE_AUTH_TAG_BYTES });
+    cipher.setAAD(certStoreAad(storeKey));
+    const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+    return Buffer.concat([CERT_STORE_VALUE_MAGIC, Buffer.from([CERT_STORE_VALUE_VERSION]), nonce, ciphertext, cipher.getAuthTag()]);
+}
+
+/** Decrypt an encrypted cert-store value; throws CertStoreDecryptError for corrupt/unsupported values. */
+export function decryptCertStoreValue(key: Buffer, storeKey: string, encrypted: Uint8Array): Buffer {
+    if (key.length !== CERT_STORE_KEY_BYTES) {
+        throw new CertStoreEncryptionError("certificate store encryption key must be " + CERT_STORE_KEY_BYTES + " bytes");
+    }
+    const buffer = Buffer.from(encrypted);
+    if (!hasCertStoreEncryptionMagic(buffer)) {
+        throw new CertStoreDecryptError("value is not encrypted with the certificate store format");
+    }
+    if (buffer.length < CERT_STORE_VALUE_HEADER_BYTES + CERT_STORE_AUTH_TAG_BYTES) {
+        throw new CertStoreDecryptError("encrypted value is truncated");
+    }
+    const version = buffer[CERT_STORE_VALUE_MAGIC.length];
+    if (version !== CERT_STORE_VALUE_VERSION) {
+        throw new CertStoreDecryptError("unsupported encrypted value version");
+    }
+    const nonceStart = CERT_STORE_VALUE_MAGIC.length + 1;
+    const nonce = buffer.subarray(nonceStart, nonceStart + CERT_STORE_NONCE_BYTES);
+    const tagStart = buffer.length - CERT_STORE_AUTH_TAG_BYTES;
+    const ciphertext = buffer.subarray(CERT_STORE_VALUE_HEADER_BYTES, tagStart);
+    const tag = buffer.subarray(tagStart);
+    try {
+        const decipher = createDecipheriv("aes-256-gcm", key, nonce, { authTagLength: CERT_STORE_AUTH_TAG_BYTES });
+        decipher.setAAD(certStoreAad(storeKey));
+        decipher.setAuthTag(tag);
+        return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+    } catch {
+        throw new CertStoreDecryptError("encrypted value failed authentication");
+    }
+}
+
+function readCertStoreKeyFile(keyFilePath: string): Buffer | null {
+    let raw: Buffer;
+    try {
+        raw = readFileSync(keyFilePath);
+    } catch (error) {
+        if (isErrno(error, "ENOENT")) {
+            return null;
+        }
+        throw new CertStoreEncryptionError("Could not read certificate store key file at " + keyFilePath + " (" + errnoCode(error) + ")");
+    }
+    if (raw.length !== CERT_STORE_KEY_BYTES) {
+        throw new CertStoreEncryptionError(
+            "Certificate store key file at " + keyFilePath + " is invalid (expected " + CERT_STORE_KEY_BYTES + " bytes)",
+        );
+    }
+    try {
+        const mode = statSync(keyFilePath).mode & 0o777;
+        if ((mode & 0o077) !== 0) {
+            chmodSync(keyFilePath, CERT_STORE_KEY_FILE_MODE);
+            log.warn("certstore", "Tightened certificate store key file permissions to 0600: " + keyFilePath);
+        }
+    } catch {
+        log.warn("certstore", "Could not verify permissions of certificate store key file: " + keyFilePath);
+    }
+    return raw;
+}
+
+function createCertStoreKeyFile(keyFilePath: string): Buffer {
+    const directory = path.dirname(keyFilePath);
+    mkdirSync(directory, { recursive: true });
+    const key = randomBytes(CERT_STORE_KEY_BYTES);
+    const tempPath = path.join(
+        directory,
+        "." + path.basename(keyFilePath) + "." + process.pid + "." + randomBytes(8).toString("hex") + ".tmp",
+    );
+    let fd: number | undefined;
+    try {
+        fd = openSync(tempPath, "wx", CERT_STORE_KEY_FILE_MODE);
+        fchmodSync(fd, CERT_STORE_KEY_FILE_MODE);
+        writeSync(fd, key);
+        fsyncSync(fd);
+        closeSync(fd);
+        fd = undefined;
+        try {
+            linkSync(tempPath, keyFilePath);
+            return key;
+        } catch (error) {
+            if (isErrno(error, "EEXIST")) {
+                const existing = readCertStoreKeyFile(keyFilePath);
+                if (existing) {
+                    return existing;
+                }
+            }
+            throw new CertStoreEncryptionError(
+                "Could not create certificate store key file at " + keyFilePath + " (" + errnoCode(error) + ")",
+            );
+        }
+    } catch (error) {
+        if (error instanceof CertStoreEncryptionError) {
+            throw error;
+        }
+        throw new CertStoreEncryptionError("Could not create certificate store key file at " + keyFilePath + " (" + errnoCode(error) + ")");
+    } finally {
+        if (fd !== undefined) {
+            try {
+                closeSync(fd);
+            } catch {
+                // ignore close failures while cleaning up
+            }
+        }
+        try {
+            unlinkSync(tempPath);
+        } catch {
+            // temp file may already be removed
+        }
+    }
+}
+
+/**
+ * Load the cert-store key, or create it atomically (0600) only when no encrypted rows need it.
+ * A missing key with encrypted rows present fails closed instead of generating a replacement key.
+ */
+export function loadOrCreateCertStoreKey(keyFilePath: string, hasEncryptedRows: () => boolean): Buffer {
+    const existing = readCertStoreKeyFile(keyFilePath);
+    if (existing) {
+        return existing;
+    }
+    if (hasEncryptedRows()) {
+        const lateExisting = readCertStoreKeyFile(keyFilePath);
+        if (lateExisting) {
+            return lateExisting;
+        }
+        throw new CertStoreEncryptionError(
+            "Certificate store key file is missing at " +
+                keyFilePath +
+                " but encrypted certificate store records exist; restore the key file from backup (it will not be regenerated)",
+        );
+    }
+    return createCertStoreKeyFile(keyFilePath);
 }
 
 /** Record exchanged with peers and the internal API (value is raw base64url). */
@@ -91,6 +300,8 @@ export interface CertStorePeerTransport {
 export interface CertStoreServiceOptions {
     storeRepo: CertStoreRepository;
     lockRepo: CertLockRepository;
+    /** Impila data directory; the encryption key lives at <dataDir>/gateway-certstore.key. */
+    dataDir: string;
     nodeId: string | (() => string);
     peers?: Pick<PeerService, "list">;
     peerManager?: CertStorePeerTransport;
@@ -428,10 +639,10 @@ function decodeWireRecord(raw: unknown): CertStoreRecord {
     };
 }
 
-function rowToRecord(row: CertStoreRow): CertStoreRecord {
+function rowToRecord(row: CertStoreRow, value: Uint8Array): CertStoreRecord {
     return {
         key: row.key,
-        value: Uint8Array.from(row.value),
+        value: Uint8Array.from(value),
         version: row.version,
         writer: row.writer,
         updatedAt: row.updated_at,
@@ -443,6 +654,7 @@ function rowToRecord(row: CertStoreRow): CertStoreRecord {
 export class CertStoreService {
     private readonly storeRepo: CertStoreRepository;
     private readonly lockRepo: CertLockRepository;
+    private readonly dataDir: string;
     private readonly nodeIdProvider: () => string;
     private readonly peers: Pick<PeerService, "list"> | undefined;
     private readonly peerManager: CertStorePeerTransport | undefined;
@@ -459,10 +671,12 @@ export class CertStoreService {
     private started = false;
     private syncTimer?: ReturnType<typeof setInterval>;
     private cleanupTimer?: ReturnType<typeof setInterval>;
+    private encryptionKey?: Buffer;
 
     constructor(options: CertStoreServiceOptions) {
         this.storeRepo = options.storeRepo;
         this.lockRepo = options.lockRepo;
+        this.dataDir = options.dataDir;
         this.nodeIdProvider = typeof options.nodeId === "function" ? options.nodeId : () => options.nodeId as string;
         this.peers = options.peers;
         this.peerManager = options.peerManager;
@@ -481,6 +695,129 @@ export class CertStoreService {
         return this.nodeIdProvider();
     }
 
+    private hasEncryptedRows(): boolean {
+        for (const row of this.storeRepo.all()) {
+            if (row.tombstone === 1) {
+                continue;
+            }
+            if (hasCertStoreEncryptionMagic(row.value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private getEncryptionKey(): Buffer {
+        if (!this.encryptionKey) {
+            this.encryptionKey = loadOrCreateCertStoreKey(certStoreKeyFilePath(this.dataDir), () => this.hasEncryptedRows());
+        }
+        return this.encryptionKey;
+    }
+
+    /** Fail closed if a key file is present (or required by encrypted rows) but unusable, without creating a key for metadata-only reads. */
+    private assertEncryptionState(): void {
+        if (this.encryptionKey) {
+            return;
+        }
+        if (existsSync(certStoreKeyFilePath(this.dataDir)) || this.hasEncryptedRows()) {
+            this.getEncryptionKey();
+        }
+    }
+
+    private resolveRowValue(row: CertStoreRow): Buffer {
+        if (row.tombstone === 1) {
+            return Buffer.alloc(0);
+        }
+        const stored = Buffer.from(row.value);
+        if (hasCertStoreEncryptionMagic(stored)) {
+            return decryptCertStoreValue(this.getEncryptionKey(), row.key, stored);
+        }
+        // Legacy plaintext row: re-encrypt in place while preserving version/writer/timestamp semantics.
+        const encrypted = encryptCertStoreValue(this.getEncryptionKey(), row.key, stored);
+        this.storeRepo.upsert({
+            key: row.key,
+            value: encrypted,
+            version: row.version,
+            writer: row.writer,
+            updatedAt: row.updated_at,
+            tombstone: false,
+        });
+        return stored;
+    }
+
+    private logUndecryptableRow(row: CertStoreRow, error: CertStoreDecryptError): void {
+        log.warn("certstore", "Skipping unreadable certificate store record " + row.key + " (" + error.message + ")");
+    }
+
+    private tryResolveRowValue(row: CertStoreRow): Buffer | null {
+        try {
+            return this.resolveRowValue(row);
+        } catch (error) {
+            if (error instanceof CertStoreDecryptError) {
+                this.logUndecryptableRow(row, error);
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    private rowToPlainRecord(row: CertStoreRow): CertStoreRecord {
+        const value = row.tombstone === 1 ? new Uint8Array(0) : this.resolveRowValue(row);
+        return rowToRecord(row, value);
+    }
+
+    private tryRowToPlainRecord(row: CertStoreRow): CertStoreRecord | null {
+        try {
+            return this.rowToPlainRecord(row);
+        } catch (error) {
+            if (error instanceof CertStoreDecryptError) {
+                this.logUndecryptableRow(row, error);
+                return null;
+            }
+            throw error;
+        }
+    }
+
+    private migrateLegacyRows(): void {
+        let migrated = 0;
+        for (const row of this.storeRepo.all()) {
+            if (row.tombstone === 1) {
+                continue;
+            }
+            const stored = Buffer.from(row.value);
+            if (hasCertStoreEncryptionMagic(stored)) {
+                continue;
+            }
+            try {
+                const encrypted = encryptCertStoreValue(this.getEncryptionKey(), row.key, stored);
+                this.storeRepo.upsert({
+                    key: row.key,
+                    value: encrypted,
+                    version: row.version,
+                    writer: row.writer,
+                    updatedAt: row.updated_at,
+                    tombstone: false,
+                });
+                migrated++;
+            } catch (error) {
+                if (error instanceof CertStoreEncryptionError) {
+                    throw error;
+                }
+                log.warn(
+                    "certstore",
+                    "Failed to encrypt legacy certificate store record " +
+                        row.key +
+                        " (" +
+                        (error instanceof Error ? error.message : "unknown error") +
+                        ")",
+                );
+            }
+        }
+        if (migrated > 0) {
+            log.info("certstore", "Encrypted " + migrated + " legacy certificate store record(s) at rest");
+        }
+    }
+
     private ensureClock(): void {
         if (!this.clockInitialized) {
             this.clock = Math.max(this.clock, this.storeRepo.maxVersion());
@@ -493,6 +830,12 @@ export class CertStoreService {
             return;
         }
         this.started = true;
+        try {
+            this.assertEncryptionState();
+            this.migrateLegacyRows();
+        } catch (error) {
+            log.error("certstore", "Certificate store encryption unavailable: " + (error instanceof Error ? error.message : String(error)));
+        }
         this.syncTimer = setInterval(() => {
             void this.syncWithMembers();
         }, this.syncIntervalMs);
@@ -604,7 +947,7 @@ export class CertStoreService {
 
     private localLoad(key: string): Buffer | null {
         const row = this.visibleExactRow(key);
-        return row ? Buffer.from(row.value) : null;
+        return row ? this.tryResolveRowValue(row) : null;
     }
 
     private localExists(key: string): boolean {
@@ -653,8 +996,10 @@ export class CertStoreService {
         const lookup = (candidate: string) => map.get(candidate);
         const exact = map.get(key);
         const exactVisible = exact && this.isVisible(exact, lookup) ? exact : undefined;
+        const exactValue = exactVisible ? this.tryResolveRowValue(exactVisible) : null;
+        const exactReadable = exactVisible !== undefined && exactValue !== null;
         const childPrefix = key + "/";
-        let latestModified = exactVisible ? exactVisible.updated_at : 0;
+        let latestModified = exactReadable && exactVisible ? exactVisible.updated_at : 0;
         let hasDescendants = false;
         for (const row of map.values()) {
             if (!row.key.startsWith(childPrefix) || !this.isVisible(row, lookup)) {
@@ -665,14 +1010,14 @@ export class CertStoreService {
                 latestModified = row.updated_at;
             }
         }
-        if (!exactVisible && !hasDescendants) {
+        if (!exactReadable && !hasDescendants) {
             return null;
         }
         return {
             key,
-            size: exactVisible ? exactVisible.value.byteLength : 0,
+            size: exactReadable && exactValue ? exactValue.byteLength : 0,
             modified: new Date(latestModified).toISOString(),
-            isTerminal: exactVisible !== undefined && !hasDescendants,
+            isTerminal: exactReadable && !hasDescendants,
         };
     }
 
@@ -683,7 +1028,10 @@ export class CertStoreService {
         const entries: CertStoreRecord[] = [];
         for (const row of map.values()) {
             if (row.key.startsWith(childPrefix) && this.isVisible(row, lookup)) {
-                entries.push(rowToRecord(row));
+                const record = this.tryRowToPlainRecord(row);
+                if (record) {
+                    entries.push(record);
+                }
             }
         }
         return entries.sort((a, b) => a.key.localeCompare(b.key));
@@ -707,6 +1055,7 @@ export class CertStoreService {
 
     private applyRemoteRecord(record: CertStoreRecord): boolean {
         this.ensureClock();
+        const encryptionKey = this.getEncryptionKey();
         const local = this.storeRepo.get(record.key);
         if (local && compareOrder(record, { version: local.version, writer: local.writer }) <= 0) {
             return false;
@@ -720,7 +1069,7 @@ export class CertStoreService {
         }
         this.storeRepo.upsert({
             key: stored.key,
-            value: stored.tombstone ? new Uint8Array(0) : stored.value,
+            value: stored.tombstone ? new Uint8Array(0) : encryptCertStoreValue(encryptionKey, stored.key, stored.value),
             version: stored.version,
             writer: stored.writer,
             updatedAt: stored.updatedAt,
@@ -828,16 +1177,25 @@ export class CertStoreService {
         if (buffer.length > CERT_STORE_MAX_VALUE_BYTES) {
             throw new CertStoreValidationError("value too large");
         }
+        const encryptionKey = this.getEncryptionKey();
         const version = this.nextVersion();
         const updatedAt = this.now();
-        const row = this.storeRepo.upsert({ key, value: buffer, version, writer: this.nodeId, updatedAt, tombstone: false });
-        await this.replicatePut(rowToRecord(row));
+        const row = this.storeRepo.upsert({
+            key,
+            value: encryptCertStoreValue(encryptionKey, key, buffer),
+            version,
+            writer: this.nodeId,
+            updatedAt,
+            tombstone: false,
+        });
+        await this.replicatePut(rowToRecord(row, buffer));
     }
 
     async delete(key: string): Promise<void> {
         if (!isValidCertStoreKey(key)) {
             throw new CertStoreValidationError("invalid key");
         }
+        this.assertEncryptionState();
         const updatedAt = this.now();
         const version = this.nextVersion();
         const row = this.storeRepo.upsert({ key, value: new Uint8Array(0), version, writer: this.nodeId, updatedAt, tombstone: true });
@@ -854,13 +1212,14 @@ export class CertStoreService {
                 tombstone: true,
             });
         }
-        await this.replicatePut(rowToRecord(row));
+        await this.replicatePut(rowToRecord(row, new Uint8Array(0)));
     }
 
     async load(key: string): Promise<Buffer | null> {
         if (!isValidCertStoreKey(key)) {
             throw new CertStoreValidationError("invalid key");
         }
+        this.assertEncryptionState();
         const local = this.localLoad(key);
         if (local) {
             return local;
@@ -888,6 +1247,7 @@ export class CertStoreService {
         if (!isValidCertStoreKey(key)) {
             throw new CertStoreValidationError("invalid key");
         }
+        this.assertEncryptionState();
         if (this.localExists(key)) {
             return true;
         }
@@ -945,6 +1305,7 @@ export class CertStoreService {
         if (!normalized) {
             throw new CertStoreValidationError("invalid prefix");
         }
+        this.assertEncryptionState();
         const local = this.localListKeys(normalized, recursive);
         if (local.length > 0) {
             return local;
@@ -960,6 +1321,7 @@ export class CertStoreService {
         if (!isValidCertStoreKey(key)) {
             throw new CertStoreValidationError("invalid key");
         }
+        this.assertEncryptionState();
         const local = this.localStat(key);
         if (local) {
             return local;
@@ -1102,11 +1464,26 @@ export class CertStoreService {
     }
 
     getInventory(): GatewayCertificate[] {
-        const rows = this.visibleRows().map((row) => ({ key: row.key, value: Uint8Array.from(row.value) }));
+        const rows: Array<{ key: string; value: Uint8Array }> = [];
+        try {
+            for (const row of this.visibleRows()) {
+                const value = this.tryResolveRowValue(row);
+                if (value) {
+                    rows.push({ key: row.key, value: Uint8Array.from(value) });
+                }
+            }
+        } catch (error) {
+            if (error instanceof CertStoreEncryptionError) {
+                log.warn("certstore", "Certificate inventory unavailable: " + error.message);
+                return buildCertificateInventory([], this.holderNodeIds());
+            }
+            throw error;
+        }
         return buildCertificateInventory(rows, this.holderNodeIds());
     }
 
     buildDigest(): CertStoreDigest {
+        this.assertEncryptionState();
         const entries: CertStoreDigestEntry[] = this.storeRepo.all().map((row) => ({
             key: row.key,
             version: row.version,
@@ -1195,6 +1572,7 @@ export class CertStoreService {
         raw: unknown,
     ): { ok: true; entries: CertStoreWireRecord[]; need: string[]; locks: CertLockWireRow[]; needLocks: string[] } {
         void peerNodeId;
+        this.assertEncryptionState();
         const digest = this.decodeDigest(raw);
         const digestEntries = new Map(digest.entries.map((entry) => [entry.key, entry]));
         const digestLocks = new Map(digest.locks.map((lock) => [lock.name, lock]));
@@ -1204,7 +1582,10 @@ export class CertStoreService {
         for (const row of localMap.values()) {
             const remote = digestEntries.get(row.key);
             if (!remote || compareOrder(row, remote) > 0) {
-                entries.push(encodeWireRecord(rowToRecord(row)));
+                const record = this.tryRowToPlainRecord(row);
+                if (record) {
+                    entries.push(encodeWireRecord(record));
+                }
             }
         }
         for (const remote of digest.entries) {
@@ -1265,7 +1646,11 @@ export class CertStoreService {
                 if (!row) {
                     return;
                 }
-                await this.callPeer(peerNodeId, GATEWAY_CERTSTORE_EVENTS.put, [encodeWireRecord(rowToRecord(row))], this.ackTimeoutMs);
+                const record = this.tryRowToPlainRecord(row);
+                if (!record) {
+                    return;
+                }
+                await this.callPeer(peerNodeId, GATEWAY_CERTSTORE_EVENTS.put, [encodeWireRecord(record)], this.ackTimeoutMs);
             }),
         );
         const needLocks = Array.isArray(reply.needLocks)
@@ -1321,6 +1706,7 @@ export class CertStoreService {
 
     /** Peer event: apply one replicated record (store or tombstone). */
     receivePeerPut(_peerNodeId: string, raw: unknown): { ok: true; applied: boolean; version: number } {
+        this.assertEncryptionState();
         const record = decodeWireRecord(raw);
         const applied = this.applyRemoteRecord(record);
         return { ok: true, applied, version: record.version };
@@ -1331,12 +1717,14 @@ export class CertStoreService {
         if (!isValidCertStoreKey(rawKey)) {
             throw new CertStoreValidationError("invalid key");
         }
+        this.assertEncryptionState();
         const row = this.visibleExactRow(rawKey);
+        const record = row ? this.tryRowToPlainRecord(row) : null;
         return {
             ok: true,
-            found: row !== undefined,
+            found: record !== null,
             exists: this.localExists(rawKey),
-            ...(row ? { entry: encodeWireRecord(rowToRecord(row)) } : {}),
+            ...(record ? { entry: encodeWireRecord(record) } : {}),
         };
     }
 
@@ -1346,6 +1734,7 @@ export class CertStoreService {
         if (!prefix) {
             throw new CertStoreValidationError("invalid prefix");
         }
+        this.assertEncryptionState();
         void recursive;
         const entries = this.localEntriesUnder(prefix).map(encodeWireRecord);
         if (entries.length > CERT_STORE_MAX_LIST_ENTRIES) {
