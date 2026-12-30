@@ -5,6 +5,7 @@ const { emitTopAck } = vi.hoisted(() => ({ emitTopAck: vi.fn() }));
 vi.mock("./socket", () => ({ emitTopAck }));
 
 import {
+    GATEWAY_ENDPOINT_STACK_NAME,
     PORTS_REQUEST_TIMEOUT_MS,
     buildDrainPortRemaps,
     buildPortRemap,
@@ -14,6 +15,7 @@ import {
     findIngressConflictsForEntry,
     findNodeIngressConflicts,
     formatHostIpLabel,
+    gatewayIngressContextKey,
     getOpsPorts,
     groupIngressByStack,
     groupInventoryByStack,
@@ -761,6 +763,74 @@ describe("inventory normalization and grouping", () => {
                 null,
             ]),
         ).toHaveLength(1);
+    });
+
+    it("normalizes gateway ingress entries with route attribution", () => {
+        expect(
+            normalizeIngressEntry({
+                stackName: " web ",
+                service: " app ",
+                host: " App.Example.COM. ",
+                source: "gateway",
+                running: true,
+                nodeId: " node-a ",
+                gatewayRouteId: " route-1 ",
+                gatewayRouteRole: "entry",
+                gatewayRouteKind: "stack",
+            }),
+        ).toEqual({
+            stackName: "web",
+            service: "app",
+            host: "app.example.com",
+            source: "gateway",
+            running: true,
+            nodeId: "node-a",
+            gatewayRouteId: "route-1",
+            gatewayRouteRole: "entry",
+            gatewayRouteKind: "stack",
+        });
+        expect(
+            normalizeIngressEntry({
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                running: false,
+                gatewayRouteRole: "backend",
+            }),
+        ).toBeNull();
+        expect(
+            normalizeIngressEntry({
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                running: true,
+                gatewayRouteId: "   ",
+                gatewayRouteRole: "nonsense",
+                gatewayRouteKind: "nonsense",
+            }),
+        ).toEqual({ stackName: "web", service: "app", host: "app.example.com", source: "gateway", running: true });
+        expect(
+            normalizeIngressConflict({
+                stackName: "web",
+                service: "app",
+                host: "app.example.com",
+                source: "gateway",
+                conflicts: [{ stackName: "other", service: "api", host: "app.example.com", running: true }],
+            }),
+        ).toMatchObject({ source: "gateway" });
+        expect(GATEWAY_ENDPOINT_STACK_NAME).toBe("(gateway)");
+        expect(gatewayIngressContextKey({ source: "traefik" })).toBeNull();
+        expect(gatewayIngressContextKey({ source: "gateway", gatewayRouteRole: "local", gatewayRouteKind: "stack" })).toBe(
+            "ops.ports.ingressGatewayLocal",
+        );
+        expect(gatewayIngressContextKey({ source: "gateway", gatewayRouteRole: "entry", gatewayRouteKind: "stack" })).toBe(
+            "ops.ports.ingressGatewayEntry",
+        );
+        expect(gatewayIngressContextKey({ source: "gateway", gatewayRouteRole: "local", gatewayRouteKind: "endpoint" })).toBe(
+            "ops.ports.ingressGatewayEndpoint",
+        );
     });
 
     it("groups ingress hosts by stack and service", () => {

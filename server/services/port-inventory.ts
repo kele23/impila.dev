@@ -32,7 +32,12 @@ import type { Runtime } from "../runtime";
 import { runCommand } from "./commands";
 import { parseDotenv } from "./dotenv";
 import { STACK_NAME_RE } from "./files";
-import { extractIngressFromComposeConfig, extractIngressFromComposeText, isValidIngressHost } from "./port-ingress";
+import {
+    extractIngressFromComposeConfig,
+    extractIngressFromComposeText,
+    extractIngressFromGatewayRoutes,
+    isValidIngressHost,
+} from "./port-ingress";
 import { collectHostListeners, HOST_LISTENER_SERVICE, HOST_LISTENER_STACK_NAME, type HostListenerCollectionResult } from "./host-listeners";
 import { collectLivePortObservations, defaultComposeProjectName, type LiveManagedStack, type LivePortObservation } from "./port-live";
 import { peerSupportsPortInventory } from "./peers";
@@ -166,6 +171,21 @@ function peerDisplayName(peer: PeerRow): string {
         return peer.remote_name;
     }
     return peer.node_id;
+}
+
+/** Stored gateway routes of this node, or an empty list when gateway storage is unavailable. */
+function readGatewayRouteRows(runtime: Runtime): unknown[] {
+    try {
+        const repo = (runtime as unknown as { gatewayRoutes?: { list?: () => unknown } }).gatewayRoutes;
+        if (!repo || typeof repo.list !== "function") {
+            return [];
+        }
+        const rows = repo.list();
+        return Array.isArray(rows) ? rows : [];
+    } catch (error) {
+        log.warn("ports", "Failed to read gateway routes for the port inventory: " + messageOf(error));
+        return [];
+    }
 }
 
 const HOST_PATH_PATTERN = /(?:[A-Za-z]:\\[^\s"'`]+|(?:\/[A-Za-z0-9._-]+){2,})/g;
@@ -715,6 +735,20 @@ async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventor
     const warnings: PortInventoryWarning[] = [];
     const ingress: PortIngressEntry[] = [];
     const stacksDir = typeof runtime.config?.stacksDir === "string" ? runtime.config.stacksDir : "";
+    let ingressTruncated = false;
+    const appendGatewayIngress = () => {
+        if (ingressTruncated) {
+            return;
+        }
+        for (const entry of extractIngressFromGatewayRoutes(readGatewayRouteRows(runtime), { nodeId: identity.nodeId })) {
+            if (ingress.length >= MAX_INGRESS_PER_NODE) {
+                ingressTruncated = true;
+                addWarning(warnings, "", "Ingress host inventory truncated at " + MAX_INGRESS_PER_NODE + " entries");
+                break;
+            }
+            ingress.push(entry);
+        }
+    };
     let hostListeners: HostListenerCollectionResult;
     try {
         hostListeners = await collectHostListeners();
@@ -725,16 +759,19 @@ async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventor
     try {
         if (typeof runtime.stackService.getStackList !== "function") {
             appendHostListeners(entries, warnings, hostListeners);
+            appendGatewayIngress();
             return { nodeId: identity.nodeId, entries, warnings, ingress };
         }
         stackList = await runtime.stackService.getStackList();
     } catch (error) {
         log.warn("ports", "Failed to list stacks for the port inventory: " + messageOf(error));
         appendHostListeners(entries, warnings, hostListeners);
+        appendGatewayIngress();
         return { nodeId: identity.nodeId, entries, warnings, ingress };
     }
     if (!(stackList instanceof Map)) {
         appendHostListeners(entries, warnings, hostListeners);
+        appendGatewayIngress();
         return { nodeId: identity.nodeId, entries, warnings, ingress };
     }
     const stacks: Array<{ name: string; stack: StackLike }> = [];
@@ -770,7 +807,6 @@ async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventor
         liveFailed = live.failed;
     }
     let truncated = false;
-    let ingressTruncated = false;
     for (const stack of collected) {
         for (const warning of stack.warnings) {
             addWarning(warnings, stack.name, warning);
@@ -797,6 +833,7 @@ async function computeLocalPortInventory(runtime: Runtime): Promise<PortInventor
             entries.push({ ...binding, stackName: stack.name, running: stack.running });
         }
     }
+    appendGatewayIngress();
     if (liveFailed && collected.some((stack) => stack.running)) {
         addWarning(warnings, "", LIVE_DISCOVERY_FAILED_WARNING);
     }
@@ -945,7 +982,7 @@ function sanitizeIngressEntry(raw: unknown): PortIngressEntry | null {
         return null;
     }
     const source = raw.source;
-    if (source !== "traefik" && source !== "caddy") {
+    if (source !== "traefik" && source !== "caddy" && source !== "gateway") {
         return null;
     }
     if (typeof raw.host !== "string") {
@@ -968,6 +1005,29 @@ function sanitizeIngressEntry(raw: unknown): PortIngressEntry | null {
     const entry: PortIngressEntry = { stackName, service, host, source, running: raw.running === true };
     if (entryNodeId !== undefined) {
         entry.nodeId = entryNodeId;
+    }
+    if (source === "gateway") {
+        if (raw.gatewayRouteId !== undefined) {
+            if (typeof raw.gatewayRouteId !== "string" || raw.gatewayRouteId.length === 0 || raw.gatewayRouteId.length > 256) {
+                return null;
+            }
+            entry.gatewayRouteId = raw.gatewayRouteId;
+        }
+        if (raw.gatewayRouteRole !== undefined) {
+            if (raw.gatewayRouteRole !== "local" && raw.gatewayRouteRole !== "entry" && raw.gatewayRouteRole !== "backend") {
+                return null;
+            }
+            if (raw.gatewayRouteRole === "backend") {
+                return null;
+            }
+            entry.gatewayRouteRole = raw.gatewayRouteRole;
+        }
+        if (raw.gatewayRouteKind !== undefined) {
+            if (raw.gatewayRouteKind !== "stack" && raw.gatewayRouteKind !== "endpoint") {
+                return null;
+            }
+            entry.gatewayRouteKind = raw.gatewayRouteKind;
+        }
     }
     return entry;
 }

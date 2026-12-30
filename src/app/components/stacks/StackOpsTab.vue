@@ -179,7 +179,15 @@
                             <div class="so-ingress-main">
                                 <span class="so-ingress-host mono">{{ row.entry.host }}</span>
                                 <span class="so-port-service-name mono">{{ row.entry.service }}</span>
-                                <BaseBadge tone="neutral">{{ row.entry.source }}</BaseBadge>
+                                <BaseBadge
+                                    :tone="row.entry.source === 'gateway' ? 'accent' : 'neutral'"
+                                    :mono="row.entry.source !== 'gateway'"
+                                >
+                                    {{ row.sourceLabel }}
+                                </BaseBadge>
+                                <span v-if="row.contextLabel" class="so-ingress-context" :title="row.routeTitle">
+                                    {{ row.contextLabel }}
+                                </span>
                                 <BaseBadge v-if="row.conflict" tone="warn">
                                     {{ t("ops.ports.duplicateHostBadge") }}
                                 </BaseBadge>
@@ -296,6 +304,7 @@ import {
     findIngressConflictsForEntry,
     findNodeIngressConflicts,
     formatHostIpLabel,
+    gatewayIngressContextKey,
     getOpsPorts,
     groupInventoryByStack,
     ingressEntriesWithNodeId,
@@ -479,6 +488,9 @@ interface StackIngressRow {
     entry: PortIngressEntry;
     conflict: boolean;
     targets: IngressConflictTarget[];
+    sourceLabel: string;
+    contextLabel: string;
+    routeTitle?: string;
 }
 
 const stackPortGroup = computed(() => {
@@ -526,11 +538,16 @@ const stackIngress = computed<StackIngressRow[]>(() => {
         .filter((entry) => entry.stackName === stackName.value)
         .map((entry) => {
             const targets = findIngressConflictsForEntry(entry, conflicts).flatMap((conflict) => conflict.conflicts);
+            const contextKey = gatewayIngressContextKey(entry);
+            const routeTitle = entry.gatewayRouteId ? t("ops.ports.ingressGatewayRoute", { id: entry.gatewayRouteId }) : undefined;
             return {
                 key: [entry.nodeId ?? "", entry.stackName, entry.service, entry.host, entry.source].join("|"),
                 entry,
                 conflict: targets.length > 0,
                 targets,
+                sourceLabel: entry.source === "gateway" ? t("ops.ports.ingressSourceGateway") : entry.source,
+                contextLabel: contextKey ? t(contextKey) : "",
+                routeTitle,
             };
         });
 });
@@ -946,6 +963,12 @@ watch(
 .so-ingress-host {
     font-size: 12px;
     overflow-wrap: anywhere;
+}
+
+.so-ingress-context {
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.4;
 }
 
 .so-ingress-targets {

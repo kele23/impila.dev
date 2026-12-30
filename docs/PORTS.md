@@ -119,7 +119,9 @@ IPv6 brackets) produce the same binding shape. A **range** is kept as one bindin
 Proxy ingress hostnames are derived from compose labels. Traefik
 `traefik.http.routers.<name>.rule` values contribute every `Host(...)` matcher argument
 (double, single or backtick quotes); Caddy `caddy` and `caddy_<digits>` labels contribute
-a comma-separated host list (schemes and paths are stripped).
+a comma-separated host list (schemes and paths are stripped). Managed gateway routes with
+hostname ingress are added alongside them from the node's stored gateway routes, with
+source `gateway` and their route id, role and kind.
 
 ```ts
 export interface PortIngressEntry {
@@ -127,10 +129,14 @@ export interface PortIngressEntry {
     service: string;
     /** Lower-case hostname without a trailing dot. */
     host: string;
-    source: "traefik" | "caddy";
+    source: "traefik" | "caddy" | "gateway";
     running: boolean;
     /** Node that owns the stack (distinguishes same-named stacks on different nodes). */
     nodeId?: string;
+    /** Gateway route id, role and kind, present when source is "gateway". */
+    gatewayRouteId?: string;
+    gatewayRouteRole?: "local" | "entry" | "backend";
+    gatewayRouteKind?: "stack" | "endpoint";
 }
 
 /** Ingress hostname declared by the source stack that another stack also routes. */
@@ -139,7 +145,7 @@ export interface IngressConflict {
     nodeId?: string;
     service: string;
     host: string;
-    source: "traefik" | "caddy";
+    source: "traefik" | "caddy" | "gateway";
     conflicts: Array<{
         stackName: string;
         service: string;
@@ -160,6 +166,20 @@ normalized hostname (a Traefik entry can conflict with a Caddy entry for the sam
 while rows keep their own source/stack/node identity and target rows carry the target
 node/stack/service identity. Ingress conflicts are reported as warnings and are never
 blocking.
+
+Gateway route rows follow the same matching and conflict rules. Public hostname routes are
+included for roles `local` and `entry`, including disabled routes (reserved hostnames with
+`running: false`), and custom upstreams (kind `endpoint`, no owning stack) are grouped under
+the synthetic stack name `(gateway)` with their endpoint name as the service. Backend routes
+are internal (no public listener) and are excluded from the public ingress inventory so
+they never produce false public conflicts; the shared conflict helpers also ignore any
+backend-tagged entry defensively. When the same hostname is declared by both compose labels
+and a gateway route of the same stack, both rows are kept (one per `source`) and conflict
+detection does not report the stack against itself; duplicates across distinct stacks or
+nodes still produce warning rows, and a gateway entry can conflict with a compose entry or
+another gateway entry. Gateway fields are additive and optional, so older peers that do not
+know them keep working (their inventories simply omit gateway rows, and old nodes drop
+gateway rows they cannot parse).
 
 ### Conflict rule
 
@@ -254,8 +274,13 @@ node/stack/service/source identity; live and declared entries are both considere
    static YAML fallback (variable-expanded) when the resolved configuration cannot be read.
    Hostnames are normalized, validated (at most 253 characters, DNS labels, optional leading
    `*.`) and deduped per stack/service/host/source, with the owning node id attached.
-   Bounds: 2048 services, 4096 labels per service and 1000 ingress entries per node
-   (truncation warning).
+   This node's stored gateway routes are then appended for hostname ingress: roles `local`
+   and `entry` are public (disabled routes keep `running: false`), endpoint/custom-upstream
+   routes use the synthetic `(gateway)` stack with the endpoint name as service, and backend
+   routes are skipped. Gateway rows carry the route id/role/kind and are deduped per
+   route/stack/service/host; the shared ingress rows are capped at 1000 entries per node
+   (truncation warning; a gateway truncation is a node-level warning). Compose bounds:
+   2048 services and 4096 labels per service.
 7. **Caching**: local and peer inventories are kept in an in-memory TTL cache (5 s per
    runtime). Concurrent default reads share one computation (single-flight); `fresh: true`
    bypasses the cache, refreshes it and wins over older in-flight reads. Failed, offline and
@@ -340,7 +365,9 @@ instead of the old 15 s, so a slow target does not become spuriously unreachable
 optional `{ fresh: true }` argument to bypass the local cache (any other value is ignored),
 and the calling node sends it for fresh reads; older peers simply ignore the extra argument.
 Ingress entries in the snapshot carry `nodeId`, and warnings may be node-level (empty
-`stackName`).
+`stackName`). Gateway ingress rows add optional `source: "gateway"`, `gatewayRouteId`,
+`gatewayRouteRole` and `gatewayRouteKind`; peers that do not know them keep working
+(older peers drop rows they cannot parse, and missing fields are tolerated everywhere).
 Peer reads are cached for 5 s with single-flight dedupe and fresh bypass. The capability is
 advertised in the tunnel info frame via `PEER_CAPABILITIES` (`PEER_CAPABILITY_PORT_INVENTORY`)
 and checked on the calling node before `nodePorts` is used. Peers without it keep working:
@@ -354,10 +381,10 @@ Every new capability is mirrored in the MCP server:
 
 | Tool | Scope | Purpose |
 |---|---|---|
-| `ops_ports` | admin | Cluster-wide port inventory, same data as `getOpsPorts`; the payload key is `ports` (the browser RPC uses `nodes`) and each node carries `ingress` arrays (with `nodeId`) and entries with optional `declared`/`observed` flags. Warnings may be node-level (`stackName: ""`). |
-| `stack_move_preflight` | admin | Conflict preview and suggested ports for `(stack, source, target)`; same payload as `previewMoveStackPorts`, including non-blocking `ingressConflicts` with stack/node identity. |
+| `ops_ports` | admin | Cluster-wide port inventory, same data as `getOpsPorts`; the payload key is `ports` (the browser RPC uses `nodes`) and each node carries `ingress` arrays (with `nodeId`) from Traefik/Caddy labels and managed gateway hostname routes (optional `source: "gateway"` with route id/role/kind; backend routes excluded), and entries with optional `declared`/`observed` flags. Warnings may be node-level (`stackName: ""`). |
+| `stack_move_preflight` | admin | Conflict preview and suggested ports for `(stack, source, target)`; same payload as `previewMoveStackPorts`, including non-blocking `ingressConflicts` with stack/node identity for compose and gateway route hostnames. |
 | `stack_move` | admin | New optional `portRemap` argument (`[{ service, protocol?, hostPort, newHostPort }]`, max 50); literal and single-variable host ports are supported (variable-driven remaps update the target stack `.env` after target-side validation with source-resolved values). |
-| `node_drain` | admin | Adds optional `portRemaps` (`{ stackName: [{ service, protocol?, hostPort, newHostPort }] }`, max 200 stacks and 50 entries per stack, selected stacks only). The whole map is parsed/validated up front; a real run also validates source applicability for every selected stack with a remap before moving anything. Dry-run rows carry `conflicts`, `warnings` and non-blocking `ingressConflicts`. |
+| `node_drain` | admin | Adds optional `portRemaps` (`{ stackName: [{ service, protocol?, hostPort, newHostPort }] }`, max 200 stacks and 50 entries per stack, selected stacks only). The whole map is parsed/validated up front; a real run also validates source applicability for every selected stack with a remap before moving anything. Dry-run rows carry `conflicts`, `warnings` and non-blocking `ingressConflicts` (compose and gateway route hostnames). |
 
 ## Move flow
 

@@ -509,10 +509,25 @@ describe("GatewayService", () => {
     it("enforces hostname conflicts with gateway routes and existing ingress labels", async () => {
         const h = createHarness({
             inventory: snapshot({
-                ingress: [{ stackName: "other", service: "proxy", host: "taken.example.com", source: "traefik", running: true }],
+                ingress: [
+                    { stackName: "other", service: "proxy", host: "taken.example.com", source: "traefik", running: true },
+                    {
+                        stackName: "app",
+                        service: "web",
+                        host: "app.example.com",
+                        source: "gateway",
+                        running: true,
+                        gatewayRouteId: "route-old",
+                        gatewayRouteRole: "local",
+                        gatewayRouteKind: "stack",
+                    },
+                ],
             }),
         });
-        await h.service.saveRoute(ROUTE_DEFAULTS);
+        const saved = await h.service.saveRoute(ROUTE_DEFAULTS);
+        await expect(h.service.saveRoute({ ...ROUTE_DEFAULTS, id: saved.id, tlsMode: "none" })).resolves.toMatchObject({
+            id: saved.id,
+        });
         await expect(h.service.saveRoute({ ...ROUTE_DEFAULTS, service: "api", targetPort: 4000 })).rejects.toThrow(
             /already used by app\/web/,
         );

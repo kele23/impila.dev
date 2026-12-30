@@ -221,6 +221,14 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
 - Saving a route checks hostname collisions with other gateway routes and with
   hostnames already declared through Traefik/Caddy labels, and checks port
   collisions against the local port inventory.
+- Public hostname routes (role `local`/`entry`, plus hostname custom upstreams)
+  appear in the Ops ingress inventory with source `gateway`, route id and role/kind
+  context, and participate in ingress conflict warnings and move/drain previews.
+  Backend routes are internal and stay out of the public ingress inventory; disabled
+  routes keep their reserved hostnames as stopped/declared entries. A hostname
+  declared both by compose labels and by a gateway route of the same stack shows one
+  row per source and never conflicts with itself; duplicates across stacks or nodes
+  are reported like compose ingress.
 
 ## TLS
 
@@ -399,8 +407,6 @@ TLS is configured per route:
   request/failure counters, not Caddy's internal active health state. The custom
   module's `/impila/status` currently reports data-plane connections and active
   streams; per-upstream Caddy health state is shown as before.
-- Gateway route hostnames are not yet included in the Ops ingress inventory (the
-  gateway stack's published ports are part of the regular port inventory).
 - Route hostnames/ports are checked against Traefik/Caddy labels and the local port
   inventory. The inventory includes listening sockets of host processes that no
   managed stack owns (scanned through a short-lived `--network host` container with

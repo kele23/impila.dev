@@ -939,7 +939,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "stack_move_preflight",
         scope: "admin",
         description:
-            "Preview host port conflicts for moving a stack between this node and a paired node (read-only): returns supported, conflicts with suggested free ports, non-blocking duplicate ingress host warnings (ingressConflicts), and source/target inventory warnings. Same payload as previewMoveStackPorts.",
+            "Preview host port conflicts for moving a stack between this node and a paired node (read-only): returns supported, conflicts with suggested free ports, non-blocking duplicate ingress host warnings (ingressConflicts, including compose and managed gateway route hostnames), and source/target inventory warnings. Same payload as previewMoveStackPorts.",
         inputSchema: {
             stack: stackSchema,
             source: z.string().max(128).optional().describe('Source node id from nodes_list; omit or use "" for this node.'),
@@ -1017,7 +1017,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "node_drain",
         scope: "admin",
         description:
-            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan (including port and ingress conflicts) without moving; keepSource keeps source stacks on move-v2 targets; portRemaps applies optional per-stack host port remaps.",
+            "Drain this node by moving managed stacks to a target node one at a time, stopping at the first failure. Set dryRun to report the per-stack plan (including port and ingress conflicts from compose labels and managed gateway route hostnames) without moving; keepSource keeps source stacks on move-v2 targets; portRemaps applies optional per-stack host port remaps.",
         inputSchema: {
             target: z.string().min(1).max(128).describe("Target node id from nodes_list."),
             dryRun: z.boolean().optional().describe("Preflight each stack and report the plan without moving anything."),
@@ -1203,7 +1203,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_ports",
         scope: "admin",
         description:
-            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings (declared and live-observed, including live-only entries), ingress hostnames, and inventory warnings. Same data as getOpsPorts.",
+            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings (declared and live-observed, including live-only entries), ingress hostnames from compose labels and managed gateway hostname routes (source gateway with route id/role/kind; backend routes excluded; disabled routes are declared/stopped), and inventory warnings. Same data as getOpsPorts.",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {

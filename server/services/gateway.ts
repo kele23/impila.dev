@@ -1441,6 +1441,11 @@ export class GatewayService {
             }
             const ingressOwners = new Map<string, string>();
             for (const entry of snapshot.ingress) {
+                // Gateway route hostnames are already checked against every route above;
+                // only compose-declared proxy labels participate in this check.
+                if (entry.source !== "traefik" && entry.source !== "caddy") {
+                    continue;
+                }
                 const host = normalizeIngressHost(entry.host);
                 if (host && !ingressOwners.has(host)) {
                     ingressOwners.set(host, `${entry.stackName}/${entry.service} (${entry.source})`);
