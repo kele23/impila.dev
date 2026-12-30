@@ -13,23 +13,27 @@ import { terminalHandlers } from "./handlers/terminals";
 import { tokenHandlers } from "./handlers/tokens";
 import { userHandlers } from "./handlers/users";
 import { passkeyHandlers } from "./handlers/passkeys";
+import { stepUpHandlers } from "./handlers/step-up";
 import { accessHandlers } from "./handlers/access";
 import { oauthHandlers } from "./handlers/oauth";
 import { stackMoveHandlers } from "./handlers/stack-move";
 import { snapshotHandlers } from "./handlers/snapshots";
 import { nodeOpsHandlers, opsHandlers } from "./handlers/ops";
 import { normalizeSnapshotTarget, snapshotTargetId } from "../services/snapshot-types";
+import { enforceStepUp } from "./step-up";
+import { StepUpRequiredError } from "../services/step-up";
 
 export const MAX_FRAME_BYTES = 16 * 1024 * 1024;
 
 /** Top-level C->S events (old socket.emit(event, ...args)). */
-const topHandlers: Record<string, RpcHandler> = {
+export const topHandlers: Record<string, RpcHandler> = {
     ...mainHandlers,
     ...peerHandlers,
     ...fileHandlers,
     ...tokenHandlers,
     ...userHandlers,
     ...passkeyHandlers,
+    ...stepUpHandlers,
     ...accessHandlers,
     ...oauthHandlers,
     ...stackMoveHandlers,
@@ -38,7 +42,7 @@ const topHandlers: Record<string, RpcHandler> = {
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
-const agentHandlers: Record<string, RpcHandler> = {
+export const agentHandlers: Record<string, RpcHandler> = {
     ...stackHandlers,
     ...terminalHandlers,
     ...fileHandlers,
@@ -71,6 +75,7 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "finishPasskeyRegistration",
     "startPasskeyStepUp",
     "finishPasskeyStepUp",
+    "completePasswordStepUp",
     "removePasskey",
     "getMyAccess",
     "getOAuthConsentRequest",
@@ -411,7 +416,7 @@ async function invoke(table: Record<string, RpcHandler>, event: string, ctx: Rpc
     }
 }
 
-export async function dispatchCall(session: ClientSession, event: string, args: unknown[], id?: number) {
+export async function dispatchCall(session: ClientSession, event: string, args: unknown[], id?: number, stepUpGrant?: string) {
     if (!topHandlers[event]) {
         log.debug("ws", "Unknown event: " + event);
         return;
@@ -420,8 +425,9 @@ export async function dispatchCall(session: ClientSession, event: string, args: 
     const reply = makeReply(session, id);
     try {
         authorizeTopEvent(session, event);
+        await enforceStepUp(ctx, event, stepUpGrant);
     } catch (error) {
-        if (error instanceof Error) {
+        if (!(error instanceof StepUpRequiredError) && error instanceof Error) {
             log.warn("authz", `Denied event ${event}: ${error.message}`);
         }
         callbackError(error, reply);
@@ -430,7 +436,14 @@ export async function dispatchCall(session: ClientSession, event: string, args: 
     await invoke(topHandlers, event, ctx, args, reply);
 }
 
-export async function dispatchCallAgent(session: ClientSession, endpoint: string, eventName: string, args: unknown[], id?: number) {
+export async function dispatchCallAgent(
+    session: ClientSession,
+    endpoint: string,
+    eventName: string,
+    args: unknown[],
+    id?: number,
+    stepUpGrant?: string,
+) {
     const ctx: RpcContext = { runtime: session.runtime, session };
     const reply = makeReply(session, id);
 
@@ -447,6 +460,7 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
         if (endpoint === ALL_ENDPOINTS) {
             if (eventName !== "requestStackList") {
                 session.runtime.authz.requireAdmin(user.id);
+                await enforceStepUp(ctx, eventName, stepUpGrant);
             }
             log.debug("peer", "Sending to all endpoints: " + eventName);
             session.runtime.peerManager.broadcast(eventName, args);
@@ -454,6 +468,7 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
         }
 
         const info = prepareAgentCall(session, user, endpoint, eventName, args);
+        await enforceStepUp(ctx, eventName, stepUpGrant);
         const wrappedReply = makeAgentReply(session, endpoint, eventName, info, args, reply);
 
         if (!endpoint || endpoint === session.endpoint) {
@@ -477,7 +492,7 @@ export async function dispatchCallAgent(session: ClientSession, endpoint: string
             reply({ ok: false, msg: "Unknown node: " + endpoint });
         }
     } catch (e) {
-        if (e instanceof Error) {
+        if (!(e instanceof StepUpRequiredError) && e instanceof Error) {
             log.warn("agent", e.message);
         }
         if (session.userID) {
@@ -528,7 +543,8 @@ export function handleClientMessage(session: ClientSession, rawData: unknown) {
             }
             const args = Array.isArray(frame.args) ? frame.args : [];
             const id = typeof frame.id === "number" ? frame.id : undefined;
-            void dispatchCall(session, frame.event, args, id);
+            const stepUpGrant = typeof frame.stepUpGrant === "string" && frame.stepUpGrant.length > 0 ? frame.stepUpGrant : undefined;
+            void dispatchCall(session, frame.event, args, id, stepUpGrant);
             return;
         }
         case "callAgent": {
@@ -544,7 +560,8 @@ export function handleClientMessage(session: ClientSession, rawData: unknown) {
             }
             const args = Array.isArray(frame.args) ? frame.args : [];
             const id = typeof frame.id === "number" ? frame.id : undefined;
-            void dispatchCallAgent(session, endpoint, eventName, args, id);
+            const stepUpGrant = typeof frame.stepUpGrant === "string" && frame.stepUpGrant.length > 0 ? frame.stepUpGrant : undefined;
+            void dispatchCallAgent(session, endpoint, eventName, args, id, stepUpGrant);
             return;
         }
         default:

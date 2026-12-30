@@ -5,6 +5,7 @@ const { emitTopAck } = vi.hoisted(() => ({ emitTopAck: vi.fn() }));
 vi.mock("./socket", () => ({ emitTopAck }));
 
 import {
+    completePasswordStepUp,
     finishPasskeyAuthentication,
     finishPasskeyRegistration,
     finishPasskeyStepUp,
@@ -45,6 +46,8 @@ describe("passkey RPC wrappers", () => {
         expect(emitTopAck).toHaveBeenCalledWith("startPasskeyStepUp");
         await finishPasskeyStepUp("flow-2", { id: "cred-1" } as never);
         expect(emitTopAck).toHaveBeenCalledWith("finishPasskeyStepUp", "flow-2", { id: "cred-1" });
+        await completePasswordStepUp("testpass1");
+        expect(emitTopAck).toHaveBeenCalledWith("completePasswordStepUp", { password: "testpass1" });
     });
 
     it("forwards passkey removal and authentication calls", async () => {

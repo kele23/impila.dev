@@ -10,9 +10,11 @@
     </div>
     <BaseConfirmHost />
     <BaseToastHost />
+    <StepUpModal />
 </template>
 
 <script setup lang="ts">
+import StepUpModal from "./components/account/StepUpModal.vue";
 import AppShell from "./components/layout/AppShell.vue";
 import BaseConfirmHost from "./components/ui/BaseConfirmHost.vue";
 import BaseSpinner from "./components/ui/BaseSpinner.vue";
@@ -25,8 +27,10 @@ import { initNodes } from "./stores/nodes";
 import { initAppInfo } from "./stores/app-info";
 import { initSession, session } from "./stores/session";
 import { initStacks } from "./stores/stacks";
+import { initStepUp } from "./stores/stepUp";
 
 // Register all socket listeners before the session store opens the connection.
+initStepUp();
 initAppInfo();
 initNodes();
 initStacks();

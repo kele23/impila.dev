@@ -37,6 +37,7 @@ import { AuthzService } from "./services/authz";
 import { AccessControlService } from "./services/access-control";
 import { UserService } from "./services/users";
 import { PasskeyService } from "./services/passkeys";
+import { StepUpService } from "./services/step-up";
 import { ApiTokenService } from "./services/api-tokens";
 import { OAuthService } from "./services/oauth";
 import { ConsoleAuditService } from "./services/console-audit";
@@ -144,6 +145,7 @@ export class Runtime {
     readonly accessControl: AccessControlService;
     readonly users: UserService;
     readonly passkeys: PasskeyService;
+    readonly stepUp: StepUpService;
     readonly apiTokens: ApiTokenService;
     readonly oauth: OAuthService;
     readonly consoleAudit: ConsoleAuditService;
@@ -220,7 +222,8 @@ export class Runtime {
             this.stackTagRepo,
         );
         this.users = new UserService(this.userRepo, this.inviteRepo, () => new Date(), this.credentialRepo, this.recoveryCodeRepo);
-        this.passkeys = new PasskeyService(this.userRepo, this.credentialRepo, this.recoveryCodeRepo);
+        this.stepUp = new StepUpService(this.userRepo, this.credentialRepo);
+        this.passkeys = new PasskeyService(this.userRepo, this.credentialRepo, this.recoveryCodeRepo, () => new Date(), this.stepUp);
         this.apiTokens = new ApiTokenService(this.apiTokenRepo, this.userRepo);
         this.oauth = new OAuthService(this.oauthClientRepo, this.oauthCodeRepo, this.oauthRefreshRepo, this.apiTokenRepo, this.userRepo);
         this.consoleAudit = new ConsoleAuditService(this.auditRepo, this.settings);
@@ -500,6 +503,7 @@ export class Runtime {
             return;
         }
         this.sessions.delete(id);
+        this.stepUp.revokeSession(session.id);
         session.markDisconnected();
         log.info("server", "Socket disconnected!");
         this.terminalService.leaveAllSink(session.id);

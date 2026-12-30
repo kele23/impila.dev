@@ -20,9 +20,14 @@ inside a root-with-socket container.
   limited per IP+username (10 failures / 5 minutes) and per IP (50 / 5 minutes); successful
   logins do not consume the budget. Public passkey/recovery/invite attempts use a separate
   per-IP bucket (20/minute).
-- **Passkeys (WebAuthn)**: registration/removal require current password or a short-lived
-  step-up token; recovery codes are one-time; first-passkey enrollment disables password
+- **Passkeys (WebAuthn)**: registration/removal require current password or a session-bound
+  step-up grant; recovery codes are one-time; first-passkey enrollment disables password
   login and bumps auth_version. Challenge flows are now bound to the session user.
+- **Admin step-up**: high-risk browser RPCs require a fresh re-authentication grant. Admins
+  with passkeys (including passkey-only accounts) confirm with a WebAuthn assertion; accounts
+  with no passkeys fall back to the current password. Grants are session/user/auth_version
+  bound, expire after 5 minutes and are reusable across actions in that window. See
+  [Admin step-up re-authentication](#admin-step-up-re-authentication).
 - **Legacy TOTP**: `twofa_secret`/`twofa_status` columns predate impila and TOTP is not
   implemented. A stale `twofa_status=1` no longer locks password login (the previous code
   returned `tokenRequired` with no handler); passkeys are the supported second factor.
@@ -33,15 +38,16 @@ inside a root-with-socket container.
   valid until it expires or is revoked by a credential change/session reset.
 - **Disable-auth mode**: `disableAuth` auto-logs every new browser session as the first
   user. It is dangerous on an exposed instance; use it only on a trusted local network and
-  keep the admin account active. Enabling it from the API requires the current password
-  when auth is enabled.
+  keep the admin account active. Enabling it from the API requires admin step-up when auth
+  is enabled; while disable-auth is active there is no login boundary, so step-up is skipped
+  (documented exception).
 
 ## Findings and changes
 
 | Finding | Severity | Status |
 |---|---|---|
 | JWT had no expiry and `jwt.verify` had no algorithm allow-list | High | **Fixed**: `IMPILA_SESSION_TTL_HOURS`/`--sessionTtlHours` (1–8760, default 168), `expiresIn` on issue, `algorithms: ["HS256"]` on verify, expired tokens rejected. |
-| No way to invalidate every session or rotate the signing secret without the password-reset script | High | **Fixed**: `pnpm reset-sessions` (`scripts/reset-sessions.ts`), `resetAllSessions` admin RPC (current-password check unless disable-auth) rotates the secret live, bumps every auth_version, disconnects other sockets and returns a fresh token to the caller. CLI changes take effect on restart. |
+| No way to invalidate every session or rotate the signing secret without the password-reset script | High | **Fixed**: `pnpm reset-sessions` (`scripts/reset-sessions.ts`), `resetAllSessions` admin RPC (admin step-up grant, except disable-auth) rotates the secret live, bumps every auth_version, clears step-up grants, disconnects other sockets and returns a fresh token to the caller. CLI changes take effect on restart. |
 | Password change left the current session with an already-invalidated token | Medium | **Fixed**: `changePassword` returns a fresh JWT and user; other sockets are disconnected. |
 | Console kill-switch was enforced only when opening the console; an already-open console kept accepting input | High | **Fixed**: `terminalInput` re-checks `consoleAllow` for the main console and refuses input when disabled; toggling `consoleAllow=false` kills the open console PTY. Container `exec` remains governed by stack Manage authorization plus the env master switch. |
 | Console audit log handler relied only on login (defense in depth) | Medium | **Fixed**: handler now calls `requireAdmin`; the RPC was already admin-gated by dispatch. Audit attribution on the shared console is best-effort and remains a documented limitation. |
@@ -52,10 +58,124 @@ inside a root-with-socket container.
 | No browser security headers | Medium | **Fixed**: Nitro middleware sets `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin` and `CSP frame-ancestors 'none'`. |
 | `reset-password` did not enforce password strength and still said Dockge | Low | **Fixed**: strong-password check applied, title updated; it continues to rotate the JWT secret, clear passkeys/recovery codes and bump auth_version (restart the server afterwards). |
 | `global.env` could be deleted by a settings save that omitted the field | Low | **Fixed**: the file is only touched when the request actually includes `globalENV`. |
-| Admin RPCs (settings, user/access/token management, peer pairing) do not all require step-up; passkey-only admins cannot satisfy the current-password check that is required for some settings | Medium | **Open / documented risk**: no settings/security UI is shipped in this rewrite; the admin RPCs are session-gated and several require the current password. Treat admin sessions as root and protect the browser; add universal step-up in a follow-up. |
+| Admin RPCs (settings, user/access/token management, peer pairing) did not all require step-up; passkey-only admins could not satisfy the current-password check required for some settings | Medium | **Fixed**: universal admin step-up enforced by the WS dispatcher for a catalog of mutating/high-risk RPCs (settings, session reset, user/access/token management, peer pairing, gateway settings/routes, Ops config/policies/self-update/placement, snapshot and destructive stack operations). Admins with passkeys confirm with a WebAuthn assertion, including passkey-only admins; password-only admins keep a current-password fallback so the sole admin cannot be locked out. Grants are short-lived (5 min), session/user/auth_version bound, hashed at rest, bounded, rate-limited and audited; `setSettings`/`resetAllSessions` no longer use the old current-password argument. Details and exceptions below. |
 | Stolen browser JWT stays valid until expiry or session reset; logout is client-side only | Medium | **Mitigated**: bounded lifetime + `resetAllSessions`/credential changes; there is no per-session server denylist. |
 | Socket blast radius: container has the Docker socket and host filesystem access | Informational | **Deployment control**: use the rootless profile, keep `no-new-privileges`, keep the host console off, bind to loopback/Tailscale or a TLS reverse proxy, and optionally front Docker with a socket-proxy that only exposes the Compose endpoints impila needs. |
 | Audit log can be disabled by an admin or edited in the data directory | Informational | **Documented limitation**: accountability layer only; protect the data directory and ship audit logs elsewhere if required. |
+
+## Admin step-up re-authentication
+
+High-risk browser RPCs require a fresh re-authentication step ("step-up") in addition to the
+normal admin or per-stack authorization. Authorization still runs first, so a valid step-up
+grant never elevates a non-admin account or grants access to a stack it cannot already use.
+
+### How admins re-authenticate
+
+- **Passkey accounts (including passkey-only admins)**: the browser obtains a WebAuthn
+  assertion with `startPasskeyStepUp` / `finishPasskeyStepUp` and receives a grant bound to
+  the current browser socket. Any account with at least one registered passkey must confirm
+  with a passkey; the password login flag does not matter, so accounts with password login
+  disabled can satisfy step-up.
+- **Password-only accounts (no passkey)**: `completePasswordStepUp` verifies the current
+  password and issues the same kind of grant. This avoids locking out the only admin on an
+  instance that has not enrolled a passkey yet. Once a passkey is enrolled the account
+  switches to passkey step-up.
+- **No usable factor**: if an account has neither a passkey nor password login enabled,
+  step-up cannot be completed; the error lists an empty method set and the admin should enroll
+  a passkey or reset credentials.
+
+### Grant properties and lifecycle
+
+- 256-bit random base64url tokens stored only as SHA-256 digests; logs never contain the
+  token, password or passkey assertion.
+- Bound to the issuing socket session id, user id and the user's current `auth_version`, so a
+  grant cannot be reused from another tab/socket or another user, and password/credential
+  changes or session resets invalidate it immediately.
+- TTL is 5 minutes. A grant is reusable for multiple protected RPCs inside the window, so
+  nested or repeated admin actions do not prompt each time; expired grants are rejected and
+  cleared.
+- Storage is bounded (5000 entries) with expired entries pruned on issue/verify; grants are
+  revoked when the socket closes, when `resetAllSessions` runs, or when a user is reset.
+- One-time passkey-management tokens keep their old single-use semantics and are consumed
+  after one registration/removal operation.
+- Rate limits: 30 step-up RPC attempts per IP per minute; failed password step-up is limited
+  to 10 attempts per account+IP per 5 minutes. Passkey challenges remain one-time (5 minute
+  TTL) and bound to the user; the WebAuthn assertion is verified against the registered
+  credential.
+- Audit: issuance, successful use (event, user, method) and failures are logged under the
+  `stepup` module with IP/username where relevant, without secrets.
+
+### Structured error and client flow
+
+A protected RPC without a valid grant returns:
+
+```json
+{
+  "ok": false,
+  "code": "STEP_UP_REQUIRED",
+  "stepUpRequired": true,
+  "stepUpMethods": ["passkey"],
+  "msg": "stepUp.required",
+  "msgi18n": true
+}
+```
+
+Browser calls may carry an optional top-level frame field `stepUpGrant: "<token>"` (additive;
+existing positional arguments are unchanged). The client ack layer intercepts
+`stepUpRequired`, opens the step-up modal (passkey button or password prompt matching
+`stepUpMethods`), caches the grant until shortly before expiry, retries the original call once
+and reuses the cache for later actions. A server-rejected cached grant is invalidated and
+prompted once more; cancel/failure returns a localized error without retrying. Browser callers
+that do not use the interceptor still receive the structured error.
+
+### RPCs that require step-up
+
+Enforced centrally in `server/ws/dispatch.ts` for both top-level and agent-scoped browser
+RPCs using the catalog in `server/ws/step-up.ts`:
+
+- Settings and session security: `setSettings`, `resetAllSessions` (the old current-password
+  arguments are no longer needed; legacy callers receive `STEP_UP_REQUIRED`).
+- Users and access: `createUser`, `setUserRole`, `setUserActive`, `resetUserCredentials`,
+  `createTag`, `deleteTag`, `setStackTags`, `setUserAccess`.
+- API tokens: `createApiToken`, `revokeApiToken`.
+- Peer pairing: `createPeerInvite`, `consumePeerInvite`, `updatePeer`, `revokePeer`,
+  `updateLocalNode`.
+- Gateway: `saveGatewayRoute`, `deleteGatewayRoute`, `gatewayMoveRoute`,
+  `saveGatewayEndpointRoute`, `deleteGatewayEndpointRoute`, `saveGatewaySettings`.
+- Ops: `setOpsConfig`, `testAlertChannel`, `runOpsTask`, `runSelfUpdate`,
+  `executeGatewayPlacement`.
+- Destructive stack/node operations: `deleteStack`, `downStack`, `moveStack`, `drainNode`.
+- Snapshots: `createStackSnapshot`, `restoreStackSnapshot`, `deleteStackSnapshot`,
+  `setSnapshotSchedule`, `deleteSnapshotSchedule`.
+
+### Read-only and explicitly exempt RPCs
+
+Read-only admin RPCs remain session-gated without step-up: settings/audit reads, user and
+access lists, `listApiTokens`, peer/node lists and `pingPeer`, gateway and ops status/overview/
+inventory/port reads, snapshot lists/schedules/status targets, and previews
+(`previewGatewayPlacement`, `previewMoveStackPorts`). Self-service RPCs keep their own
+checks: login/passkey/recovery flows, invite redemption, `changePassword`, passkey
+registration/removal, OAuth consent, `getCurrentUser`/`getMyAccess`, stack/file/terminal
+operations that are governed by per-stack Manage grants, and the audited main console
+(session-gated with its own kill-switch).
+
+Documented exceptions:
+
+- **Peer-tunnel events** (`gatewayCertStore*`, `gatewayCertLock`, `snapshotStore*`,
+  `stackData*`, `stackImport*`, `migrationRestore`, `gatewayAnnounceRoutes`, node inventory/
+  ports) are authenticated by the paired-peer tunnel rather than a browser session and are not
+  dispatched through the browser step-up path. Peer capabilities/scopes still constrain them.
+- **MCP scoped tokens** authenticate with API token scopes and do not use browser sessions;
+  they are governed by the MCP token/scope checks and audit trail, not admin step-up.
+- **Disable-auth mode** has no login boundary to re-authenticate against; step-up is skipped
+  while `disableAuth` is active (enabling it from an authenticated mode still requires
+  step-up). This mode remains documented as dangerous on exposed instances.
+- **Password step-up is not available once a passkey is enrolled**; that is intentional so a
+  compromised password cannot satisfy step-up for a passkey-protected admin.
+
+Remaining limits: there is still no per-session server denylist for stolen JWTs (separate
+follow-up); a stolen browser session could use an existing grant until it expires or the
+session/auth_version changes, so protect the browser and use `resetAllSessions` when needed.
 
 ## Hardened deployment checklist
 
@@ -95,5 +215,10 @@ inside a root-with-socket container.
 Security-focused tests cover JWT expiry/algorithm handling, secret rotation and auth-version
 revocation (`server/services/session-security.spec.ts`), console kill-switch input denial
 (`server/ws/handlers/terminals-console.spec.ts`), password login rate limiting and MCP IP
-resolution behavior, plus the existing auth/passkey/MCP suites. The built server was also
+resolution behavior, plus the existing auth/passkey/MCP suites. Admin step-up is covered by
+`server/services/step-up.spec.ts` (grant lifecycle/binding/expiry/replay/limits/audit),
+`server/ws/handlers/step-up.spec.ts` (password and passkey RPCs, rate limits),
+`server/ws/step-up-enforcement.spec.ts` (catalog enforcement across top-level and agent
+paths, read-only RPCs, non-admin refusal) and client tests
+(`src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`). The built server was also
 checked with `curl -I` for the new security headers.

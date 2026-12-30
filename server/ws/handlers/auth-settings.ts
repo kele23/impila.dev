@@ -220,22 +220,15 @@ const getConsoleAuditLog: RpcHandler = async (ctx, args, reply) => {
 };
 
 const setSettings: RpcHandler = async (ctx, args, reply) => {
-    const [rawData, currentPassword] = args;
+    const [rawData] = args;
     try {
         checkLogin(ctx.session);
         const data = rawData as LooseObject;
         const runtime = ctx.runtime;
         const session = ctx.session as ClientSession;
 
-        // If currently is disabled auth, don't need to check
-        // Disabled Auth + Want to Disable Auth => No Check
-        // Disabled Auth + Want to Enable Auth => No Check
-        // Enabled Auth + Want to Disable Auth => Check!!
-        // Enabled Auth + Want to Enable Auth => No Check
-        const currentDisabledAuth = await runtime.settings.get("disableAuth");
-        if (!currentDisabledAuth && data.disableAuth) {
-            runtime.auth.verifyCurrentPassword(session.userID as number, currentPassword);
-        }
+        // Every settings write is protected by universal admin step-up in the
+        // RPC dispatcher; the old current-password check for disableAuth is superseded.
 
         // Handle global.env only when the caller actually provided it.
         if (Object.prototype.hasOwnProperty.call(data, "globalENV")) {
@@ -311,14 +304,10 @@ const composerize: RpcHandler = async (ctx, args, reply) => {
 const resetAllSessions: RpcHandler = async (ctx, args, reply) => {
     try {
         const admin = ctx.runtime.authz.requireAdmin(ctx.session.userID);
-        const [currentPassword] = args;
-        const currentDisabledAuth = await ctx.runtime.settings.get("disableAuth");
-        if (!currentDisabledAuth) {
-            ctx.runtime.auth.verifyCurrentPassword(admin.id, currentPassword);
-        }
         const secret = rotateJwtSecret(ctx.runtime.settingRepo);
         ctx.runtime.jwtSecret = secret;
         const users = revokeAllSessions(ctx.runtime.userRepo);
+        ctx.runtime.stepUp.revokeAll();
         const updated = ctx.runtime.userRepo.findById(admin.id);
         ctx.runtime.disconnectAllSocketClients(undefined, ctx.session.id);
         const token = updated ? ctx.runtime.auth.createJWT(updated, secret) : undefined;

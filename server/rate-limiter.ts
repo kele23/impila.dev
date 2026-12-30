@@ -88,3 +88,7 @@ export const twoFaRateLimiter = new KumaRateLimiter({
 export const passwordLoginFailureLimiter = new FixedWindowLimiter(10, 5 * 60 * 1000);
 export const passwordLoginIpLimiter = new FixedWindowLimiter(50, 5 * 60 * 1000);
 export const publicAuthIpLimiter = new FixedWindowLimiter(20, 60 * 1000);
+
+/** Per-IP budget for step-up start/finish/password attempts; failures are budgeted per account+IP. */
+export const stepUpIpLimiter = new FixedWindowLimiter(30, 60 * 1000);
+export const stepUpPasswordFailureLimiter = new FixedWindowLimiter(10, 5 * 60 * 1000);

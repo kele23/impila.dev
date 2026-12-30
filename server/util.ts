@@ -1,5 +1,6 @@
 import { log } from "./log";
 import { ERROR_TYPE_VALIDATION } from "../common/util-common";
+import { StepUpRequiredError } from "./services/step-up";
 
 export interface LoggedInSession {
     userID?: number;
@@ -28,7 +29,16 @@ export function callbackError(error: unknown, callback: unknown) {
         return;
     }
 
-    if (error instanceof Error) {
+    if (error instanceof StepUpRequiredError) {
+        callback({
+            ok: false,
+            code: error.code,
+            stepUpRequired: true,
+            stepUpMethods: error.methods,
+            msg: error.message,
+            msgi18n: true,
+        });
+    } else if (error instanceof Error) {
         callback({
             ok: false,
             msg: error.message,

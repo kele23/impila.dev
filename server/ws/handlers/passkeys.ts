@@ -57,6 +57,7 @@ const startPasskeyRegistration: RpcHandler = async (ctx, args, reply) => {
                 stepUpToken: data.stepUpToken,
                 label: data.label,
                 recoveryBypass: recoverySessionActive(ctx),
+                sessionId: clientSession(ctx).id,
             },
             clientSession(ctx).origin,
         );
@@ -94,35 +95,6 @@ const finishPasskeyRegistration: RpcHandler = async (ctx, args, reply) => {
     }
 };
 
-const startPasskeyStepUp: RpcHandler = async (ctx, args, reply) => {
-    try {
-        const user = ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.startStepUp(user.id, clientSession(ctx).origin);
-        reply({
-            ok: true,
-            flowId: result.flowId,
-            options: result.options,
-        });
-    } catch (e) {
-        callbackError(e, reply);
-    }
-};
-
-const finishPasskeyStepUp: RpcHandler = async (ctx, args, reply) => {
-    const [flowId, response] = args;
-    try {
-        ctx.runtime.authz.requireUser(ctx.session.userID);
-        const result = await ctx.runtime.passkeys.finishStepUp(flowId, response, clientSession(ctx).origin, ctx.session.userID);
-        reply({
-            ok: true,
-            stepUpToken: result.stepUpToken,
-            expiresAt: result.expiresAt,
-        });
-    } catch (e) {
-        callbackError(e, reply);
-    }
-};
-
 const removePasskey: RpcHandler = async (ctx, args, reply) => {
     const [rawData] = args;
     try {
@@ -134,6 +106,7 @@ const removePasskey: RpcHandler = async (ctx, args, reply) => {
             currentPassword: rawData.currentPassword,
             stepUpToken: rawData.stepUpToken,
             recoveryBypass: recoverySessionActive(ctx),
+            sessionId: clientSession(ctx).id,
         });
         const token = ctx.runtime.auth.createJWT(result.user, ctx.runtime.jwtSecret);
         ctx.runtime.disconnectAllSocketClients(result.user.id, clientSession(ctx).id);
@@ -223,8 +196,6 @@ export const passkeyHandlers: Record<string, RpcHandler> = {
     getPasskeyStatus,
     startPasskeyRegistration,
     finishPasskeyRegistration,
-    startPasskeyStepUp,
-    finishPasskeyStepUp,
     removePasskey,
     startPasskeyAuthentication,
     finishPasskeyAuthentication,

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { isDev } from "../../common/util-common";
 import { checkOrigin } from "./origin";
 import { handleClientMessage, MAX_FRAME_BYTES } from "./dispatch";
+import { StepUpRequiredError } from "../services/step-up";
 import type { ClientSession } from "./session";
 
 const snapshotWsMocks = vi.hoisted(() => ({
@@ -104,6 +105,13 @@ class FakeSession {
         registerTerminalStack() {},
         getTerminalStack() {
             return undefined;
+        },
+        stepUp: {
+            requireGrant(input: { token?: unknown }) {
+                if (input.token !== "grant") {
+                    throw new StepUpRequiredError(["passkey"]);
+                }
+            },
         },
     };
     closed?: { code?: number; reason?: string };
@@ -261,9 +269,9 @@ describe("WS envelope handling", () => {
         send(admin, { t: "call", id: 200, event: "getOpsConfig", args: [] });
         send(admin, { t: "call", id: 201, event: "listAlertEvents", args: [{ limit: 5, kind: "backup-failed" }] });
         send(admin, { t: "call", id: 202, event: "listOpsRuns", args: [{ limit: 10, kind: "prune" }] });
-        send(admin, { t: "call", id: 203, event: "testAlertChannel", args: [] });
-        send(admin, { t: "call", id: 204, event: "runOpsTask", args: [{ task: "update-check" }] });
-        send(admin, { t: "call", id: 205, event: "runOpsTask", args: [{ task: "prune" }] });
+        send(admin, { t: "call", id: 203, event: "testAlertChannel", args: [], stepUpGrant: "grant" });
+        send(admin, { t: "call", id: 204, event: "runOpsTask", args: [{ task: "update-check" }], stepUpGrant: "grant" });
+        send(admin, { t: "call", id: 205, event: "runOpsTask", args: [{ task: "prune" }], stepUpGrant: "grant" });
         send(admin, { t: "call", id: 206, event: "getOpsInventory", args: [] });
         send(admin, { t: "call", id: 207, event: "getOpsPorts", args: [] });
         await flush();
@@ -303,6 +311,7 @@ describe("WS envelope handling", () => {
             id: 21,
             event: "moveStack",
             args: [{ stackName: "web", source: "", target: "peer-a", keepSource: true }],
+            stepUpGrant: "grant",
         });
         await flush();
         expect(stackMoveWsMocks.moveStack).toHaveBeenCalledWith(session.runtime, session, 2, {
@@ -344,7 +353,7 @@ describe("WS envelope handling", () => {
         };
         drainWsMocks.drainNode.mockResolvedValue(drain);
         session.userID = 1;
-        send(session, { t: "call", id: 22, event: "drainNode", args: [{ target: "peer-a", dryRun: true }] });
+        send(session, { t: "call", id: 22, event: "drainNode", args: [{ target: "peer-a", dryRun: true }], stepUpGrant: "grant" });
         await flush();
         expect(drainWsMocks.drainNode).toHaveBeenCalledWith(session.runtime, session, 1, {
             target: "peer-a",
@@ -618,6 +627,7 @@ describe("snapshot schedule agent routes", () => {
             endpoint: "",
             event: "setSnapshotSchedule",
             args: ["demo", { frequency: "daily", atTime: "03:00", timezone: "UTC", target: "peer-store" }],
+            stepUpGrant: "grant",
         });
         await flush();
         expect(requireStackAccess).toHaveBeenCalledWith(2, "", "demo", "manage");
@@ -635,7 +645,7 @@ describe("snapshot schedule agent routes", () => {
             stackService: { getStack: vi.fn(async () => ({ name: "demo", delete: del })) },
             sendStackList: vi.fn(async () => undefined),
         };
-        send(session, { t: "callAgent", id: 33, endpoint: "", event: "deleteStack", args: ["demo"] });
+        send(session, { t: "callAgent", id: 33, endpoint: "", event: "deleteStack", args: ["demo"], stepUpGrant: "grant" });
         await flush();
         expect(del).toHaveBeenCalledTimes(1);
         expect(snapshotWsMocks.clearStackBackupState).toHaveBeenCalledWith(session.runtime, "demo");
@@ -676,6 +686,7 @@ describe("snapshot schedule agent routes", () => {
             endpoint: "",
             event: "createStackSnapshot",
             args: ["demo", { kind: "peer", nodeId: "peer-ok" }],
+            stepUpGrant: "grant",
         });
         send(session, {
             t: "callAgent",
