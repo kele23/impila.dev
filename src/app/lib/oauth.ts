@@ -1,4 +1,5 @@
 import { emitTopAck } from "./socket";
+import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type { BaseRes } from "./types";
 
 const OAUTH_REQUEST_TIMEOUT_MS = 15000;
@@ -69,34 +70,10 @@ function timeoutResult<T extends BaseRes>(key: string): T {
 
 /** The socket drops pending acks on disconnect; never leave the UI spinning forever. */
 function withTimeout<T extends BaseRes>(request: Promise<T>, timeoutMs = OAUTH_REQUEST_TIMEOUT_MS): Promise<T> {
-    return new Promise<T>((resolve) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve(timeoutResult<T>("oauth.errors.timeout"));
-        }, timeoutMs);
-
-        request.then(
-            (res) => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(res);
-            },
-            () => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(timeoutResult<T>("oauth.errors.generic"));
-            },
-        );
+    return withStepUpAwareTimeout(request, {
+        timeoutMs,
+        onTimeout: () => timeoutResult<T>("oauth.errors.timeout"),
+        onError: () => timeoutResult<T>("oauth.errors.generic"),
     });
 }
 

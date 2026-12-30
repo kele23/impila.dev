@@ -127,8 +127,10 @@ existing positional arguments are unchanged). The client ack layer intercepts
 `stepUpRequired`, opens the step-up modal (passkey button or password prompt matching
 `stepUpMethods`), caches the grant until shortly before expiry, retries the original call once
 and reuses the cache for later actions. A server-rejected cached grant is invalidated and
-prompted once more; cancel/failure returns a localized error without retrying. Browser callers
-that do not use the interceptor still receive the structured error.
+prompted once more; cancel/failure returns a localized error without retrying. Client request
+timeouts pause while the step-up modal is open and give the retried call a fresh budget, so a
+slow passkey/password confirmation does not surface a premature timeout. Browser callers that
+do not use the interceptor still receive the structured error.
 
 ### RPCs that require step-up
 
@@ -157,10 +159,11 @@ RPCs using the catalog in `server/ws/step-up.ts`:
   registered terminal/stack context, and the main console keeps its kill-switch and audit log.
 - Snapshots: `createStackSnapshot`, `restoreStackSnapshot`, `deleteStackSnapshot`,
   `setSnapshotSchedule`, `deleteSnapshotSchedule`.
-- OAuth consent for **admin-scoped** grants: `decideOAuthConsent` with `approve: true` and
-  an `admin` scope requires step-up in the handler (using the same frame `stepUpGrant`), so
-  a stolen admin session cannot register an OAuth client and mint an admin-scoped MCP token
-  without re-authentication. Non-admin-scoped consent and denial remain session-gated.
+- OAuth consent for **write- or admin-scoped** grants: `decideOAuthConsent` with
+  `approve: true` and a `write` or `admin` scope requires step-up in the handler (using the
+  same frame `stepUpGrant`), so a stolen admin session cannot register an OAuth client and
+  mint a write/admin-scoped MCP token that executes step-up-protected tools without
+  re-authentication. Read-only consent and denial remain session-gated.
 
 ### Read-only and explicitly exempt RPCs
 
@@ -169,7 +172,7 @@ access lists, `listApiTokens`, peer/node lists and `pingPeer`, gateway and ops s
 inventory/port reads, snapshot lists/schedules/status targets, and previews
 (`previewGatewayPlacement`, `previewMoveStackPorts`). Self-service RPCs keep their own
 checks: login/passkey/recovery flows, invite redemption, `changePassword`, passkey
-registration/removal, non-admin-scoped OAuth consent/denial, `getCurrentUser`/`getMyAccess`,
+registration/removal, read-only OAuth consent/denial, `getCurrentUser`/`getMyAccess`,
 non-destructive stack lifecycle operations (`startStack`, `stopStack`, `restartStack`,
 `startService`/`stopService`/`restartService`, `stopStackOperation`), stack/file reads,
 and terminal input/join/resize on streams opened after step-up.
@@ -204,7 +207,7 @@ Documented exceptions:
 Remaining limits: there is still no per-session server denylist for stolen JWTs (separate
 follow-up); a stolen browser session could use an existing grant until it expires or the
 session/auth_version changes, so protect the browser and use `resetAllSessions` when needed.
-Already-minted API and admin-scoped OAuth/MCP tokens are standalone credentials that survive
+Already-minted API and write/admin-scoped OAuth/MCP tokens are standalone credentials that survive
 password changes and `resetAllSessions` until their own expiry/revocation; the planned
 session-revocation work should also cover revoking those tokens (and the step-up grants on
 role/active-state changes are already revoked).
@@ -251,8 +254,10 @@ resolution behavior, plus the existing auth/passkey/MCP suites. Admin step-up is
 `server/services/step-up.spec.ts` (grant lifecycle/binding/expiry/replay/limits/audit),
 `server/ws/handlers/step-up.spec.ts` (password and passkey RPCs, rate limits),
 `server/ws/step-up-enforcement.spec.ts` (catalog enforcement across top-level and agent
-paths, read-only RPCs, non-admin refusal), `server/ws/handlers/oauth.spec.ts` (admin-scoped
+paths, read-only RPCs, non-admin refusal), `server/ws/handlers/oauth.spec.ts` (write/admin
 consent step-up), `server/services/users.spec.ts` (grant revocation on role/active/credential
 changes), `server/services/passkeys.spec.ts` (passkey-only sensitive authorization) and
-client tests (`src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`). The built server
-was also checked with `curl -I` for the new security headers.
+client tests (`src/app/lib/step-up.spec.ts`, `src/app/lib/socket.spec.ts`,
+`src/app/lib/step-up-timeout.spec.ts`, `src/app/lib/editor-api.spec.ts`,
+`src/app/lib/oauth.spec.ts` for timeouts that pause during step-up). The built server was
+also checked with `curl -I` for the new security headers.

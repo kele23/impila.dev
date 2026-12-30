@@ -73,59 +73,66 @@ describe("OAuth consent RPC handlers", () => {
         const approved = await call("decideOAuthConsent", [{ ...PARAMS, approve: true }], harness.ctx);
         expect(approved).toEqual({ ok: true, redirectUrl: "http://127.0.0.1:7777/cb?code=abc&state=s1" });
         expect(harness.oauth.decideConsent).toHaveBeenCalledWith(PARAMS, true, 1, "https://impila.example.com");
+        // Read-only consent does not require step-up.
+        expect(harness.stepUp.requireGrant).not.toHaveBeenCalled();
 
         await call("decideOAuthConsent", [{ ...PARAMS, approve: false }], harness.ctx);
         expect(harness.oauth.decideConsent).toHaveBeenLastCalledWith(PARAMS, false, 1, "https://impila.example.com");
     });
 
-    it("requires step-up before approving an admin-scoped OAuth grant", async () => {
-        const adminScopes = {
-            getConsentInfo: vi.fn(() => ({
-                clientId: "client-1",
-                clientName: "Client",
-                scopes: ["read", "admin"],
-                resource: "https://impila.example.com/mcp",
-                redirectUri: "http://127.0.0.1:7777/cb",
-                state: "s1",
-            })),
-        };
-        const harness = makeContext(adminScopes);
-        const params = { ...PARAMS, scope: "read admin" };
-        const blocked = await call("decideOAuthConsent", [{ ...params, approve: true }], harness.ctx);
-        expect(blocked).toEqual({
-            ok: false,
-            code: "STEP_UP_REQUIRED",
-            stepUpRequired: true,
-            stepUpMethods: ["passkey"],
-            msg: "stepUp.required",
-            msgi18n: true,
-        });
-        expect(harness.stepUp.requireGrant).toHaveBeenCalledWith({
-            token: undefined,
-            userId: 1,
-            sessionId: "session-1",
-            event: "decideOAuthConsent",
-        });
-        expect(harness.oauth.decideConsent).not.toHaveBeenCalled();
+    it("requires step-up before approving write or admin scoped OAuth grants", async () => {
+        const cases = [
+            { scope: "read write", scopes: ["read", "write"] },
+            { scope: "read admin", scopes: ["read", "admin"] },
+        ] as const;
+        for (const { scope, scopes } of cases) {
+            const harness = makeContext({
+                getConsentInfo: vi.fn(() => ({
+                    clientId: "client-1",
+                    clientName: "Client",
+                    scopes: [...scopes],
+                    resource: "https://impila.example.com/mcp",
+                    redirectUri: "http://127.0.0.1:7777/cb",
+                    state: "s1",
+                })),
+            });
+            const params = { ...PARAMS, scope };
+            const blocked = await call("decideOAuthConsent", [{ ...params, approve: true }], harness.ctx);
+            expect(blocked).toEqual({
+                ok: false,
+                code: "STEP_UP_REQUIRED",
+                stepUpRequired: true,
+                stepUpMethods: ["passkey"],
+                msg: "stepUp.required",
+                msgi18n: true,
+            });
+            expect(harness.stepUp.requireGrant).toHaveBeenCalledWith({
+                token: undefined,
+                userId: 1,
+                sessionId: "session-1",
+                event: "decideOAuthConsent",
+            });
+            expect(harness.oauth.decideConsent).not.toHaveBeenCalled();
 
-        (harness.ctx as unknown as { stepUpGrant?: string }).stepUpGrant = "grant";
-        const approved = await call("decideOAuthConsent", [{ ...params, approve: true }], harness.ctx);
-        expect(approved).toEqual({ ok: true, redirectUrl: "http://127.0.0.1:7777/cb?code=abc&state=s1" });
-        expect(harness.stepUp.requireGrant).toHaveBeenLastCalledWith({
-            token: "grant",
-            userId: 1,
-            sessionId: "session-1",
-            event: "decideOAuthConsent",
-        });
-        expect(harness.oauth.decideConsent).toHaveBeenCalledWith(params, true, 1, "https://impila.example.com");
+            (harness.ctx as unknown as { stepUpGrant?: string }).stepUpGrant = "grant";
+            const approved = await call("decideOAuthConsent", [{ ...params, approve: true }], harness.ctx);
+            expect(approved).toEqual({ ok: true, redirectUrl: "http://127.0.0.1:7777/cb?code=abc&state=s1" });
+            expect(harness.stepUp.requireGrant).toHaveBeenLastCalledWith({
+                token: "grant",
+                userId: 1,
+                sessionId: "session-1",
+                event: "decideOAuthConsent",
+            });
+            expect(harness.oauth.decideConsent).toHaveBeenCalledWith(params, true, 1, "https://impila.example.com");
 
-        // Denying an admin-scoped request mints no token and needs no step-up.
-        harness.stepUp.requireGrant.mockClear();
-        harness.oauth.decideConsent.mockClear();
-        const denied = await call("decideOAuthConsent", [{ ...params, approve: false }], harness.ctx);
-        expect(denied).toEqual({ ok: true, redirectUrl: "http://127.0.0.1:7777/cb?code=abc&state=s1" });
-        expect(harness.stepUp.requireGrant).not.toHaveBeenCalled();
-        expect(harness.oauth.decideConsent).toHaveBeenCalledWith(params, false, 1, "https://impila.example.com");
+            // Denying a write/admin-scoped request mints no token and needs no step-up.
+            harness.stepUp.requireGrant.mockClear();
+            harness.oauth.decideConsent.mockClear();
+            const denied = await call("decideOAuthConsent", [{ ...params, approve: false }], harness.ctx);
+            expect(denied).toEqual({ ok: true, redirectUrl: "http://127.0.0.1:7777/cb?code=abc&state=s1" });
+            expect(harness.stepUp.requireGrant).not.toHaveBeenCalled();
+            expect(harness.oauth.decideConsent).toHaveBeenCalledWith(params, false, 1, "https://impila.example.com");
+        }
     });
 
     it("requires login, validates the approve flag and forwards OAuth errors as messages", async () => {

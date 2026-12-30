@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { readOAuthConsentParams } from "./oauth";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { decideOAuthConsent, readOAuthConsentParams } from "./oauth";
+import { beginStepUpActivity, endStepUpActivity, resetStepUpActivityForTests } from "./step-up-activity";
 
 const REQUIRED =
     "client_id=client-1&redirect_uri=https://client.example/cb&response_type=code&code_challenge=abc123&code_challenge_method=S256";
@@ -69,5 +70,41 @@ describe("readOAuthConsentParams", () => {
     it("returns null for an empty query string", () => {
         expect(readOAuthConsentParams("")).toBeNull();
         expect(readOAuthConsentParams("?")).toBeNull();
+    });
+});
+
+describe("OAuth consent client timeout", () => {
+    afterEach(() => {
+        vi.useRealTimers();
+        resetStepUpActivityForTests();
+    });
+
+    it("pauses the consent timeout while the step-up modal is active", async () => {
+        vi.useFakeTimers();
+        beginStepUpActivity();
+        const pending = decideOAuthConsent(
+            {
+                client_id: "client-1",
+                redirect_uri: "https://client.example/cb",
+                response_type: "code",
+                code_challenge: "abc123",
+                code_challenge_method: "S256",
+                scope: "read write",
+            },
+            true,
+        );
+        await vi.advanceTimersByTimeAsync(60000);
+        let settled = false;
+        void pending.then(() => {
+            settled = true;
+        });
+        await Promise.resolve();
+        expect(settled).toBe(false);
+        endStepUpActivity();
+        await vi.advanceTimersByTimeAsync(14999);
+        await Promise.resolve();
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await expect(pending).resolves.toEqual({ ok: false, msg: "oauth.errors.timeout", msgi18n: true });
     });
 });

@@ -1,4 +1,5 @@
 import { emitTopAck } from "./socket";
+import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type {
     BaseRes,
     CreateUserInput,
@@ -25,34 +26,10 @@ function timeoutResult<T extends BaseRes>(key: string): T {
 
 /** The socket drops pending acks on disconnect; never leave the UI spinning forever. */
 function withTimeout<T extends BaseRes>(request: Promise<T>): Promise<T> {
-    return new Promise<T>((resolve) => {
-        let settled = false;
-        const timer = setTimeout(() => {
-            if (settled) {
-                return;
-            }
-            settled = true;
-            resolve(timeoutResult<T>("users.errors.timeout"));
-        }, USER_REQUEST_TIMEOUT_MS);
-
-        request.then(
-            (res) => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(res);
-            },
-            () => {
-                if (settled) {
-                    return;
-                }
-                settled = true;
-                clearTimeout(timer);
-                resolve(timeoutResult<T>("users.errors.generic"));
-            },
-        );
+    return withStepUpAwareTimeout(request, {
+        timeoutMs: USER_REQUEST_TIMEOUT_MS,
+        onTimeout: () => timeoutResult<T>("users.errors.timeout"),
+        onError: () => timeoutResult<T>("users.errors.generic"),
     });
 }
 

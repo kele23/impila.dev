@@ -71,9 +71,10 @@ const decideOAuthConsent: RpcHandler = async (ctx, args, reply) => {
         const base = resolveConsentBase(ctx.runtime.config, sessionOrigin(ctx));
         if (data.approve === true) {
             const consent = ctx.runtime.oauth.getConsentInfo(params, base);
-            if (consent.scopes.includes("admin")) {
-                // Admin-scoped OAuth/MCP tokens bypass other admin step-up gates once
-                // minted, so consenting to that scope requires a fresh step-up grant.
+            // Write and admin OAuth/MCP tokens can execute step-up-protected RPCs
+            // (stack/file/gateway/snapshot writes, etc.), so approving them requires
+            // a fresh step-up grant. Read-only consent stays session-gated.
+            if (consent.scopes.includes("write") || consent.scopes.includes("admin")) {
                 ctx.runtime.stepUp.requireGrant({
                     token: ctx.stepUpGrant,
                     userId: user.id,

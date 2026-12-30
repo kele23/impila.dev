@@ -1,5 +1,6 @@
 import { browserSupportsWebAuthn, startAuthentication } from "@simplewebauthn/browser";
 import { completePasswordStepUp as completePasswordStepUpRpc, finishPasskeyStepUp, startPasskeyStepUp } from "./passkeys";
+import { beginStepUpActivity, endStepUpActivity, resetStepUpActivityForTests } from "./step-up-activity";
 import type { PasskeyStepUpFinishRes, StepUpMethod } from "./types";
 
 export const STEP_UP_DEFAULT_TTL_MS = 5 * 60 * 1000;
@@ -91,6 +92,7 @@ export async function promptStepUp(request: StepUpPromptRequest, now: number = D
         return null;
     }
     const handler = promptHandler;
+    beginStepUpActivity();
     const prompt = (async () => {
         try {
             const result = await handler({ event: request.event, methods: normalizeMethods(request.methods) });
@@ -100,6 +102,8 @@ export async function promptStepUp(request: StepUpPromptRequest, now: number = D
             return storeStepUpGrant(result, now);
         } catch {
             return null;
+        } finally {
+            endStepUpActivity();
         }
     })();
     pendingPrompt = prompt;
@@ -167,4 +171,5 @@ export function resetStepUpStateForTests(): void {
     cachedGrant = null;
     promptHandler = null;
     pendingPrompt = null;
+    resetStepUpActivityForTests();
 }

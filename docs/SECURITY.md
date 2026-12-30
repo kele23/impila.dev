@@ -20,9 +20,9 @@ disabled; password-only admins use a current-password fallback until they enroll
 Grants are bound to the browser session, user and auth version, expire after 5 minutes, are
 stored hashed, rate-limited and audited, and are reused across actions until expiry. Read-only
 RPCs, peer-tunnel events, MCP scoped tokens and disable-auth mode are explicit exceptions.
-Approving an admin-scoped OAuth/MCP grant requires step-up as well; already-minted API and
-admin-scoped OAuth tokens remain standalone credentials until revoked/expired (planned for the
-session-revocation work). See
+Approving a write- or admin-scoped OAuth/MCP grant requires step-up as well; already-minted API
+and write/admin-scoped OAuth tokens remain standalone credentials until revoked/expired
+(planned for the session-revocation work). See
 [HARDENING.md](./HARDENING.md#admin-step-up-re-authentication) for the full RPC catalog,
 limits and lifecycle.
 
