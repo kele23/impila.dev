@@ -451,6 +451,14 @@
             "signedIn": "Signed in as {username}",
             "theme": "Theme"
         },
+        "sidebar": {
+            "label": "Sidebar navigation",
+            "open": "Open navigation",
+            "close": "Close navigation",
+            "navigation": "Main navigation",
+            "account": "Account",
+            "admin": "Administration"
+        },
         "confirm": {
             "confirm": "Confirm"
         },

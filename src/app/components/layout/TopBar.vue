@@ -1,6 +1,16 @@
 <template>
     <header class="topbar">
         <div class="tb-left">
+            <button
+                type="button"
+                class="menu-btn"
+                :aria-label="$t('appShell.sidebar.open')"
+                :aria-expanded="navOpen ? 'true' : 'false'"
+                aria-controls="app-sidebar"
+                @click="emit('open-nav')"
+            >
+                <Icon name="menu" :size="18" />
+            </button>
             <RouterLink to="/" class="brand" :aria-label="$t('appShell.brandHome')">
                 <BrandLockup :size="22" />
             </RouterLink>
@@ -57,8 +67,6 @@
                 <Icon name="arrow-up" :size="12" />
                 <span class="update-text">{{ t("appShell.update.available", { version: appInfo.latestVersion || "" }) }}</span>
             </a>
-            <ThemeSwitch />
-            <UserMenu />
         </div>
     </header>
 </template>
@@ -68,8 +76,6 @@ import { computed, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import BrandLockup from "../ui/BrandLockup.vue";
 import Icon from "../ui/Icon.vue";
-import ThemeSwitch from "../ui/ThemeSwitch.vue";
-import UserMenu from "./UserMenu.vue";
 import { useI18n } from "../../lib/i18n";
 import { useDismiss } from "../../lib/dom";
 import { getMyAccess } from "../../lib/access";
@@ -89,6 +95,11 @@ interface Crumb {
     label: string;
     to?: string;
 }
+
+withDefaults(defineProps<{ navOpen?: boolean }>(), {
+    navOpen: false,
+});
+const emit = defineEmits<{ (e: "open-nav"): void }>();
 
 const { t } = useI18n();
 const route = useRoute();
@@ -220,6 +231,24 @@ function chooseNode(endpoint: string): void {
     gap: 12px;
     flex: 1;
     min-width: 0;
+}
+
+.menu-btn {
+    display: none;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    flex: none;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--ink);
+    cursor: pointer;
+}
+
+.menu-btn:hover {
+    background: var(--raised);
 }
 
 .brand {
@@ -416,6 +445,12 @@ a.crumb:hover {
 
     .tb-left {
         gap: 8px;
+    }
+
+    .menu-btn {
+        display: grid;
+        width: 40px;
+        height: 40px;
     }
 
     .brand {

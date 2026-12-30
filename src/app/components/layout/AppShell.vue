@@ -1,22 +1,67 @@
 <template>
     <div class="app-shell">
         <a class="skip-link" href="#main-content">{{ $t("appShell.skipToContent") }}</a>
-        <TopBar />
+        <TopBar :nav-open="navOpen" @open-nav="navOpen = true" />
         <div v-if="!connection.connected" class="conn-banner" role="status">
             <Icon name="alert" :size="14" />
             <span>{{ $t("Lost connection to the socket server. Reconnecting...") }}</span>
         </div>
-        <main id="main-content" class="shell-main" tabindex="-1">
-            <RouterView />
-        </main>
+        <div class="shell-body">
+            <SidebarNav :open="navOpen" @close="navOpen = false" />
+            <div v-if="navOpen" class="nav-scrim" aria-hidden="true" @click="navOpen = false"></div>
+            <main id="main-content" class="shell-main" tabindex="-1">
+                <RouterView />
+            </main>
+        </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { RouterView } from "vue-router";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { RouterView, useRoute } from "vue-router";
 import Icon from "../ui/Icon.vue";
+import SidebarNav from "./SidebarNav.vue";
 import TopBar from "./TopBar.vue";
 import { connection } from "../../lib/socket";
+
+const route = useRoute();
+const navOpen = ref(false);
+let previousOverflow = "";
+
+function onKeydown(event: KeyboardEvent): void {
+    if (event.key === "Escape" && navOpen.value) {
+        navOpen.value = false;
+    }
+}
+
+function isMobileViewport(): boolean {
+    return window.matchMedia("(max-width: 900px)").matches;
+}
+
+watch(
+    () => route.fullPath,
+    () => {
+        navOpen.value = false;
+    },
+);
+
+watch(navOpen, (open) => {
+    if (open && isMobileViewport()) {
+        previousOverflow = document.body.style.overflow;
+        document.body.style.overflow = "hidden";
+        return;
+    }
+    document.body.style.overflow = previousOverflow;
+});
+
+onMounted(() => {
+    window.addEventListener("keydown", onKeydown);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener("keydown", onKeydown);
+    document.body.style.overflow = previousOverflow;
+});
 </script>
 
 <style scoped>
@@ -26,10 +71,20 @@ import { connection } from "../../lib/socket";
     min-height: 100vh;
 }
 
+.shell-body {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+}
+
 .shell-main {
     flex: 1;
     min-width: 0;
     outline: none;
+}
+
+.nav-scrim {
+    display: none;
 }
 
 .conn-banner {
@@ -61,5 +116,15 @@ import { connection } from "../../lib/socket";
 
 .skip-link:focus {
     top: 8px;
+}
+
+@media (max-width: 900px) {
+    .nav-scrim {
+        display: block;
+        position: fixed;
+        inset: 0;
+        z-index: 95;
+        background: var(--backdrop);
+    }
 }
 </style>
