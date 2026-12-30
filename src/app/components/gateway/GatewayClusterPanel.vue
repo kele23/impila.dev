@@ -1,6 +1,6 @@
 <template>
     <div class="gcp" data-cy="gateway-cluster-panel">
-        <BaseCard padding="md" data-cy="gateway-nodes">
+        <BaseCard v-if="showNodes" padding="md" data-cy="gateway-nodes">
             <div class="gw-card-head">
                 <div class="gw-card-heading">
                     <h2 class="section-label gw-card-title">{{ t("gateway.nodes.title") }}</h2>
@@ -53,7 +53,7 @@
             </div>
         </BaseCard>
 
-        <BaseCard padding="md" data-cy="gateway-publications">
+        <BaseCard v-if="showPublications" padding="md" data-cy="gateway-publications">
             <div class="gw-card-head gcp-pub-head">
                 <div class="gw-card-heading">
                     <h2 class="section-label gw-card-title">{{ t("gateway.publications.title") }}</h2>
@@ -178,14 +178,20 @@
             </div>
         </BaseCard>
 
-        <BaseCard v-if="certificateViews.length > 0" padding="md" data-cy="gateway-certificates">
+        <BaseCard v-if="showCertificates" padding="md" data-cy="gateway-certificates">
             <div class="gw-card-head">
                 <div class="gw-card-heading">
                     <h2 class="section-label gw-card-title">{{ t("gateway.certificates.title") }}</h2>
                     <p class="gw-desc">{{ t("gateway.certificates.description") }}</p>
                 </div>
             </div>
-            <div class="gcp-certs">
+            <BaseEmptyState
+                v-if="certificateViews.length === 0"
+                icon="shield"
+                :title="t('gateway.certificates.empty')"
+                :description="t('gateway.certificates.emptyHint')"
+            />
+            <div v-else class="gcp-certs">
                 <article v-for="certificate in certificateViews" :key="certificate.key" class="gcp-cert">
                     <header class="gcp-cert-head">
                         <span class="gcp-cert-name mono">{{ certificate.hostnamesLabel }}</span>
@@ -217,9 +223,9 @@
 
 <script setup lang="ts">
 import { computed } from "vue";
-import type { GatewayAlgorithm, GatewayCertificate, GatewayTargetHealth, GatewayTlsMode } from "../../../../common/gateway";
+import type { GatewayAlgorithm, GatewayTargetHealth, GatewayTlsMode } from "../../../../common/gateway";
 import type { GatewayClusterNode, GatewayPublication, GatewayPublicationRoute } from "../../lib/gateway-cluster";
-import { publicationEditorRoute } from "../../lib/gateway-cluster";
+import { mergeGatewayCertificates, publicationEditorRoute } from "../../lib/gateway-cluster";
 import { healthTone as clusterHealthTone } from "../../lib/gateway-cluster";
 import { mapGatewayCertificates } from "../../lib/gateway-admin";
 import { useI18n } from "../../lib/i18n";
@@ -239,8 +245,9 @@ const props = withDefaults(
         publications: GatewayPublication[];
         adminNodeName?: string;
         busyIds?: string[];
+        view?: "all" | "nodes" | "publications" | "certificates";
     }>(),
-    { adminNodeName: "", busyIds: () => [] },
+    { adminNodeName: "", busyIds: () => [], view: "all" },
 );
 const emit = defineEmits<{
     (e: "publish"): void;
@@ -250,6 +257,10 @@ const emit = defineEmits<{
     (e: "delete", pub: GatewayPublication): void;
 }>();
 const { t, locale } = useI18n();
+
+const showNodes = computed(() => props.view === "all" || props.view === "nodes");
+const showPublications = computed(() => props.view === "all" || props.view === "publications");
+const showCertificates = computed(() => (props.view === "all" && certificateViews.value.length > 0) || props.view === "certificates");
 
 interface NodePeerView {
     nodeId: string;
@@ -492,24 +503,9 @@ const publicationViews = computed<PublicationView[]>(() =>
     }),
 );
 
-const mergedCertificates = computed<GatewayCertificate[]>(() => {
-    const map = new Map<string, GatewayCertificate>();
-    for (const node of props.nodes) {
-        for (const cert of node.overview?.certificates ?? []) {
-            const key = [cert.hostnames.slice().sort().join(","), cert.issuer, cert.notBefore, cert.notAfter, cert.source].join("|");
-            const existing = map.get(key);
-            if (existing) {
-                existing.holders = Array.from(new Set([...existing.holders, ...cert.holders]));
-                existing.shared = existing.holders.length > 1;
-            } else {
-                map.set(key, { ...cert, hostnames: [...cert.hostnames], holders: [...cert.holders] });
-            }
-        }
-    }
-    return Array.from(map.values());
-});
-
-const certificateViews = computed(() => mapGatewayCertificates(mergedCertificates.value, nodeNameByNodeId.value, { locale: locale.value }));
+const certificateViews = computed(() =>
+    mapGatewayCertificates(mergeGatewayCertificates(props.nodes), nodeNameByNodeId.value, { locale: locale.value }),
+);
 
 function onToggle(pub: PublicationView, event: Event): void {
     const input = event.target as HTMLInputElement;

@@ -99,190 +99,205 @@
                     </ul>
                 </BaseCard>
 
-                <GatewayClusterPanel
-                    :nodes="clusterNodes"
-                    :publications="publications"
-                    :admin-node-name="adminNode?.name ?? ''"
-                    :busy-ids="savingIds"
-                    @publish="publishModal = true"
-                    @custom="openCustomUpstream"
-                    @edit="openPublicationEdit"
-                    @toggle="onTogglePublication"
-                    @delete="onDeletePublication"
-                />
+                <BaseTabs :model-value="activeTab" :tabs="tabs" :label="t('gateway.tabs.label')" @update:model-value="setTab" />
+                <div class="gw-tab-panel">
+                    <GatewayClusterPanel
+                        v-if="activeTab !== 'settings'"
+                        :view="clusterView"
+                        :nodes="clusterNodes"
+                        :publications="publications"
+                        :admin-node-name="adminNode?.name ?? ''"
+                        :busy-ids="savingIds"
+                        @publish="publishModal = true"
+                        @custom="openCustomUpstream"
+                        @edit="openPublicationEdit"
+                        @toggle="onTogglePublication"
+                        @delete="onDeletePublication"
+                    />
 
-                <BaseCard padding="md">
-                    <form class="gw-form" novalidate data-cy="gateway-settings-form" @submit.prevent="saveSettings">
-                        <div class="gw-card-head">
-                            <div class="gw-card-heading">
-                                <h2 class="section-label gw-card-title">{{ t("gateway.settings.title") }}</h2>
-                                <p class="gw-desc">{{ t("gateway.settings.description") }}</p>
+                    <BaseCard v-if="activeTab === 'settings'" padding="md">
+                        <form class="gw-form" novalidate data-cy="gateway-settings-form" @submit.prevent="saveSettings">
+                            <div class="gw-card-head">
+                                <div class="gw-card-heading">
+                                    <h2 class="section-label gw-card-title">{{ t("gateway.settings.title") }}</h2>
+                                    <p class="gw-desc">{{ t("gateway.settings.description") }}</p>
+                                </div>
                             </div>
-                        </div>
-                        <p class="gw-desc">{{ t("gateway.settings.portsHint") }}</p>
-                        <dl class="gw-facts">
-                            <div class="gw-fact">
-                                <dt class="label">{{ t("stacks.balancing.gateway.httpPort") }}</dt>
-                                <dd class="mono">{{ formatPort(gatewaySettings?.httpPort ?? null) }}</dd>
+                            <section class="gw-form-section">
+                                <h3 class="gw-section-title">{{ t("gateway.settings.sections.network") }}</h3>
+                                <p class="gw-desc">{{ t("gateway.settings.portsHint") }}</p>
+                                <dl class="gw-facts">
+                                    <div class="gw-fact">
+                                        <dt class="label">{{ t("stacks.balancing.gateway.httpPort") }}</dt>
+                                        <dd class="mono">{{ formatPort(gatewaySettings?.httpPort ?? null) }}</dd>
+                                    </div>
+                                    <div class="gw-fact">
+                                        <dt class="label">{{ t("stacks.balancing.gateway.httpsPort") }}</dt>
+                                        <dd class="mono">{{ formatPort(gatewaySettings?.httpsPort ?? null) }}</dd>
+                                    </div>
+                                    <div class="gw-fact">
+                                        <dt class="label">{{ t("stacks.balancing.gateway.portPool") }}</dt>
+                                        <dd class="mono">{{ portPoolLabel(gatewaySettings?.portPool ?? []) }}</dd>
+                                    </div>
+                                </dl>
+                                <div class="gw-form-grid">
+                                    <BaseField
+                                        id="gateway-settings-dns"
+                                        :label="t('gateway.settings.fields.dnsServers')"
+                                        :hint="t('gateway.settings.fields.dnsServersHint')"
+                                        :error="settingsErrorFor('dnsServers')"
+                                    >
+                                        <textarea
+                                            id="gateway-settings-dns"
+                                            v-model="settingsForm.dnsServersInput"
+                                            class="field-input gw-textarea"
+                                            rows="3"
+                                            spellcheck="false"
+                                            placeholder="1.1.1.1, 9.9.9.9"
+                                            :disabled="savingSettings || offline"
+                                            :aria-invalid="settingsErrorFor('dnsServers') ? 'true' : undefined"
+                                            data-cy="gateway-settings-dns"
+                                        ></textarea>
+                                    </BaseField>
+                                    <BaseField
+                                        id="gateway-settings-trusted-proxies"
+                                        :label="t('gateway.settings.fields.trustedProxies')"
+                                        :hint="t('gateway.settings.fields.trustedProxiesHint')"
+                                        :error="settingsErrorFor('trustedProxies')"
+                                    >
+                                        <textarea
+                                            id="gateway-settings-trusted-proxies"
+                                            v-model="settingsForm.trustedProxiesInput"
+                                            class="field-input gw-textarea"
+                                            rows="3"
+                                            spellcheck="false"
+                                            placeholder="10.0.0.0/8, 192.168.1.10"
+                                            :disabled="savingSettings || offline"
+                                            :aria-invalid="settingsErrorFor('trustedProxies') ? 'true' : undefined"
+                                            data-cy="gateway-settings-trusted-proxies"
+                                        ></textarea>
+                                    </BaseField>
+                                </div>
+                            </section>
+                            <section class="gw-form-section">
+                                <h3 class="gw-section-title">{{ t("gateway.settings.sections.tls") }}</h3>
+                                <div class="gw-form-grid">
+                                    <BaseField
+                                        id="gateway-settings-acme-directory"
+                                        class="gw-field-wide"
+                                        :label="t('gateway.settings.fields.acmeDirectory')"
+                                        :hint="t('gateway.settings.fields.acmeDirectoryHint')"
+                                        :error="settingsErrorFor('acmeDirectory')"
+                                    >
+                                        <BaseInput
+                                            id="gateway-settings-acme-directory"
+                                            v-model="settingsForm.acmeDirectory"
+                                            :disabled="savingSettings || offline"
+                                            :invalid="Boolean(settingsErrorFor('acmeDirectory'))"
+                                            placeholder="https://step-ca.example.com/acme/acme/directory"
+                                            mono
+                                            data-cy="gateway-settings-acme-directory"
+                                        />
+                                    </BaseField>
+                                    <BaseField
+                                        id="gateway-settings-acme-root"
+                                        class="gw-field-wide"
+                                        :label="t('gateway.settings.fields.acmeTrustedRootPem')"
+                                        :hint="t('gateway.settings.fields.acmeTrustedRootPemHint')"
+                                    >
+                                        <textarea
+                                            id="gateway-settings-acme-root"
+                                            v-model="settingsForm.acmeTrustedRootPem"
+                                            class="field-input gw-textarea"
+                                            rows="4"
+                                            spellcheck="false"
+                                            placeholder="-----BEGIN CERTIFICATE-----"
+                                            :disabled="savingSettings || offline"
+                                            data-cy="gateway-settings-acme-root"
+                                        ></textarea>
+                                    </BaseField>
+                                    <label class="gw-check">
+                                        <input
+                                            v-model="settingsForm.acmeDisableTlsAlpn"
+                                            type="checkbox"
+                                            :disabled="savingSettings || offline"
+                                            data-cy="gateway-settings-acme-disable-tls-alpn"
+                                        />
+                                        <span class="gw-check-body">
+                                            <span class="gw-check-label">{{ t("gateway.settings.fields.acmeDisableTlsAlpn") }}</span>
+                                            <span class="gw-check-hint">{{ t("gateway.settings.fields.acmeDisableTlsAlpnHint") }}</span>
+                                        </span>
+                                    </label>
+                                    <label class="gw-check">
+                                        <input
+                                            v-model="settingsForm.hstsEnabled"
+                                            type="checkbox"
+                                            :disabled="savingSettings || offline"
+                                            data-cy="gateway-settings-hsts-enabled"
+                                        />
+                                        <span class="gw-check-body">
+                                            <span class="gw-check-label">{{ t("gateway.settings.fields.hstsEnabled") }}</span>
+                                            <span class="gw-check-hint">{{ t("gateway.settings.fields.hstsEnabledHint") }}</span>
+                                        </span>
+                                    </label>
+                                </div>
+                            </section>
+                            <section class="gw-form-section">
+                                <h3 class="gw-section-title">{{ t("gateway.settings.sections.container") }}</h3>
+                                <div class="gw-form-grid">
+                                    <BaseField
+                                        id="gateway-settings-image"
+                                        :label="t('gateway.settings.fields.image')"
+                                        :hint="t('gateway.settings.fields.imageHint')"
+                                        :error="settingsErrorFor('image')"
+                                        required
+                                    >
+                                        <BaseInput
+                                            id="gateway-settings-image"
+                                            v-model="settingsForm.image"
+                                            :disabled="savingSettings || offline"
+                                            :invalid="Boolean(settingsErrorFor('image'))"
+                                            mono
+                                            data-cy="gateway-settings-image"
+                                        />
+                                    </BaseField>
+                                    <label class="gw-check">
+                                        <input
+                                            v-model="settingsForm.enabled"
+                                            type="checkbox"
+                                            :disabled="savingSettings || offline"
+                                            data-cy="gateway-settings-enabled"
+                                        />
+                                        <span class="gw-check-body">
+                                            <span class="gw-check-label">{{ t("gateway.settings.fields.enabled") }}</span>
+                                            <span class="gw-check-hint">{{ t("gateway.settings.fields.enabledHint") }}</span>
+                                        </span>
+                                    </label>
+                                </div>
+                            </section>
+                            <p v-if="settingsError" class="gw-form-error" role="alert" data-cy="gateway-settings-error">
+                                <Icon name="alert" :size="15" />
+                                <span>{{ settingsError }}</span>
+                            </p>
+                            <p v-if="settingsSaved" class="gw-success" role="status" data-cy="gateway-settings-saved">
+                                <Icon name="check" :size="15" />
+                                <span>{{ t("gateway.settings.saved") }}</span>
+                            </p>
+                            <div class="gw-settings-actions">
+                                <BaseButton
+                                    type="submit"
+                                    variant="primary"
+                                    icon="save"
+                                    :loading="savingSettings"
+                                    :disabled="offline || savingSettings"
+                                    data-cy="gateway-settings-save"
+                                >
+                                    {{ savingSettings ? t("gateway.settings.saving") : t("gateway.settings.save") }}
+                                </BaseButton>
                             </div>
-                            <div class="gw-fact">
-                                <dt class="label">{{ t("stacks.balancing.gateway.httpsPort") }}</dt>
-                                <dd class="mono">{{ formatPort(gatewaySettings?.httpsPort ?? null) }}</dd>
-                            </div>
-                            <div class="gw-fact">
-                                <dt class="label">{{ t("stacks.balancing.gateway.portPool") }}</dt>
-                                <dd class="mono">{{ portPoolLabel(gatewaySettings?.portPool ?? []) }}</dd>
-                            </div>
-                        </dl>
-                        <div class="gw-form-grid">
-                            <BaseField
-                                id="gateway-settings-image"
-                                class="gw-field-wide"
-                                :label="t('gateway.settings.fields.image')"
-                                :hint="t('gateway.settings.fields.imageHint')"
-                                :error="settingsErrorFor('image')"
-                                required
-                            >
-                                <BaseInput
-                                    id="gateway-settings-image"
-                                    v-model="settingsForm.image"
-                                    :disabled="savingSettings || offline"
-                                    :invalid="Boolean(settingsErrorFor('image'))"
-                                    mono
-                                    data-cy="gateway-settings-image"
-                                />
-                            </BaseField>
-                            <BaseField
-                                id="gateway-settings-acme-directory"
-                                class="gw-field-wide"
-                                :label="t('gateway.settings.fields.acmeDirectory')"
-                                :hint="t('gateway.settings.fields.acmeDirectoryHint')"
-                                :error="settingsErrorFor('acmeDirectory')"
-                            >
-                                <BaseInput
-                                    id="gateway-settings-acme-directory"
-                                    v-model="settingsForm.acmeDirectory"
-                                    :disabled="savingSettings || offline"
-                                    :invalid="Boolean(settingsErrorFor('acmeDirectory'))"
-                                    placeholder="https://step-ca.example.com/acme/acme/directory"
-                                    mono
-                                    data-cy="gateway-settings-acme-directory"
-                                />
-                            </BaseField>
-                            <BaseField
-                                id="gateway-settings-acme-root"
-                                class="gw-field-wide"
-                                :label="t('gateway.settings.fields.acmeTrustedRootPem')"
-                                :hint="t('gateway.settings.fields.acmeTrustedRootPemHint')"
-                            >
-                                <textarea
-                                    id="gateway-settings-acme-root"
-                                    v-model="settingsForm.acmeTrustedRootPem"
-                                    class="field-input gw-textarea"
-                                    rows="5"
-                                    spellcheck="false"
-                                    placeholder="-----BEGIN CERTIFICATE-----"
-                                    :disabled="savingSettings || offline"
-                                    data-cy="gateway-settings-acme-root"
-                                ></textarea>
-                            </BaseField>
-                            <BaseField
-                                id="gateway-settings-dns"
-                                class="gw-field-wide"
-                                :label="t('gateway.settings.fields.dnsServers')"
-                                :hint="t('gateway.settings.fields.dnsServersHint')"
-                                :error="settingsErrorFor('dnsServers')"
-                            >
-                                <textarea
-                                    id="gateway-settings-dns"
-                                    v-model="settingsForm.dnsServersInput"
-                                    class="field-input gw-textarea"
-                                    rows="3"
-                                    spellcheck="false"
-                                    placeholder="1.1.1.1, 9.9.9.9"
-                                    :disabled="savingSettings || offline"
-                                    :aria-invalid="settingsErrorFor('dnsServers') ? 'true' : undefined"
-                                    data-cy="gateway-settings-dns"
-                                ></textarea>
-                            </BaseField>
-                            <BaseField
-                                id="gateway-settings-trusted-proxies"
-                                class="gw-field-wide"
-                                :label="t('gateway.settings.fields.trustedProxies')"
-                                :hint="t('gateway.settings.fields.trustedProxiesHint')"
-                                :error="settingsErrorFor('trustedProxies')"
-                            >
-                                <textarea
-                                    id="gateway-settings-trusted-proxies"
-                                    v-model="settingsForm.trustedProxiesInput"
-                                    class="field-input gw-textarea"
-                                    rows="3"
-                                    spellcheck="false"
-                                    placeholder="10.0.0.0/8, 192.168.1.10"
-                                    :disabled="savingSettings || offline"
-                                    :aria-invalid="settingsErrorFor('trustedProxies') ? 'true' : undefined"
-                                    data-cy="gateway-settings-trusted-proxies"
-                                ></textarea>
-                            </BaseField>
-                            <label class="gw-check gw-field-wide">
-                                <input
-                                    v-model="settingsForm.acmeDisableTlsAlpn"
-                                    type="checkbox"
-                                    :disabled="savingSettings || offline"
-                                    data-cy="gateway-settings-acme-disable-tls-alpn"
-                                />
-                                <span class="gw-check-body">
-                                    <span class="gw-check-label">{{ t("gateway.settings.fields.acmeDisableTlsAlpn") }}</span>
-                                    <span class="gw-check-hint">{{ t("gateway.settings.fields.acmeDisableTlsAlpnHint") }}</span>
-                                </span>
-                            </label>
-                            <label class="gw-check gw-field-wide">
-                                <input
-                                    v-model="settingsForm.hstsEnabled"
-                                    type="checkbox"
-                                    :disabled="savingSettings || offline"
-                                    data-cy="gateway-settings-hsts-enabled"
-                                />
-                                <span class="gw-check-body">
-                                    <span class="gw-check-label">{{ t("gateway.settings.fields.hstsEnabled") }}</span>
-                                    <span class="gw-check-hint">{{ t("gateway.settings.fields.hstsEnabledHint") }}</span>
-                                </span>
-                            </label>
-                            <label class="gw-check gw-field-wide">
-                                <input
-                                    v-model="settingsForm.enabled"
-                                    type="checkbox"
-                                    :disabled="savingSettings || offline"
-                                    data-cy="gateway-settings-enabled"
-                                />
-                                <span class="gw-check-body">
-                                    <span class="gw-check-label">{{ t("gateway.settings.fields.enabled") }}</span>
-                                    <span class="gw-check-hint">{{ t("gateway.settings.fields.enabledHint") }}</span>
-                                </span>
-                            </label>
-                        </div>
-                        <p v-if="settingsError" class="gw-form-error" role="alert" data-cy="gateway-settings-error">
-                            <Icon name="alert" :size="15" />
-                            <span>{{ settingsError }}</span>
-                        </p>
-                        <p v-if="settingsSaved" class="gw-success" role="status" data-cy="gateway-settings-saved">
-                            <Icon name="check" :size="15" />
-                            <span>{{ t("gateway.settings.saved") }}</span>
-                        </p>
-                        <div class="gw-settings-actions">
-                            <BaseButton
-                                type="submit"
-                                variant="primary"
-                                icon="save"
-                                :loading="savingSettings"
-                                :disabled="offline || savingSettings"
-                                data-cy="gateway-settings-save"
-                            >
-                                {{ savingSettings ? t("gateway.settings.saving") : t("gateway.settings.save") }}
-                            </BaseButton>
-                        </div>
-                    </form>
-                </BaseCard>
+                        </form>
+                    </BaseCard>
+                </div>
             </template>
         </template>
 
@@ -314,6 +329,8 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { useRoute, useRouter } from "vue-router";
+import type { LocationQuery } from "vue-router";
 import { GATEWAY_MAX_TRUSTED_PROXIES } from "../../../common/gateway";
 import type {
     GatewayAlgorithm,
@@ -335,6 +352,7 @@ import BaseEmptyState from "../components/ui/BaseEmptyState.vue";
 import BaseField from "../components/ui/BaseField.vue";
 import BaseInput from "../components/ui/BaseInput.vue";
 import BaseSpinner from "../components/ui/BaseSpinner.vue";
+import BaseTabs from "../components/ui/BaseTabs.vue";
 import Icon from "../components/ui/Icon.vue";
 import {
     deleteGatewayEndpointRoute,
@@ -355,17 +373,24 @@ import {
     parseGatewayTrustedProxiesInput,
 } from "../lib/gateway-admin";
 import type { GatewaySettingsFormState } from "../lib/gateway-admin";
-import { buildGatewayPublications, loadGatewayCluster, publicationEditorRoute } from "../lib/gateway-cluster";
+import { buildGatewayPublications, loadGatewayCluster, mergeGatewayCertificates, publicationEditorRoute } from "../lib/gateway-cluster";
 import type { GatewayClusterNode, GatewayPublication } from "../lib/gateway-cluster";
 import { translateMessage, useI18n } from "../lib/i18n";
 import { connection } from "../lib/socket";
-import type { BaseRes } from "../lib/types";
+import type { BaseRes, TabItem } from "../lib/types";
 import { confirm } from "../stores/confirm";
 import { currentNode, endpoints } from "../stores/nodes";
 import { session } from "../stores/session";
 import { toastError, toastSuccess } from "../stores/toasts";
 
 type Tone = "neutral" | "ok" | "warn" | "err" | "accent";
+type GatewayTab = "overview" | "routes" | "certificates" | "settings";
+
+const TAB_KEYS: readonly GatewayTab[] = ["overview", "routes", "certificates", "settings"];
+
+function isGatewayTab(value: unknown): value is GatewayTab {
+    return typeof value === "string" && (TAB_KEYS as readonly string[]).includes(value);
+}
 
 interface GatewayFact {
     key: string;
@@ -374,6 +399,33 @@ interface GatewayFact {
 }
 
 const { t } = useI18n();
+const route = useRoute();
+const router = useRouter();
+
+const activeTab = computed<GatewayTab>(() => {
+    const raw = route.query.tab;
+    const value = Array.isArray(raw) ? raw[0] : raw;
+    return isGatewayTab(value) ? value : "overview";
+});
+
+function replaceQuery(mutate: (query: LocationQuery) => void): void {
+    const query: LocationQuery = { ...route.query };
+    mutate(query);
+    void router.replace({ query });
+}
+
+function setTab(value: string): void {
+    if (!isGatewayTab(value)) {
+        return;
+    }
+    replaceQuery((query) => {
+        if (value === "overview") {
+            delete query.tab;
+        } else {
+            query.tab = value;
+        }
+    });
+}
 
 const overview = ref<GatewayOverview | null>(null);
 const clusterNodes = ref<GatewayClusterNode[]>([]);
@@ -418,6 +470,22 @@ const warningViews = computed(() =>
         })),
     ),
 );
+const certificateCount = computed(() => mergeGatewayCertificates(clusterNodes.value).length);
+const tabs = computed<TabItem[]>(() => [
+    { key: "overview", label: t("gateway.tabs.overview"), icon: "grid" },
+    { key: "routes", label: t("gateway.tabs.routes"), icon: "link", count: publications.value.length },
+    { key: "certificates", label: t("gateway.tabs.certificates"), icon: "shield", count: certificateCount.value },
+    { key: "settings", label: t("gateway.tabs.settings"), icon: "sliders" },
+]);
+const clusterView = computed<"nodes" | "publications" | "certificates">(() => {
+    if (activeTab.value === "routes") {
+        return "publications";
+    }
+    if (activeTab.value === "certificates") {
+        return "certificates";
+    }
+    return "nodes";
+});
 const adminOnlyDescription = computed(() => fetchError.value || t("gateway.adminOnly.description"));
 
 function formatPort(port: number | null): string {
@@ -504,13 +572,13 @@ function openCustomUpstream(): void {
     routeModal.value = { route: null, endpoint: adminNode.value.endpoint, overview: overview.value };
 }
 
-function openEndpointModal(route: GatewayRouteStatus, endpoint: string): void {
+function openEndpointModal(routeStatus: GatewayRouteStatus, endpoint: string): void {
     const node = clusterNodes.value.find((item) => item.endpoint === endpoint);
     if (!node?.overview) {
         toastError(t("gateway.errors.load"));
         return;
     }
-    routeModal.value = { route, endpoint, overview: node.overview };
+    routeModal.value = { route: routeStatus, endpoint, overview: node.overview };
 }
 
 function onRouteSaved(): void {
@@ -758,6 +826,10 @@ onBeforeUnmount(() => {
     max-width: 1200px;
     margin: 0 auto;
     padding: 20px 24px 26px;
+}
+
+.gw-tab-panel {
+    min-width: 0;
 }
 
 .page-head {
@@ -1083,6 +1155,25 @@ onBeforeUnmount(() => {
     flex-direction: column;
     gap: 12px;
     min-width: 0;
+}
+
+.gw-form-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+}
+
+.gw-form-section + .gw-form-section {
+    padding-top: 14px;
+    border-top: 1px solid var(--line-soft);
+}
+
+.gw-section-title {
+    margin: 0;
+    color: var(--ink);
+    font-size: 12px;
+    font-weight: 600;
 }
 
 .gw-form-grid {

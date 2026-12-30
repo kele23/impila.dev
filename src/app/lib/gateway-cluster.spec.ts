@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { GatewayRouteStatus, GatewayTarget } from "../../../common/gateway";
 import type { GatewayClusterNode } from "./gateway-publications";
-import { buildGatewayPublications, publicationEditorRoute, publicationIsPublished, publicationsForStack } from "./gateway-publications";
+import {
+    buildGatewayPublications,
+    mergeGatewayCertificates,
+    publicationEditorRoute,
+    publicationIsPublished,
+    publicationsForStack,
+} from "./gateway-publications";
 
 function target(address: string, health: GatewayTarget["health"] = "healthy"): GatewayTarget {
     return {
@@ -162,5 +168,55 @@ describe("gateway cluster publications", () => {
         expect(pubs[0].entryNodes.map((item) => item.nodeName).sort()).toEqual(["RASPI", "SERVER"]);
         expect(pubs[0].targetCount).toBe(2);
         expect(pubs[0].healthyCount).toBe(1);
+    });
+});
+
+describe("gateway cluster certificates", () => {
+    it("merges a certificate shared by two nodes and joins its holders", () => {
+        const local = node("", "RASPI", []);
+        const remote = node("server", "SERVER", []);
+        if (!local.overview || !remote.overview) {
+            throw new Error("test fixtures must include overviews");
+        }
+        const certificate = {
+            hostnames: ["app.example.com"],
+            issuer: "Test CA",
+            notBefore: "2026-01-01T00:00:00.000Z",
+            notAfter: "2026-04-01T00:00:00.000Z",
+            source: "acme" as const,
+            holders: ["node-a"],
+            shared: false,
+        };
+        local.overview.certificates = [certificate];
+        remote.overview.certificates = [{ ...certificate, holders: ["node-b"], shared: false }];
+
+        const merged = mergeGatewayCertificates([local, remote]);
+
+        expect(merged).toHaveLength(1);
+        expect(merged[0].holders).toEqual(["node-a", "node-b"]);
+        expect(merged[0].shared).toBe(true);
+    });
+
+    it("keeps certificates with different hostnames or expiry separate", () => {
+        const local = node("", "RASPI", []);
+        if (!local.overview) {
+            throw new Error("test fixtures must include overviews");
+        }
+        const certificate = {
+            hostnames: ["app.example.com"],
+            issuer: "Test CA",
+            notBefore: "2026-01-01T00:00:00.000Z",
+            notAfter: "2026-04-01T00:00:00.000Z",
+            source: "acme" as const,
+            holders: ["node-a"],
+            shared: false,
+        };
+        local.overview.certificates = [
+            certificate,
+            { ...certificate, hostnames: ["other.example.com"] },
+            { ...certificate, notAfter: "2026-05-01T00:00:00.000Z" },
+        ];
+
+        expect(mergeGatewayCertificates([local])).toHaveLength(3);
     });
 });

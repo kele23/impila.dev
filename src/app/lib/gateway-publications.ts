@@ -1,5 +1,6 @@
 import type {
     GatewayAlgorithm,
+    GatewayCertificate,
     GatewayIngressMode,
     GatewayOverview,
     GatewayRouteKind,
@@ -18,6 +19,24 @@ export interface GatewayClusterNode {
     online: boolean;
     overview: GatewayOverview | null;
     error: string;
+}
+
+/** Merge certificates reported by several nodes, deduplicating by identity and joining holders. */
+export function mergeGatewayCertificates(nodes: readonly GatewayClusterNode[]): GatewayCertificate[] {
+    const map = new Map<string, GatewayCertificate>();
+    for (const node of nodes) {
+        for (const cert of node.overview?.certificates ?? []) {
+            const key = [cert.hostnames.slice().sort().join(","), cert.issuer, cert.notBefore, cert.notAfter, cert.source].join("|");
+            const existing = map.get(key);
+            if (existing) {
+                existing.holders = Array.from(new Set([...existing.holders, ...cert.holders]));
+                existing.shared = existing.holders.length > 1;
+            } else {
+                map.set(key, { ...cert, hostnames: [...cert.hostnames], holders: [...cert.holders] });
+            }
+        }
+    }
+    return Array.from(map.values());
 }
 
 export interface GatewayPublicationRoute {

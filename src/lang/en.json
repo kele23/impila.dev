@@ -1583,6 +1583,13 @@
         "state": {
             "enabled": "Enabled"
         },
+        "tabs": {
+            "label": "Gateway sections",
+            "overview": "Overview",
+            "routes": "Routes",
+            "certificates": "Certificates",
+            "settings": "Settings"
+        },
         "routes": {
             "title": "Stack routes",
             "description": "Routes that send traffic to stack services on this node or paired nodes.",
@@ -1894,6 +1901,11 @@
             "title": "Gateway settings",
             "description": "TLS, ACME and container settings for the managed gateway on the node selected in the header.",
             "portsHint": "HTTP, HTTPS and the dedicated port pool are allocated automatically and are read-only.",
+            "sections": {
+                "network": "Network and ports",
+                "tls": "TLS and ACME",
+                "container": "Gateway container"
+            },
             "save": "Save settings",
             "saving": "Saving…",
             "saved": "Gateway settings saved.",
