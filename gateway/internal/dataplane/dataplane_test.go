@@ -437,6 +437,46 @@ func TestWSFallback(t *testing.T) {
 	waitFor(t, 2*time.Second, "A route active zero", func() bool { return routeActiveStreams(mA, "route-a") == 0 })
 }
 
+func TestWSFallbackSurvivesShortCallerDeadline(t *testing.T) {
+	targetAddr, _ := newTargetServer(t)
+	nodeA := testutil.NewNode(t, nodeIDA)
+	nodeB := testutil.NewNode(t, nodeIDB)
+	cfgA := baseNodeConfig(nodeA, "127.0.0.1:0", "127.0.0.1:0")
+	cfgA.Peers = []PeerConfig{placeholderPeer(nodeB)}
+	cfgA.Routes = []RouteConfig{{ID: "route-a", Listen: targetAddr, Peers: []string{nodeB.NodeID}}}
+	mA := configureManager(t, cfgA)
+	_, aWS := mA.Addrs()
+
+	badHost, badPort := testutil.FreeUDPLoopbackAddr(t)
+	cfgB := baseNodeConfig(nodeB, "127.0.0.1:0", "127.0.0.1:0")
+	cfgB.Peers = []PeerConfig{makePeerConfig(nodeA, badHost, badPort, "ws://"+aWS+"/peer-data")}
+	mB := NewManager()
+	mB.SetQUICDialTimeout(400 * time.Millisecond)
+	if err := mB.Configure(cfgB); err != nil {
+		t.Fatalf("configure B: %v", err)
+	}
+	t.Cleanup(func() { _ = mB.Close() })
+
+	// A caller with a deadline shorter than the QUIC dial timeout must not
+	// cancel the background dial: the WebSocket fallback still has to finish.
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	if _, err := mB.OpenStream(ctx, nodeIDA, "route-a"); err == nil {
+		t.Fatal("expected the caller deadline to abort the first OpenStream")
+	}
+	cancel()
+	waitFor(t, 3*time.Second, "B connected over WebSocket after caller deadline", func() bool {
+		ps := findPeerStatus(mB, nodeIDA)
+		return ps != nil && ps.State == "connected" && ps.Mode != nil && *ps.Mode == "ws"
+	})
+
+	conn := openStream(t, mB, nodeIDA, "route-a")
+	status, body := doStreamRequest(t, conn, http.MethodGet, "/after-deadline", nil, false)
+	if status != http.StatusOK || !strings.Contains(body, "path=/after-deadline") {
+		t.Fatalf("GET via WS fallback after caller deadline: status=%d body=%q", status, body)
+	}
+	_ = conn.Close()
+}
+
 func TestQUICRetryWhileIdleOnWS(t *testing.T) {
 	targetAddr, _ := newTargetServer(t)
 	// small < large so the small node (B) is allowed to win with its own dial.
