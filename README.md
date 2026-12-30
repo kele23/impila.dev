@@ -359,8 +359,8 @@ Self-update**:
   included, and the backup store must be on a persistent mount that survives container
   replacement.
 - Webhook alerts (configured in **Ops → Alerts**) report an available Impila update once per
-  target image digest, a failed pre-update backup and a failed Impila update (the payload
-  notes when the previous container was restored); update attempts and pre-update backups are
+  target image digest per cooldown window, a failed pre-update backup and a failed Impila
+  update (the payload notes when the previous container was restored); update attempts and pre-update backups are
   also recorded in Ops activity.
 
 Requirements and limits: Impila must run in a Docker container whose image is a tagged

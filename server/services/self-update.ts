@@ -8,8 +8,8 @@ import { runCommand } from "./commands";
 import type { CommandResult } from "./commands";
 import { recordOpsAlert } from "./ops-alerts";
 import { getOpsConfig } from "./ops-config";
-import { recordOpsRun } from "./ops-runs";
-import type { SelfUpdatePreBackup, SelfUpdateResult, SelfUpdateStatus } from "./ops-types";
+import { listOpsRuns, recordOpsRun, updateOpsRun } from "./ops-runs";
+import type { OpsRun, SelfUpdatePreBackup, SelfUpdateResult, SelfUpdateStatus } from "./ops-types";
 import { persistPreUpdateBackup, readPreUpdateBackup, runPreUpdateSnapshots, type SelfUpdatePreBackupRunner } from "./self-update-backup";
 import { ownContainerIdCandidates } from "./self-stack";
 
@@ -165,6 +165,7 @@ export class SelfUpdateService {
     private lastError: string | null = null;
     private lastResult: SelfUpdateResult | null = null;
     private preUpdateSnapshot: SelfUpdatePreBackup | null = null;
+    private processedResultAt: string | null = null;
     private resultQueue: Promise<void> = Promise.resolve();
 
     constructor(
@@ -410,9 +411,9 @@ export class SelfUpdateService {
         }
     }
 
-    private recordRun(status: string, detail: unknown, startedAt: string, finishedAt: string | null): void {
+    private recordRun(status: string, detail: unknown, startedAt: string, finishedAt: string | null): OpsRun | null {
         try {
-            recordOpsRun(this.runtime, {
+            return recordOpsRun(this.runtime, {
                 kind: "self-update",
                 stackName: null,
                 status,
@@ -422,7 +423,45 @@ export class SelfUpdateService {
             });
         } catch (error) {
             log.warn("self-update", "Failed to record self-update run: " + messageOf(error));
+            return null;
         }
+    }
+
+    private updateRun(id: number, status: string, detail: unknown, finishedAt: string): boolean {
+        try {
+            const updated = updateOpsRun(this.runtime, id, {
+                status,
+                detail: boundedDetail(detail),
+                finishedAt,
+            });
+            return updated !== null;
+        } catch (error) {
+            log.warn("self-update", "Failed to update self-update run: " + messageOf(error));
+            return false;
+        }
+    }
+
+    private latestSelfUpdateRun(): OpsRun | null {
+        try {
+            return listOpsRuns(this.runtime, { kind: "self-update", limit: 1 })[0] ?? null;
+        } catch {
+            return null;
+        }
+    }
+
+    private readRunDetail(id: number): Record<string, unknown> {
+        try {
+            const row = this.runtime.opsRuns.getById(id);
+            if (row?.detail) {
+                const parsed = JSON.parse(row.detail) as unknown;
+                if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+                    return parsed as Record<string, unknown>;
+                }
+            }
+        } catch {
+            // Missing repository or malformed detail: start a fresh detail object.
+        }
+        return {};
     }
 
     private buildHelperRunArgs(container: OwnContainer, targetImageId: string): string[] {
@@ -640,24 +679,42 @@ export class SelfUpdateService {
         if (typeof dataDir !== "string" || dataDir.trim().length === 0) {
             return;
         }
-        const processedAt = await readProcessedResultAt(dataDir);
-        if (processedAt === result.at) {
+        if (this.processedResultAt === result.at) {
             return;
         }
-        this.recordRun(
-            result.status === "success" ? "success" : "failed",
-            {
-                stage: "helper-result",
-                status: result.status,
-                fromImageId: result.fromImageId,
-                toImageId: result.toImageId,
-                fromVersion: result.fromVersion,
-                toVersion: result.toVersion,
-                message: result.message,
-            },
-            result.at,
-            result.at,
-        );
+        const processedAt = await readProcessedResultAt(dataDir);
+        if (processedAt === result.at) {
+            this.processedResultAt = result.at;
+            return;
+        }
+        const finalStatus = result.status === "success" ? "success" : "failed";
+        const resultDetail = {
+            stage: "helper-result",
+            status: result.status,
+            fromImageId: result.fromImageId,
+            toImageId: result.toImageId,
+            fromVersion: result.fromVersion,
+            toVersion: result.toVersion,
+            message: result.message,
+        };
+        const latest = this.latestSelfUpdateRun();
+        const startedRunId = latest?.status === "started" ? latest.id : null;
+        let updated = false;
+        if (startedRunId !== null) {
+            const detail = { ...this.readRunDetail(startedRunId), ...resultDetail };
+            updated = this.updateRun(startedRunId, finalStatus, detail, result.at);
+        } else if (latest && latest.status === finalStatus && latest.finishedAt === result.at) {
+            // A previous process already recorded this outcome but failed to persist its marker.
+            const previousDetail = this.readRunDetail(latest.id);
+            if (previousDetail.stage === "helper-result") {
+                this.processedResultAt = result.at;
+                await this.writeProcessedMarker(dataDir, result.at);
+                return;
+            }
+        }
+        if (!updated) {
+            this.recordRun(finalStatus, resultDetail, result.at, result.at);
+        }
         if (result.status === "failed") {
             await this.alert({
                 kind: "self-update-failed",
@@ -675,8 +732,13 @@ export class SelfUpdateService {
                 },
             });
         }
+        this.processedResultAt = result.at;
+        await this.writeProcessedMarker(dataDir, result.at);
+    }
+
+    private async writeProcessedMarker(dataDir: string, at: string): Promise<void> {
         try {
-            await writeProcessedResultAt(dataDir, result.at);
+            await writeProcessedResultAt(dataDir, at);
         } catch (error) {
             log.warn("self-update", "Failed to persist processed result marker: " + messageOf(error));
         }

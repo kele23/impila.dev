@@ -59,11 +59,15 @@ function makeSummary(stackName: string, snapshotId: string, sizeBytes = 1024): S
     };
 }
 
-function fakeStacks(entries: Array<[string, string]>): Map<string, { path: string }> {
-    return new Map(entries.map(([name, stackPath]) => [name, { path: stackPath }]));
+function fakeStacks(entries: Array<[string, string, boolean?]>): Map<string, { path: string; isManagedByDockge: boolean }> {
+    return new Map(entries.map(([name, stackPath, managed]) => [name, { path: stackPath, isManagedByDockge: managed ?? true }]));
 }
 
-function makeRuntime(dataDir: string, stacks: Map<string, { path: string }>, backupDir: string = path.join(dataDir, "backups")): Runtime {
+function makeRuntime(
+    dataDir: string,
+    stacks: Map<string, { path: string; isManagedByDockge: boolean }>,
+    backupDir: string = path.join(dataDir, "backups"),
+): Runtime {
     return {
         config: { dataDir, backupDir, stacksDir: path.join(dataDir, "stacks") },
         stackService: {
@@ -151,6 +155,29 @@ describe("self-update pre-update snapshots", () => {
         expect(createSnapshotMock).toHaveBeenCalledTimes(1);
     });
 
+    it("skips unmanaged compose projects that the snapshot pipeline would reject", async () => {
+        const dataDir = await makeDataDir();
+        const stacksDir = path.join(dataDir, "stacks");
+        const externalDir = path.join(stacksDir, "external");
+        const appDir = path.join(stacksDir, "app");
+        await mkdir(externalDir, { recursive: true });
+        await mkdir(appDir, { recursive: true });
+        createSnapshotMock.mockResolvedValueOnce(makeSummary("app", "20260101-000000-aaaa"));
+
+        const runtime = makeRuntime(
+            dataDir,
+            fakeStacks([
+                ["external", externalDir, false],
+                ["app", appDir],
+            ]),
+        );
+        const result = await runPreUpdateSnapshots(runtime, { now: () => NOW });
+        expect(result.status).toBe("success");
+        expect(result.snapshots.map((snapshot) => snapshot.stackName)).toEqual(["app"]);
+        expect(createSnapshotMock).toHaveBeenCalledTimes(1);
+        expect(createSnapshotMock.mock.calls[0][3].stackName).toBe("app");
+    });
+
     it("aborts and cleans up snapshots created in the same attempt when any required stack fails", async () => {
         const dataDir = await makeDataDir();
         const stacksDir = path.join(dataDir, "stacks");
@@ -198,6 +225,32 @@ describe("self-update pre-update snapshots", () => {
         expect(result.status).toBe("failed");
         expect(result.error).toContain("Unable to list local stacks");
         expect(result.error).toContain("docker unavailable");
+    });
+
+    it("cleans up a snapshot that was finalized before restarting the stopped stack failed", async () => {
+        const dataDir = await makeDataDir();
+        const stackDir = path.join(dataDir, "stacks", "alpha");
+        await mkdir(stackDir, { recursive: true });
+        createSnapshotMock.mockImplementationOnce(async (_runtime, _sink, _actor, input) => {
+            const summary = makeSummary("alpha", "20260101-000000-aaaa");
+            input.onFinalized?.(summary);
+            throw new Error("Snapshot 20260101-000000-aaaa was created, but restarting the stack failed: boom");
+        });
+
+        const runtime = makeRuntime(dataDir, fakeStacks([["alpha", stackDir]]));
+        const result = await runPreUpdateSnapshots(runtime, { now: () => NOW });
+
+        expect(result.status).toBe("failed");
+        expect(result.snapshots).toEqual([]);
+        expect(result.error).toContain("Pre-update snapshot of stack alpha failed");
+        expect(result.error).toContain("restarting the stack failed");
+        expect(deleteSnapshotMock).toHaveBeenCalledTimes(1);
+        expect(deleteSnapshotMock).toHaveBeenCalledWith(runtime, {
+            stackName: "alpha",
+            snapshotId: "20260101-000000-aaaa",
+            target: "local",
+            lock: false,
+        });
     });
 
     it("prunes older pre-update snapshot generations per stack and keeps the registry bounded", async () => {

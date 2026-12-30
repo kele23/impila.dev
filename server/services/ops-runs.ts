@@ -74,3 +74,17 @@ export function listOpsRuns(runtime: Runtime, options: { limit?: unknown; kind?:
     const kind = parseOpsKind(options.kind);
     return runtime.opsRuns.list({ limit, kind }).map(toOpsRun);
 }
+
+/** Update a previously recorded ops run, for example closing a started run with its outcome. */
+export function updateOpsRun(
+    runtime: Runtime,
+    id: number,
+    input: {
+        status?: string;
+        detail?: string | null;
+        finishedAt?: string | null;
+    },
+): OpsRun | null {
+    const row = runtime.opsRuns.update(id, input);
+    return row ? toOpsRun(row) : null;
+}

@@ -184,6 +184,9 @@ async function listLocalStacks(runtime: Runtime): Promise<LocalStackCandidate[]>
         if (isReservedStackName(name)) {
             continue;
         }
+        if (stack.isManagedByDockge === false) {
+            continue;
+        }
         const stackPath = typeof stack.path === "string" ? stack.path : "";
         if (stackPath.length > 0 && readManagedStackMarker(stackPath)) {
             continue;
@@ -308,10 +311,18 @@ export async function runPreUpdateSnapshots(
     }
     const snapshots: SelfUpdateSnapshotInfo[] = [];
     for (const stack of stacks) {
+        const finalized: { current: SelfUpdateSnapshotInfo | null } = { current: null };
         try {
             const summary = await createStackSnapshot(runtime, OPS_SINK, OPS_ACTOR, {
                 stackName: stack.name,
                 target: "local",
+                onFinalized: (snapshot) => {
+                    finalized.current = {
+                        stackName: stack.name,
+                        snapshotId: snapshot.snapshotId,
+                        sizeBytes: snapshot.sizeBytes,
+                    };
+                },
             });
             snapshots.push({
                 stackName: stack.name,
@@ -319,7 +330,12 @@ export async function runPreUpdateSnapshots(
                 sizeBytes: summary.sizeBytes,
             });
         } catch (error) {
-            const cleanupError = await cleanupCreatedSnapshots(runtime, snapshots);
+            const cleanupTargets = [...snapshots];
+            const finalizedSnapshot = finalized.current;
+            if (finalizedSnapshot && !snapshots.some((snapshot) => snapshot.snapshotId === finalizedSnapshot.snapshotId)) {
+                cleanupTargets.push(finalizedSnapshot);
+            }
+            const cleanupError = await cleanupCreatedSnapshots(runtime, cleanupTargets);
             let message = "Pre-update snapshot of stack " + stack.name + " failed: " + messageOf(error);
             if (cleanupError) {
                 message += ". " + cleanupError;

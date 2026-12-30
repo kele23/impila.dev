@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Runtime } from "../runtime";
@@ -9,7 +9,11 @@ import { SELF_UPDATE_PRE_BACKUP_FILE, type SelfUpdatePreBackupRunner } from "./s
 import { SELF_UPDATE_PROCESSED_FILE, SELF_UPDATE_RESULT_FILE, SelfUpdateService } from "./self-update";
 
 const alertMocks = vi.hoisted(() => ({ recordOpsAlert: vi.fn() }));
-const runMocks = vi.hoisted(() => ({ recordOpsRun: vi.fn() }));
+const runMocks = vi.hoisted(() => ({
+    recordOpsRun: vi.fn(),
+    updateOpsRun: vi.fn(),
+    listOpsRuns: vi.fn(),
+}));
 const configMocks = vi.hoisted(() => ({ getOpsConfig: vi.fn() }));
 
 vi.mock("./ops-alerts", () => alertMocks);
@@ -28,6 +32,8 @@ beforeEach(() => {
     configMocks.getOpsConfig.mockResolvedValue({ selfUpdate: { preBackup: true } });
     alertMocks.recordOpsAlert.mockResolvedValue(null);
     runMocks.recordOpsRun.mockReturnValue({});
+    runMocks.updateOpsRun.mockReturnValue(null);
+    runMocks.listOpsRuns.mockReturnValue([]);
 });
 
 afterEach(async () => {
@@ -611,11 +617,42 @@ describe("SelfUpdateService", () => {
             at: failure.at,
         });
 
+        // A restart sees the persisted marker and does not record the same result again.
+        const restarted = makeService(dataDir, state, { hostname: () => CONTAINER_ID.slice(0, 12) });
+        await restarted.getStatus();
+        expect(alertMocks.recordOpsAlert).toHaveBeenCalledTimes(1);
+        expect(runMocks.recordOpsRun).toHaveBeenCalledTimes(1);
+
         // A new helper result is processed again.
         await writeFile(path.join(dataDir, SELF_UPDATE_RESULT_FILE), JSON.stringify({ ...failure, at: "2026-02-03T04:07:00.000Z" }));
-        await service.getStatus();
+        await restarted.getStatus();
         expect(alertMocks.recordOpsAlert).toHaveBeenCalledTimes(2);
         expect(runMocks.recordOpsRun).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps an in-memory guard when the processed marker cannot be persisted", async () => {
+        const dataDir = await makeDataDir();
+        // A directory at the marker path makes the atomic marker rename fail.
+        await mkdir(path.join(dataDir, SELF_UPDATE_PROCESSED_FILE));
+        const failure = {
+            status: "failed",
+            at: "2026-02-03T04:06:00.000Z",
+            fromImageId: OLD_IMAGE_ID,
+            toImageId: NEW_IMAGE_ID,
+            fromVersion: "1.5.0",
+            toVersion: "1.6.0",
+            message: "The new container did not start",
+        };
+        await writeFile(path.join(dataDir, SELF_UPDATE_RESULT_FILE), JSON.stringify(failure));
+        const state: RunnerState = { calls: [] };
+        const service = makeService(dataDir, state, { hostname: () => CONTAINER_ID.slice(0, 12) });
+
+        await service.getStatus();
+        await service.getStatus();
+        await service.getStatus();
+
+        expect(alertMocks.recordOpsAlert).toHaveBeenCalledTimes(1);
+        expect(runMocks.recordOpsRun).toHaveBeenCalledTimes(1);
     });
 
     it("records a successful helper outcome once without sending a failure alert", async () => {

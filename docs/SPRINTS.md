@@ -814,7 +814,7 @@ Branch `feat/self-update-safety`.
       label the new kinds/statuses, and `src/lang/en.json` covers the new keys.
 - [x] Docs: README self-update section, docs/BACKUP.md (alert kinds, pre-update snapshot
       contents/limits/retention), docs/PLAN.md, docs/SPRINTS.md, docs/MCP.md.
-- [x] Verified: targeted self-update/ops specs, `pnpm test` (129 files / 1445 passed,
+- [x] Verified: targeted self-update/ops specs, `pnpm test` (129 files / 1451 passed,
       1 skipped), `pnpm lint`, `pnpm check-ts`, `pnpm fmt:check`, `pnpm build`.
 
 ## Open follow-ups (as of 2026-12-30)

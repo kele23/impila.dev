@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Database } from "../db/database";
@@ -315,5 +315,69 @@ describe("self-update webhook alerts", () => {
         expect(runs.some((run) => run.status === "started")).toBe(true);
         // The default preBackup config stays enabled after normalization.
         expect((await getOpsConfig(ctx.runtime)).selfUpdate.preBackup).toBe(true);
+    });
+
+    it("closes the started self-update run with the helper result", async () => {
+        const ctx = await makeRuntime();
+        await configureWebhook(ctx.settings, { enabled: false, url: "", secret: "" });
+        const state: RunnerState = { dataDir: ctx.dataDir, remoteImageId: NEW_IMAGE_ID, remoteVersion: "1.6.0", calls: [] };
+        const service = makeService(ctx.runtime, ctx.dataDir, state);
+
+        await service.check();
+        const applied = await service.apply();
+        expect(applied.applying).toBe(true);
+        const startedRuns = ctx.opsRuns.list({ kind: "self-update", limit: 10 });
+        expect(startedRuns).toHaveLength(1);
+        expect(startedRuns[0].status).toBe("started");
+        expect(startedRuns[0].finished_at).toBeNull();
+
+        await writeFile(
+            path.join(ctx.dataDir, SELF_UPDATE_RESULT_FILE),
+            JSON.stringify({
+                status: "success",
+                at: "2026-02-03T04:06:00.000Z",
+                fromImageId: OLD_IMAGE_ID,
+                toImageId: NEW_IMAGE_ID,
+                fromVersion: "1.5.0",
+                toVersion: "1.6.0",
+                message: "Recreated impila",
+            }),
+        );
+        await service.getStatus();
+
+        const runs = ctx.opsRuns.list({ kind: "self-update", limit: 10 });
+        expect(runs).toHaveLength(1);
+        expect(runs[0].id).toBe(startedRuns[0].id);
+        expect(runs[0].status).toBe("success");
+        expect(runs[0].finished_at).toBe("2026-02-03T04:06:00.000Z");
+        expect(runs[0].duration_ms).toBe(54_000);
+        const detail = JSON.parse(runs[0].detail ?? "{}") as Record<string, unknown>;
+        expect(detail.stage).toBe("helper-result");
+        expect(detail.preUpdateSnapshot).toMatchObject({ status: "skipped", skippedReason: "No local stacks to snapshot" });
+    });
+
+    it("does not duplicate a recorded result after restart when the marker was never persisted", async () => {
+        const ctx = await makeRuntime();
+        await configureWebhook(ctx.settings, { enabled: false, url: "", secret: "" });
+        await mkdir(path.join(ctx.dataDir, "self-update-result-processed.json"));
+        const failure = {
+            status: "failed",
+            at: "2026-02-03T04:06:00.000Z",
+            fromImageId: OLD_IMAGE_ID,
+            toImageId: NEW_IMAGE_ID,
+            fromVersion: "1.5.0",
+            toVersion: "1.6.0",
+            message: "The new container did not stay running; the previous container was restored",
+        };
+        await writeFile(path.join(ctx.dataDir, SELF_UPDATE_RESULT_FILE), JSON.stringify(failure));
+        const state: RunnerState = { dataDir: ctx.dataDir, remoteImageId: NEW_IMAGE_ID, remoteVersion: "1.6.0", calls: [] };
+
+        await makeService(ctx.runtime, ctx.dataDir, state).getStatus();
+        expect(ctx.opsRuns.list({ kind: "self-update", limit: 10 })).toHaveLength(1);
+        expect(ctx.alertEvents.list({ limit: 10 })).toHaveLength(1);
+
+        await makeService(ctx.runtime, ctx.dataDir, state).getStatus();
+        expect(ctx.opsRuns.list({ kind: "self-update", limit: 10 })).toHaveLength(1);
+        expect(ctx.alertEvents.list({ limit: 10 })).toHaveLength(1);
     });
 });
