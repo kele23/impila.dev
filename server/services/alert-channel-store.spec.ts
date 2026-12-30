@@ -77,7 +77,9 @@ describe("alert channel store", () => {
             { enabled: true, chatId: "-100123", messageThreadId: null },
             JSON.stringify({ botToken: "123456789:AAHsuper-secret-token" }),
         );
-        expect(statSync(keyPath).mode & 0o777).toBe(ALERT_CHANNEL_KEY_FILE_MODE);
+        if (process.platform !== "win32") {
+            expect(statSync(keyPath).mode & 0o777).toBe(ALERT_CHANNEL_KEY_FILE_MODE);
+        }
         expect(readFileSync(keyPath).length).toBe(32);
         const row = repo.get("telegram");
         expect(row?.secret).toBeInstanceOf(Uint8Array);
@@ -108,11 +110,15 @@ describe("alert channel store", () => {
         const { dir, repo, service } = makeStore();
         service.set("webhook", {}, JSON.stringify({ secret: "hook-secret" }));
         const keyPath = alertChannelKeyFilePath(dir);
-        chmodSync(keyPath, 0o644);
-        expect(statSync(keyPath).mode & 0o777).toBe(0o644);
+        if (process.platform !== "win32") {
+            chmodSync(keyPath, 0o644);
+            expect(statSync(keyPath).mode & 0o777).toBe(0o644);
+        }
         const reloaded = new AlertChannelService(repo, dir);
         expect(reloaded.get("webhook")?.secret).toContain("hook-secret");
-        expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32") {
+            expect(statSync(keyPath).mode & 0o777).toBe(0o600);
+        }
     });
 
     it("fails closed when the key file is missing while encrypted rows exist, and recovers when restored", () => {

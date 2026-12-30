@@ -833,7 +833,8 @@ Branch `feat/ops-alert-channels`.
 - [x] Telegram Bot API sender (10 s timeout, bounded/split plain-text messages, optional
       thread id, 401/403/429-retry-after classification, token redaction); built-in minimal
       SMTP sender with STARTTLS default, implicit TLS, explicit plaintext opt-in, certificate
-      verification (documented `tlsVerify` opt-out), AUTH PLAIN/LOGIN, timeouts, bounded
+      verification (documented `tlsVerify` opt-out), AUTH PLAIN/LOGIN only when advertised,
+      overall session deadline with response caps, bounded
       recipients/body and injection-safe encoded headers/body.
 - [x] `testAlertChannel` remains step-up protected and accepts an optional channel selector,
       returning per-channel results without creating alert rows; Ops Alerts UI adds Telegram
@@ -841,7 +842,7 @@ Branch `feat/ops-alert-channels`.
       per-channel and all-channel test buttons/results, event delivery chips and en.json
       keys; MCP docs/descriptions updated with redaction.
 - [x] Docs: BACKUP.md, HARDENING.md, SECURITY.md, README.md, MCP.md, PLAN.md, SPRINTS.md.
-- [x] Verified: `pnpm test` (133 files / 1484 passed, 1 skipped), `pnpm lint`,
+- [x] Verified: `pnpm test` (133 files / 1488 passed, 1 skipped), `pnpm lint`,
       `pnpm check-ts`, `pnpm fmt:check`, `pnpm build`.
 
 ## Open follow-ups (as of 2026-12-30)

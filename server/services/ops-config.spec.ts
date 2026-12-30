@@ -353,7 +353,9 @@ describe("ops config", () => {
                 expect(raw).not.toContain(secret);
             }
         }
-        expect(fs.statSync(alertChannelKeyFilePath(dir)).mode & 0o777).toBe(0o600);
+        if (process.platform !== "win32") {
+            expect(fs.statSync(alertChannelKeyFilePath(dir)).mode & 0o777).toBe(0o600);
+        }
         const internal = await getOpsConfig(runtime);
         expect(internal.alerts.webhook.secret).toBe(hookSecret);
         expect(internal.alerts.telegram.botToken).toBe(token);
@@ -443,6 +445,38 @@ describe("ops config", () => {
         const corrupt = await getOpsConfig(corruptRuntime);
         expect(corrupt.alerts.telegram.botToken).toBe("");
         expect((await getOpsConfigPublic(corruptRuntime)).alerts.telegram.botTokenSet).toBe(false);
+    });
+
+    it("keeps the legacy webhook secret in settings when encrypted migration fails", async () => {
+        const { settings, db } = makeRuntime();
+        await settings.set(
+            "ops",
+            {
+                alerts: {
+                    webhook: { enabled: true, url: "https://hooks.example/impila", secret: "legacy-keep-secret" },
+                    thresholds: { staleBackupHours: 48 },
+                },
+            },
+            "ops",
+        );
+        const failingChannels = {
+            list: () => [],
+            hasEncryptedSecret: () => false,
+            get: () => null,
+            set: () => {
+                throw new Error("key file cannot be created");
+            },
+        } as unknown as AlertChannelService;
+        const runtime = { settings, alertChannels: failingChannels } as unknown as Runtime;
+        const loaded = await getOpsConfig(runtime);
+        expect(loaded.alerts.webhook.secret).toBe("legacy-keep-secret");
+        // An unrelated save must not scrub the plaintext secret while it is not
+        // stored encrypted yet.
+        await setOpsConfig(runtime, { alerts: { thresholds: { staleBackupHours: 12 } } });
+        const rawSettings = db.get<{ value: string }>("SELECT value FROM setting WHERE key = 'ops'")?.value ?? "";
+        expect(rawSettings).toContain("legacy-keep-secret");
+        expect((await getOpsConfig(runtime)).alerts.webhook.secret).toBe("legacy-keep-secret");
+        expect((await getOpsConfigPublic(runtime)).alerts.webhook.secretSet).toBe(true);
     });
 
     it("validates Telegram and email channel fields, ranges and limits", async () => {

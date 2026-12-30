@@ -444,9 +444,10 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   (401/403, 429 with `retry_after`, other non-2xx); the bot token is never logged and is
   redacted from errors. Email uses a minimal built-in SMTP client (no extra dependency):
   STARTTLS by default, implicit TLS (`tls`) or explicit `none` for trusted local relays,
-  certificate verification on unless the admin disables `tlsVerify`, AUTH PLAIN or LOGIN when a
-  username is configured, a per-operation timeout (`timeoutSeconds`, 1-60 s, default 15), at
-  most 20 recipients, a 16 KiB body cap, an RFC 2047 encoded subject and a base64 body with
+  certificate verification on unless the admin disables `tlsVerify`, AUTH PLAIN or LOGIN only
+  when the server advertises AUTH and a username is configured, an overall session deadline
+  plus inactivity timeout (`timeoutSeconds` 1-60 s, default 15) and response size/line caps,
+  at most 20 recipients, a 16 KiB body cap, an RFC 2047 encoded subject and a base64 body with
   validated bare addresses (no CR/LF or display names) so headers cannot be injected.
   `testAlertChannel` (step-up protected admin RPC, optional `{ channel }`) sends a test
   notification to one or all configured channels, returns per-channel results and creates no

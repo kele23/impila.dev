@@ -2116,7 +2116,7 @@
             "emailRecipientsRequired": "Add at least one recipient when email alerts are enabled.",
             "emailRecipientsLimit": "Use at most {count} recipients.",
             "emailTimeoutSeconds": "SMTP timeout (seconds)",
-            "emailTimeoutHint": "Connection and command timeout, from 1 to 60 seconds.",
+            "emailTimeoutHint": "Connection, response and overall delivery timeout, from 1 to 60 seconds.",
             "emailTimeoutInvalid": "Enter a whole number of seconds from 1 to 60.",
             "emailTlsVerify": "Verify TLS certificate",
             "emailTlsVerifyHint": "Keep enabled unless the SMTP server uses a self-signed certificate you trust.",

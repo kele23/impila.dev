@@ -127,13 +127,18 @@ function parseSmtpLine(line: string): { code: number; more: boolean; text: strin
     return { code: Number(match[1]), more: match[2] === "-", text: match[3] };
 }
 
-class SocketSmtpSession implements SmtpSession {
+export const SMTP_MAX_RESPONSE_LINE_BYTES = 4096;
+export const SMTP_MAX_RESPONSE_BYTES = 64 * 1024;
+export const SMTP_MAX_RESPONSE_LINES = 200;
+
+export class SocketSmtpSession implements SmtpSession {
     private buffer = "";
     private responses: SmtpResponse[] = [];
     private waiters: Array<{ resolve: (response: SmtpResponse) => void; reject: (error: Error) => void }> = [];
     private partialCode: number | null = null;
     private partialLines: string[] = [];
     private timer?: ReturnType<typeof setTimeout>;
+    private deadlineTimer?: ReturnType<typeof setTimeout>;
     private failed: Error | null = null;
     private closed = false;
     private socket: net.Socket;
@@ -144,6 +149,11 @@ class SocketSmtpSession implements SmtpSession {
     ) {
         this.socket = socket;
         this.attach(socket);
+        this.deadlineTimer = setTimeout(
+            () => this.fail(new Error("SMTP session exceeded overall timeout of " + timeoutMs + " ms")),
+            timeoutMs,
+        );
+        this.deadlineTimer.unref?.();
         this.resetTimer();
     }
 
@@ -171,6 +181,10 @@ class SocketSmtpSession implements SmtpSession {
             clearTimeout(this.timer);
             this.timer = undefined;
         }
+        if (this.deadlineTimer) {
+            clearTimeout(this.deadlineTimer);
+            this.deadlineTimer = undefined;
+        }
         for (const waiter of this.waiters.splice(0)) {
             waiter.reject(error);
         }
@@ -190,6 +204,10 @@ class SocketSmtpSession implements SmtpSession {
         }
         this.resetTimer();
         this.buffer += chunk;
+        if (this.buffer.length > SMTP_MAX_RESPONSE_BYTES) {
+            this.fail(new Error("SMTP response exceeded size limit"));
+            return;
+        }
         for (;;) {
             const newline = this.buffer.indexOf("\n");
             if (newline < 0) {
@@ -198,10 +216,21 @@ class SocketSmtpSession implements SmtpSession {
             const line = this.buffer.slice(0, newline).replace(/\r$/, "");
             this.buffer = this.buffer.slice(newline + 1);
             this.onLine(line);
+            if (this.failed) {
+                return;
+            }
         }
     }
 
     private onLine(line: string): void {
+        if (line.length > SMTP_MAX_RESPONSE_LINE_BYTES) {
+            this.fail(new Error("SMTP response line exceeded size limit"));
+            return;
+        }
+        if (this.partialLines.length >= SMTP_MAX_RESPONSE_LINES) {
+            this.fail(new Error("SMTP response exceeded line limit"));
+            return;
+        }
         const parsed = parseSmtpLine(line);
         if (!parsed) {
             if (this.partialCode !== null) {
@@ -302,6 +331,10 @@ class SocketSmtpSession implements SmtpSession {
         if (this.timer) {
             clearTimeout(this.timer);
             this.timer = undefined;
+        }
+        if (this.deadlineTimer) {
+            clearTimeout(this.deadlineTimer);
+            this.deadlineTimer = undefined;
         }
         this.closed = true;
         try {
@@ -422,7 +455,10 @@ async function authenticate(session: SmtpSession, config: OpsEmailConfig, capabi
     }
     const username = config.username;
     const password = config.password;
-    if (capabilities.auth.length === 0 || capabilities.auth.includes("PLAIN")) {
+    if (capabilities.auth.length === 0) {
+        throw new SmtpProtocolError("SMTP server does not advertise AUTH; refusing to send credentials");
+    }
+    if (capabilities.auth.includes("PLAIN")) {
         const token = Buffer.from("\0" + username + "\0" + password, "utf8").toString("base64");
         await command(session, "AUTH PLAIN " + token, [235], "SMTP authentication failed");
         return;

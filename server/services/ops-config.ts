@@ -450,11 +450,14 @@ async function migrateLegacyWebhookSecret(
 ): Promise<void> {
     const stored = channels.get("webhook");
     const storedPayload = parseSecretPayload(stored?.secret ?? null);
-    if (channels.hasEncryptedSecret("webhook") && !stored?.corrupt) {
+    if (
+        channels.hasEncryptedSecret("webhook") &&
+        !stored?.corrupt &&
+        typeof storedPayload.secret === "string" &&
+        storedPayload.secret.length > 0
+    ) {
         // Encrypted row wins; scrub any plaintext left in settings.
-        if (typeof storedPayload.secret === "string") {
-            config.alerts.webhook.secret = storedPayload.secret;
-        }
+        config.alerts.webhook.secret = storedPayload.secret;
         await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(config, ""), OPS_SETTING_TYPE);
         return;
     }
@@ -482,6 +485,15 @@ async function loadAlertChannels(runtime: Runtime, config: OpsConfig, legacyWebh
     if (legacyWebhookSecret.length > 0) {
         await migrateLegacyWebhookSecret(runtime, channels, legacyWebhookSecret, config);
     }
+}
+
+/** True when the encrypted webhook row currently stores this exact secret. */
+function webhookSecretMatchesStored(channels: AlertChannelService, secret: string): boolean {
+    const stored = channels.get("webhook");
+    if (!stored || stored.corrupt) {
+        return false;
+    }
+    return parseSecretPayload(stored.secret).secret === secret;
 }
 
 /** Internal config including channel secrets. Never return this to clients. */
@@ -1011,8 +1023,16 @@ export async function setOpsConfig(runtime: Runtime, input: unknown): Promise<Op
         applyPlacementInput(next, input.placement);
     }
     const rawAlerts = isPlainObject(input.alerts) ? input.alerts : null;
+    const channels = alertChannelService(runtime);
     const encryptedChannels = persistAlertChannels(runtime, next, rawAlerts);
-    const legacyWebhookSecret = encryptedChannels ? "" : next.alerts.webhook.secret;
+    // Only scrub the webhook secret from settings when the encrypted row really
+    // holds it; a failed legacy migration keeps the plaintext value working.
+    const webhookSecretEncrypted =
+        encryptedChannels &&
+        channels !== null &&
+        next.alerts.webhook.secret.length > 0 &&
+        webhookSecretMatchesStored(channels, next.alerts.webhook.secret);
+    const legacyWebhookSecret = webhookSecretEncrypted ? "" : next.alerts.webhook.secret;
     await runtime.settings.set(OPS_SETTING_KEY, storedSettingsPayload(next, legacyWebhookSecret), OPS_SETTING_TYPE);
     return toPublicConfig(next);
 }

@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
+import { EventEmitter } from "node:events";
+import type { Socket } from "node:net";
 import { isValidOpsEmailAddress, OPS_EMAIL_MAX_BODY_BYTES, parseOpsEmailRecipients } from "../../common/ops-alerts";
 import {
     buildEmailMessage,
     encodeEmailSubject,
     sanitizeEmailHeaderText,
     sendEmailAlert,
+    SMTP_MAX_RESPONSE_BYTES,
+    SMTP_MAX_RESPONSE_LINES,
+    SMTP_MAX_RESPONSE_LINE_BYTES,
+    SocketSmtpSession,
     type SmtpDialer,
     type SmtpResponse,
     type SmtpSession,
@@ -222,6 +228,18 @@ describe("SMTP sender", () => {
         expect(session.closed).toBe(true);
     });
 
+    it("refuses to send credentials when the server does not advertise AUTH", async () => {
+        const session = new ScriptedSession([response(220, ["220 smtp.example.com ESMTP"]), ehlo([])]);
+        const result = await sendEmailAlert(makeConfig({ security: "none" }), makeContent(), {
+            dialer: makeDialer(session).dialer,
+        });
+        expect(result.ok).toBe(false);
+        expect(result.error).toMatch(/does not advertise AUTH/);
+        expect(result.error).not.toContain("smtp-super-secret-password");
+        expect(session.writes).toEqual(["EHLO impila.local"]);
+        expect(session.writes.some((line) => line.startsWith("AUTH "))).toBe(false);
+    });
+
     it("reports TLS handshake failures, auth failures and timeouts with the password redacted", async () => {
         const tlsSession = new ScriptedSession([
             response(220, ["220 smtp.example.com ESMTP"]),
@@ -263,5 +281,59 @@ describe("SMTP sender", () => {
             /at least one email recipient/i,
         );
         expect(connect).not.toHaveBeenCalled();
+    });
+});
+
+class FakeSocket extends EventEmitter {
+    destroyed = false;
+
+    setEncoding(): void {}
+
+    write(): boolean {
+        return true;
+    }
+
+    destroy(): this {
+        this.destroyed = true;
+        return this;
+    }
+}
+
+function makeFakeSession(timeoutMs = 1000): { socket: FakeSocket; session: SocketSmtpSession } {
+    const socket = new FakeSocket();
+    const session = new SocketSmtpSession(socket as unknown as Socket, timeoutMs);
+    return { socket, session };
+}
+
+describe("SMTP socket session limits", () => {
+    it("enforces an overall session deadline even while the server keeps sending data", async () => {
+        const { socket, session } = makeFakeSession(30);
+        const interval = setInterval(() => socket.emit("data", "250-"), 5);
+        try {
+            await expect(session.read()).rejects.toThrow(/overall timeout/i);
+        } finally {
+            clearInterval(interval);
+            session.close();
+        }
+    });
+
+    it("rejects oversized response lines, oversized buffered responses and too many response lines", async () => {
+        const oversizedLine = makeFakeSession();
+        const linePromise = oversizedLine.session.read();
+        oversizedLine.socket.emit("data", "250-" + "x".repeat(SMTP_MAX_RESPONSE_LINE_BYTES + 1) + "\r\n");
+        await expect(linePromise).rejects.toThrow(/line exceeded size limit/i);
+        oversizedLine.session.close();
+
+        const oversizedBuffer = makeFakeSession();
+        const bufferPromise = oversizedBuffer.session.read();
+        oversizedBuffer.socket.emit("data", "x".repeat(SMTP_MAX_RESPONSE_BYTES + 1));
+        await expect(bufferPromise).rejects.toThrow(/exceeded size limit/i);
+        oversizedBuffer.session.close();
+
+        const tooManyLines = makeFakeSession();
+        const linesPromise = tooManyLines.session.read();
+        tooManyLines.socket.emit("data", "250-x\r\n".repeat(SMTP_MAX_RESPONSE_LINES + 1));
+        await expect(linesPromise).rejects.toThrow(/exceeded line limit/i);
+        tooManyLines.session.close();
     });
 });
