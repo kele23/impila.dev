@@ -995,9 +995,13 @@ describe("GatewayService", () => {
         const overview = await h.service.getOverview();
         expect(overview.dataPlane).toBeNull();
         expect(overview.error).toMatch(/Gateway module config schema version 2 is not compatible/);
-        expect(overview.error).toContain("ghcr.io/kele23/impila-gateway:1.2.3");
+        expect(overview.error).toContain(GATEWAY_DEFAULT_IMAGE);
         expect((await h.service.getStatus("app")).error).toMatch(/schema version 2/);
+        h.runtime.calls.length = 0;
         await expect(h.service.reconcile()).rejects.toThrow(/Gateway module config schema version 2 is not compatible/);
+        // The compatibility check runs before reconcile writes or reloads config.
+        expect(h.runtime.calls).not.toContain("writeConfig");
+        expect(h.runtime.calls).not.toContain("reload");
 
         h.runtime.dataPlane = {
             schemaVersion: 1,
@@ -1011,6 +1015,19 @@ describe("GatewayService", () => {
         await expect(h.service.reconcile()).rejects.toThrow(
             /Gateway module version 0\.0\.9 is older than the minimum supported version 0\.1\.0/,
         );
+
+        h.runtime.dataPlane = {
+            schemaVersionError: '"2"',
+            nodeId: "node",
+            version: "0.1.0",
+            ready: true,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        };
+        expect((await h.service.getOverview()).error).toMatch(/schema version "2" is not compatible/);
+        expect((await h.service.getStatus("app")).error).toMatch(/schema version "2" is not compatible/);
+        await expect(h.service.reconcile()).rejects.toThrow(/schema version "2" is not compatible/);
 
         // Older gateway images that do not expose the status endpoint stay usable.
         h.runtime.dataPlane = null;
@@ -1040,7 +1057,7 @@ describe("GatewayService", () => {
         h.state.discovery.set("web", webDiscovery());
         h.runtime.validation = { ok: false, output: "schema_version: unsupported version 1 (want 2)" };
         await expect(h.service.saveRoute(ROUTE_DEFAULTS)).rejects.toThrow(
-            /Gateway module config schema mismatch.*Set the gateway image to ghcr\.io\/kele23\/impila-gateway:1\.2\.3/,
+            /Gateway module config schema mismatch.*Set the gateway image to ghcr\.io\/kele23\/impila-gateway:latest/,
         );
         expect(h.runtime.calls).toContain("validate:false");
         expect(h.runtime.stackPresent).toBe(false);
@@ -1058,6 +1075,43 @@ describe("GatewayService", () => {
         // The old running container understands the old schema, so the target image is validated instead.
         expect(h.runtime.calls).toContain("validate:false");
         expect(h.runtime.calls).not.toContain("composeUp");
+    });
+
+    it("reports image pull and validation runner failures accurately", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        h.runtime.validation = { ok: false, kind: "image-unavailable", output: "manifest unknown" };
+        await expect(h.service.saveRoute(ROUTE_DEFAULTS)).rejects.toThrow(/Could not pull the gateway image .*manifest unknown/);
+        expect(h.runtime.stackPresent).toBe(false);
+
+        h.runtime.validation = { ok: false, kind: "runtime-error", output: "docker daemon timed out" };
+        await expect(h.service.saveRoute(ROUTE_DEFAULTS)).rejects.toThrow(
+            /Could not validate the gateway configuration with image .*docker daemon timed out/,
+        );
+        expect(h.runtime.stackPresent).toBe(false);
+    });
+
+    it("rolls back the previous gateway image and settings when a replacement module is incompatible", async () => {
+        const h = createHarness();
+        h.state.discovery.set("web", webDiscovery());
+        await h.service.saveRoute(ROUTE_DEFAULTS);
+        const previousImage = (await getGatewaySettings(h.settingsFake as unknown as SettingsService)).image;
+        h.runtime.dataPlane = {
+            schemaVersion: 1,
+            nodeId: "node",
+            version: "0.0.9",
+            ready: true,
+            peers: [],
+            routes: [],
+            activeStreams: 0,
+        };
+        h.runtime.calls.length = 0;
+        await expect(h.service.saveSettings({ image: "ghcr.io/kele23/impila-gateway:old" })).rejects.toThrow(
+            /older than the minimum supported version 0\.1\.0/,
+        );
+        expect((await getGatewaySettings(h.settingsFake as unknown as SettingsService)).image).toBe(previousImage);
+        expect(h.runtime.container?.image).toBe(previousImage);
+        expect(h.runtime.readCompose()).toContain(previousImage);
     });
 
     it("guards entry routes behind the custom gateway image", async () => {

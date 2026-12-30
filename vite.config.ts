@@ -10,6 +10,7 @@ export default defineConfig({
     },
     define: {
         "FRONTEND_VERSION": JSON.stringify(process.env.npm_package_version),
+        "IMPILA_RELEASE_VERSION": JSON.stringify(process.env.IMPILA_RELEASE_VERSION ?? ""),
     },
     plugins: [vue(), tailwindcss(), nitro()],
 });

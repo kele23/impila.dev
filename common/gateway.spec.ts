@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import packageJSON from "../package.json";
 import {
     defaultGatewayImage,
     defaultGatewaySettings,
@@ -110,10 +109,8 @@ describe("gateway shared helpers", () => {
     });
 
     it("recognizes the custom Impila gateway image", () => {
-        const stable = /^\d+\.\d+\.\d+$/.test(packageJSON.version);
-        expect(GATEWAY_DEFAULT_IMAGE).toBe(
-            stable ? GATEWAY_CUSTOM_IMAGE_REPO + ":" + packageJSON.version : GATEWAY_CUSTOM_IMAGE_REPO + ":latest",
-        );
+        expect(GATEWAY_DEFAULT_IMAGE).toBe(defaultGatewayImage());
+        expect(defaultGatewayImage("")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":latest");
         expect(defaultGatewayImage("1.6.0")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":1.6.0");
         expect(defaultGatewayImage("v1.6.0")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":1.6.0");
         expect(defaultGatewayImage("1.6.0-nightly-20260101000000")).toBe(GATEWAY_CUSTOM_IMAGE_REPO + ":latest");
@@ -148,6 +145,9 @@ describe("gateway shared helpers", () => {
         expect(gatewayCompatibilityError({ schemaVersion: 1, version: "1" })).toBeNull();
         expect(gatewayCompatibilityError({ schemaVersion: 2, version: "0.1.0" })).toMatch(
             /schema version 2 is not compatible.*requires schema version 1/,
+        );
+        expect(gatewayCompatibilityError({ schemaVersionError: '"2"', version: "0.1.0" })).toMatch(
+            /schema version "2" is not compatible.*requires schema version 1/,
         );
         expect(gatewayCompatibilityError({ schemaVersion: 1, version: "0.0.9" })).toMatch(
             /version 0\.0\.9 is older than the minimum supported version 0\.1\.0/,

@@ -165,11 +165,12 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   "Managed by Impila" badge. Its compose file, files and lifecycle operations are
   protected from user changes; the reconciler owns it.
 - **Image.** The default image is the custom Impila gateway image
-  `ghcr.io/kele23/impila-gateway:<impila-version>`, pinned to the Impila release
-  (Caddy 2.11.9 built with the `impila` app, the `impila_peer` transport and the
-  data-plane module). The upstream `caddy:2.11.9-alpine` image remains valid for
-  local-only routes; shared/entry routes require the Impila gateway image. The image
-  can be changed in the gateway settings; the pin is per node. See
+  `ghcr.io/kele23/impila-gateway:<impila-version>` for release builds, pinned to the
+  Impila release (Caddy 2.11.9 built with the `impila` app, the `impila_peer`
+  transport and the data-plane module); local/unreleased and nightly builds default
+  to `:latest`. The upstream `caddy:2.11.9-alpine` image remains valid for local-only
+  routes; shared/entry routes require the Impila gateway image. The image can be
+  changed in the gateway settings; the pin is per node. See
   [Gateway image pin and compatibility](#gateway-image-pin-and-compatibility).
 - **Discovery.** Impila lists running containers of the route's compose service
   using the compose working-directory and service labels, picks the network shared
@@ -180,8 +181,12 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   those networks for anything other than the configured routes.
 - **Config and reload.** The generated configuration is Caddy JSON
   (`caddy/caddy.json` in the gateway stack). Impila validates it before applying
-  (via `caddy validate` inside the running gateway or a one-off container) and
-  restores the previous file if Caddy rejects it. Reload uses the admin API inside
+  (via `caddy validate` inside the running gateway, or in a named/labelled one-off
+  container for a non-running or newly selected image). A missing image is pulled
+  first; pull failures and validation runner/timeout failures are reported separately
+  from Caddy rejecting the configuration, and the one-off container is force-removed
+  even after a timeout. The previous file is restored on rejection or unavailable
+  target. Reload uses the admin API inside
   the container; the admin API is bound to localhost and is never published.
 - **Events.** A `docker events` stream watches compose containers. Container
   start/stop/restart/scale events trigger a debounced reconcile; a periodic resync
@@ -212,31 +217,39 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
 
 ### Gateway image pin and compatibility
 
-- **Default pin.** A new gateway uses the gateway image tag matching the Impila
-  release, for example `ghcr.io/kele23/impila-gateway:1.6.0`. Pre-release and nightly
-  Impila builds have no matching published tag and fall back to `:latest`. The image
-  is stored in the `gateway` setting as `image`; `imageMode` is `default` while it
-  follows the release pin and `custom` for an explicit override.
+- **Default pin.** Release images built from a git tag inject the Impila release
+  version at build time (`IMPILA_RELEASE_VERSION` Docker build arg, for example
+  `1.6.0`) and default the gateway image to the matching tag
+  `ghcr.io/kele23/impila-gateway:1.6.0`. Local, unreleased and nightly builds have no
+  baked release version and keep `:latest`, so fresh installs never point at a tag
+  that has not been published. The image is stored in the `gateway` setting as
+  `image`; `imageMode` is `default` while it follows the release pin and `custom` for
+  an explicit override.
 - **Overrides and older images.** Explicit images (another release tag, `:main`,
   `:latest`, a digest, or `caddy:2.11.9-alpine` for local-only routes) are kept.
   Settings saved by older Impila versions with the legacy floating default
   `ghcr.io/kele23/impila-gateway:latest` are treated as the default and migrate to
-  the release pin; save `:latest` explicitly if you want to keep following it. Older
-  gateway images that do not expose `/impila/status` remain usable for local-only
-  routes.
+  the release pin when one is configured; save `:latest` explicitly if you want to
+  keep following it. Older gateway images that do not expose `/impila/status` remain
+  usable for local-only routes.
 - **Handshake.** Impila emits `schema_version` in the `apps.impila` Caddy app
   (currently `1`); the Go module rejects any other schema during provision,
   including `caddy validate`. The admin endpoint `GET /impila/status` reports the
   module's `schema_version` and module `version` (minimum `0.1.0` for this schema).
-  Impila checks both on startup, during reconcile and while polling status. On a
-  mismatch it refuses to apply configuration, does not report a compatible data
-  plane, and shows an actionable error naming the expected release image tag.
+  Impila checks both at startup and at the start of reconcile (before writing or
+  reloading config), and while polling status. Malformed/non-integer schema values
+  are reported as incompatibilities rather than treated as a missing status. On a
+  mismatch Impila refuses to apply configuration, does not report a compatible data
+  plane, and shows an actionable error naming the expected gateway image.
 - **Upgrade path.** Upgrade Impila first. If you overrode the gateway image, update
   it in Gateway → Settings → Image to the tag shown in the error (the default
   follows the release automatically). Saving validates the target image in a
-  one-off container before replacing the running gateway, so an older running
-  module does not block the upgrade. Reconcile then recreates the gateway with the
-  new image. Keep `:latest` only if you deliberately want a floating nightly.
+  named one-off container before replacing the running gateway, so an older running
+  module does not block the upgrade and pull errors are reported accurately. If the
+  new image passes validation but the replaced gateway then reports an incompatible
+  module, Impila rolls back the settings, compose/config and running container to
+  the previous image and reports the compatibility error. Keep `:latest` only if you
+  deliberately want a floating nightly.
 
 ## Ports and conflicts
 
@@ -450,7 +463,7 @@ The managed gateway uses the `gateway` setting (type `gateway`):
 ```json
 {
     "enabled": true,
-    "image": "ghcr.io/kele23/impila-gateway:1.5.0",
+    "image": "ghcr.io/kele23/impila-gateway:1.6.0",
     "imageMode": "default",
     "httpPort": 80,
     "httpsPort": 443,
@@ -471,11 +484,12 @@ gateway stack is first created and then kept; they are read-only in the UI and
 rejected by the settings API. The data ports are published as UDP/TCP so paired
 gateways can reach the QUIC and WebSocket listeners; the advertised host of a peer is
 its Impila URL hostname.
-`image` defaults to the gateway image pin for this Impila release; setting an
-explicit image stores it as a custom override (`imageMode: "custom"`) and keeps it
-across upgrades. A legacy stored `ghcr.io/kele23/impila-gateway:latest` without
-`imageMode` is migrated to the release pin on read; save `:latest` explicitly to
-keep following the floating tag. See
+`image` defaults to the gateway image pinned by the Impila release build (or
+`:latest` when no release version is baked in); setting an explicit image stores it
+as a custom override (`imageMode: "custom"`) and keeps it across upgrades. A legacy
+stored `ghcr.io/kele23/impila-gateway:latest` without `imageMode` is migrated to the
+release pin on read when one is configured; save `:latest` explicitly to keep
+following the floating tag. See
 [Gateway image pin and compatibility](#gateway-image-pin-and-compatibility).
 `enabled: false` turns the feature off: existing routes stay stored but the gateway is
 left untouched; new saves are rejected. Settings are edited from the Gateway page or
@@ -505,10 +519,13 @@ Caddy's default (`X-Forwarded-For`).
   `docker compose -p impila-gateway logs gateway` on the host.
 - If saving a route returns a Caddy validation error, the previous configuration is
   kept and the new one was not applied; fix the reported route/health/TLS issue.
+  Failures to pull a gateway image or to run the validation container are reported
+  as such, not as Caddy rejections.
 - If startup or reconcile reports a gateway module schema or version mismatch, the
   running gateway image does not match this Impila release. Set Gateway → Settings →
   Image to the release tag named in the error (or upgrade Impila), then save; Impila
-  validates the target image before replacing the running container. The
+  validates the target image before replacing the running container and rolls back
+  to the previous image if the replacement reports an incompatible module. The
   compatibility rules are described in
   [Gateway image pin and compatibility](#gateway-image-pin-and-compatibility).
 - Removing the gateway entirely: delete all publications, then stop and remove

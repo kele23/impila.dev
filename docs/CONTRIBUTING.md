@@ -115,11 +115,18 @@ docker run --rm -v "$PWD/gateway:/src/gateway" -w /src/gateway golang:1.26-alpin
 # Build the custom Caddy gateway image
 docker build -f gateway/Dockerfile -t ghcr.io/kele23/impila-gateway:local .
 docker run --rm ghcr.io/kele23/impila-gateway:local caddy version
+
+# Build the Impila app image for a release (injects the gateway image pin)
+docker build -f docker/Dockerfile --build-arg IMPILA_RELEASE_VERSION=1.6.0 \
+  -t ghcr.io/kele23/impila:local .
 ```
 
 `.github/workflows/gateway-image.yml` builds the same Dockerfile for amd64/arm64 on
 `main` and release tags (both `v*` and bare semver tags); Impila's default gateway
-image is pinned to the matching release version (see `docs/GATEWAY.md`).
+image is pinned to the matching release version. `.github/workflows/docker.yml` also
+triggers on both tag forms and passes the tag version as
+`IMPILA_RELEASE_VERSION`; empty for branch/PR builds, which default to `:latest`
+(see `docs/GATEWAY.md`).
 
 ## Database Migration
 

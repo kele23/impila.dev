@@ -155,7 +155,7 @@ describe("parseGatewaySettingsPatch", () => {
         });
         expect(parseGatewaySettingsPatch({ image: GATEWAY_LEGACY_DEFAULT_IMAGE })).toEqual({
             image: GATEWAY_LEGACY_DEFAULT_IMAGE,
-            imageMode: "custom",
+            imageMode: GATEWAY_LEGACY_DEFAULT_IMAGE === GATEWAY_DEFAULT_IMAGE ? "default" : "custom",
         });
     });
 

@@ -38,6 +38,8 @@ export const GATEWAY_DEFAULT_NETWORK = `${GATEWAY_STACK_NAME}_default`;
 export const GATEWAY_COMPOSE_TIMEOUT_MS = 180_000;
 export const GATEWAY_STOP_TIMEOUT_MS = 60_000;
 export const GATEWAY_EXEC_TIMEOUT_MS = 15_000;
+export const GATEWAY_VALIDATE_TIMEOUT_MS = 60_000;
+export const GATEWAY_VALIDATION_LABEL = "impila.gateway.validate";
 
 export interface GatewayPorts {
     httpPort: number;
@@ -235,9 +237,6 @@ export function parseGatewayDataPlaneStatus(value: unknown): GatewayDataPlaneSta
     if (!isRecord(value)) {
         return null;
     }
-    if (value.schema_version !== undefined && (typeof value.schema_version !== "number" || !Number.isInteger(value.schema_version))) {
-        return null;
-    }
     if (
         typeof value.node_id !== "string" ||
         typeof value.version !== "string" ||
@@ -285,7 +284,11 @@ export function parseGatewayDataPlaneStatus(value: unknown): GatewayDataPlaneSta
         routes.push({ id: entry.id, activeStreams: entry.active_streams });
     }
     return {
-        schemaVersion: typeof value.schema_version === "number" ? value.schema_version : GATEWAY_CONFIG_SCHEMA_VERSION,
+        ...(typeof value.schema_version === "number" && Number.isInteger(value.schema_version)
+            ? { schemaVersion: value.schema_version }
+            : value.schema_version === undefined
+              ? { schemaVersion: GATEWAY_CONFIG_SCHEMA_VERSION }
+              : { schemaVersionError: JSON.stringify(value.schema_version) ?? String(value.schema_version) }),
         nodeId: value.node_id,
         version: value.version,
         ready: value.ready,
@@ -302,9 +305,13 @@ export interface GatewayContainerInfo {
     image: string;
 }
 
+export type GatewayConfigValidationKind = "ok" | "invalid-config" | "image-unavailable" | "runtime-error";
+
 export interface GatewayConfigValidation {
     ok: boolean;
     output: string;
+    /** Classification lets callers distinguish a rejected config from image or runner failures. */
+    kind?: GatewayConfigValidationKind;
 }
 
 export interface GatewayUpstreamCounters {
@@ -351,6 +358,34 @@ function writeIfChanged(file: string, content: string): boolean {
     return true;
 }
 
+function commandOutput(res: CommandResult): string {
+    return [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+}
+
+function commandFailureDetail(res: CommandResult, fallback: string): string {
+    return commandOutput(res) || res.error?.message || fallback;
+}
+
+function isDockerRuntimeFailure(output: string): boolean {
+    return /error response from daemon|failed to start container|failed to create task|no such container|cannot connect to the docker daemon|is not running/i.test(
+        output,
+    );
+}
+
+function classifyValidationCommand(res: CommandResult): GatewayConfigValidation {
+    const output = commandOutput(res);
+    if (res.error || res.timedOut) {
+        return { ok: false, kind: "runtime-error", output: output || res.error?.message || "validation command timed out or failed" };
+    }
+    if (res.code !== 0) {
+        if (isDockerRuntimeFailure(output)) {
+            return { ok: false, kind: "runtime-error", output };
+        }
+        return { ok: false, kind: "invalid-config", output };
+    }
+    return { ok: true, kind: "ok", output };
+}
+
 function writeIfChanged0600(file: string, content: string): boolean {
     try {
         const privateMode = process.platform === "win32" || (statSync(file).mode & 0o777) === 0o600;
@@ -371,6 +406,7 @@ function writeIfChanged0600(file: string, content: string): boolean {
 export class GatewayStack implements GatewayRuntime {
     readonly stackDir: string;
     private readonly runner: GatewayCommandRunner;
+    private validationCounter = 0;
 
     constructor(stacksDir: string, runner: GatewayCommandRunner = runCommand) {
         this.stackDir = path.join(stacksDir, GATEWAY_STACK_NAME);
@@ -597,30 +633,62 @@ export class GatewayStack implements GatewayRuntime {
     }
 
     async validateConfig(running: boolean, image: string): Promise<GatewayConfigValidation> {
-        let res: CommandResult;
         if (running) {
-            res = await this.run(
+            const res = await this.run(
                 this.composeArgs("exec", "-T", GATEWAY_COMPOSE_SERVICE, "caddy", "validate", "--config", GATEWAY_CONTAINER_CONFIG_PATH),
             );
-        } else {
-            res = await this.runner(
-                "docker",
-                [
-                    "run",
-                    "--rm",
-                    "-v",
-                    `${this.caddyDir}:/etc/caddy:ro`,
-                    image,
-                    "caddy",
-                    "validate",
-                    "--config",
-                    GATEWAY_CONTAINER_CONFIG_PATH,
-                ],
-                { timeoutMs: GATEWAY_COMPOSE_TIMEOUT_MS },
-            );
+            return classifyValidationCommand(res);
         }
-        const output = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
-        return { ok: !res.error && res.code === 0, output };
+        // Validate a one-off container from an image that is not running. Pull
+        // failures are classified separately so they are not reported as Caddy
+        // rejecting the generated configuration.
+        const inspect = await this.runner("docker", ["image", "inspect", image], { timeoutMs: GATEWAY_EXEC_TIMEOUT_MS });
+        if (inspect.error || inspect.code !== 0) {
+            const pull = await this.runner("docker", ["pull", image], { timeoutMs: GATEWAY_COMPOSE_TIMEOUT_MS });
+            if (pull.error || pull.timedOut || pull.code !== 0) {
+                return {
+                    ok: false,
+                    kind: "image-unavailable",
+                    output: commandFailureDetail(pull, "docker pull failed"),
+                };
+            }
+        }
+        const name = `impila-gateway-validate-${process.pid}-${Date.now()}-${this.validationCounter++}`;
+        const create = await this.runner(
+            "docker",
+            [
+                "create",
+                "--name",
+                name,
+                "--label",
+                `${GATEWAY_VALIDATION_LABEL}=true`,
+                "-v",
+                `${this.caddyDir}:/etc/caddy:ro`,
+                image,
+                "caddy",
+                "validate",
+                "--config",
+                GATEWAY_CONTAINER_CONFIG_PATH,
+            ],
+            { timeoutMs: GATEWAY_EXEC_TIMEOUT_MS },
+        );
+        if (create.error || create.code !== 0) {
+            return {
+                ok: false,
+                kind: "runtime-error",
+                output: commandFailureDetail(create, "docker create failed"),
+            };
+        }
+        try {
+            const start = await this.runner("docker", ["start", "-a", name], { timeoutMs: GATEWAY_VALIDATE_TIMEOUT_MS });
+            return classifyValidationCommand(start);
+        } finally {
+            try {
+                await this.runner("docker", ["rm", "-f", name], { timeoutMs: GATEWAY_EXEC_TIMEOUT_MS });
+            } catch {
+                // Best-effort cleanup; the container is named and labelled for manual removal.
+            }
+        }
     }
 
     async reload(): Promise<void> {
