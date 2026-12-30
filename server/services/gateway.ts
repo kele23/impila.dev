@@ -34,6 +34,7 @@ import {
     type GatewayAnnouncementSnapshot,
     type GatewayDataPlaneStatus,
     type GatewayIngressMode,
+    type GatewayMoveRouteInput,
     type GatewayOverview,
     type GatewayPeerDescriptor,
     type GatewayRoute,
@@ -45,12 +46,14 @@ import {
     type GatewayServicePorts,
     type GatewaySettings,
     type GatewayStackStatus,
+    type GatewayStaticCertificateInput,
     type GatewayStatus,
     type GatewayTarget,
     type GatewayTargetHealth,
     type GatewayTlsMode,
     type GatewayWarning,
 } from "../../common/gateway";
+import type { GatewayPlacementHealth } from "../../common/gateway-placement";
 import { normalizeIngressHost } from "../../common/ports";
 import type { GatewayRouteRepository, GatewayRouteRow } from "../db/repositories";
 import { log } from "../log";
@@ -132,6 +135,79 @@ export interface GatewayServiceOptions {
     certStore?: CertStoreService;
     /** Local Impila HTTP port reachable by the gateway as host.docker.internal. */
     apiPort?: number;
+}
+
+/** Bounded defaults for the gateway-aware move drain wait. */
+export const GATEWAY_MOVE_DRAIN_TIMEOUT_MS = 30_000;
+export const GATEWAY_MOVE_DRAIN_POLL_MS = 250;
+export const GATEWAY_MOVE_DRAIN_QUIET_MS = 500;
+/** Bounded defaults for the destination route health gate. */
+export const GATEWAY_MOVE_HEALTH_TIMEOUT_MS = 30_000;
+export const GATEWAY_MOVE_HEALTH_POLL_MS = 1_000;
+/** Clamp bounds for peer-supplied health-gate timing so one activation cannot pin the queue. */
+export const GATEWAY_MOVE_HEALTH_TIMEOUT_MIN_MS = 10;
+export const GATEWAY_MOVE_HEALTH_TIMEOUT_MAX_MS = 30_000;
+export const GATEWAY_MOVE_HEALTH_POLL_MIN_MS = 1;
+export const GATEWAY_MOVE_HEALTH_POLL_MAX_MS = 5_000;
+
+/** Source route snapshot captured before a gateway-aware move retracts it. */
+export interface GatewaySuspendedRoute {
+    route: GatewayRoute;
+    /** Static TLS material carried to the destination route, when present. */
+    staticCertificate?: GatewayStaticCertificateInput;
+}
+
+export interface GatewayDrainWaitOptions {
+    timeoutMs?: number;
+    pollMs?: number;
+    quietMs?: number;
+}
+
+export interface GatewayDrainWaitResult {
+    drained: boolean;
+    waitedMs: number;
+    remainingRequests: number;
+    remainingStreams: number;
+    timedOut: boolean;
+    reason?: string;
+}
+
+export interface GatewayRouteHealthTarget {
+    address: string;
+    containerHealth: GatewayTargetHealth;
+    probe: GatewayTargetHealth;
+}
+
+export interface GatewayRouteHealthSnapshot {
+    healthy: boolean;
+    targets: GatewayRouteHealthTarget[];
+    error?: string;
+}
+
+export interface GatewayActivateMovedRouteResult {
+    route: GatewayRoute;
+    health: GatewayRouteHealthSnapshot;
+}
+
+export interface GatewayActivateMovedRouteInput {
+    route: GatewayMoveRouteInput;
+    timeoutMs?: number;
+    pollMs?: number;
+}
+
+function delayMs(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+        setTimeout(resolve, Math.max(1, ms));
+    });
+}
+
+function resolvePositiveMs(value: unknown, fallback: number): number {
+    return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
+}
+
+function clampMs(value: unknown, fallback: number, min: number, max: number): number {
+    const resolved = resolvePositiveMs(value, fallback);
+    return Math.min(max, Math.max(min, resolved));
 }
 
 function messageOf(error: unknown): string {
@@ -1105,6 +1181,7 @@ export class GatewayService {
                 httpPort: planned.httpPort,
                 httpsPort: planned.httpsPort,
                 routes: configRoutes,
+                trackInFlight: isImpilaGatewayImage(planned.image) && enabledRoutes.some((route) => this.routeHasEntry(route)),
                 hstsEnabled: planned.hstsEnabled,
                 trustedProxies: planned.trustedProxies,
                 acme: {
@@ -1258,7 +1335,7 @@ export class GatewayService {
         }
     }
 
-    private async saveRouteInternal(input: unknown): Promise<GatewayRoute> {
+    private async saveRouteInternal(input: unknown, options: { allowCreateId?: boolean } = {}): Promise<GatewayRoute> {
         const record = requireRecord(input, "Gateway route");
         const settings = await getGatewaySettings(this.settingsService);
         if (!settings.enabled) {
@@ -1281,7 +1358,7 @@ export class GatewayService {
             id = joinRouteId;
         }
         const existing = id ? (allRoutes.find((route) => route.id === id) ?? null) : null;
-        if (joinRouteId === undefined && id && !existing) {
+        if (joinRouteId === undefined && id && !existing && options.allowCreateId !== true) {
             throw new ValidationError("Gateway route not found");
         }
         if (existing?.role === "entry") {
@@ -1668,7 +1745,12 @@ export class GatewayService {
             }
         }
 
-        const routeId = joinAnnouncement ? (joinRouteId as string) : (existing?.id ?? randomUUID());
+        const routeId = joinAnnouncement
+            ? (joinRouteId as string)
+            : (existing?.id ?? (options.allowCreateId && id && isSafeGatewayStaticRouteId(id) ? id : randomUUID()));
+        if (options.allowCreateId && id && !existing && !isSafeGatewayStaticRouteId(id)) {
+            throw new ValidationError("Route id must be a safe identifier of at most 80 characters");
+        }
         if (
             rawTlsCertRef !== undefined &&
             rawTlsCertRef !== null &&
@@ -1896,6 +1978,479 @@ export class GatewayService {
 
     async deleteRoute(id: unknown, stack?: unknown, kind?: unknown): Promise<GatewayRoute> {
         return this.enqueue(() => this.deleteRouteInternal(id, stack, kind));
+    }
+
+    /** Enabled stack routes owned by one stack (the routes a gateway-aware move must handle). */
+    getEnabledStackRoutes(stackName: string): GatewayRoute[] {
+        if (typeof stackName !== "string" || stackName.trim().length === 0) {
+            return [];
+        }
+        return this.loadRoutes()
+            .filter((route) => route.kind === "stack" && route.stack === stackName && route.enabled)
+            .map((route) => ({ ...route, hostnames: [...route.hostnames], upstreams: [...route.upstreams] }));
+    }
+
+    /**
+     * Live placement facts for every service of a stack about to be moved.
+     * Replicas come from live target discovery; alternative healthy targets come
+     * from eligible peer announcements for the service route. Missing routes or
+     * discovery failures fail closed (zero alternatives / thrown error).
+     */
+    async collectMovePlacementFacts(
+        stackName: string,
+        services: readonly string[],
+        routes: readonly GatewayRoute[],
+    ): Promise<Record<string, GatewayPlacementHealth>> {
+        const facts: Record<string, GatewayPlacementHealth> = {};
+        let stack: Awaited<ReturnType<StackService["getStack"]>>;
+        try {
+            stack = await this.stackService.getStack(stackName);
+        } catch (error) {
+            throw new Error(`Live facts unavailable for stack ${stackName}: ${messageOf(error) || "Stack not found"}`, {
+                cause: error,
+            });
+        }
+        const stackPath = path.resolve(stack.fullPath);
+        const announcements = this.getAnnouncements();
+        for (const service of Array.from(new Set(services))) {
+            const route = routes.find((candidate) => candidate.kind === "stack" && candidate.service === service) ?? null;
+            let selection: RouteTargetSelection;
+            try {
+                selection = await this.discover({
+                    stackPath,
+                    service,
+                    targetPort: route?.targetPort ?? 1,
+                });
+            } catch (error) {
+                throw new Error(`Live facts unavailable for ${stackName}/${service}: ${messageOf(error)}`, {
+                    cause: error,
+                });
+            }
+            const alternatives = route && announcements ? announcements.alternativeHealthyTargets(route).healthyTargets : 0;
+            facts[service] = {
+                replicas: selection.targets.length,
+                alternativeHealthyTargets: alternatives,
+            };
+        }
+        return facts;
+    }
+
+    /**
+     * Retract every enabled stack route of a stack before a move: persist them
+     * disabled and apply config/announcements once. Returns snapshots for restore.
+     */
+    async suspendStackRoutesForMove(stackName: string): Promise<GatewaySuspendedRoute[]> {
+        return this.enqueue(async () => {
+            const routes = this.loadRoutes();
+            const targets = routes.filter((route) => route.kind === "stack" && route.stack === stackName && route.enabled);
+            if (targets.length === 0) {
+                return [];
+            }
+            const suspended: GatewaySuspendedRoute[] = [];
+            for (const route of targets) {
+                let staticCertificate: GatewayStaticCertificateInput | undefined;
+                if (route.tlsMode === "static" && this.certStore) {
+                    try {
+                        const stored = await this.certStore.loadStaticCertificate(route.id);
+                        if (stored) {
+                            staticCertificate = {
+                                certificatePem: stored.certificatePem,
+                                privateKeyPem: stored.privateKeyPem,
+                            };
+                        }
+                    } catch (error) {
+                        log.debug("gateway", `Failed to read static certificate for route ${route.id}: ${messageOf(error)}`);
+                    }
+                }
+                suspended.push({
+                    route: { ...route, hostnames: [...route.hostnames], upstreams: [...route.upstreams] },
+                    ...(staticCertificate ? { staticCertificate } : {}),
+                });
+            }
+            const nowIso = new Date(this.now()).toISOString();
+            for (const route of targets) {
+                this.repo.update(route.id, { enabled: false, updatedAt: nowIso });
+            }
+            try {
+                await this.applyRoutes(this.loadRoutes(), { reason: "move-suspend" });
+            } catch (error) {
+                for (const route of targets) {
+                    this.repo.update(route.id, { enabled: true, updatedAt: route.updatedAt });
+                }
+                try {
+                    await this.applyRoutes(this.loadRoutes(), { reason: "move-suspend-rollback" });
+                } catch (rollbackError) {
+                    log.error("gateway", `Failed to roll back suspended routes for stack ${stackName}: ${messageOf(rollbackError)}`);
+                }
+                throw error;
+            }
+            log.info("gateway", `Retracted gateway route(s) ${targets.map((route) => route.id).join(", ")} for stack ${stackName} move`);
+            return suspended;
+        });
+    }
+
+    /** Re-enable previously suspended routes and re-apply config/announcements. */
+    async restoreSuspendedRoutes(routes: readonly GatewaySuspendedRoute[]): Promise<void> {
+        if (routes.length === 0) {
+            return;
+        }
+        return this.enqueue(async () => {
+            const current = this.loadRoutes();
+            const nowIso = new Date(this.now()).toISOString();
+            let changed = false;
+            for (const entry of routes) {
+                const existing = current.find((route) => route.id === entry.route.id);
+                if (!existing || existing.enabled || !entry.route.enabled) {
+                    continue;
+                }
+                this.repo.update(existing.id, { enabled: true, updatedAt: nowIso });
+                changed = true;
+            }
+            if (!changed) {
+                return;
+            }
+            try {
+                await this.applyRoutes(this.loadRoutes(), { reason: "move-restore" });
+            } catch (error) {
+                for (const entry of routes) {
+                    const existing = this.loadRoutes().find((route) => route.id === entry.route.id);
+                    if (existing?.enabled) {
+                        this.repo.update(existing.id, { enabled: false, updatedAt: nowIso });
+                    }
+                }
+                throw error;
+            }
+            log.info("gateway", `Restored gateway route(s) ${routes.map((entry) => entry.route.id).join(", ")} after move`);
+        });
+    }
+
+    /**
+     * Delete the moved stack's retracted source route rows after the stack left
+     * this node, mirroring deleteRouteInternal cleanup: clear probe cache, prune
+     * local static certificate files and delete static TLS entries unless the
+     * destination route keeps using the same replicated route id.
+     */
+    async removeStackRoutesAfterMove(stackName: string, options: { preserveStaticCertificates?: boolean } = {}): Promise<string[]> {
+        return this.enqueue(async () => {
+            const routes = this.loadRoutes();
+            const removed = routes.filter((route) => route.kind === "stack" && route.stack === stackName);
+            if (removed.length === 0) {
+                return [];
+            }
+            const remaining = routes.filter((route) => !(route.kind === "stack" && route.stack === stackName));
+            const settings = await getGatewaySettings(this.settingsService);
+            if (settings.enabled) {
+                await this.applyRoutes(remaining, { reason: "move-cleanup" });
+            }
+            for (const route of removed) {
+                this.repo.delete(route.id);
+                this.appliedRouteIds.delete(route.id);
+            }
+            this.probeCache.clear();
+            const activeStaticRouteIds = this.loadRoutes()
+                .filter((route) => route.enabled && route.ingressMode === "hostname" && route.tlsMode === "static")
+                .map((route) => route.id);
+            this.runtime.pruneStaticCertificates?.(activeStaticRouteIds);
+            if (options.preserveStaticCertificates !== true) {
+                for (const route of removed) {
+                    if (route.kind !== "stack" || route.tlsMode !== "static" || !this.certStore) {
+                        continue;
+                    }
+                    try {
+                        await this.certStore.deleteStaticCertificates(route.id);
+                    } catch (cleanupError) {
+                        log.error(
+                            "gateway",
+                            `Failed to remove static TLS certificate for moved route ${route.id}: ${messageOf(cleanupError)}`,
+                        );
+                    }
+                }
+            }
+            log.info("gateway", `Removed ${removed.length} gateway route(s) after stack ${stackName} moved away`);
+            return removed.map((route) => route.id);
+        });
+    }
+
+    private async sampleRouteActivity(routeIds: readonly string[]): Promise<{
+        inflight: number;
+        streams: number;
+        inflightAvailable: boolean;
+    }> {
+        let inflight = 0;
+        let streams = 0;
+        let inflightAvailable = false;
+        if (typeof this.runtime.queryInflight === "function") {
+            try {
+                const counts = await this.runtime.queryInflight();
+                if (counts) {
+                    inflightAvailable = true;
+                    for (const id of routeIds) {
+                        const raw = counts.get(id);
+                        if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) {
+                            inflight += Math.trunc(raw);
+                        }
+                    }
+                }
+            } catch (error) {
+                log.debug("gateway", "Failed to read gateway in-flight request counts: " + messageOf(error));
+            }
+        }
+        try {
+            const status = await this.runtime.queryDataPlaneStatus();
+            if (status) {
+                const byId = new Map(status.routes.map((entry) => [entry.id, entry.activeStreams]));
+                for (const id of routeIds) {
+                    const raw = byId.get(id) ?? 0;
+                    if (Number.isFinite(raw) && raw > 0) {
+                        streams += Math.trunc(raw);
+                    }
+                }
+            }
+        } catch (error) {
+            log.debug("gateway", "Failed to read gateway data-plane status: " + messageOf(error));
+        }
+        return { inflight, streams, inflightAvailable };
+    }
+
+    /**
+     * Bounded wait until no request/stream remains active for the retracted
+     * routes for a quiet period. Missing in-flight signals and timeouts both
+     * fail closed (drained=false) so the caller can roll back the move.
+     */
+    async waitForRouteDrain(routeIds: readonly string[], options: GatewayDrainWaitOptions = {}): Promise<GatewayDrainWaitResult> {
+        const ids = Array.from(new Set(routeIds));
+        const timeoutMs = resolvePositiveMs(options.timeoutMs, GATEWAY_MOVE_DRAIN_TIMEOUT_MS);
+        const pollMs = resolvePositiveMs(options.pollMs, GATEWAY_MOVE_DRAIN_POLL_MS);
+        const quietMs = resolvePositiveMs(options.quietMs, GATEWAY_MOVE_DRAIN_QUIET_MS);
+        if (ids.length === 0) {
+            return { drained: true, waitedMs: 0, remainingRequests: 0, remainingStreams: 0, timedOut: false };
+        }
+        const started = this.now();
+        let quietSince: number | null = null;
+        let lastInflight = 0;
+        let lastStreams = 0;
+        while (true) {
+            const sample = await this.sampleRouteActivity(ids);
+            const now = this.now();
+            if (!sample.inflightAvailable) {
+                return {
+                    drained: false,
+                    waitedMs: Math.max(0, now - started),
+                    remainingRequests: 0,
+                    remainingStreams: 0,
+                    timedOut: false,
+                    reason: "Gateway in-flight request status is unavailable (impila_inflight endpoint missing, failed, or stopped responding); cannot verify the routes drained.",
+                };
+            }
+            lastInflight = sample.inflight;
+            lastStreams = sample.streams;
+            if (sample.inflight === 0 && sample.streams === 0) {
+                if (quietSince === null) {
+                    quietSince = now;
+                }
+                if (now - quietSince >= quietMs) {
+                    return {
+                        drained: true,
+                        waitedMs: Math.max(0, now - started),
+                        remainingRequests: 0,
+                        remainingStreams: 0,
+                        timedOut: false,
+                    };
+                }
+            } else {
+                quietSince = null;
+            }
+            const elapsed = now - started;
+            if (elapsed >= timeoutMs) {
+                const reason = `Timed out after ${timeoutMs}ms waiting for gateway route(s) ${ids.join(", ")} to drain; ${lastInflight} request(s) and ${lastStreams} stream(s) still active.`;
+                return {
+                    drained: false,
+                    waitedMs: elapsed,
+                    remainingRequests: lastInflight,
+                    remainingStreams: lastStreams,
+                    timedOut: true,
+                    reason,
+                };
+            }
+            await delayMs(Math.min(pollMs, Math.max(1, timeoutMs - elapsed)));
+        }
+    }
+
+    private async checkRouteTargetsHealth(route: GatewayRoute, deadline: number): Promise<GatewayRouteHealthSnapshot> {
+        let stack: Awaited<ReturnType<StackService["getStack"]>>;
+        try {
+            stack = await this.stackService.getStack(route.stack);
+        } catch (error) {
+            return { healthy: false, targets: [], error: `Stack ${route.stack} not found on this node: ${messageOf(error)}` };
+        }
+        let selection: RouteTargetSelection;
+        try {
+            selection = await this.discover({
+                stackPath: path.resolve(stack.fullPath),
+                service: route.service,
+                targetPort: route.targetPort,
+            });
+        } catch (error) {
+            return {
+                healthy: false,
+                targets: [],
+                error: `Failed to discover targets for ${route.stack}/${route.service}: ${messageOf(error)}`,
+            };
+        }
+        if (selection.targets.length === 0) {
+            return {
+                healthy: false,
+                targets: [],
+                error: `No running targets found for ${route.stack}/${route.service}`,
+            };
+        }
+        const hostnames = [...route.hostnames].sort((a, b) => a.localeCompare(b));
+        const hostHeader = hostnames.length > 0 ? hostnames[0] : undefined;
+        const targets: GatewayRouteHealthTarget[] = [];
+        let healthy = true;
+        for (const target of selection.targets) {
+            const remaining = deadline - this.now();
+            if (remaining <= 0) {
+                return {
+                    healthy: false,
+                    targets,
+                    error: `Gateway health gate deadline reached before probing all targets for ${route.stack}/${route.service}`,
+                };
+            }
+            let probe: GatewayTargetHealth = "unknown";
+            try {
+                probe = await this.runtime.probe(
+                    target.ip,
+                    target.port,
+                    route.healthPath,
+                    Math.max(1, Math.min(route.healthTimeoutMs, remaining)),
+                    hostHeader,
+                );
+            } catch (error) {
+                log.debug("gateway", `Failed to probe moved route target ${target.address}: ${messageOf(error)}`);
+            }
+            const containerHealth = target.health;
+            targets.push({ address: target.address, containerHealth, probe });
+            if (containerHealth === "unhealthy" || probe !== "healthy") {
+                healthy = false;
+            }
+        }
+        if (healthy) {
+            return { healthy: true, targets };
+        }
+        const unhealthy = targets
+            .filter((target) => target.containerHealth === "unhealthy" || target.probe !== "healthy")
+            .map((target) => `${target.address} (container ${target.containerHealth}, probe ${target.probe})`);
+        return {
+            healthy: false,
+            targets,
+            error: `Destination targets are not healthy: ${unhealthy.join("; ")}`,
+        };
+    }
+
+    /**
+     * Deploy one moved stack route on the destination node: create it disabled,
+     * poll container + gateway target health until healthy or timeout, then
+     * enable it so config and announcements update. Rolls the route back on
+     * gate or enable failure.
+     */
+    async activateMovedRoute(
+        stackName: string,
+        rawInput: unknown,
+        options: { timeoutMs?: number; pollMs?: number } = {},
+    ): Promise<GatewayActivateMovedRouteResult> {
+        if (typeof stackName !== "string" || stackName.trim().length === 0) {
+            throw new ValidationError("Stack name must be a non-empty string");
+        }
+        const stack = stackName.trim();
+        return this.enqueue(async () => {
+            const payload = requireRecord(rawInput, "Moved gateway route");
+            const routeSpec = requireRecord(payload.route, "Gateway route");
+            const id = requireNonEmptyString(routeSpec.id, "id");
+            if (routeSpec.role !== "local" && routeSpec.role !== "backend") {
+                throw new ValidationError("role must be local or backend");
+            }
+            if (routeSpec.stack !== undefined && routeSpec.stack !== stack) {
+                throw new ValidationError("The route stack does not match the requested stack");
+            }
+            const spec: Record<string, unknown> = {
+                id,
+                kind: "stack",
+                role: routeSpec.role,
+                stack,
+                service: routeSpec.service,
+                enabled: false,
+                targetPort: routeSpec.targetPort,
+                ingressMode: routeSpec.ingressMode,
+                hostnames: routeSpec.hostnames,
+                listenPort: routeSpec.listenPort,
+                healthChecks: routeSpec.healthChecks,
+                healthPath: routeSpec.healthPath,
+                healthIntervalMs: routeSpec.healthIntervalMs,
+                healthTimeoutMs: routeSpec.healthTimeoutMs,
+                algorithm: routeSpec.algorithm,
+                tlsMode: routeSpec.tlsMode,
+                tlsCertRef: routeSpec.tlsCertRef,
+            };
+            if (routeSpec.staticCertificate !== undefined && routeSpec.staticCertificate !== null) {
+                spec.staticCertificate = routeSpec.staticCertificate;
+            }
+            const existing = this.loadRoutes().find((route) => route.id === id) ?? null;
+            if (existing && (existing.kind !== "stack" || existing.stack !== stack)) {
+                throw new ValidationError(`Gateway route ${id} already exists for a different stack on this node`);
+            }
+            const route = await this.saveRouteInternal(spec, { allowCreateId: true });
+            try {
+                const timeoutMs = clampMs(
+                    options.timeoutMs ?? payload.timeoutMs,
+                    GATEWAY_MOVE_HEALTH_TIMEOUT_MS,
+                    GATEWAY_MOVE_HEALTH_TIMEOUT_MIN_MS,
+                    GATEWAY_MOVE_HEALTH_TIMEOUT_MAX_MS,
+                );
+                const pollMs = clampMs(
+                    options.pollMs ?? payload.pollMs,
+                    GATEWAY_MOVE_HEALTH_POLL_MS,
+                    GATEWAY_MOVE_HEALTH_POLL_MIN_MS,
+                    GATEWAY_MOVE_HEALTH_POLL_MAX_MS,
+                );
+                const deadline = this.now() + timeoutMs;
+                let health = await this.checkRouteTargetsHealth(route, deadline);
+                while (!health.healthy) {
+                    const remaining = deadline - this.now();
+                    if (remaining <= 0) {
+                        break;
+                    }
+                    await delayMs(Math.min(pollMs, remaining));
+                    health = await this.checkRouteTargetsHealth(route, deadline);
+                }
+                if (!health.healthy) {
+                    const deadlineSuffix = this.now() >= deadline ? ` (health gate deadline ${timeoutMs}ms exceeded)` : "";
+                    throw new Error(
+                        `Gateway health gate failed for moved route ${route.id} on stack ${stack}: ${health.error ?? "destination targets are not healthy"}${deadlineSuffix}`,
+                    );
+                }
+                const enabled = await this.saveRouteInternal({ id: route.id, enabled: true });
+                log.info("gateway", `Activated moved gateway route ${route.id} for stack ${stack} after health gate`);
+                return { route: enabled, health };
+            } catch (error) {
+                try {
+                    if (existing) {
+                        await this.saveRouteInternal({ id: existing.id, enabled: existing.enabled });
+                    } else {
+                        const remaining = this.loadRoutes().filter((candidate) => candidate.id !== route.id);
+                        const settings = await getGatewaySettings(this.settingsService);
+                        if (settings.enabled) {
+                            await this.applyRoutes(remaining, { reason: "move-route-rollback" });
+                        }
+                        this.repo.delete(route.id);
+                        this.appliedRouteIds.delete(route.id);
+                    }
+                } catch (rollbackError) {
+                    log.error("gateway", `Failed to roll back moved route ${route.id}: ${messageOf(rollbackError)}`);
+                }
+                throw error instanceof Error ? error : new Error(messageOf(error));
+            }
+        });
     }
 
     /** Live status for one stack: services, routes, targets, health and gateway state. */

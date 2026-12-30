@@ -636,6 +636,26 @@ performs the whole move:
    removal), move the stack's tag assignments from the source endpoint to the target endpoint
    in the primary database and refresh the stack lists.
 
+**Gateway-aware moves.** When the local source stack has enabled gateway routes, the
+coordinator applies the phase 3b gateway sequence around the steps above (see
+`docs/GATEWAY.md`): the phase 3a movable guard is evaluated with live discovered replicas
+and peer-announced alternative healthy targets, the source routes are retracted and
+their config/announcements applied, and in-flight requests are drained with a bounded
+wait before the move starts. The target must advertise the additive `gateway-move-v1`
+capability and grant `read`, `write` and `admin` scopes. After the target stack starts, the
+coordinator calls the peer `gatewayMoveRoute` event (write scope) with the source route
+definition; the target creates it disabled, health-gates container and gateway targets
+and only then enables it, which updates its route announcements. Entry nodes learn the
+new backend/local participant through the existing announcement snapshot and drop the
+source when it is retracted; no new announcement payload fields are required. Failures
+before commit roll back the target route and stack, restart the source stack and restore
+the source routes/announcements; a clone (`keepSource`) restores the source routes after
+the target route is healthy. Old peers without `gateway-move-v1` keep working for
+non-gateway moves and are refused with a clear error for gateway-aware moves. Remote-source
+moves whose source peer reports enabled local/backend gateway routes are refused before
+stopping anything because the coordinator cannot own their routes; disabled routes and
+entry routes (which follow announcements) are ignored.
+
 Named Docker volumes, images, networks, container state and absolute bind-mount host paths
 are **not** moved: a stack that depends on host-local data must have matching paths and data
 on the target. The default text-only mode does not preserve empty directories, symlinks,

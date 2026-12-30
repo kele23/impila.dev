@@ -18,6 +18,7 @@ import {
     GATEWAY_VALIDATION_LABEL,
     GatewayStack,
     parseGatewayDataPlaneStatus,
+    parseGatewayInflightStatus,
     renderGatewayCompose,
     renderGatewayComposeDocument,
     type GatewayCommandRunner,
@@ -270,6 +271,47 @@ describe("parseGatewayDataPlaneStatus", () => {
     });
 });
 
+describe("parseGatewayInflightStatus", () => {
+    it("maps active request counters per route and rejects malformed payloads", () => {
+        expect(
+            parseGatewayInflightStatus({
+                routes: [
+                    { id: "b", active: 2 },
+                    { id: "a", active: 1 },
+                ],
+                active: 3,
+            }),
+        ).toEqual(
+            new Map([
+                ["b", 2],
+                ["a", 1],
+            ]),
+        );
+        expect(parseGatewayInflightStatus({ routes: [], active: 0 })).toEqual(new Map());
+        const malformed: unknown[] = [
+            null,
+            [],
+            {},
+            { routes: [], active: -1 },
+            { routes: [], active: "0" },
+            { routes: [{ id: "a", active: 1 }], active: 2 },
+            {
+                routes: [
+                    { id: "a", active: 1 },
+                    { id: "a", active: 0 },
+                ],
+                active: 1,
+            },
+            { routes: [{ id: "", active: 1 }], active: 1 },
+            { routes: [{ id: "a", active: 1.5 }], active: 1 },
+            { routes: [{ id: "a", active: -1 }], active: 0 },
+        ];
+        for (const payload of malformed) {
+            expect(parseGatewayInflightStatus(payload)).toBeNull();
+        }
+    });
+});
+
 describe("GatewayStack", () => {
     it("writes the stack marker, compose and config idempotently", () => {
         const stacksDir = makeDir();
@@ -327,6 +369,9 @@ describe("GatewayStack", () => {
                     }),
                 });
             }
+            if (args.some((arg) => arg.includes("/impila/inflight"))) {
+                return result({ stdout: JSON.stringify({ routes: [{ id: "route-1", active: 2 }], active: 2 }) });
+            }
             return result();
         };
         const stack = new GatewayStack(stacksDir, runner);
@@ -350,6 +395,8 @@ describe("GatewayStack", () => {
             routes: [],
             activeStreams: 0,
         });
+        expect(await stack.queryInflight()).toEqual(new Map([["route-1", 2]]));
+        expect(calls.some((call) => call.args.some((arg) => arg.includes("/impila/inflight")))).toBe(true);
         expect(calls.map((call) => call.args[0])).toContain("ps");
         expect(calls.some((call) => call.args[0] === "compose" && call.args.includes("up"))).toBe(true);
         expect(calls.some((call) => call.args[0] === "compose" && call.args.includes("reload"))).toBe(true);

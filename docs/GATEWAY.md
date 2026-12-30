@@ -22,9 +22,9 @@ credentials, QUIC/WebSocket data connections, the Caddy `impila_peer` transport,
 the `impila_certstore` Caddy storage module and `/impila/status`). It supports
 route announcements, joining a hostname route announced by a paired node,
 symmetric entry across every node that joined the same route id with the same
-hostname set, the replicated shared certificate store (B4) and BYO static
-certificates. Balancer-aware moves remain a later phase (see `plans/gateway.md`
-and `plans/gateway-tls.md`).
+hostname set, the replicated shared certificate store (B4), BYO static
+certificates and gateway-aware drain/move (see "Gateway-aware drain and move"
+below).
 
 ## Publishing a service
 
@@ -527,9 +527,9 @@ stack moves. Top-level named volumes that no service mounts do not block.
 
 ### Limits in phase 3a
 
-- This phase defines the marker, parser and pure guard only. Drain/move orchestration
-  (3b) and opt-in placement with audit/rollback (3c) do not enforce the guard yet, and
-  there is no admin read API/UI for eligibility (3d).
+- Phase 3a defines the marker, parser and pure guard. Phase 3b enforces the guard for
+  gateway-aware drain/move with live facts (see the next section); opt-in automatic
+  placement (3c) and an admin read API/UI for eligibility (3d) are later phases.
 - Gating is stack-wide: a single-replica init or helper service blocks placement of
   the whole stack even when the published service is marked and scaled.
 - The marker is an operator assertion that the service/stack is stateless; Impila only
@@ -544,6 +544,132 @@ stack moves. Top-level named volumes that no service mounts do not block.
   or an unresolved merge construct; resolve it with `docker compose config --format
   json` before checking eligibility. Raw YAML anchors and valid merge keys are
   supported; variable substitution uses resolved values.
+
+## Gateway-aware drain and move (phase 3b)
+
+A drain or move of a stack is **gateway-aware** when the coordinator node owns at least
+one enabled stack route for that stack (role `local` or `backend`). Disabled routes
+and routes for other stacks do not make a move gateway-aware. Enabled entry routes on
+the coordinator node mirror a remote backend and follow announcements, so they are
+ignored on local-source checks just like on remote-source checks. A stack with no enabled
+gateway route on the source node keeps the existing manual move/drain behavior and is
+not subject to the movable-marker guard. Entry routes on other nodes are not owned by
+the moved stack; they follow the backend announcements automatically.
+
+Gateway-aware moves are only supported from the node that owns the routes (the local
+source of `moveStack` / `drainNode`). A move whose source is a peer is refused before
+anything is stopped when that peer reports enabled local/backend gateway routes for the
+stack (the coordinator cannot retract or health-gate routes it does not own); disabled
+routes and enabled entry routes mirroring a remote backend follow announcements and are
+ignored. The target node must advertise `gateway-move-v1`, grant this node `read`,
+`write` and `admin` peer scopes, have the Impila gateway enabled, and have no existing
+stack route for that stack name (including an entry route mirroring the publication);
+all of this is checked before retraction.
+
+### Guard with live facts
+
+The phase 3a guard is the gate. It receives the actual source compose file and live
+facts collected for every service in the stack, never compose `deploy.replicas` or
+desired state:
+
+- `replicas`: running target containers discovered live for the service on the source
+  node.
+- `alternativeHealthyTargets`: healthy targets announced by eligible online peers for
+  the same route id and compatible ingress (peer `local` announcements for a local route;
+  peer `backend` announcements for a backend route). Services without an enabled route,
+  port routes, endpoint routes, local-only routes and peers without a valid descriptor
+  contribute 0, so they fail the `no-alternative-healthy-target` guard. A marked,
+  non-routed helper service therefore also blocks the stack.
+
+A service or stack that is unmarked, explicitly immovable, has a marker issue or a
+stateful mount, has fewer than two live replicas, has no alternative healthy target, or
+whose live facts cannot be collected is refused before any route is retracted or the
+source is stopped (`missing-health` / `invalid-health` / `compose-unresolved` fail
+closed). The refusal names the stable reason codes and per-service messages. There is no
+override or exception flow in 3b.
+
+### Sequence
+
+1. **Guard and preflight**: evaluate the movable guard with the live facts above and
+   inspect the target gateway status. Nothing on the source is changed if any check
+   fails.
+2. **Retract and drain**: persist the stack's enabled stack routes disabled, apply the
+   gateway config once and update the local route announcement snapshot so peers drop
+   this node's weight (shared entry and backend routes) and local listeners stop sending
+   new requests to the stack. Then wait for in-flight work to finish. The Impila gateway
+   image counts active HTTP requests per route through the `impila_inflight` handler on
+   shared/entry/backend route configs and exposes them at `GET /impila/inflight` on the
+   Caddy admin API. The `/impila/inflight` response is the required drain signal; the
+   data-plane `/impila/status` active streams per route are only added when that
+   response is present and never substitute for it (a zero-stream data-plane payload
+   cannot confirm HTTP requests drained). The wait requires every affected route to stay
+   at zero requests and zero streams for a 500 ms quiet period, polling every 250 ms, with
+   a 30 s timeout. If the in-flight response is unavailable, disappears or fails during
+   the wait (for example an older gateway image, a failed admin call, or the signal
+   switching to null mid-wait) or the timeout expires, the move is **aborted**: the
+   source routes are re-enabled, config and announcements are restored, and the error
+   reports the remaining request/stream counts. It never proceeds without confirming the
+   drain.
+3. **Move**: run the existing move-v2 or legacy move flow (preflight, snapshot/import,
+   target start, source removal/clone semantics). The source routes stay retracted while
+   the stack is in transit.
+4. **Destination health gate and re-enable**: the target deploys each moved route in an
+   idempotent, disabled-first step (`gatewayMoveRoute` peer event, write scope) with the
+   same route id, role, stack/service, ingress, TLS, algorithm and health settings
+   (static TLS material is carried when present). Before enabling it, the target
+   discovers live running containers for the service and requires at least one target
+   where every target has container health not `unhealthy` and its HTTP probe to the
+   route `healthPath` returns healthy. Peer-supplied gate timeout and poll values are
+   clamped (timeout 10 ms..30 s, poll 1 ms..5 s) and one hard overall deadline bounds
+   discovery, all sequential target probes and sleeps, so a stuck multi-target service
+   cannot extend the gate or pin the gateway queue past 30 s. Only after it passes is the
+   route enabled, which applies the destination config and announces it so entry
+   gateways pick up the new backend/local participant. If the gate fails or enabling
+   fails, the route is removed again and an actionable error is returned.
+5. **Commit and cleanup**: a normal move deletes the source stack and then removes its
+   retracted route rows; a clone (`keepSource`) keeps the source stack and re-enables
+   its routes so both nodes announce the same route. Source cleanup mirrors route
+   deletion: it clears the probe cache and prunes local static certificate files on the
+   source gateway; the replicated `impila_static/<routeId>` certificate-store entry is
+   kept when the destination route uses the same route id (deleting it would remove the
+   moved route's certificate everywhere), and is deleted on ordinary route cleanup. No
+   retracted route rows linger after a successful move. Before the destination route is committed (for example the
+   health gate fails or a move step fails after the target started), rollback removes the
+   destination route, removes the target stack, restarts the source stack and restores
+   the source routes/announcements. Rollback failures are reported alongside the original
+   error. Once the destination route is committed, a later source-cleanup failure is
+   surfaced without taking the destination route down.
+
+Operations are serialized through the gateway queue and the existing per-stack move
+lock; re-running a refused or rolled-back move is safe. Structured logs use the
+`gateway-move` category for guard/retract/drain/health-gate/rollback outcomes, and
+`gateway` for route config/announcement changes.
+
+### Limits in phase 3b
+
+- Only local-source moves/drains are gateway-aware; remote-source moves with enabled
+  local/backend gateway routes are refused (disabled and entry routes are ignored).
+  Moving stacks between two peers requires running the move from one of the endpoints
+  that owns the routes.
+- Entry routes update through announcements on peers; the entry row itself stays on the
+  entry node and is not copied. Moving a stack onto a node that already has an entry
+  route for it is refused as a target route conflict.
+- The guard is stack-wide: every service must be movable and every marked service needs
+  at least two live replicas and an alternative healthy gateway target. A single-node
+  cluster with no other node announcing the same route cannot pass the guard.
+- In-flight tracking counts requests routed through the generated Caddy handlers; it
+  does not see requests that bypass the gateway (direct container access), and streaming
+  or WebSocket connections count as active until closed, so long-lived connections can
+  hit the bounded drain timeout and abort the move (the safe default).
+- The admin `/impila/inflight` endpoint and the `impila_inflight` handler require the
+  matching Impila gateway image; with an older image the required drain signal is
+  unavailable and gateway-aware moves fail closed. A signal that disappears mid-wait
+  also aborts the move.
+- Drain dry-run, the Move preview and UI/Ops surfacing are unchanged in 3b (3d); a real
+  drain stops at the first gateway-aware refusal just like other per-stack failures.
+- A coordinator crash or restart between route retraction and rollback/cleanup leaves the
+  affected source routes persisted as disabled (retracted) until an operator re-enables
+  them; the move lock is process-local and does not survive a restart.
 
 ## Limits in v1
 
@@ -562,7 +688,8 @@ stack moves. Top-level named volumes that no service mounts do not block.
 - The health status shown for each target is a gateway-side probe plus Caddy
   request/failure counters, not Caddy's internal active health state. The custom
   module's `/impila/status` currently reports data-plane connections and active
-  streams; per-upstream Caddy health state is shown as before.
+  streams, and `/impila/inflight` reports active HTTP requests per route; per-upstream
+  Caddy health state is shown as before.
 - Route hostnames/ports are checked against Traefik/Caddy labels and the local port
   inventory. The inventory includes listening sockets of host processes that no
   managed stack owns (scanned through a short-lived `--network host` container with

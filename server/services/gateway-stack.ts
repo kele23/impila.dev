@@ -298,6 +298,47 @@ export function parseGatewayDataPlaneStatus(value: unknown): GatewayDataPlaneSta
     };
 }
 
+/**
+ * Safely map the Caddy admin /impila/inflight JSON payload to route id -> active
+ * request count. Returns null on malformed payloads.
+ */
+export function parseGatewayInflightStatus(value: unknown): Map<string, number> | null {
+    if (!isRecord(value)) {
+        return null;
+    }
+    const rawRoutes = value.routes;
+    if (!Array.isArray(rawRoutes)) {
+        return null;
+    }
+    if (typeof value.active !== "number" || !Number.isFinite(value.active) || value.active < 0) {
+        return null;
+    }
+    const counts = new Map<string, number>();
+    let total = 0;
+    for (const entry of rawRoutes) {
+        if (
+            !isRecord(entry) ||
+            typeof entry.id !== "string" ||
+            entry.id.length === 0 ||
+            typeof entry.active !== "number" ||
+            !Number.isFinite(entry.active) ||
+            entry.active < 0 ||
+            !Number.isInteger(entry.active)
+        ) {
+            return null;
+        }
+        if (counts.has(entry.id)) {
+            return null;
+        }
+        counts.set(entry.id, entry.active);
+        total += entry.active;
+    }
+    if (total !== value.active) {
+        return null;
+    }
+    return counts;
+}
+
 export interface GatewayContainerInfo {
     id: string;
     state: string;
@@ -345,6 +386,8 @@ export interface GatewayRuntime {
     disconnectNetwork(id: string, network: string): Promise<CommandResult>;
     queryUpstreams(): Promise<Map<string, GatewayUpstreamCounters>>;
     queryDataPlaneStatus(): Promise<GatewayDataPlaneStatus | null>;
+    /** Active HTTP requests per route from the Impila gateway image; absent on upstream Caddy images. */
+    queryInflight?(): Promise<Map<string, number> | null>;
     probe(ip: string, port: number, healthPath: string, timeoutMs: number, host?: string): Promise<GatewayTargetHealth>;
 }
 
@@ -809,6 +852,20 @@ export class GatewayStack implements GatewayRuntime {
         }
         try {
             return parseGatewayDataPlaneStatus(JSON.parse(res.stdout.trim() || "null") as unknown);
+        } catch {
+            return null;
+        }
+    }
+
+    async queryInflight(): Promise<Map<string, number> | null> {
+        const res = await this.run(
+            this.composeArgs("exec", "-T", GATEWAY_COMPOSE_SERVICE, "curl", "-fsS", "http://localhost:2019/impila/inflight"),
+        );
+        if (res.error || res.code !== 0) {
+            return null;
+        }
+        try {
+            return parseGatewayInflightStatus(JSON.parse(res.stdout.trim() || "null") as unknown);
         } catch {
             return null;
         }

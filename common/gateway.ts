@@ -136,6 +136,8 @@ export function isGatewayRouteRole(value: unknown): value is GatewayRouteRole {
 
 /** Peer-tunnel event used to exchange ephemeral route announcements between paired nodes. */
 export const GATEWAY_ANNOUNCE_EVENT = "gatewayAnnounceRoutes";
+/** Peer event that deploys and health-gates one moved stack route on the target node. */
+export const GATEWAY_MOVE_ROUTE_EVENT = "gatewayMoveRoute";
 /** Maximum number of route announcements accepted in one snapshot. */
 export const GATEWAY_MAX_ANNOUNCED_ROUTES = 256;
 export const GATEWAY_MAX_ROUTE_ID_LENGTH = 80;
@@ -301,6 +303,27 @@ export interface GatewayRouteInput {
 export interface GatewayStaticCertificateInput {
     certificatePem: string;
     privateKeyPem: string;
+}
+
+/** Portable description of a stack route moved to another node during a gateway-aware move. */
+export interface GatewayMoveRouteInput {
+    id: string;
+    role: "local" | "backend";
+    stack: string;
+    service: string;
+    targetPort: number;
+    ingressMode: GatewayIngressMode;
+    hostnames: string[];
+    listenPort: number | null;
+    healthChecks: boolean;
+    healthPath: string;
+    healthIntervalMs: number;
+    healthTimeoutMs: number;
+    algorithm: GatewayAlgorithm;
+    tlsMode: GatewayTlsMode;
+    tlsCertRef: string | null;
+    /** Static TLS material carried from the source route; omitted for other TLS modes. */
+    staticCertificate?: GatewayStaticCertificateInput;
 }
 
 export type GatewayTargetHealth = "healthy" | "unhealthy" | "unknown";

@@ -430,6 +430,17 @@ Every new capability is mirrored in the MCP server:
      a race guard (including a remap that now collides).
 5. Remap is refused with an explicit error when the target (or a peer source) does not
    advertise the capability (same pattern as `keepSource` without move-v2).
+6. Gateway-aware moves: when the local source stack has enabled gateway routes, the
+   move first runs the phase 3a movable guard with live replica/alternative-target facts
+   (see `docs/GATEWAY.md`), retracts the routes and waits for in-flight requests to
+   drain with bounded timeout, then reuses the same move-v2/legacy flow. After the target
+   restores the stack, the target creates the moved route disabled, health-gates its
+   container and gateway targets, and enables it so announcements update; on failure the
+   target route and stack are rolled back, the source stack is restarted and the source
+   routes are restored. Stacks without enabled gateway routes keep the steps above
+   unchanged, including port remap behavior; a move from a remote source that reports
+   enabled local/backend gateway routes is refused before anything is stopped (disabled
+   and entry routes are ignored).
 
 ### Remap rewrite
 
@@ -544,6 +555,12 @@ source is restarted best-effort when the target copy/start fails after the sourc
   forwards each stack's remap as `portRemap` to `moveStack`, which re-validates conflicts
   and applicability before stopping the source. The real run stops at the first move
   failure (including a blocking conflict) as before.
+- Stacks with enabled gateway routes on the drained node go through the gateway-aware
+  sequence in `moveStack` (guard, retract, in-flight drain wait, move, destination
+  health gate, re-enable/rollback). A drain aborts the affected stack and stops the run
+  with the guard/drain/health-gate error when it is ineligible or cannot confirm the
+  drain; stacks without gateway routes are unaffected. Dry-run still reports the port
+  plan and does not evaluate the gateway guard (3d UI/Ops).
 - UI: the drain dialog renders per-stack conflicts (stack, service, port, running/stopped),
   warnings and ingress hostnames; each conflict row has a remap input (required for active
   conflicts, optional for stopped ones) with a suggested-port button, validation (required,

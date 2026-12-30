@@ -457,4 +457,35 @@ describe("GatewayAnnouncements", () => {
             reason: "peer-not-eligible",
         });
     });
+
+    it("counts alternative healthy targets for local and backend routes from eligible peers only", () => {
+        const local = harness([makePeer("node-a")]);
+        local.service.handlePeerSnapshot("node-a", { routes: [snapshot("route-1", {}, 2)], endpoint: "node-a" });
+        expect(local.service.alternativeHealthyTargets(route())).toEqual({ healthyTargets: 2, peers: ["node-a"] });
+        expect(local.service.alternativeHealthyTargets(route({ hostnames: ["other.example.com"] }))).toEqual({
+            healthyTargets: 0,
+            peers: [],
+        });
+        expect(local.service.alternativeHealthyTargets(route({ enabled: false }))).toEqual({ healthyTargets: 0, peers: [] });
+        expect(local.service.alternativeHealthyTargets(route({ ingressMode: "port", listenPort: 8080 }))).toEqual({
+            healthyTargets: 0,
+            peers: [],
+        });
+        local.onlineSet.delete("node-a");
+        expect(local.service.alternativeHealthyTargets(route())).toEqual({ healthyTargets: 0, peers: [] });
+
+        const backend = harness([makePeer("node-a"), makePeer("node-b")]);
+        backend.service.handlePeerSnapshot("node-a", {
+            routes: [snapshot("route-1", { role: "backend", stack: "app", service: "web" }, 3)],
+            endpoint: "node-a",
+        });
+        backend.service.handlePeerSnapshot("node-b", {
+            routes: [snapshot("route-1", { role: "backend", stack: "app", service: "web" }, 2)],
+            endpoint: "node-b",
+        });
+        expect(backend.service.alternativeHealthyTargets(route({ role: "backend" }))).toEqual({
+            healthyTargets: 5,
+            peers: ["node-a", "node-b"],
+        });
+    });
 });

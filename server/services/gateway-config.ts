@@ -76,6 +76,8 @@ export interface GatewayConfigInput {
     hstsEnabled?: boolean;
     /** IP addresses or CIDRs trusted for forwarded headers; empty omits Caddy's option. */
     trustedProxies?: string[];
+    /** Emit impila_inflight handlers so active requests can be counted per route (Impila gateway image only). */
+    trackInFlight?: boolean;
 }
 
 /** Shared certificate store connection written to caddy.json (never sent to browsers). */
@@ -146,7 +148,7 @@ export interface CaddyRoute {
     terminal?: boolean;
 }
 
-export type CaddyHandler = CaddyReverseProxyHandler | CaddyStaticResponseHandler | CaddyHeadersHandler;
+export type CaddyHandler = CaddyReverseProxyHandler | CaddyStaticResponseHandler | CaddyHeadersHandler | CaddyInflightHandler;
 
 export type CaddySelectionPolicy = { policy: "least_conn" | "round_robin" } | { policy: "weighted_round_robin"; weights: number[] };
 
@@ -189,6 +191,12 @@ export interface CaddyStaticResponseHandler {
 export interface CaddyHeadersHandler {
     handler: "headers";
     response: { set: Record<string, string[]> };
+}
+
+/** Pass-through request counter used for gateway-aware drain waits. */
+export interface CaddyInflightHandler {
+    handler: "impila_inflight";
+    route_id: string;
 }
 
 export interface CaddyImpilaPeer {
@@ -339,6 +347,10 @@ function entryReverseProxyHandler(route: GatewayRoute, entry: GatewayConfigEntry
 
 function routeHandler(item: GatewayConfigRoute, route: GatewayRoute): CaddyHandler {
     return item.entry ? entryReverseProxyHandler(route, item.entry) : reverseProxyHandler(route, item.upstreams);
+}
+
+function inflightHandler(route: GatewayRoute): CaddyInflightHandler {
+    return { handler: "impila_inflight", route_id: route.id };
 }
 
 function hstsHandler(): CaddyHeadersHandler {
@@ -502,6 +514,8 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
     const { httpPort, httpsPort } = input;
     const enabled = input.routes.filter(({ route }) => route.enabled);
     const hstsEnabled = input.hstsEnabled ?? true;
+    const trackInFlight = input.trackInFlight === true;
+    const inflight = (route: GatewayRoute): CaddyHandler[] => (trackInFlight ? [inflightHandler(route)] : []);
     const trustedProxies = resolveTrustedProxies(input.trustedProxies);
     const trustedProxiesConfig: Pick<CaddyServer, "trusted_proxies"> =
         trustedProxies.length > 0 ? { trusted_proxies: { source: "static", ranges: trustedProxies } } : {};
@@ -599,7 +613,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
     plainHttpHostRoutes
         .sort((a, b) => a.route.hostnames[0].localeCompare(b.route.hostnames[0]))
         .forEach((item) => {
-            httpRoutes.push(hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route)));
+            httpRoutes.push(hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route), inflight(item.route)));
         });
     for (const hostname of acmeRedirectHostnames.sort((a, b) => a.localeCompare(b))) {
         httpRoutes.push(redirectRoute([hostname]));
@@ -617,7 +631,10 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
         const httpsRoutes = [...acmeRoutes, ...staticRoutes]
             .sort((a, b) => a.route.hostnames[0].localeCompare(b.route.hostnames[0]))
             .map((item) =>
-                hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route), hstsEnabled ? [hstsHandler()] : []),
+                hostRoute(sortHostnames(item.route.hostnames), routeHandler(item, item.route), [
+                    ...(hstsEnabled ? [hstsHandler()] : []),
+                    ...inflight(item.route),
+                ]),
             );
         servers[`https-${httpsPort}`] = {
             listen: [`:${httpsPort}`],
@@ -633,7 +650,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
             ...trustedProxiesConfig,
             routes: [
                 {
-                    handle: [routeHandler(item, route)],
+                    handle: [...inflight(route), routeHandler(item, route)],
                     terminal: true,
                 },
             ],
@@ -647,7 +664,7 @@ export function renderGatewayConfig(input: GatewayConfigInput): CaddyJsonConfig 
             ...trustedProxiesConfig,
             routes: [
                 {
-                    handle: [reverseProxyHandler(route, item.upstreams)],
+                    handle: [...inflight(route), reverseProxyHandler(route, item.upstreams)],
                     terminal: true,
                 },
             ],
