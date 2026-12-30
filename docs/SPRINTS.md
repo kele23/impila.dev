@@ -607,7 +607,10 @@ Branch `feat/self-update` (447dd70, merged b06a997).
       Self-update tab and MCP tools `ops_self_update_status`/`ops_self_update_run`;
       helper script copied into the release image; local builds, digest-pinned images,
       auto-remove containers and missing socket mounts reported as unsupported.
-- [ ] Follow-ups: webhook alerts on available updates and pre-update backups.
+- [x] Follow-up implemented on `feat/self-update-safety`: pre-update local stack snapshots
+      (configurable `selfUpdate.preBackup`, retained generations, abort on failure) and
+      webhook alerts (`self-update-available`, `self-update-pre-backup-failed`,
+      `self-update-failed`); see the 2026-12-30 section below.
 
 ## Remote node Ops (2026-12-29)
 
@@ -789,6 +792,31 @@ Commits d03e073, 09bd2eb, 61e8f27 and b05bb0f.
 - [x] Verified: `pnpm check-ts`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm build`;
       site check/test/build (52 passed).
 
+
+## Self-update pre-update backups and webhook alerts (2026-12-30)
+
+Branch `feat/self-update-safety`.
+- [x] `selfUpdate.preBackup` (default on) snapshots every local managed stack into the
+      local backup store through the existing snapshot pipeline before the self-update helper
+      starts (stack files including compose/.env plus declared named volumes, stopped
+      consistency); zero stacks, disabled backups and an unconfigured backup store skip the
+      step, while any required-snapshot failure aborts the update with a clear error, failed
+      `self-update` ops run and `self-update-pre-backup-failed` alert. Last three pre-update
+      generations per stack are tracked and pruned; Impila's own compose project/data directory,
+      `global.env`, unmanaged projects and the managed gateway stack remain out of scope.
+- [x] Webhook alerts wired through the existing `ops-alerts` pipeline:
+      `self-update-available` (deduped per target image ID under the normal cooldown),
+      `self-update-pre-backup-failed` and `self-update-failed` (per-attempt keys; helper result
+      failures are processed once per result file via a persisted marker); payloads carry
+      image IDs/versions and bounded error text only.
+- [x] Self-update status exposes `preUpdateSnapshot` (persisted outcome across restarts),
+      Ops Self-update tab shows the pre-update backup result and toggle, Ops Alerts/Activity
+      label the new kinds/statuses, and `src/lang/en.json` covers the new keys.
+- [x] Docs: README self-update section, docs/BACKUP.md (alert kinds, pre-update snapshot
+      contents/limits/retention), docs/PLAN.md, docs/SPRINTS.md, docs/MCP.md.
+- [x] Verified: targeted self-update/ops specs, `pnpm test` (129 files / 1445 passed,
+      1 skipped), `pnpm lint`, `pnpm check-ts`, `pnpm fmt:check`, `pnpm build`.
+
 ## Open follow-ups (as of 2026-12-30)
 
 - [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
@@ -804,7 +832,7 @@ Commits d03e073, 09bd2eb, 61e8f27 and b05bb0f.
       pending.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
 - [ ] Ops: Telegram/email channels, automatic placement thresholds, log rotation,
-      auto-sleep; self-update webhook alerts and pre-update backups.
+      auto-sleep.
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in
       docs/HARDENING.md.
 - [ ] Rebranding: outlined wordmark.

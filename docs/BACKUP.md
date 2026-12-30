@@ -398,7 +398,8 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   self-hosted node). Event kinds: `backup-failed`
   (from failed snapshot runs), `backup-stale`, `store-low-space`, `host-disk`, `container-down`,
   `node-offline`, `update-available`, `update-check-failed`, `update-failed`,
-  `update-rolled-back`, `heal-failed`, `prune-failed`. Events are persisted in `alert_event`
+  `update-rolled-back`, `heal-failed`, `prune-failed`, `self-update-available`,
+  `self-update-pre-backup-failed`, `self-update-failed`. Events are persisted in `alert_event`
   and deduplicated per key with a minimum repeat window of 60 minutes (the configured cooldown
   is never shorter for identical conditions; alerts for unique per-run keys such as
   `backup-failed` are not suppressed); failed deliveries are retried up to 3 attempts on later
@@ -406,8 +407,12 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   passed; with no webhook configured events are recorded as `skipped`. Payloads contain stack/
   service identifiers, counts/bytes and truncated error text (<= 500 chars), never absolute
   host paths; the `node` field is `{ nodeId, name }`. Receivers should verify the HMAC over the
-  exact body and reject stale `timestamp` values. Telegram/email channels are deferred to a
-  follow-up.
+  exact body and reject stale `timestamp` values. Self-update alerts keep payloads to the
+  image reference, image IDs, versions and bounded error text; `self-update-available` is
+  deduplicated per target image ID (version/digest) under the normal cooldown window, while
+  `self-update-pre-backup-failed` and `self-update-failed` use unique per-attempt keys so
+  each failed update attempt is reported once and repeated status polls do not re-alert.
+  Telegram/email channels are deferred to a follow-up.
 - **Update and heal policies**: per-stack policies (`off`, `notify`, `update`, plus `preBackup`,
   `rollback`, `heal`) live in the ops config. A policy tick pulls images (image IDs are compared
   before/after; `notify` reports an available update, `update` acts only on running stacks),
@@ -430,6 +435,24 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   a failed start after rollback keeps the restored data. Concurrent browser stack actions are
   not serialised by the ops stack lock: the policy checks for a running operation before acting,
   but a browser action racing it can make the operation fail (it is then recorded/rolled back).
+- **Self-update pre-update backups**: before the Impila container is replaced by the
+  self-update helper, `selfUpdate.preBackup` (default on) snapshots every local managed stack
+  into the local backup store through the existing snapshot pipeline: the stack directory
+  including its compose file and `.env`, plus declared named volumes, captured with stopped
+  consistency and checksum-verified parts. These are ordinary local snapshots visible in each
+  stack's snapshot list and restorable through the existing restore flows. Pre-update backups
+  are skipped (and the update proceeds) when there are no local stacks, when
+  `selfUpdate.preBackup` is disabled, or when the local backup store (`backupDir`) is not
+  configured; any failure while creating a required snapshot aborts the update with a clear
+  error, records a failed `self-update` ops run and sends a `self-update-pre-backup-failed`
+  alert. The last three pre-update snapshot generations per stack are retained (tracked in the
+  data directory) and older pre-update snapshots are pruned on the next successful run, while a
+  stack's scheduled retention may also prune them. The snapshots cover local stack data/config
+  only: Impila's own compose project and data directory (SQLite database, ops settings) are not
+  snapshotted, and neither are the stacks root `global.env`, unmanaged Compose projects or the
+  managed gateway stack. The backup store must live on a persistent bind mount or volume that
+  survives container replacement; otherwise pre-update snapshots are lost with the old
+  container.
 - **Hygiene**: opt-in `docker image prune -f`, `docker builder prune -f` and (opt-in)
   `docker volume prune -f --filter label=com.docker.compose.project` is NOT used: volume
   cleanup lists Compose-labelled volumes, inspects each volume's project label and removes only

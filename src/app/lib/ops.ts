@@ -64,6 +64,7 @@ export interface OpsUpdateConfig {
 export interface OpsSelfUpdateConfig {
     enabled: boolean;
     autoApply: boolean;
+    preBackup: boolean;
     checkIntervalMinutes: number;
 }
 
@@ -146,6 +147,22 @@ export interface SelfUpdateResult {
     message: string | null;
 }
 
+export interface SelfUpdateSnapshotInfo {
+    stackName: string;
+    snapshotId: string;
+    sizeBytes: number;
+}
+
+export interface SelfUpdatePreBackup {
+    status: "success" | "failed" | "skipped";
+    at: string;
+    snapshots: SelfUpdateSnapshotInfo[];
+    skippedReason: string | null;
+    error: string | null;
+    retentionDeleted: number;
+    retentionError: string | null;
+}
+
 export interface SelfUpdateStatus {
     supported: boolean;
     reason: string | null;
@@ -162,6 +179,7 @@ export interface SelfUpdateStatus {
     lastCheckedAt: string | null;
     error: string | null;
     lastResult: SelfUpdateResult | null;
+    preUpdateSnapshot: SelfUpdatePreBackup | null;
 }
 
 export type SelfUpdateAction = "check" | "apply";

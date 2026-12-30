@@ -52,6 +52,8 @@ export interface OpsUpdateConfig {
 export interface OpsSelfUpdateConfig {
     enabled: boolean;
     autoApply: boolean;
+    /** Snapshot every local stack into the local backup store before replacing the Impila container. */
+    preBackup: boolean;
     checkIntervalMinutes: number;
 }
 
@@ -114,6 +116,24 @@ export interface SelfUpdateResult {
     message: string | null;
 }
 
+/** One stack snapshot taken before a self-update replaces the Impila container. */
+export interface SelfUpdateSnapshotInfo {
+    stackName: string;
+    snapshotId: string;
+    sizeBytes: number;
+}
+
+/** Outcome of the pre-update backup phase of one self-update attempt. */
+export interface SelfUpdatePreBackup {
+    status: "success" | "failed" | "skipped";
+    at: string;
+    snapshots: SelfUpdateSnapshotInfo[];
+    skippedReason: string | null;
+    error: string | null;
+    retentionDeleted: number;
+    retentionError: string | null;
+}
+
 /** Current self-update capability and state reported to the admin UI. */
 export interface SelfUpdateStatus {
     supported: boolean;
@@ -131,6 +151,7 @@ export interface SelfUpdateStatus {
     lastCheckedAt: string | null;
     error: string | null;
     lastResult: SelfUpdateResult | null;
+    preUpdateSnapshot: SelfUpdatePreBackup | null;
 }
 
 export type OpsAlertStatus = "pending" | "sent" | "failed" | "skipped";

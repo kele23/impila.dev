@@ -1750,7 +1750,7 @@ const opsPublicConfig = {
         intervalHours: 24,
     },
     updates: { checkIntervalMinutes: 60, verifyDelaySeconds: 10, healCooldownMinutes: 60 },
-    selfUpdate: { enabled: false, autoApply: false, checkIntervalMinutes: 1440 },
+    selfUpdate: { enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 },
 };
 
 describe("ops MCP tools", () => {

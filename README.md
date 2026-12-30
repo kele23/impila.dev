@@ -70,7 +70,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 - Schedule daily or weekly backups per stack in your timezone with retention (last N plus daily/weekly/monthly buckets), run history and live progress; backup status is shown on the stack list and stack page.
 - Restore always creates a new stack (never overwrites the original) and verifies every part while extracting.
 - Move stacks between nodes with their named volumes (when both nodes support migration v2), optionally keeping the source as a clone, or drain the local node stack by stack. Host-port conflicts on the target are checked first: moves that would collide with a running stack are blocked until the published port is remapped (literal ports in compose or single-variable host ports through the target stack `.env`, validated on the target with source-resolved values), and drain can apply per-stack remaps from its dry-run. Duplicate Traefik/Caddy hostnames are reported as non-blocking warnings, and a failed move-v2 restarts a source it stopped only when the target definitively did not start (if the target state is uncertain the source is left stopped and the error says so). Stacks with enabled gateway routes use the gateway-aware flow (movable marker and guard, route retraction/drain, destination health gate and rollback); see [docs/GATEWAY.md](./docs/GATEWAY.md).
-- Ops page: choose the local or a paired machine to inspect its capacity, host-port map with live-observed container ports, ingress hostnames and duplicate-host warnings, and to manage webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes, placement/gateway-move refusals and failures), the update policy overview, opt-in prune hygiene and opt-in gateway placement (threshold settings, stack preview with guard/candidate facts, execute after confirmation and placement history). Stack-scoped update policies, published ports, gateway placement eligibility/actions and ops activity live in the stack workspace's Ops tab; local-only settings are clearly gated when a peer is selected.
+- Ops page: choose the local or a paired machine to inspect its capacity, host-port map with live-observed container ports, ingress hostnames and duplicate-host warnings, and to manage webhook alerts (backup failures/staleness, disk/store space, unhealthy containers, offline nodes, available Impila self-updates, pre-update backup and self-update failures, placement/gateway-move refusals and failures), the update policy overview, opt-in prune hygiene and opt-in gateway placement (threshold settings, stack preview with guard/candidate facts, execute after confirmation and placement history). Stack-scoped update policies, published ports, gateway placement eligibility/actions and ops activity live in the stack workspace's Ops tab; local-only settings are clearly gated when a peer is selected.
 - Self-update for the Impila container from the Ops page: check the container's own image for a newer build on its schedule (off by default), optionally apply it automatically, or update on demand. Impila launches a short-lived helper container that pulls the image and recreates the Impila container with its environment, ports, mounts, networks and labels unchanged, restoring the previous container if the new one fails to start; the outcome is shown after the restart.
 
 ## Compare impila
@@ -348,6 +348,20 @@ Self-update**:
   only then removes the old container. If creation or startup fails, the old container is
   restored and restarted, and the failure is recorded for the Ops page. The previous image
   stays on disk so you can roll back by pinning it in your Compose file.
+- **Back up local stacks before updating** (on by default) snapshots every local managed stack
+  into the local backup store before the helper starts, using the existing snapshot format
+  (stack directory including compose and `.env`, plus declared named volumes). A failed
+  required snapshot aborts the update with a clear error and a pre-update backup failure alert;
+  backups are skipped when disabled, when there are no local stacks, or when no local backup
+  store is configured. The last three pre-update snapshot generations per stack are retained;
+  restore them from the stack's snapshots like any other backup. Impila's own compose project
+  and data directory, `global.env`, unmanaged projects and the managed gateway stack are not
+  included, and the backup store must be on a persistent mount that survives container
+  replacement.
+- Webhook alerts (configured in **Ops → Alerts**) report an available Impila update once per
+  target image digest, a failed pre-update backup and a failed Impila update (the payload
+  notes when the previous container was restored); update attempts and pre-update backups are
+  also recorded in Ops activity.
 
 Requirements and limits: Impila must run in a Docker container whose image is a tagged
 reference pulled from a registry (not a digest-pinned image, bare image ID or local build
@@ -355,7 +369,8 @@ without a registry digest), the container must include the
 `/app/scripts/self-update-helper.mjs` helper (all published images do), the Docker socket
 must be bind-mounted, and the container must not use `AutoRemove`. Mounting the data
 directory lets the helper report the update outcome after the restart; without it the Ops
-page still shows the new running state but not the last result. Self-update is unavailable
+page still shows the new running state but not the last result (and pre-update backup state
+lives in the data directory). Self-update is unavailable
 when running from source. Images are pulled with the Docker daemon's registry credentials,
 so mounting `~/.docker` works for private registries. The first upgrade to a version that
 includes this feature still has to be done manually.

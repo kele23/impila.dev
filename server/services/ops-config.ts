@@ -52,6 +52,7 @@ export function defaultOpsConfig(): OpsConfig {
         selfUpdate: {
             enabled: false,
             autoApply: false,
+            preBackup: true,
             checkIntervalMinutes: 1440,
         },
         placement: {
@@ -245,6 +246,9 @@ function normalizeStoredOpsConfig(raw: unknown): OpsConfig {
         }
         if (typeof selfUpdate.autoApply === "boolean") {
             target.autoApply = selfUpdate.autoApply;
+        }
+        if (typeof selfUpdate.preBackup === "boolean") {
+            target.preBackup = selfUpdate.preBackup;
         }
         if (isFiniteNumber(selfUpdate.checkIntervalMinutes) && selfUpdate.checkIntervalMinutes > 0) {
             target.checkIntervalMinutes = selfUpdate.checkIntervalMinutes;
@@ -509,13 +513,16 @@ function applyUpdatesInput(target: OpsConfig, raw: unknown): void {
 
 function applySelfUpdateInput(target: OpsConfig, raw: unknown): void {
     const selfUpdate = requireObject(raw, "selfUpdate");
-    rejectUnknownKeys(selfUpdate, ["enabled", "autoApply", "checkIntervalMinutes"], "selfUpdate");
+    rejectUnknownKeys(selfUpdate, ["enabled", "autoApply", "preBackup", "checkIntervalMinutes"], "selfUpdate");
     const config: OpsSelfUpdateConfig = target.selfUpdate;
     if (selfUpdate.enabled !== undefined) {
         config.enabled = requireBoolean(selfUpdate.enabled, "selfUpdate.enabled");
     }
     if (selfUpdate.autoApply !== undefined) {
         config.autoApply = requireBoolean(selfUpdate.autoApply, "selfUpdate.autoApply");
+    }
+    if (selfUpdate.preBackup !== undefined) {
+        config.preBackup = requireBoolean(selfUpdate.preBackup, "selfUpdate.preBackup");
     }
     if (selfUpdate.checkIntervalMinutes !== undefined) {
         config.checkIntervalMinutes = requireNumber(selfUpdate.checkIntervalMinutes, "selfUpdate.checkIntervalMinutes", 5, 525_600);

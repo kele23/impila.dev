@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 
 const { agentAck, emitTopAck } = vi.hoisted(() => ({ agentAck: vi.fn(), emitTopAck: vi.fn() }));
 
@@ -61,6 +62,7 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
         selfUpdate: {
             enabled: false,
             autoApply: false,
+            preBackup: true,
             checkIntervalMinutes: 1440,
         },
         placement: {
@@ -222,6 +224,8 @@ describe("ops RPC wrappers", () => {
         expect(input.policies).toEqual(config.policies);
         expect(input.hygiene).toEqual(config.hygiene);
         expect(input.updates).toEqual(config.updates);
+        expect(input.selfUpdate).toEqual(config.selfUpdate);
+        expect(input.selfUpdate.preBackup).toBe(true);
         expect(input.placement).toEqual(config.placement);
         expect(input.placement).not.toBe(config.placement);
         input.policies.demo.mode = "off";
@@ -467,5 +471,44 @@ describe("ops RPC wrappers", () => {
         expect(first).toEqual({ mode: "notify", preBackup: true, rollback: true, heal: false });
         first.mode = "off";
         expect(second.mode).toBe("notify");
+    });
+});
+
+describe("self-update i18n coverage", () => {
+    const en = JSON.parse(readFileSync(new URL("../../lang/en.json", import.meta.url), "utf8")) as Record<string, unknown>;
+
+    function hasKey(key: string): boolean {
+        let cursor: unknown = en;
+        for (const part of key.split(".")) {
+            if (typeof cursor !== "object" || cursor === null || Array.isArray(cursor)) {
+                return false;
+            }
+            const record = cursor as Record<string, unknown>;
+            if (!(part in record)) {
+                return false;
+            }
+            cursor = record[part];
+        }
+        return typeof cursor === "string" && cursor.length > 0;
+    }
+
+    it("contains the self-update backup, alert and activity labels", () => {
+        const keys = [
+            "ops.kinds.self-update",
+            "ops.kinds.self-update-available",
+            "ops.kinds.self-update-pre-backup-failed",
+            "ops.kinds.self-update-failed",
+            "ops.activity.status.started",
+            "ops.selfUpdate.preBackupEnabled",
+            "ops.selfUpdate.preBackupHint",
+            "ops.selfUpdate.preBackup.success",
+            "ops.selfUpdate.preBackup.failed",
+            "ops.selfUpdate.preBackup.skipped",
+            "ops.selfUpdate.preBackup.snapshots",
+            "ops.selfUpdate.preBackup.pruned",
+        ];
+        for (const key of keys) {
+            expect(hasKey(key), key).toBe(true);
+        }
     });
 });
