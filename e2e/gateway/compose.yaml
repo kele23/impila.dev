@@ -1,0 +1,118 @@
+name: impila-gateway-e2e
+
+# Two Impila nodes, each with its own Docker daemon (Docker-in-Docker) because the
+# managed gateway stack uses the fixed compose project name impila-gateway. A
+# single host daemon cannot run both gateways at once.
+services:
+  dind-a:
+    image: docker:27.5.1-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - docker-a:/var/run
+      - stacks-a:/stacks
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 2s
+    networks:
+      e2e:
+        ipv4_address: 10.213.0.10
+
+  dind-b:
+    image: docker:27.5.1-dind
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    volumes:
+      - docker-b:/var/run
+      - stacks-b:/stacks
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+      start_period: 2s
+    networks:
+      e2e:
+        ipv4_address: 10.213.0.11
+
+  node-a:
+    image: ${E2E_NODE_IMAGE:-impila-e2e-node:local}
+    network_mode: "service:dind-a"
+    depends_on:
+      dind-a:
+        condition: service_healthy
+    volumes:
+      - docker-a:/var/run
+      - stacks-a:/stacks
+      - data-a:/app/data
+      - ./scripts:/e2e:ro
+      - ${E2E_WORK_DIR:-/tmp/impila-gateway-e2e-work}/pebble-certs:/e2e-certs:ro
+    environment:
+      IMPILA_STACKS_DIR: /stacks
+      IMPILA_PEER_DISCOVERY: "false"
+      IMPILA_PEER_URL: http://10.213.0.10:5001
+      E2E_NODE_IMAGE: ${E2E_NODE_IMAGE:-impila-e2e-node:local}
+      E2E_GATEWAY_IMAGE: ${E2E_GATEWAY_IMAGE:-ghcr.io/kele23/impila-gateway:e2e}
+      E2E_ADMIN_PASSWORD: ${E2E_ADMIN_PASSWORD:-E2e-harness-Password-2026}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5001/api/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+      start_period: 5s
+
+  node-b:
+    image: ${E2E_NODE_IMAGE:-impila-e2e-node:local}
+    network_mode: "service:dind-b"
+    depends_on:
+      dind-b:
+        condition: service_healthy
+    volumes:
+      - docker-b:/var/run
+      - stacks-b:/stacks
+      - data-b:/app/data
+    environment:
+      IMPILA_STACKS_DIR: /stacks
+      IMPILA_PEER_DISCOVERY: "false"
+      IMPILA_PEER_URL: http://10.213.0.11:5001
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:5001/api/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 90
+      start_period: 5s
+
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:2.10.3
+    command: ["-config", "/test/config/pebble-config.json", "-strict=false"]
+    environment:
+      PEBBLE_VA_NOSLEEP: "1"
+      PEBBLE_WFE_NONCEREJECT: "0"
+    volumes:
+      - ./pebble/pebble-config.json:/test/config/pebble-config.json:ro
+      - ${E2E_WORK_DIR:-/tmp/impila-gateway-e2e-work}/pebble-certs:/test/certs:ro
+    extra_hosts:
+      - "app.e2e.test:10.213.0.11"
+      - "local.e2e.test:10.213.0.11"
+    networks:
+      e2e:
+        ipv4_address: 10.213.0.20
+
+networks:
+  e2e:
+    ipam:
+      config:
+        - subnet: 10.213.0.0/24
+
+volumes:
+  docker-a:
+  docker-b:
+  stacks-a:
+  stacks-b:
+  data-a:
+  data-b:

@@ -1,0 +1,95 @@
+name: Gateway e2e
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+      # The release script tags bare three-part versions (for example 1.6.0).
+      - "[0-9]*.[0-9]*.[0-9]*"
+  pull_request:
+    branches: [main]
+    paths:
+      - "e2e/gateway/**"
+      - "gateway/**"
+      - "server/services/gateway*"
+      - "server/services/cert-store*"
+      - "common/gateway*"
+      - "server/runtime.ts"
+      - "server/runtime-singleton.ts"
+      - "docker/**"
+      - ".github/workflows/gateway-e2e.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gateway-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    # Fork pull requests do not run the privileged Docker-in-Docker harness.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      E2E_BUILD: "0"
+      E2E_NODE_IMAGE: impila-e2e-node:local
+      E2E_GATEWAY_IMAGE: ghcr.io/kele23/impila-gateway:e2e
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build Impila image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: impila-e2e-node:local
+          cache-from: type=gha,scope=impila-gateway-e2e
+          cache-to: type=gha,mode=max,scope=impila-gateway-e2e
+
+      - name: Build gateway image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: gateway/Dockerfile
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: ghcr.io/kele23/impila-gateway:e2e
+          cache-from: type=gha,scope=impila-gateway-e2e-image
+          cache-to: type=gha,mode=max,scope=impila-gateway-e2e-image
+
+      - name: Run gateway e2e harness
+        env:
+          E2E_TMP: ${{ runner.temp }}/impila-gateway-e2e
+        run: ./e2e/gateway/scripts/run.sh
+
+      - name: Print failure logs
+        if: failure()
+        env:
+          E2E_TMP: ${{ runner.temp }}/impila-gateway-e2e
+        run: |
+          if [ -d "$E2E_TMP/logs" ]; then
+            for file in "$E2E_TMP"/logs/*.log; do
+              [ -f "$file" ] || continue
+              echo "=== $file ==="
+              tail -n 80 "$file"
+            done
+          fi
+
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-e2e-logs
+          path: ${{ runner.temp }}/impila-gateway-e2e/logs
+          if-no-files-found: ignore
