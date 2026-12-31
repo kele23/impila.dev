@@ -1000,6 +1000,28 @@ Branch `feat/ports-followups` (based on `main` at `f286145`).
       `pnpm lint`, `pnpm check-ts`, `pnpm fmt:check`, `pnpm build` (host has no Docker/Go;
       legacy peer flows are fakes-only).
 
+## Gateway two-node e2e harness (2026-12-31)
+
+Branch `feat/gateway-e2e`.
+- [x] `e2e/gateway/`: Docker Compose harness with two Impila nodes on separate
+      Docker-in-Docker daemons (the managed gateway project name is fixed, so one
+      host daemon cannot run both gateways), a pinned Pebble ACME server with
+      runtime-generated TLS material, runtime image loading, timeout-bounded
+      orchestration and compose/log cleanup.
+- [x] Orchestrator: scripted setup/login, invite pairing with gateway
+      capabilities, backend/entry publication across nodes, a local hostname
+      route, ACME HTTP-01 through Pebble, certificate inventory/replication,
+      HTTPS content/HSTS/certificate checks, HTTP 308 redirect and a backend
+      non-exposure check.
+- [x] `.github/workflows/gateway-e2e.yml`: BuildKit-cached Impila and gateway
+      image builds with the harness on `ubuntu-latest`; triggers on
+      `workflow_dispatch`, release tag pushes (`v*`/bare semver) and
+      path-filtered gateway/harness pull requests; uploads logs on failure.
+- [x] Docs: `e2e/gateway/README.md` (architecture, requirements, coverage and
+      remaining manual checks), `docs/GATEWAY.md`, `README.md`, `docs/PLAN.md`.
+- [ ] Verified: GitHub Actions run pending (will be recorded below after the PR
+      run is green). Host has no Docker daemon, so local execution is not possible.
+
 ## Open follow-ups (as of 2026-12-31)
 
 - [ ] Gateway phase 3 remaining limits: sticky sessions, static TLS for backend/entry

@@ -1140,6 +1140,35 @@ Caddy's default (`X-Forwarded-For`).
    warnings, and stopping one node removes it from the other's entry while
    remaining traffic keeps working. Confirm port routes stay local-only.
 
+## Automated two-node e2e harness
+
+`e2e/gateway/` is a self-contained Docker Compose harness for the multi-node
+gateway flow. It builds the Impila and gateway images from the repository, runs
+two Impila nodes with separate Docker daemons (Docker-in-Docker, because the
+managed gateway stack name is fixed), Pebble as the ACME server, and a Node 24
+orchestrator that drives setup, pairing, publications and client checks. See
+`e2e/gateway/README.md` for requirements, environment variables and coverage.
+
+From the repository root:
+
+```bash
+./e2e/gateway/scripts/run.sh
+```
+
+It verifies scripted setup/login, invite pairing with gateway capabilities,
+backend/entry publication across nodes, a local hostname route, ACME HTTP-01
+issuance through Pebble, certificate inventory and replication, HTTPS content
+and HSTS through the entry gateway, the HTTP 308 redirect, and that the backend
+node does not expose the route publicly. Failure logs are collected under the
+work directory.
+
+`.github/workflows/gateway-e2e.yml` runs the harness on `workflow_dispatch`,
+release tag pushes (`v*` and bare semver) and pull requests touching the harness,
+gateway image, gateway server code or Dockerfile. Remaining manual checks:
+rootless Docker, real DNS and a public ACME CA, symmetric shared local routes
+and port routes, certificate lock/partition/failover tests, and drain/move and
+placement flows on live nodes.
+
 ## Phase 3 two-node manual acceptance runbook
 
 Two live nodes are required (A = source node with the stack, B = destination):
