@@ -1,0 +1,35 @@
+name: broken-refs
+
+services:
+  web:
+    image: nginx:alpine
+    depends_on:
+      - api
+      - worker
+      - metrics
+    volumes:
+      - cache:/var/cache/nginx
+      - ./html:/usr/share/nginx/html
+      - ${HOST_DATA:-./data}:/data
+    networks:
+      - front
+      - monitoring
+
+  api:
+    image: node:22-alpine
+    depends_on:
+      database:
+        condition: service_healthy
+    networks:
+      - front
+
+  worker:
+    image: python:3.12-slim
+    volumes:
+      - queue:/queue
+
+volumes:
+  cache:
+
+networks:
+  front:

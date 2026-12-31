@@ -11,7 +11,7 @@ tracked there; untracked plans stay as working notes.
 | P1 terminal | — (done → SPRINTS.md) | **done, in production** |
 | Console permissions | — (done → SPRINTS.md) | **done, promoted** |
 | P2 Dockge-aware completion | ../plans/p2-dockge-completion.md | not started (deferred by owner): terminal Tab suggestions for stack/service names and compose subcommands, docker `__complete` passthrough |
-| P3 compose editor assist | ../plans/p3-compose-editor.md | **steps 1–4 implemented**: schema completion, reference validation, inline diagnostics via `@codemirror/lint`, format-on-save + diff-before-deploy preview (29 specs); optional step 5 (richer fixtures) pending |
+| P3 compose editor assist | ../plans/p3-compose-editor.md | **steps 1–5 implemented**: schema completion, reference validation, inline diagnostics, format-on-save + diff-before-deploy preview, fixture-corpus parse/validate/format round-trips (55 specs); plan complete |
 | P4 UI restyle | ../plans/p4-ui-restyle.md | superseded by the frontend rewrite (core screens replaced in Direction A) |
 | Frontend rewrite — core screens | ../plans/frontend-rewrite.md | **core done (2026-12-26)**: new Vue app (Direction A, dark+light), dashboard, stacks workspace/detail, compose editor, terminal/logs; follow-up screens (login/setup, nodes, users, Ops, Gateway, OAuth consent) and the lateral navigation sidebar + top-bar theme added through 2026-12-30 |
 | Backend on Nitro v3 + folder restructure | ../plans/backend-nitro-restructure.md | **done (2026-12-26)**: Nitro v3 (Vite plugin, single entry, `.output`), native WebSocket RPC replacing Socket.IO, node:sqlite greenfield DB, root layout, legacy removed; see docs/SPRINTS.md |

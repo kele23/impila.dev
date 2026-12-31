@@ -1,0 +1,84 @@
+name: shop
+
+services:
+  proxy:
+    image: nginx:${NGINX_TAG:-1.27-alpine}
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    networks:
+      - front
+    volumes:
+      - ./nginx.conf:/etc/nginx/nginx.conf:ro
+      - static:/usr/share/nginx/html
+
+  api:
+    image: ghcr.io/example/shop-api:${API_TAG:-latest}
+    build:
+      context: ./api
+      args:
+        NODE_ENV: production
+        VERSION: ${API_TAG:-latest}
+    environment:
+      DATABASE_URL: postgres://shop:${DB_PASSWORD:?set DB_PASSWORD}@db:5432/shop
+      REDIS_URL: redis://cache:6379
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ESCAPED_DOLLAR: $$NOT_A_VAR
+    restart: on-failure
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+    networks:
+      - front
+      - back
+    volumes:
+      - uploads:/var/lib/shop/uploads
+
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./backup:/backup:ro
+    networks:
+      - back
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop -d shop"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  cache:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    restart: unless-stopped
+    volumes:
+      - cache-data:/data
+    networks:
+      - back
+
+volumes:
+  db-data:
+  cache-data:
+  uploads:
+  static:
+
+networks:
+  front:
+  back:
+    driver: bridge

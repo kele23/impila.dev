@@ -1,0 +1,5 @@
+# Draft compose file: volumes are declared, but no services yet.
+name: draft
+
+volumes:
+  data:

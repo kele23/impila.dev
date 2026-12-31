@@ -1,0 +1,6 @@
+# Intentionally invalid: the web service is declared twice.
+services:
+  web:
+    image: nginx:alpine
+  web:
+    image: nginx:stable-alpine

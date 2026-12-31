@@ -27,4 +27,10 @@ describe("formatComposeText", () => {
         expect(res.ok).toBe(false);
         expect(typeof res.error).toBe("string");
     });
+
+    it("rejects duplicate map keys instead of silently keeping them", async () => {
+        const res = await formatComposeText("services:\n  web:\n    image: a\n  web:\n    image: b\n");
+        expect(res.ok).toBe(false);
+        expect(res.error).toContain("Map keys must be unique");
+    });
 });

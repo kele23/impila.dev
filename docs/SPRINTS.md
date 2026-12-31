@@ -29,12 +29,12 @@ Steps in `../plans/p2-dockge-completion.md` (untracked). Deferred by owner: P3 f
 - Runtime kill-switch + audit trail + settings panel; E2E 11/11 PASS (`scripts/e2e-console-permissions.ts`).
 - Status: **promoted to production 2026-09-05** — :5001 runs this build; demo instances (:5051, :5052) removed; plan file closed and deleted per policy.
 
-## Sprint 3 — Compose editor assist (P3) — DONE (optional step 5 open)
+## Sprint 3 — Compose editor assist (P3) — DONE
 Working steps in `../plans/p3-compose-editor.md` (untracked).
 - [x] Step 1: vendored compose-spec schema (pinned sha256) + pure completion module + CodeMirror bridge + vitest bootstrap — 11/11 specs, build/lint green, commit `a7a3fb2`.
 - [x] Steps 2-3: reference validation (depends_on/volumes/networks) + live inline diagnostics via @codemirror/lint — pure module `compose/diagnostics.ts` + 13 specs (24/24 total), commit `52793ed`; promoted with the P3 diagnostics checkpoint.
 - [x] Step 4: format-on-save (prettier standalone + yaml plugin, lazy chunk) and diff-before-deploy (`@codemirror/merge` unified preview modal, disk copy read via the file API) — `compose/format.ts` + 4 specs (29/29), commits this checkpoint.
-- [ ] Step 5 (optional): richer vitest fixtures — current specs already cover parse/validate/format round-trips.
+- [x] Step 5: fixture corpus under `src/compose/fixtures/` (valid multi-service stacks, env interpolation, anchors/extends, volumes/secrets/configs, deploy/healthcheck, edge cases; syntax- and reference-invalid cases) + `src/compose/roundtrip.spec.ts` (25 specs) covering parse → diagnostics → format → re-parse stability, semantic equality and completion-name indexing; 55/55 compose specs. Formatting now rejects duplicate-key YAML like diagnostics does; intentionally broken fixtures are excluded from json-yaml-validate via `.github/config/exclude.txt`.
 
 ## Sprint 6 — Stack explorer, VSCode-style file editing (P6) — DONE
 Working steps in `../plans/p6-vscode-file-editing.md` (untracked).
@@ -947,8 +947,7 @@ Branch `feat/auto-placement`.
       routes, autoscaling and gateway hostnames in Ops ingress inventory (balancer-aware
       drain/move, opt-in placement and automatic placement are implemented).
 - [ ] P2 Dockge-aware completion (terminal Tab suggestions for stacks/services/compose
-      subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
-      pending.
+      subcommands) not started; P5 coverage pending.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
 - [x] Ops: scheduled automatic placement (see the Ops automatic placement thresholds section).
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in

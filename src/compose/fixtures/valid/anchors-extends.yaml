@@ -1,0 +1,54 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-healthcheck: &default-healthcheck
+  interval: 30s
+  timeout: 5s
+  retries: 3
+  start_period: 10s
+
+services:
+  base:
+    image: ghcr.io/example/base:${BASE_TAG:-1.0.0}
+    restart: unless-stopped
+    logging: *default-logging
+    environment: &base-env
+      TZ: ${TZ:-UTC}
+      APP_ENV: production
+
+  worker:
+    extends:
+      file: compose.base.yaml
+      service: worker-base
+    image: ghcr.io/example/worker:${WORKER_TAG:-latest}
+    logging: *default-logging
+    healthcheck:
+      <<: *default-healthcheck
+      test: ["CMD", "worker", "--ping"]
+    environment:
+      <<: *base-env
+      QUEUE: ${QUEUE_NAME:-default}
+    depends_on:
+      - base
+    networks:
+      - app
+
+  scheduler:
+    extends: base
+    image: ghcr.io/example/scheduler:${SCHEDULER_TAG:-latest}
+    logging: *default-logging
+    environment:
+      <<: *base-env
+      SCHEDULE: "*/5 * * * *"
+    depends_on:
+      base:
+        condition: service_started
+    networks:
+      - app
+
+networks:
+  app:
+    driver: bridge
