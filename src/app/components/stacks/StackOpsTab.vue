@@ -112,6 +112,10 @@
                 </div>
             </div>
 
+            <p v-if="portsStaleNote" class="so-note" role="note" data-cy="stack-ports-stale">
+                <Icon name="info" :size="14" />
+                <span>{{ portsStaleNote }}</span>
+            </p>
             <p v-if="portsLoading && portsNodes.length === 0" class="so-state" role="status" data-cy="stack-ports-loading">
                 <BaseSpinner size="sm" />
                 <span>{{ t("ops.stack.loading") }}</span>
@@ -204,14 +208,16 @@
                                     <span>
                                         {{
                                             target.nodeId
-                                                ? t("ops.ports.ingressConflictTargetNode", {
+                                                ? t("ops.ports.ingressConflictTargetHostNode", {
                                                       stack: target.stackName || "—",
                                                       service: target.service,
+                                                      host: target.host || row.entry.host,
                                                       node: nodeLabelFor(target.nodeId),
                                                   })
-                                                : t("ops.ports.ingressConflictTarget", {
+                                                : t("ops.ports.ingressConflictTargetHost", {
                                                       stack: target.stackName || "—",
                                                       service: target.service,
+                                                      host: target.host || row.entry.host,
                                                   })
                                         }}
                                     </span>
@@ -318,6 +324,7 @@ import {
     getOpsPorts,
     groupInventoryByStack,
     ingressEntriesWithNodeId,
+    portInventoryAgeMs,
 } from "../../lib/ports";
 import type { IngressConflictTarget, OpsPortsNode, PortIngressEntry, PortInventoryEntry, PortInventoryWarning } from "../../lib/ports";
 import { connection } from "../../lib/socket";
@@ -476,10 +483,22 @@ const portsUnavailableReason = computed(() => {
     if (node.status === "unsupported") {
         return t("ops.stack.portsUnsupported");
     }
+    if (node.stale) {
+        return "";
+    }
     if (node.status === "offline" || node.status === "unreachable") {
         return t("ops.stack.portsOffline");
     }
     return "";
+});
+
+const portsStaleNote = computed(() => {
+    const node = portsNode.value;
+    if (!node || node.stale !== true) {
+        return "";
+    }
+    const ageMs = portInventoryAgeMs(node);
+    return t("ops.ports.staleNote", { age: ageMs === undefined ? "" : formatDuration(ageMs) });
 });
 
 interface StackPortRow {

@@ -561,4 +561,21 @@ export const migrations: Migration[] = [
             }
         },
     },
+    {
+        version: 17,
+        name: "port-inventory-cache",
+        up(db: DatabaseSync) {
+            db.exec(`
+                CREATE TABLE IF NOT EXISTS port_inventory_cache (
+                    node_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    captured_at TEXT NOT NULL,
+                    entries TEXT NOT NULL,
+                    warnings TEXT NOT NULL,
+                    ingress TEXT NOT NULL
+                );
+            `);
+            db.exec("CREATE INDEX IF NOT EXISTS index_port_inventory_cache_captured ON port_inventory_cache (captured_at);");
+        },
+    },
 ];

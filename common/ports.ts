@@ -527,6 +527,61 @@ export function normalizeIngressHost(value: unknown): string {
     return value.trim().toLowerCase().replace(/\.$/, "");
 }
 
+function splitIngressHost(host: string): { wildcard: boolean; base: string } | null {
+    if (host.length === 0) {
+        return null;
+    }
+    if (host.startsWith("*.")) {
+        const base = host.slice(2);
+        if (base.length === 0 || base.includes("*") || base.startsWith(".") || base.endsWith(".")) {
+            return null;
+        }
+        return { wildcard: true, base };
+    }
+    if (host.includes("*")) {
+        return null;
+    }
+    return { wildcard: false, base: host };
+}
+
+/**
+ * True when two normalized ingress hostnames can be matched by the same public
+ * request under the proxy rules impila understands.
+ *
+ * Traefik `Host()` and Caddy host matchers support a single leading wildcard
+ * label that matches exactly one subdomain label: `*.example.com` matches
+ * `foo.example.com` but neither `example.com` nor `foo.bar.example.com`. Two
+ * wildcards overlap only when their bases are equal. This mirrors Caddy's
+ * host matcher and Traefik v3.7+ `Host()` (the only wildcard form accepted by
+ * ingress hostname validation; `**` and bare `*` are rejected as invalid).
+ */
+export function ingressHostsOverlap(left: unknown, right: unknown): boolean {
+    const a = normalizeIngressHost(left);
+    const b = normalizeIngressHost(right);
+    if (a.length === 0 || b.length === 0) {
+        return false;
+    }
+    const parsedA = splitIngressHost(a);
+    const parsedB = splitIngressHost(b);
+    if (!parsedA || !parsedB) {
+        // Malformed wildcard spellings are compared literally and never expanded.
+        return a === b;
+    }
+    if (parsedA.wildcard && parsedB.wildcard) {
+        return parsedA.base === parsedB.base;
+    }
+    if (!parsedA.wildcard && !parsedB.wildcard) {
+        return parsedA.base === parsedB.base;
+    }
+    const wildcardBase = parsedA.wildcard ? parsedA.base : parsedB.base;
+    const exact = parsedA.wildcard ? parsedB.base : parsedA.base;
+    if (!exact.endsWith("." + wildcardBase)) {
+        return false;
+    }
+    const label = exact.slice(0, exact.length - wildcardBase.length - 1);
+    return label.length > 0 && !label.includes(".");
+}
+
 /**
  * True when an ingress entry represents public ingress. Gateway backend routes are
  * internal (served only to paired entry gateways) and never participate as public ingress.
@@ -542,8 +597,10 @@ export function hasActiveIngressConflict(conflicts: readonly IngressConflict[]):
 
 /**
  * Compare the ingress hostnames of a stack with the ingress entries already on the
- * target and return one row per duplicate host. Matching is exact after
- * normalization (wildcard hosts are compared literally).
+ * target and return one row per overlapping host declaration. Exact hosts overlap
+ * when equal; a single-label wildcard (`*.example.com`) overlaps exact subdomains
+ * one label below it and wildcards with the same base, symmetrically in both
+ * directions (see ingressHostsOverlap).
  */
 export function findIngressConflicts(
     source: readonly PortIngressEntry[],
@@ -584,7 +641,8 @@ export function findIngressConflicts(
             if (target.stackName === entry.stackName && (target.nodeId ?? "") === (entry.nodeId ?? "")) {
                 continue;
             }
-            if (normalizeIngressHost(target.host) !== host) {
+            const targetHost = normalizeIngressHost(target.host);
+            if (!ingressHostsOverlap(host, targetHost)) {
                 continue;
             }
             const seen = row.conflicts.some(
@@ -592,13 +650,13 @@ export function findIngressConflicts(
                     item.stackName === target.stackName &&
                     (item.nodeId ?? "") === (target.nodeId ?? "") &&
                     item.service === target.service &&
-                    item.host === host,
+                    item.host === targetHost,
             );
             if (!seen) {
                 const conflict: IngressConflictTarget = {
                     stackName: target.stackName,
                     service: target.service,
-                    host,
+                    host: targetHost,
                     running: target.running === true,
                 };
                 if (target.nodeId !== undefined) {

@@ -37,6 +37,7 @@ import {
     normalizePreviewMoveStackPortsRes,
     plannedDrainRemaps,
     portConflictKey,
+    portInventoryAgeMs,
     portInventoryWarningLine,
     previewMoveStackPorts,
     validateDrainRemapValue,
@@ -1076,5 +1077,81 @@ describe("inventory normalization and grouping", () => {
                 services: [{ service: "listener", entries: [host] }],
             },
         ]);
+    });
+
+    it("reports wildcard ingress host overlaps symmetrically in the Ops view", () => {
+        const nodeA: OpsPortsNode = {
+            nodeId: "node-a",
+            name: "A",
+            status: "online",
+            entries: [],
+            warnings: [],
+            ingress: [{ stackName: "edge", service: "web", host: "*.example.com", source: "traefik", running: true }],
+        };
+        const nodeB: OpsPortsNode = {
+            nodeId: "node-b",
+            name: "B",
+            status: "online",
+            entries: [],
+            warnings: [],
+            ingress: [
+                { stackName: "api", service: "web", host: "api.example.com", source: "caddy", running: false },
+                { stackName: "apex", service: "web", host: "example.com", source: "traefik", running: true },
+                { stackName: "deep", service: "web", host: "a.b.example.com", source: "traefik", running: true },
+            ],
+        };
+        const conflicts = findNodeIngressConflicts(nodeA, [nodeA, nodeB]);
+        expect(conflicts).toEqual([
+            {
+                stackName: "edge",
+                nodeId: "node-a",
+                service: "web",
+                host: "*.example.com",
+                source: "traefik",
+                conflicts: [{ stackName: "api", nodeId: "node-b", service: "web", host: "api.example.com", running: false }],
+            },
+        ]);
+        expect(findNodeIngressConflicts(nodeB, [nodeA, nodeB])[0]).toMatchObject({
+            stackName: "api",
+            nodeId: "node-b",
+            host: "api.example.com",
+            conflicts: [{ stackName: "edge", nodeId: "node-a", service: "web", host: "*.example.com", running: true }],
+        });
+    });
+
+    it("normalizes stale node fields and computes last-known age", () => {
+        const capturedAt = "2026-01-01T00:00:00.000Z";
+        const stale = normalizeOpsPortsNode({
+            nodeId: "peer-old",
+            name: "Old peer",
+            status: "offline",
+            entries: [{ stackName: "web", service: "app", protocol: "tcp", hostPort: "8080" }],
+            warnings: [],
+            ingress: [],
+            stale: true,
+            capturedAt,
+            ageMs: 120000,
+        });
+        expect(stale).toMatchObject({ nodeId: "peer-old", stale: true, capturedAt, ageMs: 120000 });
+        expect(portInventoryAgeMs(stale as OpsPortsNode, Date.parse(capturedAt) + 90000)).toBe(90000);
+        expect(portInventoryAgeMs({ ageMs: 5000 })).toBe(5000);
+        expect(portInventoryAgeMs({ capturedAt: "not a date", ageMs: 5000 })).toBe(5000);
+        expect(portInventoryAgeMs({})).toBeUndefined();
+        const live = normalizeOpsPortsNode({ nodeId: "peer-new", status: "online", entries: [], warnings: [] });
+        expect(live?.stale).toBeUndefined();
+        expect(live?.capturedAt).toBeUndefined();
+        expect(live?.ageMs).toBeUndefined();
+        const malformed = normalizeOpsPortsNode({
+            nodeId: "peer-malformed",
+            status: "offline",
+            entries: [],
+            warnings: [],
+            stale: "yes",
+            capturedAt: "nope",
+            ageMs: -1,
+        });
+        expect(malformed?.stale).toBeUndefined();
+        expect(malformed?.capturedAt).toBeUndefined();
+        expect(malformed?.ageMs).toBeUndefined();
     });
 });

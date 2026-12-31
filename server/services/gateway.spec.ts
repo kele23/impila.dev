@@ -569,6 +569,28 @@ describe("GatewayService", () => {
         expect(h.repo.list()).toHaveLength(1);
     });
 
+    it("matches wildcard ingress labels with single-label hostname semantics", async () => {
+        const wildcard = createHarness({
+            inventory: snapshot({
+                ingress: [{ stackName: "other", service: "proxy", host: "*.wild.example.com", source: "traefik", running: true }],
+            }),
+        });
+        wildcard.state.discovery.set("web", webDiscovery());
+        await expect(wildcard.service.saveRoute({ ...ROUTE_DEFAULTS, hostnames: ["*.wild.example.com"] })).rejects.toThrow(
+            /Invalid hostname/,
+        );
+        await expect(wildcard.service.saveRoute({ ...ROUTE_DEFAULTS, hostnames: ["foo.wild.example.com"] })).rejects.toThrow(
+            /Hostname "foo\.wild\.example\.com" is already used by other\/proxy/,
+        );
+        // Apex and deeper names are not matched by a single-label wildcard.
+        await expect(wildcard.service.saveRoute({ ...ROUTE_DEFAULTS, hostnames: ["wild.example.com"] })).resolves.toMatchObject({
+            hostnames: ["wild.example.com"],
+        });
+        await expect(
+            wildcard.service.saveRoute({ ...ROUTE_DEFAULTS, service: "api", targetPort: 4000, hostnames: ["a.b.wild.example.com"] }),
+        ).resolves.toMatchObject({ hostnames: ["a.b.wild.example.com"] });
+    });
+
     it("avoids non-Docker host listeners when allocating gateway ports", async () => {
         const entries = [80, 443].map((port) => ({
             ...portEntry("host", port, "listener"),

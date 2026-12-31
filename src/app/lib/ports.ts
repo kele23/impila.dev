@@ -51,6 +51,12 @@ export interface OpsPortsNode {
     warnings: PortInventoryWarning[];
     /** Proxy hostnames declared by compose labels; absent on inventories from old peers. */
     ingress?: PortIngressEntry[];
+    /** True when the node's entries are the persisted last-known snapshot rather than a live read. */
+    stale?: boolean;
+    /** ISO capture time of the last-known snapshot when stale is true. */
+    capturedAt?: string;
+    /** Age of the last-known snapshot in milliseconds at response time when stale is true. */
+    ageMs?: number;
 }
 
 export interface OpsPortsRes extends BaseRes {
@@ -449,7 +455,7 @@ export function normalizeOpsPortsNode(raw: unknown): OpsPortsNode | null {
             }
         }
     }
-    return {
+    const node: OpsPortsNode = {
         nodeId,
         name: trimmedString(record.name) || nodeId,
         status,
@@ -457,6 +463,17 @@ export function normalizeOpsPortsNode(raw: unknown): OpsPortsNode | null {
         warnings: normalizePortInventoryWarnings(record.warnings),
         ingress: normalizeIngressEntries(record.ingress),
     };
+    if (record.stale === true) {
+        node.stale = true;
+    }
+    const capturedAt = trimmedString(record.capturedAt);
+    if (capturedAt && Number.isFinite(Date.parse(capturedAt))) {
+        node.capturedAt = capturedAt;
+    }
+    if (typeof record.ageMs === "number" && Number.isFinite(record.ageMs) && record.ageMs >= 0) {
+        node.ageMs = record.ageMs;
+    }
+    return node;
 }
 
 /** Normalize the node list of getOpsPorts, skipping malformed rows. */
@@ -475,6 +492,20 @@ export function normalizeOpsPortsNodes(raw: unknown): OpsPortsNode[] {
 }
 
 /** Tolerate missing fields in a getOpsPorts response; never throws. */
+/** Age of a stale last-known inventory node: prefers the capture timestamp and falls back to the server age. */
+export function portInventoryAgeMs(node: Pick<OpsPortsNode, "ageMs" | "capturedAt">, now = Date.now()): number | undefined {
+    if (typeof node.capturedAt === "string" && node.capturedAt.trim().length > 0) {
+        const parsed = Date.parse(node.capturedAt);
+        if (Number.isFinite(parsed)) {
+            return Math.max(0, now - parsed);
+        }
+    }
+    if (typeof node.ageMs === "number" && Number.isFinite(node.ageMs) && node.ageMs >= 0) {
+        return node.ageMs;
+    }
+    return undefined;
+}
+
 export function normalizeOpsPortsResult(raw: unknown): OpsPortsRes {
     const record = recordOrNull(raw);
     if (!record) {

@@ -187,6 +187,16 @@ export interface PeerInviteRow {
     used_by_node_id: string | null;
 }
 
+/** Last-known sanitized host-port inventory snapshot of one node. */
+export interface PortInventoryCacheRow {
+    node_id: string;
+    name: string;
+    captured_at: string;
+    entries: string;
+    warnings: string;
+    ingress: string;
+}
+
 export class UserRepository {
     constructor(private db: Database) {}
 
@@ -2150,5 +2160,57 @@ export class CertLockRepository {
 
     deleteExpired(nowMs: number): number {
         return this.db.run("DELETE FROM cert_lock WHERE expires_at <= ?", [nowMs]).changes;
+    }
+}
+
+/** Persisted last-known port/ingress inventory per node (read-only Ops fallback). */
+export class PortInventoryCacheRepository {
+    constructor(private db: Database) {}
+
+    get(nodeId: string): PortInventoryCacheRow | undefined {
+        return this.db.get<PortInventoryCacheRow>("SELECT * FROM port_inventory_cache WHERE node_id = ?", [nodeId]);
+    }
+
+    list(): PortInventoryCacheRow[] {
+        return this.db.all<PortInventoryCacheRow>("SELECT * FROM port_inventory_cache ORDER BY captured_at DESC, node_id ASC");
+    }
+
+    count(): number {
+        return Number(this.db.getCell<number>("SELECT COUNT(*) FROM port_inventory_cache") ?? 0);
+    }
+
+    upsert(row: {
+        nodeId: string;
+        name: string;
+        capturedAt: string;
+        entries: string;
+        warnings: string;
+        ingress: string;
+    }): PortInventoryCacheRow {
+        this.db.run(
+            "INSERT INTO port_inventory_cache (node_id, name, captured_at, entries, warnings, ingress) VALUES (?, ?, ?, ?, ?, ?) " +
+                "ON CONFLICT(node_id) DO UPDATE SET name = excluded.name, captured_at = excluded.captured_at, " +
+                "entries = excluded.entries, warnings = excluded.warnings, ingress = excluded.ingress",
+            [row.nodeId, row.name, row.capturedAt, row.entries, row.warnings, row.ingress],
+        );
+        return this.get(row.nodeId) as PortInventoryCacheRow;
+    }
+
+    delete(nodeId: string): boolean {
+        return this.db.run("DELETE FROM port_inventory_cache WHERE node_id = ?", [nodeId]).changes > 0;
+    }
+
+    /** Delete snapshots older than the cutoff (ISO timestamp) and keep at most maxRows newest nodes. */
+    prune(cutoffIso: string, maxRows: number): number {
+        let removed = this.db.run("DELETE FROM port_inventory_cache WHERE captured_at < ?", [cutoffIso]).changes;
+        const limit = Number.isInteger(maxRows) && maxRows > 0 ? maxRows : 0;
+        if (limit > 0) {
+            removed += this.db.run(
+                "DELETE FROM port_inventory_cache WHERE node_id NOT IN " +
+                    "(SELECT node_id FROM port_inventory_cache ORDER BY captured_at DESC, node_id ASC LIMIT ?)",
+                [limit],
+            ).changes;
+        }
+        return removed;
     }
 }

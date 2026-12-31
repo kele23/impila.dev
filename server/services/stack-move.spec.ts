@@ -1653,7 +1653,10 @@ describe("moveStack port conflicts and remap", () => {
             size: rel === ".env" ? envContent.length : variableCompose.length,
             mtimeMs: 1,
         }));
-        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.rows.set(
+            "node-b",
+            peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1", "port-remap-transfer-v1"]),
+        );
         harness.statuses.set("node-b", "online");
 
         const result = await moveStack(harness.runtimeTyped, sink, 7, {
@@ -1710,7 +1713,10 @@ describe("moveStack port conflicts and remap", () => {
             size: rel === ".env" ? envContent.length : sourceCompose.length,
             mtimeMs: 1,
         }));
-        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.rows.set(
+            "node-b",
+            peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1", "port-remap-transfer-v1"]),
+        );
         harness.statuses.set("node-b", "online");
 
         await expect(
@@ -1727,6 +1733,108 @@ describe("moveStack port conflicts and remap", () => {
             portRemap: [{ service: "app", protocol: "tcp", hostPort: "8080", newHostPort: "9090" }],
             env: { IMPILA_LOCKED_VAR: "8080" },
         });
+        expect(localStack.stop).toHaveBeenCalledTimes(1);
+        expect(localStack.start).toHaveBeenCalledTimes(1);
+        expect(localStack.delete).not.toHaveBeenCalled();
+    });
+
+    it("pre-rewrites variable-driven remaps literally for an old legacy peer that ignores the import remap argument", async () => {
+        const localStack = makeStack();
+        let importedFiles: Record<string, string> | undefined;
+        let remapArg: unknown = "not-called";
+        const harness = setup(async (_endpoint, event, args) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [], warnings: [] } };
+            }
+            if (event === "importStack") {
+                importedFiles = args[1] as Record<string, string>;
+                remapArg = args[2];
+                return { ok: true };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        configureLocalSource(harness, "web", localStack);
+        const variableCompose = ["services:", "  app:", "    ports:", '      - "8080:80"', '      - "${IMPILA_OLD_VAR}:81"', ""].join("\n");
+        const envContent = "# keep\nIMPILA_OLD_VAR=8080\n";
+        harness.runtime.fileService.listDir.mockResolvedValue({
+            entries: [
+                { name: "compose.yaml", isDirectory: false, size: variableCompose.length, mtimeMs: 1 },
+                { name: ".env", isDirectory: false, size: envContent.length, mtimeMs: 1 },
+            ],
+            truncated: false,
+        });
+        harness.runtime.fileService.read.mockImplementation(async (_name: string, rel: string) => ({
+            content: rel === ".env" ? envContent : variableCompose,
+            size: rel === ".env" ? envContent.length : variableCompose.length,
+            mtimeMs: 1,
+        }));
+        // An old peer advertises the inventory capability but not port-remap-transfer-v1.
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.statuses.set("node-b", "online");
+
+        const result = await moveStack(harness.runtimeTyped, sink, 7, {
+            ...INPUT,
+            portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+        });
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b" });
+        expect(importedFiles?.["compose.yaml"]).toContain("9090:80");
+        expect(importedFiles?.["compose.yaml"]).toContain("9090:81");
+        expect(importedFiles?.["compose.yaml"]).not.toContain("IMPILA_OLD_VAR");
+        expect(importedFiles?.["compose.yaml"]).not.toContain("8080");
+        expect(importedFiles?.[".env"]).toBe("# keep\nIMPILA_OLD_VAR=9090\n");
+        expect(remapArg).toBeUndefined();
+        expect(localStack.stop).toHaveBeenCalledTimes(1);
+        expect(localStack.delete).toHaveBeenCalledTimes(1);
+    });
+
+    it("restarts the source when an old legacy peer fails after a pre-rewritten variable remap", async () => {
+        const localStack = makeStack();
+        let importedFiles: Record<string, string> | undefined;
+        const sourceCompose = ["services:", "  app:", "    ports:", '      - "${IMPILA_OLD_FAIL}:80"', ""].join("\n");
+        const envContent = "IMPILA_OLD_FAIL=8080\n";
+        const harness = setup(async (_endpoint, event, args) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === "nodePorts") {
+                return { ok: true, ports: { nodeId: "node-b", entries: [], warnings: [] } };
+            }
+            if (event === "importStack") {
+                importedFiles = args[1] as Record<string, string>;
+                return { ok: false, code: "validation", message: "compose validation failed" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        configureLocalSource(harness, "web", localStack);
+        harness.runtime.fileService.listDir.mockResolvedValue({
+            entries: [
+                { name: "compose.yaml", isDirectory: false, size: sourceCompose.length, mtimeMs: 1 },
+                { name: ".env", isDirectory: false, size: envContent.length, mtimeMs: 1 },
+            ],
+            truncated: false,
+        });
+        harness.runtime.fileService.read.mockImplementation(async (_name: string, rel: string) => ({
+            content: rel === ".env" ? envContent : sourceCompose,
+            size: rel === ".env" ? envContent.length : sourceCompose.length,
+            mtimeMs: 1,
+        }));
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["port-inventory-v1"]));
+        harness.statuses.set("node-b", "online");
+
+        await expect(
+            moveStack(harness.runtimeTyped, sink, 7, {
+                ...INPUT,
+                portRemap: [{ service: "app", hostPort: "8080", newHostPort: "9090" }],
+            }),
+        ).rejects.toThrow(/compose validation failed\. The source stack was restarted\./);
+        expect(importedFiles?.["compose.yaml"]).toContain("9090:80");
+        expect(importedFiles?.["compose.yaml"]).not.toContain("IMPILA_OLD_FAIL");
+        expect(importedFiles?.[".env"]).toBe("IMPILA_OLD_FAIL=9090\n");
         expect(localStack.stop).toHaveBeenCalledTimes(1);
         expect(localStack.start).toHaveBeenCalledTimes(1);
         expect(localStack.delete).not.toHaveBeenCalled();

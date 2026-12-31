@@ -5,6 +5,7 @@ import {
     findIngressConflicts,
     findPortConflicts,
     hasActiveIngressConflict,
+    ingressHostsOverlap,
     isPublicIngressEntry,
     normalizeIngressHost,
     hasActiveConflict,
@@ -293,7 +294,87 @@ describe("conflict rules", () => {
             conflicts: [{ stackName: "media", service: "jellyfin", host: "example.com", running: true }],
         });
         expect(hasActiveIngressConflict(conflicts)).toBe(true);
-        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("media", "web", "api.example.com")])).toEqual([]);
+        // Wildcard hosts now overlap the exact subdomain one label below them.
+        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("media", "web", "api.example.com")])).toEqual([
+            {
+                stackName: "app",
+                service: "web",
+                host: "*.example.com",
+                source: "traefik",
+                conflicts: [{ stackName: "media", service: "web", host: "api.example.com", running: true }],
+            },
+        ]);
+    });
+
+    it("defines single-label wildcard host overlap symmetrically", () => {
+        // A leading `*.` matches exactly one subdomain label; apex and deeper names do not overlap.
+        expect(ingressHostsOverlap("*.example.com", "foo.example.com")).toBe(true);
+        expect(ingressHostsOverlap("foo.example.com", "*.example.com")).toBe(true);
+        expect(ingressHostsOverlap("*.example.com", "example.com")).toBe(false);
+        expect(ingressHostsOverlap("example.com", "*.example.com")).toBe(false);
+        expect(ingressHostsOverlap("*.example.com", "foo.bar.example.com")).toBe(false);
+        expect(ingressHostsOverlap("*.example.com", "*.example.com")).toBe(true);
+        expect(ingressHostsOverlap("*.example.com", "*.sub.example.com")).toBe(false);
+        expect(ingressHostsOverlap("*.sub.example.com", "*.example.com")).toBe(false);
+        expect(ingressHostsOverlap("*.example.com", "*.other.com")).toBe(false);
+        expect(ingressHostsOverlap("foo.example.com", "foo.example.com")).toBe(true);
+        expect(ingressHostsOverlap("foo.example.com", "bar.example.com")).toBe(false);
+        expect(ingressHostsOverlap("*.Example.COM.", "FOO.example.com.")).toBe(true);
+        expect(ingressHostsOverlap("", "example.com")).toBe(false);
+        expect(ingressHostsOverlap("*", "example.com")).toBe(false);
+        expect(ingressHostsOverlap("**.example.com", "foo.bar.example.com")).toBe(false);
+    });
+
+    it("reports wildcard and exact ingress conflicts symmetrically with resolved target hosts", () => {
+        // Wildcard source against exact target.
+        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("media", "cdn", "api.example.com", false)])).toEqual(
+            [
+                {
+                    stackName: "app",
+                    service: "web",
+                    host: "*.example.com",
+                    source: "traefik",
+                    conflicts: [{ stackName: "media", service: "cdn", host: "api.example.com", running: false }],
+                },
+            ],
+        );
+        // Exact source against wildcard target (symmetric, and target keeps its declared wildcard).
+        expect(findIngressConflicts([ingress("app", "web", "api.example.com")], [ingress("media", "cdn", "*.example.com")])).toEqual([
+            {
+                stackName: "app",
+                service: "web",
+                host: "api.example.com",
+                source: "traefik",
+                conflicts: [{ stackName: "media", service: "cdn", host: "*.example.com", running: true }],
+            },
+        ]);
+        // Apex and multi-label names do not collide with a single-label wildcard.
+        expect(
+            findIngressConflicts(
+                [ingress("app", "web", "*.example.com")],
+                [ingress("media", "apex", "example.com"), ingress("media", "deep", "a.b.example.com")],
+            ),
+        ).toEqual([]);
+        // Nested wildcards are distinct sets under single-label proxy matching.
+        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("media", "sub", "*.sub.example.com")])).toEqual([]);
+        // Same wildcard on two stacks conflicts; the same stack never conflicts with itself.
+        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("media", "web", "*.example.com")])).toHaveLength(1);
+        expect(
+            findIngressConflicts([ingress("app", "web", "*.example.com")], [ingress("app", "web", "foo.example.com")], {
+                excludeStack: "app",
+            }),
+        ).toEqual([]);
+        // Backend gateway routes stay out of wildcard matching defensively.
+        const backend: PortIngressEntry = {
+            stackName: "app",
+            service: "web",
+            host: "foo.example.com",
+            source: "gateway",
+            running: true,
+            gatewayRouteId: "route-1",
+            gatewayRouteRole: "backend",
+        };
+        expect(findIngressConflicts([ingress("app", "web", "*.example.com")], [backend])).toEqual([]);
     });
 
     it("keeps ingress identities and proxy sources separate across nodes", () => {

@@ -10,7 +10,7 @@ import { hasScope } from "./api-tokens";
 import { MAX_DATA_CHUNK_BYTES, MAX_IMPORT_BYTES, MAX_IMPORT_FILES, MAX_READ_BYTES, STACK_NAME_RE } from "./files";
 import { MOVE_V2_REMOTE_TIMEOUT_MS, emitMoveProgress, peerSupportsMoveV2 } from "./move-v2";
 import { assertRemoteSourceHasNoGatewayRoutes, prepareGatewayMove, type GatewayMovePlan } from "./gateway-move";
-import { parseStoredPeerScopes, peerSupportsPortInventory } from "./peers";
+import { parseStoredPeerScopes, peerSupportsPortInventory, peerSupportsPortRemapTransfer } from "./peers";
 import {
     applyPortRemapToBindings,
     describeActiveConflicts,
@@ -1213,12 +1213,32 @@ export async function moveStack(
                 } catch (error) {
                     throw new StackMoveError(messageOf(error));
                 }
-            } else if (sourceRemap.envChanged) {
-                // Variable-driven remap: the remote target must apply it with its own
-                // process environment before starting. Old peers that ignore the extra
-                // argument receive the original files and cannot apply or validate the
-                // remap; literal remaps keep the pre-rewritten-compose fallback below.
+            } else if (sourceRemap.envChanged && peerSupportsPortRemapTransfer(runtime, ctx.target)) {
+                // Variable-driven remap: the remote target understands the import remap
+                // transfer and applies it with its own process environment and lock
+                // validation before starting.
                 remapTransfer = { portRemap: [...remapEntries], env: { ...sourceRemap.carriedEnv } };
+            } else if (sourceRemap.envChanged) {
+                // Variable-driven remap to an old legacy peer that ignores the extra
+                // import argument: pre-apply the remap on the source copy by writing the
+                // new host port literally into the compose bindings (and updating the
+                // stack .env copy). The literal binding cannot be overridden by the
+                // target process environment, so the target does not need remap support
+                // or a target-side lock check to apply it.
+                try {
+                    collected.files = applyPortRemapToFiles(collected.files, remapEntries, {
+                        envText: Object.prototype.hasOwnProperty.call(collected.files, STACK_ENV_FILE_NAME)
+                            ? collected.files[STACK_ENV_FILE_NAME]
+                            : null,
+                        globalEnvText: null,
+                        environment: sourceRemap.carriedEnv,
+                        processEnvironment: {},
+                        lockEnvironment: {},
+                        literalHostPorts: true,
+                    });
+                } catch (error) {
+                    throw new StackMoveError(messageOf(error));
+                }
             } else {
                 // Literal-only remap: pre-apply on the source so old peers that ignore
                 // the optional target remap argument still work.

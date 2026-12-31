@@ -578,10 +578,11 @@ stacked on `feat/port-inventory` (phase 1, `bdbad4f`). Design: `docs/PORTS.md`.
       remap/edit/remove/re-check, light/dark, mobile 390x844, no console errors), plus two
       independent read-only diff reviews whose high/medium findings were fixed with
       regression tests.
-- [ ] Follow-ups: automatic port allocation (gateway automatic placement thresholds are implemented), wildcard host overlap detection,
-      proxy configuration management, longer-lived/persistent inventory cache, live
-      discovery of ports bound outside impila/compose, variable-remap compatibility with
-      old legacy peers that ignore the extra import argument.
+- [x] Follow-ups implemented on `feat/ports-followups` (2026-12-31): wildcard host
+      overlap detection, persistent last-known inventory cache and variable-remap
+      compatibility with old legacy peers. Automatic port allocation and live discovery of
+      ports bound outside impila/compose remain; proxy configuration management is
+      explicitly a separate design gap (see below).
 
 
 ## Ops workspace redesign (2026-12-29)
@@ -967,6 +968,38 @@ Branch `feat/p5-coverage`.
 - [x] Verified: targeted specs, `pnpm test` (145 files / 1629 passed, 1 skipped),
       `pnpm lint` (0/0), `pnpm fmt:check`, `pnpm check-ts`, `pnpm build`.
 
+## Host port inventory follow-ups (2026-12-31)
+
+Branch `feat/ports-followups` (based on `main` at `f286145`).
+- [x] Wildcard ingress overlap: single-label semantics matching Caddy/Traefik `Host()`
+      (`*.example.com` matches one subdomain label, not the apex or deeper names; wildcard
+      vs wildcard only when bases equal), symmetric in conflict detection with the target's
+      declared host in conflict rows; applied in `findIngressConflicts`, gateway route-save
+      uniqueness (routes reject wildcards), previews/drain/placement payloads and Ops UI
+      helpers; backend route exclusion, disabled routes and same-stack self-exclusion kept.
+- [x] Persistent inventory cache: migration v17 `port_inventory_cache` (node id, name,
+      captured_at, sanitized entries/warnings/ingress JSON), 7-day TTL, max 256 nodes,
+      2 MiB per node, prune on write and lazy delete on read; successful local/online
+      computations upsert, failed/offline/unsupported reads never overwrite; Ops
+      `getOpsPorts`/`ops_ports` serve stale last-known rows for offline/unreachable peers
+      with `stale`/`capturedAt`/`ageMs`; conflict-sensitive paths remain fresh and fail
+      closed; Ops Ports and stack Ops tab show a Last known badge/note with age.
+- [x] Variable-driven legacy remap compatibility: new `port-remap-transfer-v1` peer
+      capability; old legacy peers without it receive a source-side pre-rewritten copy
+      (`literalHostPorts` writes the new host port literally into compose and updates the
+      `.env` copy) with no transfer argument, so target process env cannot shadow the
+      remap; capable peers keep target-side rewrite and lock validation; source files
+      untouched, rollback/restart unchanged.
+- [x] Tests: wildcard conflict matrix, gateway wildcard route save, preview wildcard,
+      persistent cache across reopened DB, stale flags, fresh precedence, fail-closed
+      preview, expiry/corrupt/prune bounds, migration/repository idempotency, literal remap
+      mode, old vs capable legacy peer flows and rollback; frontend wildcard/stale helpers.
+- [x] Docs: PORTS, GATEWAY, PEERING, MCP, PLAN, SPRINTS. Proxy configuration management
+      documented as an intentional separate design gap.
+- [x] Verified: targeted specs, `pnpm test` (147 files / 1649 passed, 1 skipped),
+      `pnpm lint`, `pnpm check-ts`, `pnpm fmt:check`, `pnpm build` (host has no Docker/Go;
+      legacy peer flows are fakes-only).
+
 ## Open follow-ups (as of 2026-12-31)
 
 - [ ] Gateway phase 3 remaining limits: sticky sessions, static TLS for backend/entry
@@ -980,3 +1013,4 @@ Branch `feat/p5-coverage`.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
 - [x] Ops: scheduled automatic placement (see the Ops automatic placement thresholds section).
 - [x] Rebranding: outlined wordmark (kit lockups, brand sheet, app `BrandWordmark`, site `Wordmark`; no live text or web font).
+- [ ] Proxy configuration management (editing Traefik/Caddy labels, gateway routes or TLS rather than reporting them) remains a separate, larger design gap requiring its own design document; not part of the port-inventory follow-ups.

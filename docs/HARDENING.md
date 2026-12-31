@@ -294,6 +294,14 @@ every browser session out once.
   so sessions and revocations survive server restarts; `pnpm reset-sessions` and
   `pnpm reset-password` also mark stored sessions revoked (reset-password marks the reset
   user's sessions).
+- **Port inventory last-known cache**: the `port_inventory_cache` table (migration 17) stores
+  only sanitized host-port/ingress inventory (stack/service names, bindings, hostnames and
+  host-path-redacted warnings) with a capture timestamp, never secrets or filesystem paths.
+  It is bounded to 1000 bindings, 1000 ingress entries and 200 warnings per node, 2 MiB
+  serialized per node, 256 nodes and a 7-day TTL. It is served only to admin read-only
+  Ops/MCP listings for offline/unreachable peers marked `stale`, and never used to
+  authorize port/ingress conflicts; the data directory still reveals host ports and
+  hostnames, so protect it as above.
 
 ## Hardened deployment checklist
 

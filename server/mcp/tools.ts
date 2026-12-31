@@ -1240,7 +1240,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_ports",
         scope: "admin",
         description:
-            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings (declared and live-observed, including live-only entries), ingress hostnames from compose labels and managed gateway hostname routes (source gateway with route id/role/kind; backend routes excluded; disabled routes are declared/stopped), and inventory warnings. Same data as getOpsPorts.",
+            "List the cluster-wide host port inventory: the local node plus every paired peer with node status, published stack port bindings (declared and live-observed, including live-only entries), ingress hostnames from compose labels and managed gateway hostname routes (source gateway with route id/role/kind; backend routes excluded; disabled routes are declared/stopped), and inventory warnings. Single-label wildcard hosts (*.example.com) are reported when they overlap exact subdomains or identical wildcards. An offline or unreachable peer is listed with its persisted last-known snapshot marked stale: true plus capturedAt and ageMs; stale data is read-only and never used for conflict checks. Same data as getOpsPorts.",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {

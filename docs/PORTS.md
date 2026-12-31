@@ -18,8 +18,8 @@ place that answers which host port belongs to which stack on which node.
 - Show the cluster port map to admins (Ops page) and through MCP.
 - Detect conflicts before a move or a drain touches anything; block only port conflicts
   with a **running** target stack (the port is actually bound) and report
-  declared-but-stopped port conflicts as warnings. Ingress hostname duplicates are
-  non-blocking warnings.
+  declared-but-stopped port conflicts as warnings. Overlapping ingress hostnames (exact
+  or single-label wildcard) are non-blocking warnings.
 - Remap the host side of conflicting bindings during a move and from the drain flow,
   including single-variable host port expressions through the stack `.env`, without
   touching the source stack and without requiring any new state on disk.
@@ -29,12 +29,17 @@ place that answers which host port belongs to which stack on which node.
 
 - No port allocation across nodes at compose-save time, no scheduler placement.
 - No NAT/firewall or proxy configuration management. Ingress awareness reads
-  Traefik/Caddy labels only; matching is exact after normalization (`*.example.com`
-  and `example.com` do not overlap, and wildcard hosts are compared literally).
+  Traefik/Caddy labels and managed gateway route hostnames only; it never edits
+  labels, routes or proxy settings. Proxy configuration management (editing proxy
+  routes/labels/TLS rather than reporting them) remains a separate, larger design
+  gap that needs its own design document rather than a port-inventory follow-up.
 - No remap of compound or multi-variable host port expressions, and no remap of a variable
   referenced elsewhere in the root compose document outside matched host-published
   bindings remapped to the same new value.
-- No SQLite migration and no persistent inventory: the cache is in-memory per process.
+- No persistent inventory as a source of truth. Conflict-sensitive paths always read
+  fresh inventories (or fail closed); a bounded SQLite last-known cache only serves
+  clearly marked stale data in read-only Ops UI/MCP listings for offline/unreachable
+  nodes.
 - Live discovery is one bounded `docker ps` snapshot of running managed compose
   containers; ports bound by processes outside impila or compose are not visible.
 - A source stack that was already stopped before a move-v2 is not started.
@@ -156,16 +161,25 @@ export interface IngressConflict {
 }
 ```
 
-Host matching is exact after normalization (trim, lower-case, trailing dot removed).
-Wildcard hosts are compared literally and never expanded. Ingress entries carry the owning
-node id in snapshots and Ops data; conflict rows carry it in previews and drains. Rows are
-consolidated per
+Host matching uses normalized hostnames (trim, lower-case, one trailing dot removed)
+and single-label wildcard semantics that mirror the proxy matchers: `*.example.com`
+matches exactly one subdomain label (`foo.example.com`) and neither the apex
+(`example.com`) nor deeper names (`foo.bar.example.com`); two wildcards overlap only when
+their bases are equal (`*.example.com` and `*.sub.example.com` do not overlap). This is
+how Caddy host matchers and Traefik v3.7+ `Host()` behave; ingress validation accepts
+only the single `*.` prefix (bare `*` and `**` are rejected as invalid hostnames), and
+gateway route hostnames reject wildcards entirely. Overlap is symmetric in conflict
+detection (`foo.example.com` conflicts with `*.example.com` from either side) while each
+row keeps its own declared host; malformed wildcard spellings from old peers are compared
+literally and never expanded. Ingress entries carry the owning node id in snapshots and
+Ops data; conflict rows carry it in previews and drains. Rows are consolidated per
 `(nodeId, stackName, service, source, host)`: a same-named stack on another node counts as
 a separate stack, and Traefik/Caddy sources stay separate rows. Matching compares only the
-normalized hostname (a Traefik entry can conflict with a Caddy entry for the same host),
-while rows keep their own source/stack/node identity and target rows carry the target
-node/stack/service identity. Ingress conflicts are reported as warnings and are never
-blocking.
+normalized hostname (a Traefik entry can conflict with a Caddy entry for the same
+overlapping host), while rows keep their own source/stack/node identity and target rows
+carry the target node/stack/service identity and the occupied declaration's host (so a
+wildcard target reports `*.example.com` and an exact target reports `foo.example.com`).
+Ingress conflicts are reported as warnings and are never blocking.
 
 Gateway route rows follow the same matching and conflict rules. Public hostname routes are
 included for roles `local` and `entry`, including disabled routes (reserved hostnames with
@@ -197,8 +211,9 @@ binding of the same stack (compose already validates that). A conflict is **acti
 the conflicting target stack has `running: true`; otherwise it is a **declared** conflict.
 
 For ingress, a conflict exists when two distinct stacks (a same-named stack on another
-node counts as distinct) declare the same normalized hostname. Rows keep their
-node/stack/service/source identity; live and declared entries are both considered.
+node counts as distinct) declare overlapping normalized hostnames under the wildcard
+overlap rule above. Rows keep their node/stack/service/source identity and their own
+host; live and declared entries are both considered.
 
 ### Blocking rule
 
@@ -281,17 +296,32 @@ node/stack/service/source identity; live and declared entries are both considere
    route/stack/service/host; the shared ingress rows are capped at 1000 entries per node
    (truncation warning; a gateway truncation is a node-level warning). Compose bounds:
    2048 services and 4096 labels per service.
-7. **Caching**: local and peer inventories are kept in an in-memory TTL cache (5 s per
-   runtime). Concurrent default reads share one computation (single-flight); `fresh: true`
-   bypasses the cache, refreshes it and wins over older in-flight reads. Failed, offline and
-   unsupported peer statuses are never cached; a cached peer result is only stored for
-   `online`. Ops listing reads use the cache, while conflict-sensitive paths
-   (`previewMoveStackPorts`, `moveStack`, `drainNode` dry-run, snapshot restore port checks)
-   request fresh inventories.
+7. **Caching and persistent last-known fallback**: local and peer inventories are kept in
+   an in-memory TTL cache (5 s per runtime). Concurrent default reads share one
+   computation (single-flight); `fresh: true` bypasses the cache, refreshes it and wins
+   over older in-flight reads. Failed, offline and unsupported peer statuses are never
+   cached in memory; a cached peer result is only stored for `online`. Ops listing reads
+   use the cache, while conflict-sensitive paths (`previewMoveStackPorts`, `moveStack`,
+   `drainNode` dry-run, snapshot restore port checks, gateway route save/placement) request
+   fresh inventories.
 
-No inventory is stored in SQLite or on disk; the cache lives in the runtime process and is
-lost on restart. Every cache miss recomputes it (bounded by the stack count and one compose
-process per stack; failure of one stack never fails the node inventory).
+   Every successful local or online peer computation is also upserted into the SQLite
+   `port_inventory_cache` table (migration 17) keyed by node id: local uses the node
+   identity id, peers use their paired `peer.node_id`, together with the display name,
+   capture timestamp and sanitized entries/warnings/ingress JSON. Payloads pass the same
+   sanitizers as peer inventories (bounded 1000 bindings, 1000 ingress, 200 warnings per
+   node; no secrets, host paths redacted in warnings, `hostListener` and gateway
+   route/role/kind preserved) and a snapshot larger than 2 MiB serialized is skipped.
+   Rows are pruned to a 7-day TTL and at most 256 nodes on every write; expired or corrupt
+   rows are deleted lazily when read. An offline or unreachable peer listed in
+   `getOpsPorts`/`ops_ports` is served its last-known row with `stale: true`, `capturedAt`
+   and `ageMs`; unsupported peers, missing/expired/corrupt rows and every
+   conflict-sensitive path never use the persisted row. A fresh online read or local
+   recomputation always overwrites the stored row; a failed/offline read never overwrites
+   it. Persisted data is a read-only fallback for Ops UI/MCP listings, never an input to
+   conflict authorization or move/drain/placement decisions. Every cache miss recomputes
+   the inventory (bounded by the stack count and one compose process per stack; failure of
+   one stack never fails the node inventory).
 
 ## API surface
 
@@ -314,6 +344,10 @@ export interface OpsPortsNode {
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
     ingress: PortIngressEntry[];
+    /** Additive, present only on stale offline/unreachable rows served from the SQLite cache. */
+    stale?: boolean;
+    capturedAt?: string;
+    ageMs?: number;
 }
 
 export interface MoveStackPortsPreview {
@@ -327,12 +361,18 @@ export interface MoveStackPortsPreview {
 
 `getOpsPorts` returns the local node plus every paired peer. A peer that does not
 advertise the `port-inventory-v1` capability is reported as `unsupported` with empty
-entries/ingress; offline/unreachable peers keep their status and empty arrays. Reads use
-the 5 s cache. Frontend normalization tolerates missing `ingress` arrays and missing
-`declared`/`observed` flags from older peers. Ingress entries carry `nodeId`, and
+entries/ingress; offline/unreachable peers keep their status and serve their persisted
+last-known snapshot (when present and within the 7-day TTL) marked `stale: true` with
+`capturedAt` and `ageMs`, or empty arrays when no valid snapshot exists. Reads use the
+5 s in-memory cache. Frontend normalization tolerates missing `ingress` arrays, missing
+`declared`/`observed` flags and missing stale fields from older peers; stale fields are
+additive and old clients simply ignore them. Ingress entries carry `nodeId`, and
 warnings may be node-level (`stackName: ""`). The Ops Ports UI keys ingress rows by
 `nodeId + stackName + service + source + host` (no self or merged rows), names the other
-node for cross-node duplicates and renders node-level warnings bare.
+node for cross-node overlaps (showing the overlapping declared host when it differs),
+renders node-level warnings bare and shows a `Last known <age>` badge plus note for stale
+nodes; the stack Ops tab shows the same stale note and keeps rendering last-known entries
+for an offline/unreachable node.
 
 `previewMoveStackPorts` returns `supported: false` (and empty conflict arrays) when the
 source or target node does not advertise `port-inventory-v1`, or when a capable peer is
@@ -345,11 +385,11 @@ browser/WS client timeout for `getOpsPorts` and `previewMoveStackPorts` is 180 s
 120 s peer inventory timeout. It validates the same permissions as `moveStack` (manage on
 the source stack, create on the target with the stack's tags) and does not stop or change
 anything. Target warnings are filtered to stacks the caller may view on the target and
-sanitized so no host paths leak. `ingressConflicts` lists duplicate hosts against the
-target's ingress entries: rows carry `stackName`/`nodeId` and targets carry the target
-`nodeId`, so a same-named stack on a different node conflicts and Traefik/Caddy sources
-stay in separate rows while matching compares the normalized hostname. It is advisory and
-never blocks. Live-only source bindings are excluded from the port conflict check; live-only
+sanitized so no host paths leak. `ingressConflicts` lists overlapping host declarations against
+the target's ingress entries (exact or single-label wildcard overlap, symmetric): rows
+carry `stackName`/`nodeId` and targets carry the target `nodeId` and the occupied
+declaration's host, so a same-named stack on a different node conflicts and Traefik/Caddy
+sources stay in separate rows. It is advisory and never blocks. Live-only source bindings are excluded from the port conflict check; live-only
 target entries remain occupied.
 
 Gateway placement (phases 3c/3d, see docs/GATEWAY.md) uses the same fresh source/target
@@ -376,12 +416,16 @@ Ingress entries in the snapshot carry `nodeId`, and warnings may be node-level (
 `stackName`). Gateway ingress rows add optional `source: "gateway"`, `gatewayRouteId`,
 `gatewayRouteRole` and `gatewayRouteKind`; peers that do not know them keep working
 (older peers drop rows they cannot parse, and missing fields are tolerated everywhere).
-Peer reads are cached for 5 s with single-flight dedupe and fresh bypass. The capability is
-advertised in the tunnel info frame via `PEER_CAPABILITIES` (`PEER_CAPABILITY_PORT_INVENTORY`)
-and checked on the calling node before `nodePorts` is used. Peers without it keep working:
-moves skip the check and `getOpsPorts` labels them `unsupported`. `port-inventory-v1` is
-unchanged: phase-2 fields are additive and optional, so phase-1 peers and callers remain
-compatible.
+Peer reads are cached in memory for 5 s with single-flight dedupe and fresh bypass; a
+successful online read also refreshes the caller's persisted last-known row keyed by the
+peer node id. The capability is advertised in the tunnel info frame via
+`PEER_CAPABILITIES` (`PEER_CAPABILITY_PORT_INVENTORY`) and checked on the calling node
+before `nodePorts` is used. Peers without it keep working: moves skip the check and
+`getOpsPorts` labels them `unsupported`. `port-inventory-v1` is unchanged: phase-2 fields
+are additive and optional, so phase-1 peers and callers remain compatible. A separate
+capability `port-remap-transfer-v1` marks peers that understand the optional legacy import
+remap transfer; old peers without it receive a source-side pre-rewritten copy instead (see
+Move flow).
 
 ### MCP tools
 
@@ -389,9 +433,9 @@ Every new capability is mirrored in the MCP server:
 
 | Tool | Scope | Purpose |
 |---|---|---|
-| `ops_ports` | admin | Cluster-wide port inventory, same data as `getOpsPorts`; the payload key is `ports` (the browser RPC uses `nodes`) and each node carries `ingress` arrays (with `nodeId`) from Traefik/Caddy labels and managed gateway hostname routes (optional `source: "gateway"` with route id/role/kind; backend routes excluded), and entries with optional `declared`/`observed` flags. Warnings may be node-level (`stackName: ""`). |
+| `ops_ports` | admin | Cluster-wide port inventory, same data as `getOpsPorts`; the payload key is `ports` (the browser RPC uses `nodes`) and each node carries `ingress` arrays (with `nodeId`) from Traefik/Caddy labels and managed gateway hostname routes (optional `source: "gateway"` with route id/role/kind; backend routes excluded), entries with optional `declared`/`observed` flags and optional additive `stale`/`capturedAt`/`ageMs` on last-known rows for offline/unreachable peers. Warnings may be node-level (`stackName: ""`). |
 | `stack_move_preflight` | admin | Conflict preview and suggested ports for `(stack, source, target)`; same payload as `previewMoveStackPorts`, including non-blocking `ingressConflicts` with stack/node identity for compose and gateway route hostnames. |
-| `stack_move` | admin | New optional `portRemap` argument (`[{ service, protocol?, hostPort, newHostPort }]`, max 50); literal and single-variable host ports are supported (variable-driven remaps update the target stack `.env` after target-side validation with source-resolved values). |
+| `stack_move` | admin | New optional `portRemap` argument (`[{ service, protocol?, hostPort, newHostPort }]`, max 50); literal and single-variable host ports are supported (variable-driven remaps update the target stack `.env` after target-side validation with source-resolved values on capable targets, or are pre-rewritten literally for old legacy peers). |
 | `node_drain` | admin | Adds optional `portRemaps` (`{ stackName: [{ service, protocol?, hostPort, newHostPort }] }`, max 200 stacks and 50 entries per stack, selected stacks only). The whole map is parsed/validated up front; a real run also validates source applicability for every selected stack with a remap before moving anything. Dry-run rows carry `conflicts`, `warnings` and non-blocking `ingressConflicts` (compose and gateway route hostnames). |
 
 ## Move flow
@@ -420,14 +464,21 @@ Every new capability is mirrored in the MCP server:
      carried source values and checks the coordinator process environment for locked
      variables before stopping the source.
    - **Legacy peer target**: a literal-only remap is pre-rewritten on the source before
-     sending the files, so peers that ignore the extra argument keep working. When the remap
-     updates a variable, the orchestrator sends the original files plus a remap transfer
-     `{ portRemap, env }` as an optional extra argument of `importStack` /
-     `importStackFiles`; the target applies the compose/`.env` rewrite with the carried
-     source values and rejects target process-env-locked variables before writing or
-     starting anything. A variable-driven remap to an old peer that ignores the extra
-     argument is not applied (the target receives the original files); do not assume it is
-     rewritten on old peers.
+     sending the files, so peers that ignore the extra argument keep working. When the
+     remap updates a variable and the target advertises `port-remap-transfer-v1`, the
+     orchestrator sends the original files plus a remap transfer `{ portRemap, env }` as
+     an optional extra argument of `importStack` / `importStackFiles`; the target applies
+     the compose/`.env` rewrite with the carried source values and rejects target
+     process-env-locked variables before writing or starting anything. When a variable-
+     driven remap targets an old legacy peer that does not advertise that capability (so
+     it ignores the extra argument), the orchestrator pre-applies the rewrite to the
+     collected source copy with `literalHostPorts`: the new host port is written literally
+     into the matched compose bindings and the stack `.env` copy is also updated, so the
+     remap applies even if the target process environment sets the variable; no transfer
+     argument is sent. Source stack files are never modified (the rewrite only touches the
+     in-memory collected copy), the rewritten compose/`.env` copy is carried consistently
+     through both the text-only and `copyData` import paths, and import failure still
+     restarts the source. Capable peers keep target-side rewrite and lock validation.
    - **move-v2 peer target**: the orchestrator passes `portRemap` as the 4th argument of
      `migrationRestore` (`[stackName, snapshotId, start, portRemap, { env }]`, with the 5th
      carried-environment argument present when variables were resolved). The target resolves
@@ -496,10 +547,16 @@ The whole remap is validated before any file is imported or written: nothing is 
 failure, the source stack is never modified, and a failed target restore cleans up the
 target stack. Source preflight, local target apply, legacy target import and move-v2 target
 restore all re-parse and verify the rewritten result; target process-env-locked variables
-are rejected. A literal-only remap on a legacy peer is pre-rewritten on the source for
-old-peer compatibility; a variable-driven remap needs the target to understand the extra
-import argument, and an old peer that ignores it receives the original files and does not
-apply the remap.
+are rejected. Legacy targets that advertise `port-remap-transfer-v1` validate and apply
+variable-driven remaps target-side as before (including target process-env locks). Old
+legacy peers that ignore the extra import argument receive a source-side pre-rewritten
+copy: literal remaps rewrite the compose file, and variable-driven remaps are written as
+literal host ports in the compose file plus updated `.env` values (`literalHostPorts`), so
+the remap applies without target-side validation and cannot be shadowed by the target
+process environment. Old peers cannot enforce their own process-env lock rule, but the
+literal binding makes that lock irrelevant for the remapped port; all other safety checks
+(variables shared by other bindings, document-wide references, re-parse verification,
+same-range validation) still run on the orchestrator before anything is sent.
 
 ### Source restart policy (move-v2)
 
@@ -605,9 +662,10 @@ source is restarted best-effort when the target copy/start fails after the sourc
   node-level warning (`stackName: ""`) is added; failures never fail the inventory.
 - Ingress label parsing is bounded and validates hostnames (max 253 characters, DNS labels,
   optional leading `*.`) before storing them. It is read-only label awareness, not proxy
-  configuration management; duplicate-host detection is exact after normalization and
-  does not model wildcard overlaps. Entries carry the owning node id; rows are consolidated
-  per node/stack/service/source/host, so same-named stacks on different nodes conflict and
+  configuration management. Overlap detection uses the single-label wildcard rule above
+  (symmetric across exact/wildcard and wildcard/wildcard; malformed wildcard spellings are
+  compared literally). Entries carry the owning node id; rows are consolidated per
+  node/stack/service/source/host, so same-named stacks on different nodes conflict and
   Traefik/Caddy sources stay in separate rows.
 - Remap writes only validated host ports: literal bindings are rewritten in the compose
   document; single-variable bindings update/create the stack `.env` (preserving comments,
@@ -622,17 +680,28 @@ source is restarted best-effort when the target copy/start fails after the sourc
   validate/apply with the coordinator process env before stopping; legacy targets apply on
   import before writing/starting; move-v2 targets apply on restore before validation/start
   and reject target process-env-locked variables. Source preflight, local apply, legacy
-  import and restore all re-parse and verify the rewritten result. Legacy literal remaps are
-  pre-rewritten on the source for old-peer compatibility; a variable-driven remap to an old
-  peer that ignores the extra import argument is not applied.
+  import and restore all re-parse and verify the rewritten result. Legacy remaps are
+  pre-rewritten on the source for old peers that ignore the import transfer argument:
+  literal remaps rewrite the compose copy, and variable-driven remaps write the new host
+  port literally into the compose copy and update the `.env` copy so the remap applies even
+  if the old peer's process environment sets the variable. Capable peers
+  (`port-remap-transfer-v1`) keep target-side application and process-env lock validation.
 - Drain validates the whole `portRemaps` map up front and, for a real run, validates source
   applicability for every selected stack with a remap before moving anything; malformed or
   inapplicable input therefore rejects the drain before any stack is touched. Live-only
   source bindings are excluded from checks, remap requirements and planned entries;
   live-only target entries remain occupied and inventory warnings stay.
-- The inventory cache is in-memory per runtime process with a 5 s TTL and single-flight
+- The in-memory inventory cache is per runtime process with a 5 s TTL and single-flight
   dedupe; `fresh: true` bypasses and refreshes it; failed, offline and unsupported peer
-  statuses are not cached. There is no SQLite storage and no cache across restarts.
+  statuses are not cached. The persistent `port_inventory_cache` table is a bounded,
+  sanitized last-known fallback (1000 bindings, 1000 ingress and 200 warnings per node,
+  2 MiB serialized per node, 256 nodes, 7-day TTL, pruned on write and lazily on read) keyed
+  by node id with capture time and display name; it stores no secrets or filesystem paths
+  (warnings are redacted through the existing sanitizer). It is served only to admin Ops
+  UI/MCP listings for offline or unreachable peers with `stale: true`, `capturedAt` and
+  `ageMs`; conflict-sensitive paths (`previewMoveStackPorts`, `moveStack`, `drainNode`,
+  placement, gateway route checks, snapshot restore) never read it and fail closed on
+  offline/unreachable/unreadable capable peers.
 - The block-on-running rule is intentionally conservative: it protects against a move that
   would fail at `docker compose up`. Live discovery improves visibility of running managed
   containers but cannot see ports bound by processes outside impila and does not replace
@@ -660,12 +729,21 @@ source is restarted best-effort when the target copy/start fails after the sourc
    warnings and UI/Nodes-page navigation; 5 s in-memory inventory cache with `fresh` reads
    and optional `nodePorts` fresh argument; MCP/API payload additions while keeping
    `port-inventory-v1` unchanged; tests and docs.
-3. **Remaining follow-ups**: automatic port allocation (gateway automatic placement thresholds are implemented on feat/auto-placement; phase 3c adds
-   opt-in placement with conflict-aware candidate exclusion), wildcard host overlap
-   detection, proxy configuration management (editing proxy routes/labels rather than
-   reporting them), a longer-lived or persistent inventory cache, and live discovery of
-   ports bound by processes outside impila/compose, and automatic handling of
-   variable-driven legacy remaps to old peers that ignore the extra import argument.
+3. **Follow-ups (implemented in `feat/ports-followups`)**: single-label wildcard ingress
+   overlap detection across previews, drain, gateway route save and Ops UI (symmetric exact/
+   wildcard and wildcard/wildcard, backend routes excluded, self-conflicts ignored);
+   SQLite last-known inventory cache (migration 17) with stale `capturedAt`/`ageMs` flags,
+   sanitization, TTL/pruning bounds and Ops UI/Stack Ops stale display, while all
+   conflict-sensitive paths stay fresh/fail-closed; variable-driven legacy remap
+   compatibility for old peers through source-side literal pre-rewrite (`literalHostPorts`)
+   and a new `port-remap-transfer-v1` capability for capable targets; tests and docs.
+4. **Remaining follow-ups**: automatic port allocation (gateway automatic placement thresholds are implemented on feat/auto-placement; phase 3c adds
+   opt-in placement with conflict-aware candidate exclusion) and live discovery of ports
+   bound by processes outside impila/compose. **Proxy configuration management** (editing
+   proxy routes/labels/TLS rather than reporting them) is intentionally **not** part of
+   port-inventory follow-ups: it is a separate, larger design gap (proxy abstraction,
+   mutating Traefik/Caddy/gateway configuration safely, rollback and ownership) and needs
+   its own design document before any implementation.
 
 ## Testing
 
@@ -680,17 +758,27 @@ source is restarted best-effort when the target copy/start fails after the sourc
   environment/transfer payloads; live `docker ps` parsing (labels including working_dir,
   IPv4/IPv6 wildcard dedupe, bounds, failures); Traefik/Caddy ingress parsing,
   normalization, validation and dedupe; ingress conflict matching with node/stack/source
-  identity; remap input limits (50 per move, 200 stacks per drain).
+  identity; single-label wildcard overlap matrix (apex, subdomain, nested wildcard,
+  wildcard vs wildcard, normalization, malformed wildcard literal fallback, symmetric
+  conflicts, self-conflict exclusion, disabled routes, backend routes); `literalHostPorts`
+  variable rewrite and lock bypass; remap input limits (50 per move, 200 stacks per drain).
 - Service: local inventory with mocked compose config and static fallback; live observed/
   declared merging, compose project/working_dir mapping and node-level discovery warning;
   the 1000-entry cap; ingress arrays with node ids; TTL cache expiry, `fresh` bypass,
   single-flight, peer cache/fresh argument and non-caching of failed/offline/unsupported
-  statuses; `moveStack` blocks active conflicts before stopping the source, accepts remap
+  statuses; persistent cache upsert across a reopened database (local and peer), stale
+  `stale`/`capturedAt`/`ageMs` Ops rows for offline/unreachable peers, fresh-read
+  precedence, stale never used by conflict paths (preview fails closed on offline
+  supported=false and on unreachable error), expiry/corrupt-row deletion, pruning/bounds,
+  sanitized payloads (no extra fields/secrets or host paths) and migration v17/repository
+  idempotency; `moveStack` blocks active conflicts before stopping the source, accepts remap
   for v2 and legacy paths, excludes live-only source bindings while keeping live-only target
   entries occupied, passes the 4th `migrationRestore` argument and 5th carried env, uses
   only source-side env for peer sources, validates variable remaps against source
   compose/`.env` before stopping, applies target-side `.env` rewrites on local/legacy/
-  peer-source targets (rejecting target process-env locks before writing) and cleans up;
+  peer-source targets (rejecting target process-env locks before writing), pre-rewrites
+  variable-driven remaps literally for old legacy peers (mixed literal+variable, no
+  transfer argument, `.env` update, failure rollback restarting the source) and cleans up;
   move-v2 source restart policy (restart success, failed restart, timeout/`started: true`/
   ambiguous cases leaving the source stopped, and the cases that must not restart);
   `drainNode` dry-run reports conflicts and ingress warnings, applies per-stack remaps,
@@ -699,11 +787,16 @@ source is restarted best-effort when the target copy/start fails after the sourc
   `portRemaps` maps rejected before any action; `nodePorts` capability/auth/fresh handling;
   `getOpsPorts` fan-out with unsupported/offline peers and phase-1 peer payloads; snapshot
   restore applying compose + `.env` remaps with carried env before validation/start.
-- MCP: `ops_ports` payload fields, `stack_move_preflight` (including `ingressConflicts`),
-  `stack_move` remap argument forwarding and `node_drain` `portRemaps`/conflict/ingress
-  payloads and schema validation; peer scope/dispatch tables updated.
+- MCP: `ops_ports` payload fields (including additive stale fields), `stack_move_preflight`
+  (including `ingressConflicts`), `stack_move` remap argument forwarding and `node_drain`
+  `portRemaps`/conflict/ingress payloads and schema validation; peer scope/dispatch tables
+  updated.
+- Gateway: route save hostname uniqueness against exact and wildcard compose labels
+  (single-label semantics, apex/deeper names allowed, wildcard route hostnames rejected).
 - Frontend lib: payload/normalization/timeout tests for `previewMoveStackPorts`, `getOpsPorts`
   (declared/observed flags, ingress arrays with node ids, cross-node duplicate-host identity,
-  no self rows), `moveStack` remap payload, drain conflicts/warnings/ingress conflicts and
-  per-stack `portRemaps`, node-level warning formatting and drain remap validation; UI
-  state is exercised through those helpers (no DOM test harness in this repository).
+  wildcard overlap rows, no self rows, stale `capturedAt`/`ageMs` normalization and age
+  helper, old-peer tolerance), `moveStack` remap payload, drain conflicts/warnings/ingress
+  conflicts and per-stack `portRemaps`, node-level warning formatting and drain remap
+  validation; UI state is exercised through those helpers (no DOM test harness in this
+  repository).
