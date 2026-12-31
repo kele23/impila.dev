@@ -107,7 +107,7 @@ describe("terminalSuggest dispatch wiring", () => {
         expect(agent.session.acks[0]).toMatchObject({ id: 2, args: [{ ok: true, fallback: false }] });
     });
 
-    it("denies non-admin access to the MainTerminal through the agent rule before the handler", async () => {
+    it("returns a uniform fallback for a non-admin MainTerminal query through the agent path", async () => {
         const session = makeSession(2, "user", Object.create(MainTerminal.prototype) as MainTerminal, undefined);
         send(session.session, {
             t: "callAgent",
@@ -120,7 +120,7 @@ describe("terminalSuggest dispatch wiring", () => {
         expect(session.suggest).not.toHaveBeenCalled();
         expect(session.session.acks[0]).toMatchObject({
             id: 3,
-            args: [{ ok: false, msg: "You do not have access to this terminal." }],
+            args: [{ ok: true, suggestions: [], start: 6, end: 6, fallback: true, source: "none" }],
         });
     });
 });

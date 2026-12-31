@@ -163,9 +163,13 @@ describe("terminalSuggest validation and fallbacks", () => {
 describe("terminalSuggest access control and console", () => {
     it("requires admin for the MainTerminal and enforces console enablement", async () => {
         const nonAdmin = makeContext({ userID: 2, role: "user", terminal: makeMain(), terminalContext: null });
-        expect(await call(nonAdmin.ctx, ["console", "dc ", 3])).toMatchObject({
-            ok: false,
-            msg: "Administrator access required",
+        expect(await call(nonAdmin.ctx, ["console", "dc ", 3])).toEqual({
+            ok: true,
+            suggestions: [],
+            start: 3,
+            end: 3,
+            fallback: true,
+            source: "none",
         });
         expect(nonAdmin.suggest).not.toHaveBeenCalled();
 
@@ -238,8 +242,12 @@ describe("terminalSuggest access control and console", () => {
             terminalContext: { endpoint: "node-b", stackName: "demo" },
         });
         expect(await call(mismatch.ctx, ["exec-1", "dc ps ", 6])).toMatchObject({
-            ok: false,
-            msg: "You do not have access to this terminal.",
+            ok: true,
+            suggestions: [],
+            start: 6,
+            end: 6,
+            fallback: true,
+            source: "none",
         });
         expect(mismatch.suggest).not.toHaveBeenCalled();
 
@@ -251,15 +259,45 @@ describe("terminalSuggest access control and console", () => {
             allowedStack: true,
         });
         expect(await call(missing.ctx, ["exec-1", "dc ps ", 6])).toMatchObject({
-            ok: false,
-            msg: "You do not have access to this terminal.",
+            ok: true,
+            suggestions: [],
+            start: 6,
+            end: 6,
+            fallback: true,
+            source: "none",
         });
 
         const denied = makeContext({ userID: 2, role: "user", terminal: makeInteractive(), allowedStack: false });
         expect(await call(denied.ctx, ["exec-1", "dc ps ", 6])).toMatchObject({
-            ok: false,
-            msg: "You do not have permission to manage this stack.",
+            ok: true,
+            suggestions: [],
+            start: 6,
+            end: 6,
+            fallback: true,
+            source: "none",
         });
+        expect(denied.requireStackAccess).toHaveBeenCalledWith(2, "", "demo", "manage");
+        expect(denied.suggest).not.toHaveBeenCalled();
+    });
+
+    it("returns the same fallback for missing and unauthorized terminals", async () => {
+        const missing = makeContext({ userID: 2, role: "user", terminal: undefined, terminalContext: null, allowedStack: true });
+        const main = makeContext({ userID: 2, role: "user", terminal: makeMain(), terminalContext: null, allowedStack: true });
+        const mismatch = makeContext({
+            userID: 2,
+            role: "user",
+            terminal: makeInteractive(),
+            allowedStack: true,
+            terminalContext: { endpoint: "node-b", stackName: "demo" },
+        });
+        const denied = makeContext({ userID: 2, role: "user", terminal: makeInteractive(), allowedStack: false });
+        const responses = await Promise.all([missing, main, mismatch, denied].map((context) => call(context.ctx, ["exec-1", "dc ps ", 6])));
+        for (const response of responses) {
+            expect(response).toEqual({ ok: true, suggestions: [], start: 6, end: 6, fallback: true, source: "none" });
+        }
+        expect(missing.suggest).not.toHaveBeenCalled();
+        expect(main.suggest).not.toHaveBeenCalled();
+        expect(mismatch.suggest).not.toHaveBeenCalled();
         expect(denied.suggest).not.toHaveBeenCalled();
     });
 

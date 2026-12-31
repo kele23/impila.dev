@@ -1,17 +1,19 @@
 # SPRINTS.md
 
-## Sprint 0 — Workspace & conventions  ✅
+## Sprint 0 — Workspace & conventions ✅
+
 - [x] Set up working tree at `dockge-fork/` (branch `feat/terminal-modern-ui`, upstream remote).
 - [x] Conventions captured in `../AGENTS.md` (pnpm, English, i18n-only strings, Tailwind v4 dark-first, TS strict/ESM).
 - [x] DESIGN.md / PLAN.md / SPRINTS.md drafted.
 - [x] `tsconfig` already strict+ESM and package.json already `"type": "module"` — no change needed.
 
 ## Sprint 1 — Terminal foundation (P1) ✅
+
 - [x] pnpm migration: drop `package-lock.json`, commit `pnpm-lock.yaml`.
-  (pnpm 11 detail: build-script allow-list is `allowBuilds:` in
-  `pnpm-workspace.yaml`, not `onlyBuiltDependencies`; store kept in-repo via
-  `.npmrc`; native prebuilds resolve on node 22, host node 24 needs
-  `--ignore-scripts` for tooling-only installs.)
+      (pnpm 11 detail: build-script allow-list is `allowBuilds:` in
+      `pnpm-workspace.yaml`, not `onlyBuiltDependencies`; store kept in-repo via
+      `.npmrc`; native prebuilds resolve on node 22, host node 24 needs
+      `--ignore-scripts` for tooling-only installs.)
 - [x] Backend: spawn PTYs with `TERM=xterm-256color` instead of internal id.
 - [x] Image: `bash-completion` package + system-wide bashrc (completion, PS1, `dc` alias, `show-all-if-ambiguous` so the first cold Tab lists candidates).
 - [x] Frontend: Console switches to raw key pass-through (delete client line-editing emulation).
@@ -23,28 +25,35 @@
 - [x] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F). Status: approved 2026-09-05 ("il terminale è molto buono ora"); plan-terminal.md deleted per policy.
 
 ## Sprint 2 — Dockge-aware completion (P2) — backend done, frontend pending
+
 Original plan: `../plans/p2-dockge-completion.md` (untracked, predates Nitro v3); design refreshed for the native WS RPC architecture.
+
 - [x] Backend PR (branch `feat/p2-suggest-backend`): `terminalSuggest` top-level/agent-wrapped read-only RPC with input validation and clamping (line ≤ 4096 UTF-16 code units, cursor clamped), bounded/ranked/deduped structured suggestions with replacement `start`/`end`, and a `fallback` flag so the client forwards Tab to the shell when there is nothing to insert.
-- [x] Shared pure engine (`common/terminal-suggest.ts`): shell tokenizer/context analyzer (quotes, escapes, pipes/operators, env assignments, mid-line cursor, UTF-16 offsets), compose/docker subcommand + flag catalogs, service completion for compose subcommands, `cd` stack directory hints and `-f/--file` compose file hints; deterministic prefix ranking, dedupe and a 50-item cap.
+- [x] Shared pure engine (`common/terminal-suggest.ts`): shell tokenizer/context analyzer (quotes, escapes, pipes/operators, env assignments, mid-line cursor, UTF-16 offsets), compose/docker subcommand + flag catalogs, service completion for compose subcommands, `cd` stack directory hints and `-f/--file` compose file hints; deterministic prefix ranking, dedupe, a 50-item cap and a replacement range that covers the full token when the cursor sits at its start.
 - [x] Server context (`server/services/terminal-suggest.ts`): live MainTerminal cwd via `/proc/<pid>/cwd` on Linux (workingDirectory fallback elsewhere), realpath-contained cwd→stack resolution, safe explicit `-f` file resolution, compose service extraction with mtime/size cache and invalid-YAML fallback, ACL filtering per stack, associated stack for container shells (no host path/Docker hints there).
-- [x] Docker passthrough (`server/services/docker-completion.ts`): Cobra protocol `docker __complete <args...>` (Docker CLI dispatches the compose plugin), argv array without a shell, 350ms timeout, 16 KB stdout cap, 40-suggestion/value/description caps, positive cache and negative feature detection (missing Docker/unsupported command stop respawns); only the admin host console gets host Docker completions.
-- [x] Access: handler re-checks login, terminal existence/input capability, MainTerminal console kill-switch, admin vs. stack Manage context; dispatch rules for both top-level (self-service) and agent-wrapped events; peer scope admin; no step-up entry; per-session burst limit; command lines never logged.
-- [x] Tests: tokenizer/context/ranking, engine suggestion sets, cwd/stack/symlink containment and Windows-safe helpers, compose caching/invalid files, ACL non-leakage, handler auth/console/validation/rate limit, Docker parser/runner fakes (success, timeout, error, caps, feature detection) and dispatch wiring. Fake runner only (no Docker on this host).
+- [x] Docker passthrough (`server/services/docker-completion.ts`): Cobra protocol `docker __complete <args...>` (Docker CLI dispatches the compose plugin), argv array without a shell, 350ms timeout, 16K UTF-16 code-unit stdout buffer cap (`runCommand` `maxBuffer`), 40-suggestion/value/description caps, positive cache and a narrowed negative feature cache (15s TTL; only a missing Docker binary or an actual missing `__complete` protocol response disables it, query-level stderr errors never disable it globally). Timeout SIGKILLs only the direct docker child; a CLI-plugin grandchild may briefly outlive it while output is discarded and bounded. Only the admin host console gets host Docker completions.
+- [x] Access: handler re-checks login, terminal existence/input capability, MainTerminal console kill-switch, admin vs. stack Manage context, and returns the same fallback for missing and unauthorized terminals (no existence/message oracle); dispatch exposes both top-level (self-service) and agent-wrapped events, with the agent rule delegating terminal ACLs to the handler while keeping instance access; peer scope admin; no step-up entry; per-session burst limit; command lines never logged.
+- [x] Tests: tokenizer/context/ranking, engine suggestion sets, cwd/stack/symlink containment and Windows-safe helpers, compose caching/invalid files, ACL non-leakage, uniform missing/unauthorized fallback, mid-line cursor-at-token-start ranges, handler auth/console/validation/rate limit, Docker parser/runner fakes (success, timeout, error, caps, narrowed feature detection) and dispatch wiring. Fake runner only (no Docker on this host).
 - [ ] Frontend (stacked PR): bind Tab to an inline xterm popup fed by `terminalSuggest`, keep shell completion as the fallback, add the `completion.*` i18n namespace; Docker-completion UI still follows.
 
 ## Console permissions (owner-requested, ahead of P2/P3) ✅
+
 - Runtime kill-switch + audit trail + settings panel; E2E 11/11 PASS (`scripts/e2e-console-permissions.ts`).
 - Status: **promoted to production 2026-09-05** — :5001 runs this build; demo instances (:5051, :5052) removed; plan file closed and deleted per policy.
 
 ## Sprint 3 — Compose editor assist (P3) — DONE
+
 Working steps in `../plans/p3-compose-editor.md` (untracked).
+
 - [x] Step 1: vendored compose-spec schema (pinned sha256) + pure completion module + CodeMirror bridge + vitest bootstrap — 11/11 specs, build/lint green, commit `a7a3fb2`.
 - [x] Steps 2-3: reference validation (depends_on/volumes/networks) + live inline diagnostics via @codemirror/lint — pure module `compose/diagnostics.ts` + 13 specs (24/24 total), commit `52793ed`; promoted with the P3 diagnostics checkpoint.
 - [x] Step 4: format-on-save (prettier standalone + yaml plugin, lazy chunk) and diff-before-deploy (`@codemirror/merge` unified preview modal, disk copy read via the file API) — `compose/format.ts` + 4 specs (29/29), commits this checkpoint.
 - [x] Step 5: fixture corpus under `src/compose/fixtures/` (valid multi-service stacks, env interpolation, anchors/extends, volumes/secrets/configs, deploy/healthcheck, edge cases; syntax- and reference-invalid cases) + `src/compose/roundtrip.spec.ts` (25 specs) covering parse → diagnostics → format → re-parse stability, semantic equality and completion-name indexing; 55/55 compose specs. Formatting now rejects duplicate-key YAML like diagnostics does; intentionally broken fixtures are excluded from json-yaml-validate via `.github/config/exclude.txt`.
 
 ## Sprint 6 — Stack explorer, VSCode-style file editing (P6) — DONE
+
 Working steps in `../plans/p6-vscode-file-editing.md` (untracked).
+
 - [x] Backend file socket API (list/read/write, stack-scoped, traversal + symlink safe, conflict mtime) — commits `e53de67`, `9650674`; e2e 23 checks green.
 - [x] Explorer page shell: file tree + tabbed editors + Ctrl+S save with conflict warning — this checkpoint.
 - [x] Header navigation button (Files, local stacks only) — commit e1e73e8; mobile affordance folded into P4 restyle.
@@ -55,47 +64,53 @@ Working steps in `../plans/p6-vscode-file-editing.md` (untracked).
       closed). Commits 9ed0481 + 94f3097 + ad4ea9f. P6 plan complete - deleted.
 
 ## Sprint 7 — Monaco editor adoption (P7) — DONE
+
 Owner request: the editor should feel like home (VS Code). Adopted
 monaco-editor 0.52.2 (pinned); LAN-local serving makes the payload free.
+
 - [x] Shell: monaco-setup.ts (local ?worker modules, dockge-dark theme from
       DESIGN tokens) + MonacoEditor.vue v-model wrapper — commit bfd2cb7.
 - [x] Compose bridge: completion from schema.ts, markers from diagnostics.ts,
       format via format.ts (Shift+Alt+F + context menu); the pure modules
       survived unchanged — commit bfd2cb7.
 - [x] Diff modal: monaco createDiffEditor (side-by-side, read-only) — 61b7a41.
-- [x] Explorer: per-file monaco models (native undo per tab, inmemory URIs)
-      + GlobalEnv swap — commit 3babb44.
+- [x] Explorer: per-file monaco models (native undo per tab, inmemory URIs) + GlobalEnv swap — commit 3babb44.
 - [x] CodeMirror stack removed entirely — commit 0ee3522.
-Terminal remains xterm.js (unrelated).
-
+      Terminal remains xterm.js (unrelated).
 
 ## Sprint 4 — UI restyle, page by page (P4) — SUPERSEDED by the frontend rewrite
 
 Progress 2026-09-07: P4 rounds 1-3 + P5 usability (deploy guard, Ctrl+P,
 Ctrl+K, tree keyboard, host resources card, file CRUD in explorer backend
-+ UI) + P6 **Bootstrap removal complete** (877f11c..0f685d4): Tailwind-only
-frontend with Preflight, DModal/DDropdown/CommandOverlay primitives,
-action-btn/note/chip/card utilities; bootstrap and bootstrap-vue-next
-removed from dependencies. Remaining: Compose.vue/Container.vue splits
-(p4 slice 7), log usability (p5 S4), then security-hardening.
-Working steps in ../plans/p4-ui-restyle.md (untracked).
-- [x] Slice 1 (2127d90): stack dashboard full-width (editor column gone for
+
+- UI) + P6 **Bootstrap removal complete** (877f11c..0f685d4): Tailwind-only
+  frontend with Preflight, DModal/DDropdown/CommandOverlay primitives,
+  action-btn/note/chip/card utilities; bootstrap and bootstrap-vue-next
+  removed from dependencies. Remaining: Compose.vue/Container.vue splits
+  (p4 slice 7), log usability (p5 S4), then security-hardening.
+  Working steps in ../plans/p4-ui-restyle.md (untracked).
+
+* [x] Slice 1 (2127d90): stack dashboard full-width (editor column gone for
       existing stacks) + explorer VS Code styling: ghost-btn @utility
       (kills the UA buttonface bands), 13px tree with active-file highlight,
       35px tabs, icon refresh, back-to-stack link.
 
 ## Deployment switch (2026-09-05)
+
 - Production compose runs `dockge-fork:1` (local build). Second promote same day added console permissions; P3 step 1 pending next promote.
 - Rollback: set `image: louislam/dockge:1` and `docker compose up -d` (DB schema identical, no migrations).
 - Data snapshot taken while stopped: `../data-backup-2026-09-05/`.
 
 ### Rebuilding the local image (2026-10-27)
+
 The image is built on the local base image, not the upstream Docker Hub one:
 `docker/Base.Dockerfile` adds pnpm, bash-completion and the console defaults.
 Build base + app with:
+
 ```
 pnpm run build:image-local
 ```
+
 which is `pnpm run build`, then
 `docker build -f docker/Base.Dockerfile -t dockge-fork:base .`, then
 `docker build -t dockge-fork:1 -f docker/Dockerfile .`. Finish with
@@ -104,8 +119,10 @@ the upstream base now fails fast with a readable hint instead of
 `pnpm: not found`.
 
 ## Owner bugfix round (2026-10-27) ✅
+
 Owner reports: terminal copy dead, `.env` only creatable in the add-stack
 screen (which cannot be reopened), no way to deploy with `--build`.
+
 - [x] Terminal clipboard: `src/mixins/clipboard.ts` uses the async
       Clipboard API only in secure contexts and falls back to
       `execCommand("copy")` on plain HTTP; copy gestures Ctrl+Shift+C / Cmd+C /
@@ -114,8 +131,7 @@ screen (which cannot be reopened), no way to deploy with `--build`.
 - [x] Explorer `.env`: `common/stack-file-policy.ts` splits stack identity
       files (all accepted compose names) from user content, so `.env` can be
       created/renamed/deleted from the Files explorer while compose files stay
-      protected; canonical writes validate all accepted compose names. 4 specs
-      + `scripts/e2e-file-api.ts` updated.
+      protected; canonical writes validate all accepted compose names. 4 specs + `scripts/e2e-file-api.ts` updated.
 - [x] Deploy with `--build`: `Stack.deploy(socket, build)` and the
       `deployStack` socket payload (backward compatible) run
       `docker compose up -d --build --remove-orphans`; wrench menu next to
@@ -132,6 +148,7 @@ screen (which cannot be reopened), no way to deploy with `--build`.
   modules unavailable); rerun it inside a scratch container before promote.
 
 ## Frontend rewrite — Direction A core screens (2026-12-26) ✅
+
 - Owner chose Direction A ("Console") between two mockups; the new Vue 3 + Vite app lives in
   `src/app/` with the entry switched in `index.html`. Legacy frontend sources
   stay untouched for rollback and are not imported.
@@ -164,7 +181,9 @@ screen (which cannot be reopened), no way to deploy with `--build`.
   read/write/admin scopes), then rebranding, then the remaining screens.
 
 ## Backend on Nitro v3 + native WebSocket + node:sqlite (2026-12-26) ✅
+
 Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-nitro-restructure.md`.
+
 - [x] Tooling refresh: Vite 8.4.6, Vue 3.5.48, Vue Router 5, vue-i18n 11, Vitest 5.1.2, Tailwind
       4.3.5, TypeScript 6.0.3 + vue-tsc (TS 7.1.2 rejected by vue-tsc 3.4.5), xterm 6 stable,
       node-pty 0.15.0 for Node 24; engines Node >=24. ESLint replaced by oxlint 1.99 + oxfmt
@@ -210,9 +229,11 @@ Branch `feat/nitro-v3` (stacked on the frontend rewrite); plan `plans/backend-ni
       protocol version (v1); legacy Socket.IO agents are no longer supported.
 
 ## Rebranding — impila (2026-12-26) ✅
+
 Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked identity: name
 `impila`, site `impila.dev`, mark Offset Panes. Identity kit tracked in `docs/brand/impila/`
 (proposals in `plans/rebranding-proposals/impila/`).
+
 - [x] Static assets (`public/`): `icon.svg` (rounded accent tile), `favicon.ico`
       (16/24/32/48 PNG entries), `favicon-32.png`, `icon-192x192.png`/`icon-512x512.png`
       (full-bleed accent square), `apple-touch-icon.png` (180), impila `manifest.json`
@@ -244,8 +265,10 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.
 
 ## MCP server v1 (2026-12-26) ✅
+
 Stateless Streamable HTTP MCP endpoint for MCP clients, backed by scoped personal access
 tokens. Plan: `../plans/mcp-server.md`; user guide: `docs/MCP.md`.
+
 - [x] Auth/tokens: migration v2 adds `api_token` + `mcp_audit`; `ApiTokenService` issues
       `imp_` tokens stored only as SHA-256 hash + 12-char prefix, with read/write/admin scopes
       (hierarchy canonicalized), optional expiry (default 90 days, null/never), owner-scoped
@@ -282,6 +305,7 @@ tokens. Plan: `../plans/mcp-server.md`; user guide: `docs/MCP.md`.
 Branch `feat/peer-mesh` (worktree `.agents/worktrees/feat/peer-mesh`); implementation contract:
 `../plans/peering-design.md` (untracked); plan: `../plans/peering.md`; user guide:
 [PEERING.md](./PEERING.md).
+
 - [x] Identity/storage: migration v3 `peer-mesh` adds `node_identity`, `peer` and `peer_invite` and
       drops the legacy `agent` table; lazy local identity (UUID nodeId, Ed25519 signing + X25519
       encryption keys, fingerprint) in `dockge.db`; invites store only SHA-256 hashes of the
@@ -316,6 +340,7 @@ Branch `feat/peer-mesh` (worktree `.agents/worktrees/feat/peer-mesh`); implement
 ## MCP node routing (2026-12-27)
 
 Branch `feat/mcp-node-routing` (worktree `.agents/worktrees/feat/mcp-node-routing`).
+
 - [x] Discovery/routing: `nodes_list` returns the local node plus peers the token's user may
       access (instance grants filtered); all 25 existing tools accept an optional `node`;
       omitted or local nodeId stays local, unknown/ungranted nodes return structured errors.
@@ -332,6 +357,7 @@ Branch `feat/mcp-node-routing` (worktree `.agents/worktrees/feat/mcp-node-routin
 ## Peer mesh phase 2 (2026-12-27)
 
 Branch `feat/peer-phase2` (worktree `.agents/worktrees/feat/peer-phase2`).
+
 - [x] Discovery: signed UDP LAN beacons (`server/peer/discovery.ts`) with multicast/broadcast targets,
       probe/reply, fingerprint/signature/timestamp validation, 30 s stale pruning, admin
       `discoveredNodes` RPC/push and paired address refresh that triggers redial; config
@@ -351,6 +377,7 @@ Branch `feat/peer-phase2` (worktree `.agents/worktrees/feat/peer-phase2`).
 ## Peer mesh phase 3 — remote file and compose editing (2026-12-27)
 
 Branch `feat/peer-phase3` (worktree `.agents/worktrees/feat/peer-phase3`).
+
 - [x] Backend: file events added to the agent handler table and `AGENT_RULES`
       (list/read view, mutations manage), `PEER_EVENT_SCOPES` (read/write) and the
       `PeerManager` inbound handler lookup; peer sessions skip local per-stack authz while
@@ -369,6 +396,7 @@ Branch `feat/peer-phase3` (worktree `.agents/worktrees/feat/peer-phase3`).
 ## MCP OAuth 2.1 (2026-12-27)
 
 Branch `feat/mcp-oauth` (worktree `.agents/worktrees/feat/mcp-oauth`).
+
 - [x] Storage: migration v6 adds `api_token.kind/oauth_client_id/oauth_family_id/resource`
       plus `oauth_client`, `oauth_authorization_code` and `oauth_refresh_token` (legacy-safe
       for version-2 databases); OAuth access tokens reuse hashed `api_token` rows with
@@ -394,6 +422,7 @@ Branch `feat/mcp-oauth` (worktree `.agents/worktrees/feat/mcp-oauth`).
 ## Security hardening pass (2026-12-27)
 
 Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hardening`).
+
 - [x] Sessions/JWT: `IMPILA_SESSION_TTL_HOURS`/`--sessionTtlHours` (default 168 h),
       `expiresIn`, HS256 allow-list on verify, fresh token + user returned from
       `changePassword`, `resetAllSessions` admin RPC (rotates the secret live, bumps every
@@ -426,6 +455,7 @@ Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hard
 
 Branch `feat/stack-migration` (worktree `.agents/worktrees/feat/stack-migration`, stacked on
 `feat/peer-phase3`).
+
 - [x] Backend: new self-service `moveStack` RPC and `server/services/stack-move.ts`
       orchestration: source/target authz, target-collision and source-operation preflight,
       remote `admin` peer scope check, recursive text-file collection (100 files / 4 MiB,
@@ -449,6 +479,7 @@ Branch `feat/stack-migration` (worktree `.agents/worktrees/feat/stack-migration`
 
 Branch `feat/stack-move-data` (worktree `.agents/worktrees/feat/stack-move-data`), stacked on
 `main`.
+
 - [x] FileService data primitives: lstat-based `listStackDataDir` (5000-entry listing),
       `readStackDataChunk`/`writeStackDataChunk` (1 MiB chunks, sequential offset checks,
       exclusive create, symlink-aware containment), `ensureStackDataDir`; unit tests for
@@ -478,6 +509,7 @@ Branch `feat/stack-move-data` (worktree `.agents/worktrees/feat/stack-move-data`
 
 Branch `feat/port-inventory` (worktree `.agents/worktrees/feat/port-inventory`), stacked on
 `main`. Design: `docs/PORTS.md`.
+
 - [x] Shared contract `common/ports.ts`: bindings, conflict rule (protocol, host range
       overlap, wildcard and URL-canonicalized IPv6 bind IPs), range validation, suggestion
       scan avoiding the source stack's own bindings and earlier suggestions, conflict
@@ -510,6 +542,7 @@ Branch `feat/port-inventory` (worktree `.agents/worktrees/feat/port-inventory`),
 
 Branch `feat/port-inventory-p2` (worktree `.agents/worktrees/feat/port-inventory-p2`),
 stacked on `feat/port-inventory` (phase 1, `bdbad4f`). Design: `docs/PORTS.md`.
+
 - [x] Shared contract/API: `PortRemapMap`, `PortIngressEntry`/`IngressConflict` +
       `normalizeIngressHost`/`findIngressConflicts`, entry `declared`/`observed` flags,
       snapshot/ops `ingress` arrays with `nodeId`, preview `ingressConflicts` with
@@ -591,10 +624,10 @@ stacked on `feat/port-inventory` (phase 1, `bdbad4f`). Design: `docs/PORTS.md`.
       ports bound outside impila/compose remain; proxy configuration management is
       explicitly a separate design gap (see below).
 
-
 ## Ops workspace redesign (2026-12-29)
 
 Branch `feat/ops-workspace-redesign` (784b863, merged e3b70a1).
+
 - [x] Ops centered on a persistent machine selector scoping capacity and port inventory
       to the local node or a paired peer; local-only alerts, policies, hygiene and
       activity clearly gated.
@@ -606,6 +639,7 @@ Branch `feat/ops-workspace-redesign` (784b863, merged e3b70a1).
 ## Self-update of the Impila container (2026-12-29)
 
 Branch `feat/self-update` (447dd70, merged b06a997).
+
 - [x] Opt-in `selfUpdate` config (`enabled`, `autoApply`, `checkIntervalMinutes`) and
       scheduler cadence; pull the container image, compare image IDs with the running
       image, and recreate the Impila container through a detached helper container using
@@ -623,6 +657,7 @@ Branch `feat/self-update` (447dd70, merged b06a997).
 ## Remote node Ops (2026-12-29)
 
 Commits c120a73 (feat/remote-node-ops) and 6591db9 (fix/stack-ops-tab).
+
 - [x] Node-local Ops RPCs (config, alerts, runs, tasks, self-update) exposed as
       admin-scoped agent events reachable over the peer tunnel; the Ops page loads and
       edits the selected machine; stack Ops policy and activity follow the stack
@@ -632,6 +667,7 @@ Commits c120a73 (feat/remote-node-ops) and 6591db9 (fix/stack-ops-tab).
 ## Backup warning feedback (2026-12-29)
 
 Commits 25cae6d (feat/backup-feedback) and 1f4a59e (fix/backup-readonly-mounts).
+
 - [x] Show the local backup store path in the backup modal, render snapshot warnings
       inline, insert a freshly created snapshot immediately; stop flagging bind mounts
       inside the stack directory as warnings.
@@ -642,6 +678,7 @@ Commits 25cae6d (feat/backup-feedback) and 1f4a59e (fix/backup-readonly-mounts).
 ## AI discoverability assets (2026-12-29)
 
 Branch `feat/ai-discoverability` (e72a194, merged 90cf176).
+
 - [x] Site: `/compare/` (impila vs Dockge vs Portainer CE) and `/faq/` with FAQPage and
       BreadcrumbList JSON-LD generated from visible content, expanded
       SoftwareApplication JSON-LD, `/llms.txt`, explicit AI crawler allowance in
@@ -654,6 +691,7 @@ Branch `feat/ai-discoverability` (e72a194, merged 90cf176).
 
 Commits 53dd400 (local gateway), 1f98231 (MCP routes), 7fd34a3 (endpoint routes,
 custom ACME, admin page); docs in `docs/GATEWAY.md`.
+
 - [x] Persist gateway routes (migration v10) with shared DTOs and settings; generate,
       validate and reload Caddy JSON for hostname and dedicated-port ingress; manage and
       protect the `impila-gateway` stack with Docker event reconciliation.
@@ -672,6 +710,7 @@ custom ACME, admin page); docs in `docs/GATEWAY.md`.
 ## Gateway phase 2a — peer data plane (2026-12-29)
 
 Branch `feat/gateway-data` (b94f728, merged 7b3ba95).
+
 - [x] `gateway/` Go module: Caddy app `impila`, `admin.api.impila` status endpoint and
       `impila_peer` reverse_proxy transport.
 - [x] QUIC (`impila-data/1`) with mutual TLS credentials and WS+TLS+smux fallback,
@@ -688,6 +727,7 @@ Branch `feat/gateway-data` (b94f728, merged 7b3ba95).
 ## Gateway phase 2b — route announcements and symmetric entry (2026-12-29)
 
 Branch `feat/gateway-multinode` (0f3248c, merged 1675913).
+
 - [x] Announce enabled hostname stack routes over the peer tunnel
       (`gatewayAnnounceRoutes`, read scope) with capability/descriptor gating and
       conflict checks.
@@ -703,6 +743,7 @@ Branch `feat/gateway-multinode` (0f3248c, merged 1675913).
 ## Site guides and Markdown for Agents (2026-12-29)
 
 Branch `feat/site-guides` (b0269e4, merged 3115e74).
+
 - [x] `/guides/` hub and five guides: home DNS with AdGuard Home and Caddy, MCP access
       to Compose stacks, multiple Docker hosts, rootless Docker and stack backups.
 - [x] Visible homepage FAQ with FAQPage JSON-LD, generated `llms-full.txt` and
@@ -718,6 +759,7 @@ Branch `feat/site-guides` (b0269e4, merged 3115e74).
 ## Gateway phase 2c — shared certificate store and TLS (2026-12-29)
 
 Branch `feat/gateway-tls` (f13e8f1, merged a932104).
+
 - [x] Replicated `cert_store`/`cert_lock` tables (migration v12), eager replication,
       read-through and anti-entropy over the peer tunnel, lease locks.
 - [x] Authenticated internal HTTP API exposing the local certificate store with
@@ -738,6 +780,7 @@ Branch `feat/gateway-tls` (f13e8f1, merged a932104).
 
 Commits 25ab57d, 3517869, c85401a, 3424f4a, f48e568, 12e73e1 and 2d87812 (PRs #18–#21
 and fix/gateway-followups).
+
 - [x] Persist route saves before applying Caddy config (rollback on failure) so the
       certificate-store ACL sees a new hostname; scale certificate expiry warnings to
       20% of lifetime (capped at 7 days).
@@ -762,6 +805,7 @@ and fix/gateway-followups).
 ## Gateway publications and cluster UX (2026-12-30)
 
 Commits 9e24ec3, d670da5, 29c933a and 4ca0bb9 (PRs #22–#24).
+
 - [x] Publication roles on gateway routes: `local` (public, balanced locally),
       `backend` (serves only paired entry gateways, no public listener/TLS) and `entry`
       (exposes a remote backend without a local stack); roles immutable, peer
@@ -782,6 +826,7 @@ Commits 9e24ec3, d670da5, 29c933a and 4ca0bb9 (PRs #22–#24).
 ## Site gateway docs, favicon and UI shell (2026-12-30)
 
 Commits d03e073, 09bd2eb, 61e8f27 and b05bb0f.
+
 - [x] Site: homepage Gateway section, gateway FAQs, nav/footer links, JSON-LD feature
       list, `llms.txt`/`llms-full.txt` sources, README and AI playbook updates;
       48/96/144 px favicon PNGs linked explicitly; remove remaining fork wording; move
@@ -800,10 +845,10 @@ Commits d03e073, 09bd2eb, 61e8f27 and b05bb0f.
 - [x] Verified: `pnpm check-ts`, `pnpm lint`, `pnpm fmt:check`, `pnpm test`, `pnpm build`;
       site check/test/build (52 passed).
 
-
 ## Self-update pre-update backups and webhook alerts (2026-12-30)
 
 Branch `feat/self-update-safety`.
+
 - [x] `selfUpdate.preBackup` (default on) snapshots every local managed stack into the
       local backup store through the existing snapshot pipeline before the self-update helper
       starts (stack files including compose/.env plus declared named volumes, stopped
@@ -828,6 +873,7 @@ Branch `feat/self-update-safety`.
 ## Ops Telegram and email alert channels (2026-12-30)
 
 Branch `feat/ops-alert-channels`.
+
 - [x] New `ops_alert_channel` table (SQLite migration v16) stores webhook/Telegram/email
       channel config and AES-256-GCM encrypted secrets using the shared 0600 local key-file
       helper (`<dataDir>/ops-alert-channels.key`); missing key with encrypted rows fails
@@ -856,6 +902,7 @@ Branch `feat/ops-alert-channels`.
 ## Ops container log rotation (2026-12-30)
 
 Branch `feat/log-rotation`.
+
 - [x] Opt-in `logRotation` Ops config (`enabled: false`, `maxSize` 1m..100g default 10m,
       `maxFiles` 1..50 default 3), strict validation and round-trip via WS `getOpsConfig`/
       `setOpsConfig` and MCP `ops_config_get`/`ops_config_set`; Ops Hygiene tab log rotation
@@ -883,6 +930,7 @@ Branch `feat/log-rotation`.
 ## Ops auto-sleep of idle stacks (2026-12-30)
 
 Branch `feat/auto-sleep`.
+
 - [x] Opt-in `autoSleep` Ops config (`enabled: false`, `idleMinutes` 5..10080 default 60),
       strict validation/round-trip via `getOpsConfig`/`setOpsConfig` and MCP
       `ops_config_get`/`ops_config_set`; per-stack `autoSleep` opt-in in `StackOpsPolicy`
@@ -906,6 +954,7 @@ Branch `feat/auto-sleep`.
 ## Ops automatic placement thresholds (2026-12-30)
 
 Branch `feat/auto-placement`.
+
 - [x] Opt-in `placement.auto` Ops config (`enabled: false`, `intervalMinutes` 5..1440
       default 15, `cooldownMinutes` 5..10080 default 60, `maxMovesPerRun` 1..10 default 1),
       strict validation/round-trip via WS `getOpsConfig`/`setOpsConfig` and MCP
@@ -948,6 +997,7 @@ Branch `feat/auto-placement`.
 ## P5 testing and quality follow-up (2026-12-31)
 
 Branch `feat/p5-coverage`.
+
 - [x] Audit of the tracked P5 plan against the current tree: Vitest node environment and
       143 spec files already existed; `stack.ts` was replaced by composition services
       tested through the compose fixture corpus; completion matching is covered in
@@ -978,6 +1028,7 @@ Branch `feat/p5-coverage`.
 ## Host port inventory follow-ups (2026-12-31)
 
 Branch `feat/ports-followups` (based on `main` at `f286145`).
+
 - [x] Wildcard ingress overlap: single-label semantics matching Caddy/Traefik `Host()`
       (`*.example.com` matches one subdomain label, not the apex or deeper names; wildcard
       vs wildcard only when bases equal), symmetric in conflict detection with the target's
@@ -1010,6 +1061,7 @@ Branch `feat/ports-followups` (based on `main` at `f286145`).
 ## Gateway two-node e2e harness (2026-12-31)
 
 Branch `feat/gateway-e2e`.
+
 - [x] `e2e/gateway/`: Docker Compose harness with two Impila nodes on separate
       Docker-in-Docker daemons (the managed gateway project name is fixed, so one
       host daemon cannot run both gateways), a pinned Pebble ACME server with

@@ -303,14 +303,27 @@ const terminalSuggest: RpcHandler = async (ctx, args, reply) => {
         if (userId) {
             const user = ctx.runtime.authz.requireUser(userId);
             if (isMain) {
-                ctx.runtime.authz.requireAdmin(userId);
+                try {
+                    ctx.runtime.authz.requireAdmin(userId);
+                } catch {
+                    // Missing and unauthorized terminals share the same fallback
+                    // response so terminal names cannot be probed for existence.
+                    fallback();
+                    return;
+                }
             } else if (user.role !== "admin") {
                 const endpoint = ctx.session.endpoint ?? "";
                 const terminalContext = ctx.runtime.getTerminalStack(terminalName);
                 if (!terminalContext || terminalContext.endpoint !== endpoint) {
-                    throw new Error("You do not have access to this terminal.");
+                    fallback();
+                    return;
                 }
-                ctx.runtime.authz.requireStackAccess(user.id, endpoint, terminalContext.stackName, "manage");
+                try {
+                    ctx.runtime.authz.requireStackAccess(user.id, endpoint, terminalContext.stackName, "manage");
+                } catch {
+                    fallback();
+                    return;
+                }
             }
         }
 

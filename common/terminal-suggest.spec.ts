@@ -91,12 +91,17 @@ describe("shell tokenization", () => {
         expect(analysis.context.end).toBe(line.length);
     });
 
-    it("handles a cursor at the start of a token conservatively", () => {
+    it("replaces the full token when the cursor is at its start", () => {
         const line = "dc ps web";
         const analysis = analyzeTerminalLine(line, 6);
+        expect(analysis.context.kind).toBe("compose");
+        expect(analysis.context.subcommand).toBe("ps");
         expect(analysis.context.prefix).toBe("");
         expect(analysis.context.start).toBe(6);
-        expect(analysis.context.end).toBe(6);
+        expect(analysis.context.end).toBe(9);
+        const suggestions = suggestTerminalContext(analysis.context, knowledge);
+        expect(values(suggestions)).toEqual(["db", "web"]);
+        expect(line.slice(0, analysis.context.start) + "db" + line.slice(analysis.context.end)).toBe("dc ps db");
     });
 
     it("uses UTF-16 offsets with surrogate pairs", () => {

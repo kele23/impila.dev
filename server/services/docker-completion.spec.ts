@@ -130,6 +130,20 @@ describe("DockerCompletionService", () => {
         expect(runner).toHaveBeenCalledTimes(2);
     });
 
+    it("does not disable completion globally for query-level stderr errors", async () => {
+        let now = 1000;
+        let calls = 0;
+        const runner = vi.fn(async () => {
+            calls += 1;
+            return calls === 1 ? execResult({ stderr: "unknown flag: --bogus", code: 1 }) : execResult({ stdout: "ps\n:4\n" });
+        });
+        const service = new DockerCompletionService({ runner, now: () => now });
+        expect(await service.complete(["compose", "up", "--bogus"])).toMatchObject({ supported: false });
+        now += 1;
+        expect((await service.complete(["compose", "ps", ""])).supported).toBe(true);
+        expect(runner).toHaveBeenCalledTimes(2);
+    });
+
     it("does not spawn for invalid arguments or unsafe control characters", async () => {
         const runner = makeRunner(execResult({ stdout: "ps\n:4\n" }));
         const service = new DockerCompletionService({ runner });

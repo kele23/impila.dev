@@ -116,6 +116,7 @@ type AgentRule =
     | { kind: "create" }
     | { kind: "terminal"; mode: StackAccessMode }
     | { kind: "list" }
+    | { kind: "self" }
     | { kind: "admin" };
 
 /** Per-event rules for agent handlers; unknown events stay admin-only by default. */
@@ -144,8 +145,9 @@ const AGENT_RULES: Record<string, AgentRule> = {
     terminalInput: { kind: "terminal", mode: "manage" },
     terminalJoin: { kind: "terminal", mode: "view" },
     terminalResize: { kind: "terminal", mode: "manage" },
-    // Same access as terminalInput: interactive shells only, Manage on the stack terminal.
-    terminalSuggest: { kind: "terminal", mode: "manage" },
+    // Handler enforces terminal ACLs and returns a uniform fallback for missing
+    // or unauthorized terminals (no existence oracle). Instance access still applies.
+    terminalSuggest: { kind: "self" },
     leaveCombinedTerminal: { kind: "stack", stackArg: 0, mode: "view" },
     listStackDir: { kind: "stack", stackArg: 0, mode: "view" },
     readStackFile: { kind: "stack", stackArg: 0, mode: "view" },
@@ -263,7 +265,7 @@ function prepareAgentCall(session: ClientSession, user: UserRow, endpoint: strin
         runtime.authz.requireAdmin(user.id);
         return {};
     }
-    if (rule.kind === "list") {
+    if (rule.kind === "list" || rule.kind === "self") {
         return {};
     }
     if (rule.kind === "create") {

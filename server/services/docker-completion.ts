@@ -13,7 +13,7 @@ export const DOCKER_COMPLETION_MAX_SUGGESTIONS = 40;
 export const DOCKER_COMPLETION_MAX_ARGS = 128;
 export const DOCKER_COMPLETION_MAX_ARG_LENGTH = 1024;
 export const DOCKER_COMPLETION_CACHE_TTL_MS = 5000;
-export const DOCKER_COMPLETION_UNSUPPORTED_TTL_MS = 60_000;
+export const DOCKER_COMPLETION_UNSUPPORTED_TTL_MS = 15_000;
 const DOCKER_COMPLETION_MAX_LINES = 1000;
 
 export interface DockerCompletionItem {
@@ -52,6 +52,29 @@ export function dockerCompletionArgv(args: string[]): string[] {
     return ["__complete", ...args];
 }
 
+/**
+ * True only when stderr says the `__complete` protocol itself is missing.
+ * Query-level errors (for example "unknown flag: --bogus") must not disable
+ * Docker completion globally for other sessions.
+ */
+function indicatesUnsupportedCompleteCommand(stderr: string): boolean {
+    if (stderr.length === 0) {
+        return false;
+    }
+    if (/unknown command\s+["']?__complete/i.test(stderr)) {
+        return true;
+    }
+    if (/["']?__complete["']?\s+is not a docker command/i.test(stderr)) {
+        return true;
+    }
+    return /not a docker command/i.test(stderr) && /__complete/i.test(stderr);
+}
+
+/**
+ * runCommand SIGKILLs only the direct docker child on timeout; a CLI-plugin
+ * grandchild (for example docker-compose) can briefly outlive the timeout.
+ * Output is already discarded and the timeout/caps keep completion bounded.
+ */
 function defaultDockerCompletionRunner(args: string[], options: { cwd?: string; timeoutMs: number }): Promise<DockerCompletionExecResult> {
     return runCommand("docker", dockerCompletionArgv(args), {
         cwd: options.cwd,
@@ -202,7 +225,7 @@ export class DockerCompletionService {
         const parsed = parseDockerCompletionOutput(typeof exec.stdout === "string" ? exec.stdout : "");
         if (!parsed.supported) {
             const stderr = typeof exec.stderr === "string" ? exec.stderr : "";
-            if (/unknown command|unknown flag|not a docker command/i.test(stderr)) {
+            if (indicatesUnsupportedCompleteCommand(stderr)) {
                 this.unsupportedUntil = now + this.unsupportedTtlMs;
             }
             return parsed;

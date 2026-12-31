@@ -921,7 +921,10 @@ export function analyzeTerminalLine(line: string, cursorOffset: number): Termina
 
     let currentToken: TerminalToken | undefined;
     for (const token of tokens) {
-        if (token.type === "word" && token.start < cursor && cursor <= token.end) {
+        // At the start of a mid-line token the cursor still belongs to that
+        // token (prefix is empty) so the replacement range covers the whole
+        // word instead of inserting before it.
+        if (token.type === "word" && token.start <= cursor && cursor <= token.end) {
             currentToken = token;
             break;
         }
