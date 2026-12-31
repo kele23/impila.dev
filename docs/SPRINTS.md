@@ -1019,8 +1019,17 @@ Branch `feat/gateway-e2e`.
       path-filtered gateway/harness pull requests; uploads logs on failure.
 - [x] Docs: `e2e/gateway/README.md` (architecture, requirements, coverage and
       remaining manual checks), `docs/GATEWAY.md`, `README.md`, `docs/PLAN.md`.
-- [ ] Verified: GitHub Actions run pending (will be recorded below after the PR
-      run is green). Host has no Docker daemon, so local execution is not possible.
+- [x] Verified: GitHub Actions run
+      https://github.com/kele23/impila.dev/actions/runs/52885195933 (success,
+      2m2s, commit 94d0479): harness PASS with Pebble-issued certificates
+      (`CN=Pebble Intermediate CA`, shared in both stores), HTTPS body
+      `node-a` through the entry gateway and `node-b` on the local route, 308
+      redirects and HSTS, and backend non-exposure. `pnpm test` (147 files /
+      1650 passed, 1 skipped), `pnpm lint`, `pnpm fmt:check`, `pnpm check-ts`,
+      `pnpm build`, Node.js CI and `json-yaml-validate` are green. The harness
+      also exposed a production startup crash fixed in 057acf6: Runtime pruned
+      auth sessions before opening SQLite. Host has no Docker daemon, so local
+      execution was not possible.
 
 ## Open follow-ups (as of 2026-12-31)
 

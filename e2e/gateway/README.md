@@ -62,11 +62,15 @@ are committed to the repository.
 
 - Linux host with a working Docker daemon and Docker Compose v2.
 - Privileged containers (Docker-in-Docker) and the ability to pull
-  `docker:27-dind`, `ghcr.io/letsencrypt/pebble:2.10.3` and the base images
+  `docker:27.5.1-dind`, `ghcr.io/letsencrypt/pebble:2.10.3` and the base images
   used by the Impila and gateway Dockerfiles.
 - `openssl` to generate the runtime Pebble TLS material.
 - About 4 CPU cores, 6 GB RAM and 5 GB free disk. The images are saved once and
   loaded into both Docker-in-Docker daemons.
+
+The compose network uses the fixed subnet `10.213.0.0/24`; change it in
+`compose.yaml` and the addresses in `scripts/orchestrator.mjs` if it clashes
+with an existing network on the host.
 
 The harness is intended for Linux CI runners (GitHub Actions `ubuntu-latest`)
 and Linux workstations. Docker Desktop networking and rootless Docker are out of
@@ -110,8 +114,9 @@ Actions cache and runs this harness on `ubuntu-latest`. It triggers on:
 - `push` tags `v*` and bare semver tags (`[0-9]*`), before releases;
 - `pull_request` to `main` when the harness, the workflow, the gateway image or
   the gateway server code changes (`e2e/gateway/**`, `gateway/**`,
-  `server/services/gateway*`, `server/services/cert-store*`, `docker/**`, and
-  the workflow file itself), so ordinary PRs do not run it.
+  `server/services/gateway*`, `server/services/cert-store*`,
+  `common/gateway*`, `docker/**`, and the workflow file itself), so ordinary
+  PRs do not run it.
 
 On failure the workflow prints and uploads compose state, logs and the work
 directory as an artifact.
