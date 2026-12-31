@@ -1,1 +1,4 @@
 # This is a .gitignore style file for 'GrantBirki/json-yaml-validate' Action workflow
+
+# Intentionally invalid Compose fixtures consumed by src/compose/roundtrip.spec.ts
+src/compose/fixtures/invalid/**

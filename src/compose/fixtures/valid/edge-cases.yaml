@@ -1,0 +1,67 @@
+name: edge-cases
+
+services:
+  api-gateway: # service names may contain dashes and dots
+    image: nginx:alpine
+    restart: "no"
+    profiles:
+      - edge
+    depends_on:
+      database:
+        condition: service_healthy
+        restart: true
+        required: false
+      cache.service:
+        condition: service_started
+    networks: [edge, ops_net]
+    volumes:
+      - "shared:/shared:ro"
+      - ${DATA_DIR:-./data}:/data
+      - $HOME/.cache:/cache
+      - type: bind
+        source: ./config
+        target: /etc/config
+        read_only: true
+    ports:
+      - "8080:80"
+      - target: 443
+        published: "8443"
+        protocol: tcp
+        mode: host
+    environment:
+      - TZ=${TZ:-UTC}
+      - "QUOTED=value with spaces"
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: 2
+      placement:
+        constraints:
+          - node.role == worker
+
+  database:
+    image: postgres:16
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-insecure}
+    volumes:
+      - db:/var/lib/postgresql/data
+    networks:
+      - ops_net
+
+  cache.service:
+    image: redis:7
+    networks:
+      ops_net:
+        aliases:
+          - cache
+    depends_on:
+      - database
+
+volumes:
+  shared:
+  db:
+
+networks:
+  edge:
+  ops_net:
+    attachable: true

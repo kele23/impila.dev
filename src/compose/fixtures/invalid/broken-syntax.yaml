@@ -1,0 +1,9 @@
+# Intentionally broken YAML: the depends_on flow sequence is never closed.
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    depends_on: [db, cache
+  db:
+    image: postgres:16

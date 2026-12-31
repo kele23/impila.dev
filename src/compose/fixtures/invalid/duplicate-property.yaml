@@ -1,0 +1,6 @@
+# Intentionally invalid: the api service declares restart twice.
+services:
+  api:
+    image: node:22-alpine
+    restart: unless-stopped
+    restart: always
