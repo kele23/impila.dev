@@ -337,6 +337,9 @@ export interface MainTerminalPromptOptions {
  * True only when the host shell's own process group is the foreground group
  * of its PTY, i.e. no foreground program (python, cat, vim, ...) owns the
  * terminal. Non-Linux platforms and unreadable /proc fall back to false.
+ * Shell builtins that read stdin (`read`, `select`) or `exec` replacing the
+ * shell can keep the shell's process group in front, so this check errs
+ * toward completion and relies on the native Tab fallback for those cases.
  */
 export async function isMainTerminalAtPrompt(terminal: MainTerminalCwdSource, options: MainTerminalPromptOptions = {}): Promise<boolean> {
     const platform = options.platform ?? process.platform;

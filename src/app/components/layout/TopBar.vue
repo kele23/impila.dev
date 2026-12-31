@@ -215,6 +215,9 @@ const crumbs = computed<Crumb[]>(() => {
     if (route.path === "/gateway" || route.path === "/gateway/") {
         return [{ label: t("gateway.menu") }];
     }
+    if (route.path === "/console" || route.path === "/console/") {
+        return [{ label: t("appShell.nav.console") }];
+    }
     if (route.path.startsWith("/stacks/")) {
         const name = typeof route.params.name === "string" ? route.params.name : "";
         const result: Crumb[] = [

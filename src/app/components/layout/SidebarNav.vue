@@ -72,6 +72,16 @@
                 <p class="sb-title">{{ t("appShell.sidebar.admin") }}</p>
                 <nav class="sb-nav" :aria-label="t('appShell.sidebar.admin')">
                     <RouterLink
+                        to="/console"
+                        class="sb-item console-item"
+                        :class="{ 'is-active': isActive('/console') }"
+                        :aria-current="isActive('/console') ? 'page' : undefined"
+                        @click="emit('close')"
+                    >
+                        <Icon name="terminal" :size="16" />
+                        <span>{{ t("appShell.nav.console") }}</span>
+                    </RouterLink>
+                    <RouterLink
                         to="/users"
                         class="sb-item users-item"
                         :class="{ 'is-active': isActive('/users') }"

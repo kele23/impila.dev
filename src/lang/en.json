@@ -423,7 +423,8 @@
             "stacks": "Stacks",
             "nodes": "Nodes",
             "users": "Users",
-            "ops": "Ops"
+            "ops": "Ops",
+            "console": "Console"
         },
         "nodes": {
             "local": "This node",
@@ -2734,5 +2735,27 @@
             "path": "path",
             "value": "value"
         }
+    },
+    "consolePage": {
+        "title": "Console",
+        "subtitle": "Privileged interactive shell on the host.",
+        "terminalLabel": "Host console",
+        "outputLabel": "Host console output",
+        "loading": "Checking the host console…",
+        "checkFailed": "Could not check the host console.",
+        "retry": "Retry",
+        "refresh": "Recheck",
+        "offline": "Connection lost. The host console is unavailable until the connection is restored.",
+        "stateConnecting": "Connecting…",
+        "stateReady": "Connected",
+        "stateEnded": "Session ended",
+        "stateError": "Unavailable",
+        "adminOnly": {
+            "title": "Administrator access required",
+            "description": "Only administrators can open the host console."
+        },
+        "disabledTitle": "Host console disabled",
+        "disabledEnv": "The host console is disabled at deployment level (IMPILA_ENABLE_CONSOLE). Enable it in the server environment and restart.",
+        "disabledSettings": "The host console is switched off in the server's general settings (consoleAllow). An administrator can turn it back on."
     }
 }

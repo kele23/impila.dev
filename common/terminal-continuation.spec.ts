@@ -34,6 +34,14 @@ describe("shell continuation detection", () => {
         }
     });
 
+    it("handles ANSI-C quoted strings with escaped quotes", () => {
+        expect(isShellContinuation("echo $'it\\'s ok'")).toBe(false);
+        expect(isShellContinuation("echo $'a\"b'")).toBe(false);
+        expect(isShellContinuation("echo $'it\\'s")).toBe(true);
+        expect(isShellContinuation('echo $"localized"')).toBe(false);
+        expect(isShellContinuation("echo $'a\\nb'")).toBe(false);
+    });
+
     it("detects trailing backslashes and unfinished operators", () => {
         for (const line of [
             "echo hi\\",

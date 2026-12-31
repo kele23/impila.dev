@@ -8,6 +8,11 @@
  * control operator, or a heredoc whose delimiter has not been read yet.
  * False positives only disable completion until the next fresh prompt; false
  * negatives are avoided for the constructs handled here.
+ *
+ * Known limit: compound-command continuation keywords (`if ...; then`,
+ * `for ...; do`, `case ... in`, `{`, `[[`) are not tracked; callers treat
+ * such multi-line buffers conservatively after the first continuation line or
+ * rely on the native shell Tab.
  */
 
 interface PendingHeredoc {
@@ -65,7 +70,7 @@ export function isShellContinuation(text: string): boolean {
     if (text.length === 0) {
         return false;
     }
-    const quotes: Array<"'" | '"' | "`"> = [];
+    const quotes: Array<"'" | '"' | "`" | "ansi"> = [];
     const heredocs: PendingHeredoc[] = [];
     let parenDepth = 0;
     let pendingOperator = false;
@@ -92,6 +97,18 @@ export function isShellContinuation(text: string): boolean {
             const quote = quotes[quotes.length - 1];
 
             if (quote === "'") {
+                if (ch === "'") {
+                    quotes.pop();
+                }
+                index += 1;
+                continue;
+            }
+
+            if (quote === "ansi") {
+                if (ch === "\\") {
+                    index += 2;
+                    continue;
+                }
                 if (ch === "'") {
                     quotes.pop();
                 }
@@ -153,6 +170,18 @@ export function isShellContinuation(text: string): boolean {
 
             if (isCommentStart(line, index)) {
                 break;
+            }
+            if (ch === "$" && line.charAt(index + 1) === "'") {
+                quotes.push("ansi");
+                pendingOperator = false;
+                index += 2;
+                continue;
+            }
+            if (ch === "$" && line.charAt(index + 1) === '"') {
+                quotes.push('"');
+                pendingOperator = false;
+                index += 2;
+                continue;
             }
             if (ch === "'") {
                 quotes.push("'");

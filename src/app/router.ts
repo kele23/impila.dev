@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import DashboardPage from "./pages/DashboardPage.vue";
 import GatewayPage from "./pages/GatewayPage.vue";
+import ConsolePage from "./pages/ConsolePage.vue";
 import NodesPage from "./pages/NodesPage.vue";
 import OAuthConsentPage from "./pages/OAuthConsentPage.vue";
 import OpsPage from "./pages/OpsPage.vue";
@@ -57,6 +58,11 @@ export const router = createRouter({
             path: "/gateway",
             name: "gateway",
             component: GatewayPage,
+        },
+        {
+            path: "/console",
+            name: "console",
+            component: ConsolePage,
         },
         {
             path: "/oauth/consent",

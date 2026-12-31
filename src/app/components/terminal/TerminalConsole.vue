@@ -30,16 +30,18 @@
                 <span v-if="suggestion.description" class="term-completion-desc">{{ suggestion.description }}</span>
             </div>
         </div>
-        <div class="term-completion-live" role="status" aria-live="polite">
+        <div v-if="isCompletionMode()" class="term-completion-live" role="status" aria-live="polite">
             {{ completionAnnouncement }}
         </div>
         <div v-if="state === 'idle' || state === 'joining'" class="term-overlay term-overlay-connecting" role="status">
             <BaseSpinner size="sm" />
             <span>{{ t("terminalView.status.connecting") }}</span>
         </div>
-        <div v-if="state === 'ended' || state === 'error'" class="term-overlay term-overlay-ended" role="status">
+        <div v-if="state === 'ended' || state === 'error' || state === 'disabled'" class="term-overlay term-overlay-ended" role="status">
             <span class="term-overlay-text">{{ statusText }}</span>
-            <BaseButton size="sm" icon="rotate" @click="reconnect">{{ t("terminalView.actions.reconnect") }}</BaseButton>
+            <BaseButton size="sm" icon="rotate" @click="reconnect">{{
+                state === "disabled" ? t("consolePage.retry") : t("terminalView.actions.reconnect")
+            }}</BaseButton>
         </div>
         <TerminalSearchBar v-if="searchOpen" @find="handleFind" @close="closeSearch" />
     </div>
@@ -58,7 +60,7 @@ import BaseSpinner from "../ui/BaseSpinner.vue";
 import TerminalSearchBar from "./TerminalSearchBar.vue";
 import { copyText } from "./clipboard";
 import { getTerminalTheme } from "./terminal-theme";
-import type { SearchPayload, TerminalJoinRes, TerminalMode, TerminalState } from "./terminal-types";
+import type { ConsoleCheckRes, SearchPayload, TerminalJoinRes, TerminalMode, TerminalState } from "./terminal-types";
 import { translateMessage, useI18n } from "../../lib/i18n";
 import { agent, agentAck, connection, onAgentEvent, onEvent } from "../../lib/socket";
 import { notifyAck } from "../../stores/toasts";
@@ -163,6 +165,9 @@ const sessionKey = computed(() =>
 );
 
 const statusText = computed(() => {
+    if (state.value === "disabled") {
+        return errorText.value || t("consolePage.disabledSettings");
+    }
     if (state.value === "error") {
         return errorText.value || t("terminalView.status.joinFailed");
     }
@@ -200,15 +205,20 @@ function completionKindLabel(kind: TerminalSuggestionKind): string {
     return t(`completion.kind.${kind}`);
 }
 
+function isInputMode(): boolean {
+    return props.mode === "interactive" || props.mode === "console";
+}
+
+function isCompletionMode(): boolean {
+    return props.mode === "console";
+}
+
+function consoleDisabledMessage(reason: string | undefined): string {
+    return reason === "env-disabled" ? t("consolePage.disabledEnv") : t("consolePage.disabledSettings");
+}
+
 function canComplete(): boolean {
-    return (
-        props.mode === "interactive" &&
-        active &&
-        connection.connected &&
-        state.value === "ready" &&
-        !!terminal &&
-        !outputState.alternateScreen
-    );
+    return isCompletionMode() && active && connection.connected && state.value === "ready" && !!terminal && !outputState.alternateScreen;
 }
 
 function syncCompletionAria(): void {
@@ -410,7 +420,7 @@ function acceptCompletion(index: number): void {
 }
 
 function handleCompletionKeyDown(event: KeyboardEvent): boolean | null {
-    if (props.mode !== "interactive") {
+    if (!isCompletionMode()) {
         return null;
     }
     const action = resolveCompletionKey(event, {
@@ -513,7 +523,7 @@ function applyTheme(): void {
     if (!terminal) {
         return;
     }
-    terminal.options.theme = getTerminalTheme(theme.resolvedMode, props.mode !== "interactive");
+    terminal.options.theme = getTerminalTheme(theme.resolvedMode, !isInputMode());
 }
 
 function applyModeOptions(): void {
@@ -521,8 +531,8 @@ function applyModeOptions(): void {
     if (!term) {
         return;
     }
-    const interactive = props.mode === "interactive";
-    if (!interactive) {
+    const interactive = isInputMode();
+    if (!isCompletionMode() && (completionPopup.value || activeCompletionRequest)) {
         cancelCompletion();
     }
     term.options.disableStdin = !interactive;
@@ -552,7 +562,7 @@ function fitAndResize(force = false): void {
     if (rect.width < 2 || rect.height < 2) {
         return;
     }
-    if (completionPopup.value || activeCompletionRequest) {
+    if (isCompletionMode() && (completionPopup.value || activeCompletionRequest)) {
         cancelCompletion();
     }
     try {
@@ -591,10 +601,12 @@ function sendInput(data: string): boolean {
     if (!active || !connection.connected || !data) {
         return false;
     }
-    if (!outputState.alternateScreen) {
-        lineTracker = applyTerminalInput(lineTracker, data);
+    if (isCompletionMode()) {
+        if (!outputState.alternateScreen) {
+            lineTracker = applyTerminalInput(lineTracker, data);
+        }
+        cancelCompletion();
     }
-    cancelCompletion();
     return sendRawInput(data);
 }
 
@@ -634,7 +646,7 @@ function isCopyGesture(event: KeyboardEvent): boolean {
 }
 
 async function pasteFromClipboard(): Promise<void> {
-    if (props.mode !== "interactive") {
+    if (!isInputMode()) {
         return;
     }
     try {
@@ -649,27 +661,35 @@ async function pasteFromClipboard(): Promise<void> {
 
 function onKeyDown(event: KeyboardEvent): boolean {
     if (event.type === "keyup") {
-        suppressedRepeatKeys.delete(event.key);
+        if (isCompletionMode()) {
+            suppressedRepeatKeys.delete(event.key);
+        }
         return true;
     }
     if (event.type !== "keydown") {
         return true;
     }
     if (isCopyGesture(event)) {
-        cancelCompletion();
+        if (isCompletionMode()) {
+            cancelCompletion();
+        }
         return !copySelection();
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "f") {
-        cancelCompletion();
+        if (isCompletionMode()) {
+            cancelCompletion();
+        }
         openSearch();
         return false;
     }
-    if (props.mode === "interactive" && event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "v") {
-        cancelCompletion();
+    if (isInputMode() && event.ctrlKey && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "v") {
+        if (isCompletionMode()) {
+            cancelCompletion();
+        }
         void pasteFromClipboard();
         return false;
     }
-    if (props.mode === "interactive") {
+    if (isCompletionMode()) {
         const handled = handleCompletionKeyDown(event);
         if (handled !== null) {
             return handled;
@@ -680,10 +700,12 @@ function onKeyDown(event: KeyboardEvent): boolean {
 
 function handleContextMenu(event: MouseEvent): void {
     event.preventDefault();
-    cancelCompletion();
+    if (isCompletionMode()) {
+        cancelCompletion();
+    }
     if (hasSelection()) {
         copySelection();
-    } else if (props.mode === "interactive") {
+    } else if (isInputMode()) {
         void pasteFromClipboard();
     }
 }
@@ -696,8 +718,10 @@ function handleWrite(...args: unknown[]): void {
     if (typeof data !== "string" || data.length === 0) {
         return;
     }
-    absorbTerminalOutput(data);
-    cancelCompletion();
+    if (isCompletionMode()) {
+        absorbTerminalOutput(data);
+        cancelCompletion();
+    }
     writeOutput(data);
 }
 
@@ -707,8 +731,10 @@ function handleExit(...args: unknown[]): void {
         return;
     }
     active = false;
-    cancelCompletion();
-    lineTracker = invalidateTerminalInputLine(lineTracker);
+    if (isCompletionMode()) {
+        cancelCompletion();
+        lineTracker = invalidateTerminalInputLine(lineTracker);
+    }
     exitCode.value = typeof code === "number" ? code : null;
     updateState("ended");
     emit("exit", exitCode.value);
@@ -727,8 +753,10 @@ function leaveLogs(): void {
 async function startSession(): Promise<void> {
     const seq = ++sessionSeq;
     active = false;
-    cancelCompletion();
-    lineTracker = createTerminalInputLine();
+    if (isCompletionMode()) {
+        cancelCompletion();
+        lineTracker = createTerminalInputLine();
+    }
     if (!mounted || !terminal || !props.name) {
         return;
     }
@@ -774,6 +802,39 @@ async function startSession(): Promise<void> {
                 endpoint,
                 stackName,
             };
+        } else if (mode === "console") {
+            const status = await ackWithTimeout<ConsoleCheckRes>(endpoint, "checkMainTerminal", [], 2500);
+            if (seq !== sessionSeq || !mounted) {
+                return;
+            }
+            if (!status) {
+                await wait(250 + attempt * 200);
+                continue;
+            }
+            if (!status.ok) {
+                if (status.msg) {
+                    errorText.value = errorMessage(status, t("terminalView.status.joinFailed"));
+                    updateState("error");
+                } else {
+                    errorText.value = consoleDisabledMessage(status.reason);
+                    updateState("disabled");
+                }
+                return;
+            }
+            // Allow time for the step-up modal when opening the host console.
+            const created = await ackWithTimeout<BaseRes>(endpoint, "mainTerminal", [], 30000);
+            if (seq !== sessionSeq || !mounted) {
+                return;
+            }
+            if (!created) {
+                await wait(250 + attempt * 200);
+                continue;
+            }
+            if (!created.ok) {
+                errorText.value = errorMessage(created, t("terminalView.status.joinFailed"));
+                updateState("error");
+                return;
+            }
         } else {
             if (!stackName || !serviceName) {
                 errorText.value = t("terminalView.status.joinFailed");
@@ -811,25 +872,31 @@ async function startSession(): Promise<void> {
         }
 
         terminal.reset();
-        outputState = createTerminalOutputState();
-        lineTracker = createTerminalInputLine();
+        if (isCompletionMode()) {
+            outputState = createTerminalOutputState();
+            lineTracker = createTerminalInputLine();
+        }
         active = true;
         const buffer = typeof joined.buffer === "string" ? joined.buffer : "";
-        const hadPriorContent = buffer.length > 0 || terminalJoinedOnce;
-        if (buffer) {
-            absorbTerminalOutput(buffer);
+        if (isCompletionMode()) {
+            const hadPriorContent = buffer.length > 0 || terminalJoinedOnce;
+            if (buffer) {
+                absorbTerminalOutput(buffer);
+                writeOutput(buffer);
+            }
+            if (hadPriorContent) {
+                lineTracker = invalidateTerminalInputLine(lineTracker);
+            }
+            terminalJoinedOnce = true;
+        } else if (buffer) {
             writeOutput(buffer);
         }
-        if (hadPriorContent) {
-            lineTracker = invalidateTerminalInputLine(lineTracker);
-        }
-        terminalJoinedOnce = true;
         lastRows = -1;
         lastCols = -1;
         fitAndResize(true);
         exitCode.value = null;
         updateState("ready");
-        if (mode === "interactive") {
+        if (mode !== "logs") {
             window.requestAnimationFrame(() => {
                 terminal?.focus();
             });
@@ -855,7 +922,9 @@ function restartSession(): void {
     searchOpen.value = false;
     searchAddon?.clearDecorations();
     terminal?.reset();
-    terminalJoinedOnce = false;
+    if (isCompletionMode()) {
+        terminalJoinedOnce = false;
+    }
     lastRows = -1;
     lastCols = -1;
     void startSession();
@@ -878,7 +947,9 @@ function handleConnect(): void {
 
 function handleDisconnect(): void {
     active = false;
-    cancelCompletion();
+    if (isCompletionMode()) {
+        cancelCompletion();
+    }
     if (mounted && props.name && (state.value === "ready" || state.value === "joining")) {
         updateState("joining");
     }
@@ -921,7 +992,9 @@ function clearView(): void {
     if (!term) {
         return;
     }
-    cancelCompletion();
+    if (isCompletionMode()) {
+        cancelCompletion();
+    }
     if (props.mode === "logs") {
         term.reset();
     } else {
@@ -977,7 +1050,7 @@ function createTerminal(): void {
     if (!host) {
         return;
     }
-    const interactive = props.mode === "interactive";
+    const interactive = isInputMode();
     const instance = new Terminal({
         fontFamily: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace",
         fontSize: props.fontSize,
@@ -1007,14 +1080,16 @@ function createTerminal(): void {
     instance.attachCustomKeyEventHandler(onKeyDown);
     disposables.push(
         instance.onData((data) => {
-            if (props.mode === "interactive") {
+            if (isInputMode()) {
                 sendInput(data);
             }
         }),
     );
     disposables.push(
         instance.onScroll((viewportY) => {
-            cancelCompletion();
+            if (isCompletionMode()) {
+                cancelCompletion();
+            }
             if (props.follow && viewportY < instance.buffer.active.baseY) {
                 emit("followOff");
             }
@@ -1023,7 +1098,9 @@ function createTerminal(): void {
 
     contextMenuTarget = host;
     host.addEventListener("contextmenu", handleContextMenu);
-    host.addEventListener("keyup", handleHostKeyUp);
+    if (isCompletionMode()) {
+        host.addEventListener("keyup", handleHostKeyUp);
+    }
 
     resizeObserver = new ResizeObserver(() => {
         if (resizeFrame !== null) {
@@ -1044,7 +1121,9 @@ function createTerminal(): void {
 onMounted(() => {
     mounted = true;
     createTerminal();
-    window.addEventListener("blur", clearSuppressedRepeatKeys);
+    if (isCompletionMode()) {
+        window.addEventListener("blur", clearSuppressedRepeatKeys);
+    }
     offWrite = onAgentEvent("terminalWrite", handleWrite);
     offExit = onAgentEvent("terminalExit", handleExit);
     offConnect = onEvent("connect", handleConnect);
@@ -1057,8 +1136,10 @@ onBeforeUnmount(() => {
     mounted = false;
     sessionSeq++;
     active = false;
-    cancelCompletion();
-    clearSuppressedRepeatKeys();
+    if (isCompletionMode()) {
+        cancelCompletion();
+        clearSuppressedRepeatKeys();
+    }
     window.removeEventListener("blur", clearSuppressedRepeatKeys);
     if (connectTimer !== null) {
         window.clearTimeout(connectTimer);
