@@ -8,10 +8,9 @@ repo_root="$(cd "$harness_dir/../.." && pwd)"
 
 E2E_NODE_IMAGE="${E2E_NODE_IMAGE:-impila-e2e-node:local}"
 E2E_GATEWAY_IMAGE="${E2E_GATEWAY_IMAGE:-ghcr.io/kele23/impila-gateway:e2e}"
-E2E_TMP="${E2E_TMP:-$(mktemp -d "${TMPDIR:-/tmp}/impila-gateway-e2e.XXXXXX")}"
 E2E_BUILD="${E2E_BUILD:-1}"
 E2E_KEEP="${E2E_KEEP:-0}"
-export E2E_NODE_IMAGE E2E_GATEWAY_IMAGE E2E_TMP
+export E2E_NODE_IMAGE E2E_GATEWAY_IMAGE
 
 compose=(docker compose -p impila-gateway-e2e -f "$harness_dir/compose.yaml")
 
@@ -23,6 +22,31 @@ die() {
     printf '[gateway-e2e] ERROR: %s\n' "$*" >&2
     exit 1
 }
+
+# Disposable run files (TLS material, image tar) live in a unique subdirectory
+# that is always removed on exit. An externally supplied E2E_TMP is never
+# deleted; a default mktemp base is. Broad paths are rejected up front.
+owned_base=""
+if [ -n "${E2E_TMP:-}" ]; then
+    case "$E2E_TMP" in
+        /*) ;;
+        *) die "E2E_TMP must be an absolute path: $E2E_TMP" ;;
+    esac
+    case "$E2E_TMP" in
+        /|"${HOME:-/nonexistent}"|"${HOME:-/nonexistent}/"|/tmp|/tmp/|/var|/var/tmp|/etc|/usr|/home|"$repo_root"|"$repo_root/"|"$harness_dir"|"$harness_dir/")
+            die "E2E_TMP must be a dedicated work directory, not '$E2E_TMP'"
+            ;;
+    esac
+    if [ -e "$E2E_TMP" ] && [ ! -d "$E2E_TMP" ]; then
+        die "E2E_TMP is not a directory: $E2E_TMP"
+    fi
+    mkdir -p "$E2E_TMP"
+else
+    E2E_TMP="$(mktemp -d "${TMPDIR:-/tmp}/impila-gateway-e2e.XXXXXX")"
+    owned_base="1"
+fi
+E2E_WORK_DIR="$(mktemp -d "$E2E_TMP/run.XXXXXX")"
+export E2E_TMP E2E_WORK_DIR
 
 compose_container_id() {
     "${compose[@]}" ps -q "$1" 2>/dev/null | head -n 1
@@ -60,13 +84,14 @@ cleanup() {
         collect_logs || true
     fi
     if [ "$E2E_KEEP" = "1" ]; then
-        log "E2E_KEEP=1: leaving containers and $E2E_TMP in place"
+        log "E2E_KEEP=1: leaving containers and $E2E_WORK_DIR in place"
     else
         "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-        if [ "$status" -eq 0 ]; then
+        rm -rf "$E2E_WORK_DIR"
+        if [ "$status" -eq 0 ] && [ "$owned_base" = "1" ]; then
             rm -rf "$E2E_TMP"
-        else
-            log "failure artifacts kept under $E2E_TMP"
+        elif [ "$status" -ne 0 ]; then
+            log "failure logs kept under $E2E_TMP/logs"
         fi
     fi
     exit "$status"
@@ -74,7 +99,7 @@ cleanup() {
 trap cleanup EXIT
 
 generate_pebble_certs() {
-    local dir="$E2E_TMP/pebble-certs"
+    local dir="$E2E_WORK_DIR/pebble-certs"
     mkdir -p "$dir"
     openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 2 \
         -keyout "$dir/pebble-ca.key" -out "$dir/pebble-ca.crt" \
@@ -122,7 +147,7 @@ command -v docker >/dev/null 2>&1 || die "docker is required"
 docker info >/dev/null 2>&1 || die "a reachable Docker daemon is required"
 command -v openssl >/dev/null 2>&1 || die "openssl is required to generate runtime Pebble test certificates"
 
-log "work directory: $E2E_TMP"
+log "work directory: $E2E_TMP (run files: $E2E_WORK_DIR)"
 generate_pebble_certs
 build_images
 
@@ -130,7 +155,7 @@ build_images
 wait_healthy dind-a
 wait_healthy dind-b
 
-images_tar="$E2E_TMP/images.tar"
+images_tar="$E2E_WORK_DIR/images.tar"
 log "loading images into both Docker-in-Docker daemons"
 docker save "$E2E_NODE_IMAGE" "$E2E_GATEWAY_IMAGE" -o "$images_tar"
 for svc in dind-a dind-b; do

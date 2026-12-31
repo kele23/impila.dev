@@ -51,7 +51,7 @@ services:
       - stacks-a:/stacks
       - data-a:/app/data
       - ./scripts:/e2e:ro
-      - ${E2E_TMP:-/tmp/impila-gateway-e2e}/pebble-certs:/e2e-certs:ro
+      - ${E2E_WORK_DIR:-/tmp/impila-gateway-e2e-work}/pebble-certs:/e2e-certs:ro
     environment:
       IMPILA_STACKS_DIR: /stacks
       IMPILA_PEER_DISCOVERY: "false"
@@ -95,7 +95,7 @@ services:
       PEBBLE_WFE_NONCEREJECT: "0"
     volumes:
       - ./pebble/pebble-config.json:/test/config/pebble-config.json:ro
-      - ${E2E_TMP:-/tmp/impila-gateway-e2e}/pebble-certs:/test/certs:ro
+      - ${E2E_WORK_DIR:-/tmp/impila-gateway-e2e-work}/pebble-certs:/test/certs:ro
     extra_hosts:
       - "app.e2e.test:10.213.0.11"
       - "local.e2e.test:10.213.0.11"

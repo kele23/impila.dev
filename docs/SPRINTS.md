@@ -1019,6 +1019,12 @@ Branch `feat/gateway-e2e`.
       path-filtered gateway/harness pull requests; uploads logs on failure.
 - [x] Docs: `e2e/gateway/README.md` (architecture, requirements, coverage and
       remaining manual checks), `docs/GATEWAY.md`, `README.md`, `docs/PLAN.md`.
+- [x] Review follow-ups: main CI startup smoke (`scripts/startup-smoke.mjs`
+      after the build), gateway-e2e path filters for `server/runtime.ts` and
+      `server/runtime-singleton.ts`, `E2E_TMP` broad-path guards with a unique
+      disposable `run.*` directory, logs-only failure artifacts (no image tar
+      or TLS key), a same-repository fork guard for the privileged job and a
+      three-part bare tag glob.
 - [x] Verified: GitHub Actions run
       https://github.com/kele23/impila.dev/actions/runs/52885195933 (success,
       2m2s, commit 94d0479): harness PASS with Pebble-issued certificates

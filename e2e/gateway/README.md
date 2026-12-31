@@ -30,7 +30,9 @@ server.
   the backend route publicly.
 - Failure artifacts: on failure the script collects compose state, node and
   Docker-in-Docker logs, inner gateway logs and the rendered `caddy.json`
-  under the work directory.
+  under `<E2E_TMP>/logs`. Disposable run files (the image tar and the runtime
+  Pebble TLS material, including the throwaway server key) live in a separate
+  unique `run.*` subdirectory and are not uploaded.
 
 ## Architecture
 
@@ -98,8 +100,8 @@ Environment variables:
 | `E2E_NODE_IMAGE` | `impila-e2e-node:local` | Impila image tag used by both nodes and as the stack service image. |
 | `E2E_GATEWAY_IMAGE` | `ghcr.io/kele23/impila-gateway:e2e` | Managed gateway image tag; must use the `ghcr.io/kele23/impila-gateway` repository. |
 | `E2E_BUILD` | `1` | Set to `0` to skip building and use already loaded images (CI builds with BuildKit cache). |
-| `E2E_TMP` | freshly created under `/tmp` | Work directory for generated certs, the image tar and logs. On failure it is kept for inspection. |
-| `E2E_KEEP` | `0` | Set to `1` to leave containers, volumes and the work directory in place. |
+| `E2E_TMP` | freshly created under `/tmp` | Base directory for logs and a unique `run.*` work subdirectory. When supplied it must be an absolute dedicated path (not `/`, `/tmp`, `$HOME`, the repository or the harness directory); the script never deletes it. Certs, the image tar and logs are written below it, and the `run.*` subdirectory is always removed on exit. |
+| `E2E_KEEP` | `0` | Set to `1` to leave containers, volumes and the `run.*` directory in place. |
 | `E2E_ADMIN_PASSWORD` | test-only value | Password for the throwaway admin account created in each fresh data volume. |
 
 Run with `E2E_KEEP=1` to debug; inspect `<E2E_TMP>/logs`, then run
@@ -111,15 +113,22 @@ Run with `E2E_KEEP=1` to debug; inspect `<E2E_TMP>/logs`, then run
 Actions cache and runs this harness on `ubuntu-latest`. It triggers on:
 
 - `workflow_dispatch`;
-- `push` tags `v*` and bare semver tags (`[0-9]*`), before releases;
+- `push` tags `v*` and bare three-part version tags (`[0-9]*.[0-9]*.[0-9]*`),
+  before releases;
 - `pull_request` to `main` when the harness, the workflow, the gateway image or
   the gateway server code changes (`e2e/gateway/**`, `gateway/**`,
   `server/services/gateway*`, `server/services/cert-store*`,
-  `common/gateway*`, `docker/**`, and the workflow file itself), so ordinary
-  PRs do not run it.
+  `common/gateway*`, `server/runtime.ts`, `server/runtime-singleton.ts`,
+  `docker/**`, and the workflow file itself), so ordinary PRs do not run it.
 
-On failure the workflow prints and uploads compose state, logs and the work
-directory as an artifact.
+The privileged Docker-in-Docker job is skipped for pull requests from forks;
+same-repository pull requests, tag pushes and manual dispatch run it. The main
+Node.js CI job also runs `scripts/startup-smoke.mjs` after the build, which
+starts the built server with a temporary data directory and waits for
+`/api/health`.
+
+On failure the workflow prints and uploads only the logs directory
+(`<E2E_TMP>/logs`) as an artifact.
 
 ## Coverage and remaining manual checks
 

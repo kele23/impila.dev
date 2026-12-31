@@ -5,8 +5,8 @@ on:
   push:
     tags:
       - "v*"
-      # The release script tags bare versions (for example 1.6.0).
-      - "[0-9]*"
+      # The release script tags bare three-part versions (for example 1.6.0).
+      - "[0-9]*.[0-9]*.[0-9]*"
   pull_request:
     branches: [main]
     paths:
@@ -15,6 +15,8 @@ on:
       - "server/services/gateway*"
       - "server/services/cert-store*"
       - "common/gateway*"
+      - "server/runtime.ts"
+      - "server/runtime-singleton.ts"
       - "docker/**"
       - ".github/workflows/gateway-e2e.yml"
 
@@ -27,6 +29,8 @@ concurrency:
 
 jobs:
   e2e:
+    # Fork pull requests do not run the privileged Docker-in-Docker harness.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
@@ -87,5 +91,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gateway-e2e-logs
-          path: ${{ runner.temp }}/impila-gateway-e2e
+          path: ${{ runner.temp }}/impila-gateway-e2e/logs
           if-no-files-found: ignore

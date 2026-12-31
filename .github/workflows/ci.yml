@@ -55,6 +55,9 @@ jobs:
       - name: Build
         run: pnpm run build
 
+      - name: Startup smoke
+        run: node scripts/startup-smoke.mjs
+
   gateway:
     runs-on: ubuntu-latest
     steps:

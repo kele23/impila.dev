@@ -1164,7 +1164,9 @@ work directory.
 
 `.github/workflows/gateway-e2e.yml` runs the harness on `workflow_dispatch`,
 release tag pushes (`v*` and bare semver) and pull requests touching the harness,
-gateway image, gateway server code or Dockerfile. Remaining manual checks:
+gateway image, gateway server code, runtime startup files or Dockerfile; fork
+pull requests skip the privileged job. The main Node.js CI job also runs a
+startup smoke test against the built server after the build. Remaining manual checks:
 rootless Docker, real DNS and a public ACME CA, symmetric shared local routes
 and port routes, certificate lock/partition/failover tests, and drain/move and
 placement flows on live nodes.
