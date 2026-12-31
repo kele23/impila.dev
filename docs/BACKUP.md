@@ -597,8 +597,10 @@ Implemented on `feat/backup-ops`. Details and scope decisions:
   terminals, cooldowns and invalid settings; plans are recomputed and re-checked under
   the placement lock right before the existing gateway-aware move. Per-stack cooldowns
   reset on Impila restart, on disable and on placement config changes. Outcomes use the
-  existing `placement` runs and alerts with `trigger: "automatic"` in the bounded
-  detail/payload; passes with nothing to do record/alert nothing. It is exposed in
+  existing `placement` runs with `trigger: "automatic"` in the bounded detail, and
+  refusals/failures also raise the existing placement alerts with the trigger in
+  the payload (successful moves record the run only); passes with nothing to do
+  record/alert nothing. It is exposed in
   `runOpsTask` task `placement-auto`, `ops_run_task`, and the Ops Placement tab
   (settings, run-now, last automatic run). Node bootstrap remains the existing
   documented setup path.

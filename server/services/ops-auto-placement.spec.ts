@@ -619,6 +619,78 @@ describe("ops automatic placement", () => {
         );
     });
 
+    it("fails closed when automatic placement is disabled or reconfigured during the pass", async () => {
+        for (const mutate of [
+            () => ({
+                ...BASE_SETTINGS,
+                auto: { ...BASE_SETTINGS.auto, enabled: false },
+            }),
+            () => ({
+                ...BASE_SETTINGS,
+                auto: { ...BASE_SETTINGS.auto, cooldownMinutes: 120 },
+            }),
+            () => ({
+                ...BASE_SETTINGS,
+                auto: { ...BASE_SETTINGS.auto, intervalMinutes: 30 },
+            }),
+            () => ({
+                ...BASE_SETTINGS,
+                auto: { ...BASE_SETTINGS.auto, maxMovesPerRun: 2 },
+            }),
+        ]) {
+            const harness = makeHarness();
+            let healthCalls = 0;
+            harness.gateway.collectMovePlacementFacts.mockImplementation(async (_stackName: string, services: string[]) => {
+                healthCalls += 1;
+                if (healthCalls === 1) {
+                    harness.setStoredPlacement(mutate());
+                }
+                return Object.fromEntries(services.map((service) => [service, { replicas: 2, alternativeHealthyTargets: 1 }]));
+            });
+            const result = await runOpsAutoPlacement(harness.runtime, T0);
+            expect(result.moved).toBe(0);
+            expect(result.skipped).toBe(1);
+            expect(moveMocks.moveStack).not.toHaveBeenCalled();
+            expect(runMocks.recordOpsRun).not.toHaveBeenCalled();
+            expect(alertMocks.notifyPlacementIssue).not.toHaveBeenCalled();
+        }
+    });
+
+    it("does not let non-executable stacks consume the evaluation budget and starve later candidates", async () => {
+        const statefulCompose = [
+            "x-impila:",
+            "  movable: true",
+            "services:",
+            "  web:",
+            "    image: nginx",
+            "    volumes:",
+            "      - /data:/data",
+        ].join("\n");
+        const stacks = [
+            ...Array.from({ length: OPS_AUTO_PLACEMENT_MAX_EVALUATIONS }, (_, index) =>
+                makeStack("a" + String(index).padStart(2, "0"), { composeYAML: statefulCompose }),
+            ),
+            makeStack("z"),
+        ];
+        const harness = makeHarness({ stacks });
+        const result = await runOpsAutoPlacement(harness.runtime, T0);
+        expect(result.evaluated).toBe(OPS_AUTO_PLACEMENT_MAX_EVALUATIONS + 1);
+        expect(result.moved).toBe(1);
+        expect(moveMocks.moveStack).toHaveBeenCalledTimes(1);
+        expect(moveMocks.moveStack.mock.calls[0]?.[3]).toMatchObject({ stackName: "z", target: "node-a" });
+        expect(autoPlacementStateFor(harness.runtime).cursor).toBe("z");
+    });
+
+    it("fails closed when the terminal service cannot verify active terminals", async () => {
+        const harness = makeHarness();
+        (harness.raw as { terminalService?: unknown }).terminalService = undefined;
+        const result = await runOpsAutoPlacement(harness.runtime, T0);
+        expect(result.moved).toBe(0);
+        expect(result.skipped).toBe(1);
+        expect(moveMocks.moveStack).not.toHaveBeenCalled();
+        expect(runMocks.recordOpsRun).not.toHaveBeenCalled();
+    });
+
     it("resets cooldowns when placement or automatic placement is disabled between passes", async () => {
         const harness = makeHarness();
         const first = await runOpsAutoPlacement(harness.runtime, T0);

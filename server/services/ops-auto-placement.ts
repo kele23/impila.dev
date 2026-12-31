@@ -112,6 +112,28 @@ export function autoPlacementDestinationImproves(facts: GatewayPlacementPlanning
     return projected < source.pressure;
 }
 
+/**
+ * Under-lock automatic safety check: the recomputed plan carries fresh Ops
+ * settings, so re-check that automatic placement is still enabled with the
+ * same auto policy (interval/cooldown/max moves) and valid bounds that this
+ * pass started with. Disabling or reconfiguring automatic placement mid-pass
+ * therefore fails closed before any move.
+ */
+function autoPlacementApproval(facts: GatewayPlacementPlanningFacts, expectedAuto: OpsPlacementConfig["auto"]): boolean {
+    const fresh = facts.plan.settings.auto;
+    if (!fresh || fresh.enabled !== true || validateOpsPlacementAutoSettings(fresh).length > 0) {
+        return false;
+    }
+    if (
+        fresh.intervalMinutes !== expectedAuto.intervalMinutes ||
+        fresh.cooldownMinutes !== expectedAuto.cooldownMinutes ||
+        fresh.maxMovesPerRun !== expectedAuto.maxMovesPerRun
+    ) {
+        return false;
+    }
+    return autoPlacementDestinationImproves(facts);
+}
+
 function cooldownRemainingMs(
     state: { lastMoves: Map<string, number> },
     stackName: string,
@@ -134,7 +156,11 @@ function stackBusy(runtime: Runtime, stack: AutoPlacementStack, stackName: strin
     }
     const path = typeof stack.path === "string" ? stack.path : "";
     const terminals = runtime.terminalService as { hasActiveTerminalForPath?: (stackPath: string) => boolean } | undefined;
-    if (path && terminals && typeof terminals.hasActiveTerminalForPath === "function" && terminals.hasActiveTerminalForPath(path)) {
+    if (!terminals || typeof terminals.hasActiveTerminalForPath !== "function") {
+        // Missing terminal service facts fail closed instead of treating the stack as idle.
+        return true;
+    }
+    if (path && terminals.hasActiveTerminalForPath(path)) {
         return true;
     }
     return false;
@@ -169,12 +195,25 @@ async function runAutomaticPass(runtime: Runtime, config: OpsConfig, now: Date, 
     const nowMs = now.getTime();
     const startedAt = Date.now();
     const stackNames = Array.from(stackList.keys()).sort();
-    for (const stackName of stackNames) {
+    // Rotate the starting point after the stack planned last pass so later or
+    // previously rejected stacks get their turn instead of the same prefix.
+    let startIndex = 0;
+    if (state.cursor) {
+        const previous = stackNames.indexOf(state.cursor);
+        startIndex = previous >= 0 ? (previous + 1) % stackNames.length : 0;
+    }
+    const orderedStackNames = startIndex > 0 ? [...stackNames.slice(startIndex), ...stackNames.slice(0, startIndex)] : stackNames;
+    let executableEvaluations = 0;
+    let lastPlannedStack: string | null = null;
+    for (const stackName of orderedStackNames) {
         if (result.attempts >= auto.maxMovesPerRun) {
             break;
         }
-        if (result.evaluated >= OPS_AUTO_PLACEMENT_MAX_EVALUATIONS) {
-            log.warn("ops", "Automatic placement stopped after evaluating " + OPS_AUTO_PLACEMENT_MAX_EVALUATIONS + " stacks");
+        if (executableEvaluations >= OPS_AUTO_PLACEMENT_MAX_EVALUATIONS) {
+            log.warn(
+                "ops",
+                "Automatic placement stopped after evaluating " + OPS_AUTO_PLACEMENT_MAX_EVALUATIONS + " executable placement plans",
+            );
             break;
         }
         if (Date.now() - startedAt >= OPS_AUTO_PLACEMENT_MAX_RUN_MS) {
@@ -202,6 +241,7 @@ async function runAutomaticPass(runtime: Runtime, config: OpsConfig, now: Date, 
             continue;
         }
         result.evaluated += 1;
+        lastPlannedStack = stackName;
         let planned: GatewayPlacementPlanningFacts;
         try {
             planned = await planGatewayPlacementForSystem(runtime, stackName);
@@ -212,7 +252,10 @@ async function runAutomaticPass(runtime: Runtime, config: OpsConfig, now: Date, 
         if (!planned.plan.executable || !planned.plan.selected) {
             continue;
         }
-        if (!autoPlacementDestinationImproves(planned)) {
+        // Only executable plans consume the per-pass evaluation budget, so
+        // guard-ineligible/unmarked stacks cannot starve later candidates.
+        executableEvaluations += 1;
+        if (!autoPlacementApproval(planned, auto)) {
             result.skipped += 1;
             continue;
         }
@@ -224,7 +267,7 @@ async function runAutomaticPass(runtime: Runtime, config: OpsConfig, now: Date, 
         }
         try {
             const execution = await executeGatewayPlacementForSystem(runtime, OPS_SINK, stackName, {
-                approve: autoPlacementDestinationImproves,
+                approve: (facts) => autoPlacementApproval(facts, auto),
             });
             if (!execution) {
                 result.skipped += 1;
@@ -253,6 +296,9 @@ async function runAutomaticPass(runtime: Runtime, config: OpsConfig, now: Date, 
             result.attempts += 1;
             result.failed += 1;
         }
+    }
+    if (lastPlannedStack) {
+        state.cursor = lastPlannedStack;
     }
 }
 

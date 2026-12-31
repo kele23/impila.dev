@@ -3,6 +3,8 @@ import type { Runtime } from "../runtime";
 export interface AutoPlacementState {
     /** Last automatic placement attempt time per stack (ms). */
     lastMoves: Map<string, number>;
+    /** Last stack planned in the previous pass; the next pass rotates after it. */
+    cursor: string | null;
 }
 
 /** In-memory per-runtime cooldown state; a restart clears every cooldown. */
@@ -16,7 +18,7 @@ export function resetAutoPlacementState(runtime: Runtime): void {
 export function autoPlacementStateFor(runtime: Runtime): AutoPlacementState {
     let state = stateByRuntime.get(runtime);
     if (!state) {
-        state = { lastMoves: new Map() };
+        state = { lastMoves: new Map(), cursor: null };
         stateByRuntime.set(runtime, state);
     }
     return state;

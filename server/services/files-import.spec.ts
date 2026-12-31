@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { promises as fsAsync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { log } from "../log";
 import { FileApiError, FileService, MAX_IMPORT_FILES } from "./files";
 import type { StackService } from "./stacks";
 
@@ -22,6 +23,17 @@ afterEach(async () => {
 });
 
 describe("FileService.importStack", () => {
+    it("attributes imports without a user to the system actor", async () => {
+        const { service } = await makeService();
+        const info = vi.spyOn(log, "info").mockImplementation(() => {});
+        try {
+            await service.importStack("web", { "compose.yaml": "services: {}\n" }, { userId: null });
+            expect(info).toHaveBeenCalledWith("file", "Stack imported by system: web");
+        } finally {
+            info.mockRestore();
+        }
+    });
+
     it("imports a stack directory atomically with nested files", async () => {
         const { dir, service, stackService } = await makeService();
         await service.importStack("web", { "compose.yaml": "services: {}\n", ".env": "A=1\n", "conf/app.conf": "x=1\n" }, { userId: 7 });

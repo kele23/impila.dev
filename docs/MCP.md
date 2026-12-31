@@ -328,8 +328,8 @@ relayed over the peer tunnel.
   `placement` run without secrets. Automatic placement is opt-in under `placement.auto`
   (disabled by default), runs on each node's scheduler for its own local stacks/settings
   with per-stack cooldowns, per-pass move/evaluation/time bounds, fail-closed guards/locks
-  and a destination-pressure improvement check; its runs/alerts carry
-  `trigger: "automatic"`. Run one pass on demand with `ops_run_task` task
+  and a destination-pressure improvement check; its runs (and refusal/failure
+  alerts) carry `trigger: "automatic"`. Run one pass on demand with `ops_run_task` task
   `placement-auto`.
 - Self-update tools are admin-only as well. `ops_self_update_run` with `apply` snapshots
   local managed stacks into the local backup store when `selfUpdate.preBackup` is on (skipped

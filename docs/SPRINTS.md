@@ -912,15 +912,19 @@ Branch `feat/auto-placement`.
       candidate, invalid settings.
 - [x] Only marked managed local stacks; guard/thresholds/capabilities/scopes/conflicts from
       the existing engine; skip held stack or placement locks, compose operations, terminals
-      and cooldown; recompute plan under the placement lock and re-check trigger plus
+      and cooldown; recompute plan under the placement lock and re-check trigger, fresh
+      `placement.auto` (enabled and unchanged interval/cooldown/max moves) plus
       destination improvement before the existing gateway-aware execute internals
       (rollback/audit/alerts preserved).
 - [x] Destination improvement check compares source pressure with destination pressure
       before and after adding the incoming stack (prevents ping-pong); at most
-      `maxMovesPerRun` executions, 10 evaluated stacks and 60 s per pass.
-- [x] Ops `placement` runs and `placement-failed`/`placement-refused` alerts mark
-      `trigger: "automatic"` (bounded, no secrets, existing dedupe); nothing recorded or
-      alerted when nothing is over threshold or no safe move exists.
+      `maxMovesPerRun` executions, 10 executable plans (non-executable stacks do not
+      consume the budget; the pass rotates its starting stack) and a 60 s budget checked
+      between stack evaluations.
+- [x] Ops `placement` runs mark `trigger: "automatic"`; `placement-failed`/
+      `placement-refused` alerts (bounded, no secrets, existing dedupe) also carry the
+      trigger; successful moves record the run only, and nothing is recorded or alerted
+      when nothing is over threshold or no safe move exists.
 - [x] Ops Placement tab Automatic rebalancing controls (enable, interval, cooldown, max
       moves), run-now with confirmation, last automatic run status, automatic history badge,
       en.json keys; manual preview/execute unchanged.

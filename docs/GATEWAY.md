@@ -942,13 +942,19 @@ capabilities, and stacks with an active operation: a held stack lock (update/hea
 snapshot, move, drain, log-rotation apply or auto-sleep), the per-stack placement
 lock, an active compose operation or an active terminal on the stack directory.
 Stacks are checked before planning and again right before execution. Each move
-recomputes the plan under the placement lock and re-runs the threshold trigger and
-destination-improvement check immediately before calling the gateway-aware move.
+recomputes the plan under the placement lock and re-runs the threshold trigger,
+the fresh `placement.auto` check (enabled and unchanged interval/cooldown/
+`maxMovesPerRun`; disabling or reconfiguring automatic placement mid-pass fails
+closed) and the destination-improvement check immediately before calling the
+gateway-aware move.
 
 Per-stack cooldowns (`cooldownMinutes`, default 60) suppress repeated automatic
 moves of the same stack, and each pass performs at most `maxMovesPerRun` placement
-executions (default 1, max 10), evaluates at most 10 stacks and stops after a
-60-second wall-clock budget. Cooldown state is in memory and is cleared on Impila
+executions (default 1, max 10), evaluates at most 10 executable placement plans
+(non-executable stacks do not consume the budget; the next pass rotates its
+starting stack after the last stack planned so later candidates are not starved)
+and stops after a 60-second wall-clock budget checked between stack evaluations
+(a single plan waiting on peers can exceed the budget). Cooldown state is in memory and is cleared on Impila
 restart, whenever placement or automatic placement is disabled, and whenever the
 stored placement config changes. Manual placement/execute stays available and
 shares the same per-stack placement lock, audit, rollback and alert paths, so a
@@ -959,13 +965,15 @@ manual move cannot race an automatic one.
 Automatic execution delegates to the same phase 3c/3b internals as manual execute:
 the plan is recomputed, the per-stack placement lock is held, the gateway-aware
 move handles route retraction/drain, destination health gate, announcements and
-rollback, and every outcome is recorded as an Ops `placement` run and alert. The
-bounded JSON audit detail marks `trigger: "automatic"` (manual runs use
-`trigger: "manual"`); failure/refusal alerts use the existing
+rollback, and every outcome is recorded as an Ops `placement` run. Refusals and
+failures additionally raise deduplicated alerts; a successful move records the
+run only (no alert). The bounded JSON audit detail marks `trigger: "automatic"`
+(manual runs use `trigger: "manual"`); failure/refusal alerts use the existing
 `placement-failed`/`placement-refused` kinds, per-stack dedupe keys and
 cooldown window, now carrying `trigger` in the payload. A pass that finds no
-threshold pressure, no eligible stack or no safe destination records no run and
-no alert.
+threshold pressure, no eligible stack, no safe destination or a mid-pass
+disable/reconfiguration records no move and no alert; guard-ineligible stacks are
+skipped without reporting a refusal.
 
 Admins can run one pass on demand with the existing step-up-protected
 `runOpsTask` WS event / MCP `ops_run_task` task `placement-auto`

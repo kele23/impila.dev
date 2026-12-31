@@ -261,6 +261,38 @@ describe("moveStack", () => {
         expect(harness.runtime.accessControl.clearStackTags).toHaveBeenCalledWith("node-a", "web");
     });
 
+    it("attributes a system move to the system actor consistently: null file actor, tags and snapshot", async () => {
+        const targetStack = makeStack();
+        const harness = setup(async (endpoint, event) => {
+            expect(endpoint).toBe("node-a");
+            if (event === "getStack") {
+                return { ok: true, stack: { isManagedByDockge: true, operation: null } };
+            }
+            if (event === "listStackDir") {
+                return { ok: true, entries: [{ name: "compose.yaml", isDirectory: false, size: 10, mtimeMs: 1 }], truncated: false };
+            }
+            if (event === "readStackFile") {
+                return { ok: true, content: "services: {}\n", size: 14, mtimeMs: 1 };
+            }
+            if (event === "stopStack" || event === "deleteStack") {
+                return { ok: true };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.rows.set("node-a", peerRow("node-a", "Node A"));
+        harness.statuses.set("node-a", "online");
+        harness.runtime.fileService.importStack.mockImplementation(async () => {
+            harness.localStacks.set("web", targetStack);
+        });
+
+        const result = await moveStack(harness.runtimeTyped, sink, null, { stackName: "web", source: "node-a", target: "" });
+        expect(result).toEqual({ stackName: "web", source: "node-a", target: "" });
+        expect(harness.runtime.fileService.importStack).toHaveBeenCalledWith("web", { "compose.yaml": "services: {}\n" }, { userId: null });
+        expect(harness.runtime.accessControl.setStackTagsInternal).toHaveBeenCalledWith(null, "", "web", ["media"]);
+        expect(harness.runtime.authz.requireStackAccess).not.toHaveBeenCalled();
+        expect(harness.runtime.authz.requireStackCreate).not.toHaveBeenCalled();
+    });
+
     it("restarts the source when starting on the target fails", async () => {
         const localStack = makeStack();
         const harness = setup(async (_endpoint, event) => {
@@ -659,6 +691,36 @@ describe("moveStack", () => {
             "done",
         ]);
         expect(harness.runtime.authz.canViewStack).toHaveBeenCalledWith({ id: 7, role: "admin" }, "", "web");
+    });
+
+    it("attributes a system v2 move to the system actor consistently: null snapshot actor and tags", async () => {
+        const localStack = makeStack();
+        const harness = setup(async (_endpoint, event) => {
+            if (event === "getStack") {
+                return { ok: false, msg: "Stack not found" };
+            }
+            if (event === MIGRATION_RESTORE_EVENT) {
+                return { ok: true, stackName: "web" };
+            }
+            return { ok: false, msg: "unexpected event" };
+        });
+        harness.localStacks.set("web", localStack);
+        harness.rows.set("node-b", peerRow("node-b", "Node B", ["read", "write", "admin"], ["snapshot-store", "move-v2"]));
+        harness.statuses.set("node-b", "online");
+        createStackSnapshotMock.mockResolvedValue(snapshotSummary());
+
+        const result = await moveStack(harness.runtimeTyped, sink, null, INPUT);
+        expect(result).toEqual({ stackName: "web", source: "", target: "node-b", mode: "v2" });
+        expect(createStackSnapshotMock).toHaveBeenCalledWith(
+            harness.runtimeTyped,
+            sink,
+            { userId: null, endpoint: "" },
+            expect.objectContaining({ stackName: "web", target: "node-b", lock: false }),
+        );
+        expect(harness.runtime.accessControl.setStackTagsInternal).toHaveBeenCalledWith(null, "node-b", "web", ["media"]);
+        expect(localStack.delete).toHaveBeenCalledTimes(1);
+        expect(harness.runtime.authz.requireStackAccess).not.toHaveBeenCalled();
+        expect(harness.runtime.authz.requireStackCreate).not.toHaveBeenCalled();
     });
 
     it("clones locally with keepSource: keeps the source and its tags but still migrates target tags and cleans up", async () => {

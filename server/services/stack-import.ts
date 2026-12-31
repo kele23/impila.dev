@@ -68,7 +68,7 @@ export async function importStackFiles(
     stackName: string,
     files: unknown,
     dirs: unknown,
-    actor: { userId?: number },
+    actor: { userId?: number | null },
     remap?: unknown,
 ): Promise<void> {
     const targetFiles = applyImportRemap(stackName, files, remap);
@@ -150,7 +150,7 @@ export async function importAndStartStack(
     sink: TerminalSink,
     stackName: string,
     files: unknown,
-    actor: { userId?: number },
+    actor: { userId?: number | null },
     remap?: unknown,
 ): Promise<void> {
     await importStackFiles(runtime, stackName, files, undefined, actor, remap);

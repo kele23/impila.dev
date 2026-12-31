@@ -92,7 +92,8 @@ export async function resolveSafe(root: string, rel: string): Promise<string> {
 }
 
 export interface FileActor {
-    userId?: number;
+    /** Null (or omitted) identifies a system actor (for example automatic placement). */
+    userId?: number | null;
 }
 
 export class FileService {
@@ -538,7 +539,8 @@ export class FileService {
                 await fsAsync.mkdir(path.dirname(file), { recursive: true });
                 await fsAsync.writeFile(file, content, "utf-8");
             }
-            log.info("file", `Stack imported by user ${actor.userId}: ${stackName}`);
+            const importedBy = actor.userId == null ? "system" : "user " + actor.userId;
+            log.info("file", `Stack imported by ${importedBy}: ${stackName}`);
         } catch (error) {
             await fsAsync.rm(root, { recursive: true, force: true }).catch(() => undefined);
             throw error;

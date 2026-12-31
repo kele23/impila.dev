@@ -761,7 +761,7 @@ async function startTargetStack(
     remapTransfer?: PortRemapTransfer,
 ): Promise<void> {
     if (!ctx.target) {
-        await importAndStartStack(runtime, sink, ctx.stackName, files, { userId: ctx.userId ?? undefined }, remapTransfer);
+        await importAndStartStack(runtime, sink, ctx.stackName, files, { userId: ctx.userId }, remapTransfer);
         return;
     }
     const args: unknown[] = [ctx.stackName, files];
@@ -799,7 +799,7 @@ async function prepareTargetImport(
     remapTransfer?: PortRemapTransfer,
 ): Promise<void> {
     if (!ctx.target) {
-        await importStackFiles(runtime, ctx.stackName, files, dirs, { userId: ctx.userId ?? undefined }, remapTransfer);
+        await importStackFiles(runtime, ctx.stackName, files, dirs, { userId: ctx.userId }, remapTransfer);
         return;
     }
     const args: unknown[] = [ctx.stackName, files, dirs];
@@ -948,7 +948,7 @@ async function moveStackV2(
         const snapshot = await createStackSnapshot(
             runtime,
             sink,
-            { userId: userId ?? 0, endpoint: "" },
+            { userId, endpoint: "" },
             {
                 stackName: ctx.stackName,
                 target: ctx.target,
