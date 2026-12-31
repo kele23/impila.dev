@@ -26,7 +26,7 @@ import {
     type PortRemapEntry,
 } from "../../common/ports";
 import { RUNNING, acceptedComposeFileNames } from "../../common/util-common";
-import type { PeerRow } from "../db/repositories";
+import type { PeerRow, PortInventoryCacheRepository } from "../db/repositories";
 import { log } from "../log";
 import type { Runtime } from "../runtime";
 import { runCommand } from "./commands";
@@ -57,6 +57,12 @@ const HOST_LISTENER_DISCOVERY_FAILED_WARNING = "Host listening port discovery fa
 
 /** How long a computed local or peer port inventory stays cached for default reads. */
 export const PORT_INVENTORY_CACHE_TTL_MS = 5_000;
+/** How long a persisted last-known snapshot may be served for read-only Ops listings. */
+export const PORT_INVENTORY_PERSIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+/** Maximum number of node snapshots kept in the persistent last-known inventory cache. */
+export const PORT_INVENTORY_PERSIST_MAX_NODES = 256;
+/** Maximum serialized size of one persisted node snapshot (entries, warnings and ingress). */
+export const PORT_INVENTORY_PERSIST_MAX_CHARS = 2 * 1024 * 1024;
 
 export type NodePortInventoryStatus = "local" | "online" | "offline" | "unreachable" | "unsupported";
 
@@ -76,6 +82,12 @@ export interface OpsPortsNode {
     entries: PortInventoryEntry[];
     warnings: PortInventoryWarning[];
     ingress: PortIngressEntry[];
+    /** True when entries came from the persisted last-known cache instead of a live read. */
+    stale?: boolean;
+    /** ISO capture time of the last-known snapshot when stale is true. */
+    capturedAt?: string;
+    /** Age of the last-known snapshot in milliseconds at response time when stale is true. */
+    ageMs?: number;
 }
 
 /** Port inventory fetched from one node, with the node availability status. */
@@ -638,6 +650,7 @@ function readInventoryThroughCache<T>(
     fresh: boolean,
     cacheable: (value: T) => boolean,
     compute: () => Promise<T>,
+    onResolved?: (value: T) => void,
 ): Promise<T> {
     if (!fresh) {
         if (slot.cached !== undefined && slot.cached.expiresAt > Date.now()) {
@@ -660,6 +673,13 @@ function readInventoryThroughCache<T>(
                 slot.inflight = undefined;
                 if (cacheable(value)) {
                     slot.cached = { value, expiresAt: Date.now() + PORT_INVENTORY_CACHE_TTL_MS };
+                    if (onResolved) {
+                        try {
+                            onResolved(value);
+                        } catch (error) {
+                            log.warn("ports", "Failed to store the last-known port inventory: " + messageOf(error));
+                        }
+                    }
                 }
             }
             return value;
@@ -891,6 +911,7 @@ export async function getLocalPortInventory(runtime: Runtime, options: PortInven
         options.fresh === true,
         () => true,
         () => computeLocalPortInventory(runtime),
+        (snapshot) => persistPortInventorySnapshot(runtime, snapshot.nodeId, localNodeIdentity(runtime).name, snapshot),
     );
 }
 
@@ -1030,6 +1051,173 @@ function sanitizeIngressEntry(raw: unknown): PortIngressEntry | null {
         }
     }
     return entry;
+}
+
+function portInventoryCacheRepo(runtime: Runtime): PortInventoryCacheRepository | undefined {
+    try {
+        const repo = (runtime as { portInventoryCache?: PortInventoryCacheRepository }).portInventoryCache;
+        if (repo && typeof repo.upsert === "function" && typeof repo.get === "function" && typeof repo.prune === "function") {
+            return repo;
+        }
+    } catch {
+        // A runtime without a database (or a broken cache repository) simply has no last-known data.
+    }
+    return undefined;
+}
+
+interface SanitizedInventoryPayload {
+    entries: PortInventoryEntry[];
+    warnings: PortInventoryWarning[];
+    ingress: PortIngressEntry[];
+}
+
+function sanitizeInventoryPayload(
+    raw: { entries?: unknown; warnings?: unknown; ingress?: unknown },
+    nodeId: string,
+): SanitizedInventoryPayload {
+    const entries: PortInventoryEntry[] = [];
+    if (Array.isArray(raw.entries)) {
+        for (const item of raw.entries) {
+            if (entries.length >= MAX_BINDINGS_PER_NODE) {
+                break;
+            }
+            const entry = sanitizeInventoryEntry(item);
+            if (entry) {
+                entries.push(entry);
+            }
+        }
+    }
+    const warnings: PortInventoryWarning[] = [];
+    if (Array.isArray(raw.warnings)) {
+        for (const item of raw.warnings) {
+            if (warnings.length >= MAX_WARNINGS_PER_NODE) {
+                break;
+            }
+            const warning = sanitizeInventoryWarning(item);
+            if (warning) {
+                warnings.push(warning);
+            }
+        }
+    }
+    const ingress: PortIngressEntry[] = [];
+    if (Array.isArray(raw.ingress)) {
+        const seen = new Set<string>();
+        for (const item of raw.ingress) {
+            if (ingress.length >= MAX_INGRESS_PER_NODE) {
+                break;
+            }
+            const entry = sanitizeIngressEntry(item);
+            if (!entry) {
+                continue;
+            }
+            if (entry.nodeId === undefined && nodeId.length > 0) {
+                entry.nodeId = nodeId;
+            }
+            const key =
+                (entry.nodeId ?? "") +
+                "\u0000" +
+                entry.stackName +
+                "\u0000" +
+                entry.service +
+                "\u0000" +
+                entry.host +
+                "\u0000" +
+                entry.source;
+            if (seen.has(key)) {
+                continue;
+            }
+            seen.add(key);
+            ingress.push(entry);
+        }
+    }
+    return { entries, warnings, ingress };
+}
+
+function persistPortInventorySnapshot(
+    runtime: Runtime,
+    nodeId: string,
+    name: string,
+    snapshot: { entries?: unknown; warnings?: unknown; ingress?: unknown },
+): void {
+    const repo = portInventoryCacheRepo(runtime);
+    if (!repo || typeof nodeId !== "string" || nodeId.length === 0 || nodeId.length > 256) {
+        return;
+    }
+    try {
+        const payload = sanitizeInventoryPayload(snapshot, nodeId);
+        const entries = JSON.stringify(payload.entries);
+        const warnings = JSON.stringify(payload.warnings);
+        const ingress = JSON.stringify(payload.ingress);
+        if (entries.length + warnings.length + ingress.length > PORT_INVENTORY_PERSIST_MAX_CHARS) {
+            log.warn("ports", "Port inventory snapshot for node " + nodeId + " exceeds the persistent cache size limit and was not stored");
+            return;
+        }
+        const storedName = typeof name === "string" && name.trim().length > 0 ? name.trim().slice(0, 256) : nodeId;
+        repo.upsert({
+            nodeId,
+            name: storedName,
+            capturedAt: new Date().toISOString(),
+            entries,
+            warnings,
+            ingress,
+        });
+        repo.prune(new Date(Date.now() - PORT_INVENTORY_PERSIST_TTL_MS).toISOString(), PORT_INVENTORY_PERSIST_MAX_NODES);
+    } catch (error) {
+        log.warn("ports", "Failed to persist the last-known port inventory: " + messageOf(error));
+    }
+}
+
+interface PersistedPortInventory extends SanitizedInventoryPayload {
+    capturedAt: string;
+    ageMs: number;
+}
+
+function parseStoredInventoryArray(value: unknown): unknown[] | null {
+    if (typeof value !== "string") {
+        return null;
+    }
+    try {
+        const parsed = JSON.parse(value) as unknown;
+        return Array.isArray(parsed) ? parsed : null;
+    } catch {
+        return null;
+    }
+}
+
+/** Last-known persisted snapshot for a node, or null when absent, corrupt or past the retention TTL. */
+function readPersistedPortInventory(runtime: Runtime, nodeId: string): PersistedPortInventory | null {
+    const repo = portInventoryCacheRepo(runtime);
+    if (!repo || typeof nodeId !== "string" || nodeId.length === 0 || nodeId.length > 256) {
+        return null;
+    }
+    try {
+        const row = repo.get(nodeId);
+        if (!row) {
+            return null;
+        }
+        const capturedMs = Date.parse(row.captured_at);
+        if (!Number.isFinite(capturedMs)) {
+            repo.delete(nodeId);
+            return null;
+        }
+        const ageMs = Math.max(0, Date.now() - capturedMs);
+        if (ageMs > PORT_INVENTORY_PERSIST_TTL_MS) {
+            repo.delete(nodeId);
+            return null;
+        }
+        const entries = parseStoredInventoryArray(row.entries);
+        const warnings = parseStoredInventoryArray(row.warnings);
+        const ingress = parseStoredInventoryArray(row.ingress);
+        if (entries === null || warnings === null || ingress === null) {
+            repo.delete(nodeId);
+            return null;
+        }
+        const payload = sanitizeInventoryPayload({ entries, warnings, ingress }, nodeId);
+        return { ...payload, capturedAt: new Date(capturedMs).toISOString(), ageMs };
+    } catch (error) {
+        log.warn("ports", "Failed to read the last-known port inventory: " + messageOf(error));
+        return null;
+    }
 }
 
 function callPeerPorts(
@@ -1176,6 +1364,18 @@ export async function getNodePortInventory(
         options.fresh === true,
         (inventory) => inventory.status === "online",
         () => fetchPeerPortInventory(runtime, nodeId, options),
+        (inventory) => {
+            let name = nodeId;
+            try {
+                const row = runtime.peers.get(nodeId);
+                if (row) {
+                    name = peerDisplayName(row);
+                }
+            } catch {
+                // Keep the node id as the display name when the peer row cannot be read.
+            }
+            persistPortInventorySnapshot(runtime, nodeId, name, inventory);
+        },
     );
 }
 
@@ -1223,6 +1423,17 @@ export async function getOpsPorts(runtime: Runtime): Promise<OpsPortsNode[]> {
                 warnings: inventory.warnings,
                 ingress: inventory.ingress,
             };
+            if (inventory.status === "offline" || inventory.status === "unreachable") {
+                const cached = readPersistedPortInventory(runtime, peer.node_id);
+                if (cached) {
+                    node.entries = cached.entries;
+                    node.warnings = cached.warnings;
+                    node.ingress = cached.ingress;
+                    node.stale = true;
+                    node.capturedAt = cached.capturedAt;
+                    node.ageMs = cached.ageMs;
+                }
+            }
             return node;
         }),
     );

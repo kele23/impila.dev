@@ -11,6 +11,7 @@ import {
     PEER_CAPABILITY_GATEWAY_DATA,
     PEER_CAPABILITY_GATEWAY_DATA_WS,
     PEER_CAPABILITY_PORT_INVENTORY,
+    PEER_CAPABILITY_PORT_REMAP_TRANSFER,
     PeerService,
     normalizePeerCapabilities,
     normalizePeerScopes,
@@ -19,6 +20,7 @@ import {
     parseStoredPeerCapabilities,
     parseStoredPeerScopes,
     peerSupportsPortInventory,
+    peerSupportsPortRemapTransfer,
 } from "./peers";
 
 const tempDirs: string[] = [];
@@ -308,6 +310,7 @@ describe("peer helper functions", () => {
 
     it("advertises the port inventory capability and gates peer rows on it", () => {
         expect(PEER_CAPABILITIES).toContain(PEER_CAPABILITY_PORT_INVENTORY);
+        expect(PEER_CAPABILITIES).toContain(PEER_CAPABILITY_PORT_REMAP_TRANSFER);
         const rows = new Map<string, { capabilities: string }>();
         const runtime = { peers: { get: (nodeId: string) => rows.get(nodeId) } } as unknown as Runtime;
         rows.set("inventory", { capabilities: JSON.stringify([PEER_CAPABILITY_PORT_INVENTORY]) });
@@ -317,5 +320,10 @@ describe("peer helper functions", () => {
         expect(peerSupportsPortInventory(runtime, "legacy")).toBe(false);
         expect(peerSupportsPortInventory(runtime, "corrupt")).toBe(false);
         expect(peerSupportsPortInventory(runtime, "missing")).toBe(false);
+        rows.set("remap", { capabilities: JSON.stringify([PEER_CAPABILITY_PORT_INVENTORY, PEER_CAPABILITY_PORT_REMAP_TRANSFER]) });
+        expect(peerSupportsPortRemapTransfer(runtime, "remap")).toBe(true);
+        expect(peerSupportsPortRemapTransfer(runtime, "inventory")).toBe(false);
+        expect(peerSupportsPortRemapTransfer(runtime, "corrupt")).toBe(false);
+        expect(peerSupportsPortRemapTransfer(runtime, "missing")).toBe(false);
     });
 });

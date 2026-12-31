@@ -42,6 +42,14 @@ export interface PortRemapApplyOptions {
     environment?: Record<string, string>;
     /** Process environment checked for locked variables; defaults to processEnvironment. */
     lockEnvironment?: Record<string, string | undefined>;
+    /**
+     * Rewrite variable-driven host port bindings to the literal new host port in the
+     * compose document (the stack .env is still updated) instead of relying on a
+     * target-side .env rewrite. Used for old legacy peers that ignore the import
+     * remap argument: a literal binding cannot be overridden by the target process
+     * environment, so the remap applies without target-side validation.
+     */
+    literalHostPorts?: boolean;
 }
 
 /** Result of applying a remap to a compose document, including the updated .env text. */
@@ -380,7 +388,8 @@ function normalizeApplyOptions(input?: PortRemapApplyOptions | Record<string, st
         "globalEnvText" in record ||
         "processEnvironment" in record ||
         "environment" in record ||
-        "lockEnvironment" in record
+        "lockEnvironment" in record ||
+        "literalHostPorts" in record
     ) {
         return input as PortRemapApplyOptions;
     }
@@ -865,6 +874,9 @@ export function applyPortRemap(
         }
     }
     const inspections = inspectComposeDocument(doc, envMap);
+    // Capture document-wide variable references before any binding is rewritten so
+    // literal mode cannot hide a variable that is also referenced elsewhere.
+    const documentReferences = countDocumentVariableReferences(doc.contents);
     const targetedServices = new Set(entries.map((item) => item.entry.service));
     for (const inspection of inspections) {
         if (inspection.kind === "error" && inspection.fatal && targetedServices.has(inspection.service)) {
@@ -881,6 +893,7 @@ export function applyPortRemap(
     const envUpdates = new Map<string, string>();
     const rewrittenItems = new Set<unknown>();
     let composeChanged = false;
+    const literalHostPorts = options.literalHostPorts === true;
     for (const normalized of entries) {
         const entry = normalized.entry;
         const candidates = inspections.filter(
@@ -915,7 +928,9 @@ export function applyPortRemap(
                     );
                 }
                 envUpdates.set(usage.variableName, entry.newHostPort);
-                continue;
+                if (!literalHostPorts) {
+                    continue;
+                }
             }
             if (rewrittenItems.has(usage.item)) {
                 continue;
@@ -958,7 +973,6 @@ export function applyPortRemap(
             }
         }
     }
-    const documentReferences = countDocumentVariableReferences(doc.contents);
     for (const [variableName, newHostPort] of envUpdates) {
         for (const inspection of inspections) {
             if (inspection.kind === "usage" && inspection.variableName === variableName) {
@@ -978,7 +992,7 @@ export function applyPortRemap(
                     "' is also referenced outside the host-published port bindings being remapped; edit the compose file to change it manually",
             );
         }
-        if (hasProcessEnvVariable(lockEnvironment, variableName)) {
+        if (!literalHostPorts && hasProcessEnvVariable(lockEnvironment, variableName)) {
             throw new PortRemapError(
                 "Cannot remap the compose variable '" +
                     variableName +

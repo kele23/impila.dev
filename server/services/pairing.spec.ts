@@ -511,6 +511,8 @@ describe("PairingService.consumeInvite errors", () => {
         ).toBe("pairing_failed");
     });
 
+    // Each invalid payload builds a fresh node (SQLite migrations + fresh key generation);
+    // Windows runs the 14 encrypted round trips well over the default 5 s test timeout.
     it("rejects tampered responses and invalid response payloads", async () => {
         const tamperedData = respondingFetch({
             envelope: (valid) => ({ ...valid, data: tamperBase64Url(valid.data) }),
@@ -539,7 +541,7 @@ describe("PairingService.consumeInvite errors", () => {
         for (const payload of invalidPayloads) {
             expect(await consumeFailure(respondingFetch({ payload }), baseInput)).toBe("pairing_failed");
         }
-    });
+    }, 30_000);
 
     it("validates local input before calling fetch", async () => {
         const fetchMock = vi.fn(async () => new Response("{}", { status: 200 }));

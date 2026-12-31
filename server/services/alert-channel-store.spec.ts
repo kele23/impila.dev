@@ -176,7 +176,7 @@ describe("alert channel store", () => {
 
     it("migrates alert channel storage idempotently and adds the deliveries column", () => {
         const { db } = makeStore();
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(17);
         expect(db.all<{ name: string }>("PRAGMA table_info(ops_alert_channel)").map((row) => row.name)).toEqual([
             "channel",
             "config",
@@ -189,7 +189,7 @@ describe("alert channel store", () => {
         const reopened = new Database(db.sqlitePath.replace(/[/\\]dockge\.db$/, ""));
         reopened.open();
         openDbs.push(reopened);
-        expect(reopened.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
+        expect(reopened.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(17);
         expect(reopened.all<{ name: string }>("PRAGMA table_info(ops_alert_channel)").map((row) => row.name)).toContain("secret");
     });
 
@@ -219,6 +219,6 @@ describe("alert channel store", () => {
         openDbs.push(db);
         expect(db.all<{ name: string }>("PRAGMA table_info(alert_event)").map((row) => row.name)).toContain("deliveries");
         expect(db.all<{ name: string }>("PRAGMA table_info(ops_alert_channel)").map((row) => row.name)).toContain("channel");
-        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(16);
+        expect(db.get<{ user_version: number }>("PRAGMA user_version")?.user_version).toBe(17);
     });
 });

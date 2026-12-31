@@ -62,6 +62,7 @@
                             <Icon name="server" :size="15" class="ports-node-icon" />
                             <h3 :id="'ops-ports-node-' + nodeIndex" class="ports-node-name">{{ node.name }}</h3>
                             <BaseBadge :tone="statusTone(node.status)" dot>{{ statusLabel(node.status) }}</BaseBadge>
+                            <BaseBadge v-if="node.stale" tone="warn" :title="staleTitle(node)">{{ staleBadgeLabel(node) }}</BaseBadge>
                         </div>
                         <span class="ports-node-id mono" :title="node.nodeId">{{ node.nodeId }}</span>
                     </header>
@@ -211,14 +212,16 @@
                                                 <span>
                                                     {{
                                                         target.nodeId
-                                                            ? t("ops.ports.ingressConflictTargetNode", {
+                                                            ? t("ops.ports.ingressConflictTargetHostNode", {
                                                                   stack: target.stackName || "—",
                                                                   service: target.service,
+                                                                  host: target.host || row.entry.host,
                                                                   node: nodeLabelFor(target.nodeId),
                                                               })
-                                                            : t("ops.ports.ingressConflictTarget", {
+                                                            : t("ops.ports.ingressConflictTargetHost", {
                                                                   stack: target.stackName || "—",
                                                                   service: target.service,
+                                                                  host: target.host || row.entry.host,
                                                               })
                                                     }}
                                                 </span>
@@ -251,6 +254,7 @@ import BaseEmptyState from "../ui/BaseEmptyState.vue";
 import BaseSpinner from "../ui/BaseSpinner.vue";
 import Icon from "../ui/Icon.vue";
 import { useI18n } from "../../lib/i18n";
+import { formatDuration } from "../../lib/format";
 import {
     findConflictingEntries,
     findIngressConflictsForEntry,
@@ -261,6 +265,7 @@ import {
     groupIngressByStack,
     groupInventoryByStack,
     ingressEntriesWithNodeId,
+    portInventoryAgeMs,
     portInventoryWarningLine,
 } from "../../lib/ports";
 import type {
@@ -469,6 +474,9 @@ function statusLabel(status: OpsPortsNodeStatus): string {
 }
 
 function nodeNote(node: OpsPortsNode): string {
+    if (node.stale) {
+        return t("ops.ports.staleNote", { age: staleAgeLabel(node) });
+    }
     if (node.status === "unsupported") {
         return t("ops.ports.unsupported");
     }
@@ -476,6 +484,20 @@ function nodeNote(node: OpsPortsNode): string {
         return t("ops.ports.offline");
     }
     return t("ops.ports.noEntries");
+}
+
+function staleAgeLabel(node: OpsPortsNode): string {
+    const ageMs = portInventoryAgeMs(node);
+    return ageMs === undefined ? "" : formatDuration(ageMs);
+}
+
+function staleTitle(node: OpsPortsNode): string {
+    return node.capturedAt ? t("ops.ports.staleCapturedAt", { when: node.capturedAt }) : "";
+}
+
+function staleBadgeLabel(node: OpsPortsNode): string {
+    const age = staleAgeLabel(node);
+    return age ? t("ops.ports.staleBadgeAge", { age }) : t("ops.ports.staleBadge");
 }
 
 function warningText(warning: PortInventoryWarning): string {
@@ -491,6 +513,9 @@ function nodeLabelFor(nodeId: string | undefined): string {
 }
 
 function showNodeNote(node: OpsPortsNode): boolean {
+    if (node.stale) {
+        return true;
+    }
     if (node.status === "unsupported" || node.status === "offline" || node.status === "unreachable") {
         return true;
     }

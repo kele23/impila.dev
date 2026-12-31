@@ -300,7 +300,7 @@ exchanged. No application frame crosses before the encrypted `ready` exchange.
   the local label only while it still matches the previous remote name; `last_seen_at` is
   updated. `updateLocalNode` pushes a fresh `info` frame so renames propagate live. Protocol
  compatibility is enforced only by the hello `v: 1` check; the package version is informational.
-  The frame also carries `capabilities` (for example `snapshot-store`, `move-v2`, `port-inventory-v1`), stored per
+  The frame also carries `capabilities` (for example `snapshot-store`, `move-v2`, `port-inventory-v1`, `port-remap-transfer-v1`), stored per
   peer (migration v8) and shown in the node UI; a peer without a capability is treated as not
   supporting it (legacy move falls back to compose files only).
 - Ping: encrypted `{ "t": "ping", "id": <number> }` → `{ "t": "pong", "id": <same> }`;
@@ -357,7 +357,11 @@ and live-observed host-port bindings per stack and service, ingress hostnames fr
 Traefik/Caddy labels (tagged with the node id), the stack run state and warnings for
 bindings that could not be resolved (a node-level warning uses an empty `stackName`); it
 accepts an optional `{ fresh: true }` argument to bypass the 5 s inventory cache, and
-phase-1 peers tolerate the additive optional fields. See docs/PORTS.md. Node-local Ops events
+phase-1 peers tolerate the additive optional fields. The admin Ops listing serves a
+persisted last-known snapshot (SQLite migration v17, sanitized and bounded, 7-day TTL)
+for an offline or unreachable peer marked `stale: true` with `capturedAt`/`ageMs`;
+conflict-sensitive paths never use that cache and fail closed. See docs/PORTS.md.
+Node-local Ops events
 (`getOpsConfig`, `setOpsConfig`, `listAlertEvents`, `listOpsRuns`, `testAlertChannel`,
 `runOpsTask`, `getSelfUpdateStatus`, `runSelfUpdate`) are admin-only agent events: once a
 peer has the `admin` scope, an administrator can manage that node's alerts, update policies,
@@ -601,18 +605,22 @@ performs the whole move:
    `global.env` is rejected because confined reads cannot see them). Source-resolved values
    of touched variables are carried to the target. The remap is applied to the target copy
    only: a local target applies with the coordinator process env before the source is stopped;
-   a legacy peer target receives original files plus an optional `{ portRemap, env }` import
-   argument and applies/validates it (including target process-env locks) before
-   writing/starting (a literal-only remap is pre-rewritten on the source so old peers work; a
-   variable-driven remap to an old peer that ignores the extra argument is not applied); a
+   a legacy peer target that advertises `port-remap-transfer-v1` receives original files
+   plus an optional `{ portRemap, env }` import argument and applies/validates it (including
+   target process-env locks) before writing/starting; an old legacy peer without that
+   capability receives a source-side pre-rewritten copy (literal remap rewrites compose;
+   variable-driven remap writes the new host port literally into compose and updates the
+   `.env` copy, so it applies regardless of the target process environment, and no transfer
+   argument is sent); a
    move-v2 target receives `portRemap` as the 4th argument and the carried `{ env }` as the
    5th argument of `migrationRestore`, resolves the source binding with the carried
    environment only (not target `global.env` or process env), rewrites compose/`.env`,
    validates the config, rejects target process-env locks and re-checks its running stacks
-   before starting. Duplicate Traefik/Caddy ingress hostnames against the target are reported
-   by the preview as non-blocking warnings (exact host match after normalization; rows carry
-   node/stack identity, so same-named stacks on different nodes conflict) and are not checked
-   here. Peers without the capability keep the old behavior and no conflict check.
+   before starting. Overlapping Traefik/Caddy ingress hosts against the target (exact or
+   single-label wildcard, symmetric) are reported by the preview as non-blocking warnings
+   (rows carry node/stack identity, so same-named stacks on different nodes conflict) and are
+   not checked here. Peers without the capability keep the old behavior and no conflict
+   check.
 4. Stop the source stack.
 5. Copy the stack to the target. In the default mode the file map is sent with the internal
    `importStack` peer event (or imported locally). In `copyData` mode the canonical

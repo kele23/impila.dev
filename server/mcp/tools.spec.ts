@@ -1991,6 +1991,17 @@ describe("ops MCP tools", () => {
         const ports = [
             { nodeId: "local", name: "Local", status: "local", entries: [], warnings: [] },
             { nodeId: "peer-a", name: "Peer A", status: "unsupported", entries: [], warnings: [] },
+            {
+                nodeId: "peer-stale",
+                name: "Peer Stale",
+                status: "offline",
+                entries: [{ stackName: "web", service: "app", protocol: "tcp", hostPort: "8080" }],
+                warnings: [],
+                ingress: [],
+                stale: true,
+                capturedAt: "2026-01-01T00:00:00.000Z",
+                ageMs: 60000,
+            },
         ];
         portInventoryMocks.getOpsPorts.mockResolvedValue(ports);
         const portsResult = await withClient(runtime, principal(["admin"]), (client) =>

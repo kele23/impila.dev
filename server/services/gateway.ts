@@ -54,7 +54,7 @@ import {
     type GatewayWarning,
 } from "../../common/gateway";
 import type { GatewayPlacementHealth } from "../../common/gateway-placement";
-import { normalizeIngressHost } from "../../common/ports";
+import { ingressHostsOverlap, normalizeIngressHost } from "../../common/ports";
 import type { GatewayRouteRepository, GatewayRouteRow } from "../db/repositories";
 import { log } from "../log";
 import { localGatewayDescriptor } from "./node-identity";
@@ -1676,16 +1676,16 @@ export class GatewayService {
             if (normalized.hostnames.length > GATEWAY_MAX_HOSTNAMES) {
                 throw new ValidationError(`At most ${GATEWAY_MAX_HOSTNAMES} hostnames are allowed per route`);
             }
-            const otherHostnames = new Map<string, string>();
+            const otherHostnames: Array<{ host: string; label: string }> = [];
             for (const other of allRoutes) {
                 if (existing && other.id === existing.id) {
                     continue;
                 }
                 for (const host of other.hostnames) {
-                    otherHostnames.set(host, routeLabel(other));
+                    otherHostnames.push({ host: normalizeIngressHost(host), label: routeLabel(other) });
                 }
             }
-            const ingressOwners = new Map<string, string>();
+            const ingressOwners: Array<{ host: string; owner: string }> = [];
             for (const entry of snapshot.ingress) {
                 // Gateway route hostnames are already checked against every route above;
                 // only compose-declared proxy labels participate in this check.
@@ -1693,12 +1693,14 @@ export class GatewayService {
                     continue;
                 }
                 const host = normalizeIngressHost(entry.host);
-                if (host && !ingressOwners.has(host)) {
-                    ingressOwners.set(host, `${entry.stackName}/${entry.service} (${entry.source})`);
+                if (host) {
+                    ingressOwners.push({ host, owner: `${entry.stackName}/${entry.service} (${entry.source})` });
                 }
             }
             for (const host of normalized.hostnames) {
-                const owner = otherHostnames.get(host) ?? ingressOwners.get(host);
+                const owner =
+                    otherHostnames.find((item) => ingressHostsOverlap(host, item.host))?.label ??
+                    ingressOwners.find((item) => ingressHostsOverlap(host, item.host))?.owner;
                 if (owner) {
                     throw new ValidationError(`Hostname "${host}" is already used by ${owner}`);
                 }

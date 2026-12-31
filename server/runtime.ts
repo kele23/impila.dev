@@ -21,6 +21,7 @@ import {
     OpsRunRepository,
     PeerInviteRepository,
     PeerRepository,
+    PortInventoryCacheRepository,
     RecoveryCodeRepository,
     SettingRepository,
     SnapshotRunRepository,
@@ -144,6 +145,7 @@ export class Runtime {
     readonly gatewayRoutes: GatewayRouteRepository;
     readonly certStoreRepo: CertStoreRepository;
     readonly certLockRepo: CertLockRepository;
+    readonly portInventoryCache: PortInventoryCacheRepository;
     readonly settings: SettingsService;
     readonly auth: AuthService;
     readonly authz: AuthzService;
@@ -217,6 +219,7 @@ export class Runtime {
         this.gatewayRoutes = new GatewayRouteRepository(this.database);
         this.certStoreRepo = new CertStoreRepository(this.database);
         this.certLockRepo = new CertLockRepository(this.database);
+        this.portInventoryCache = new PortInventoryCacheRepository(this.database);
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo, this.authSessionRepo, config.sessionTtlHours * 60 * 60);

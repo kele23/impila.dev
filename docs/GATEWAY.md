@@ -270,15 +270,19 @@ the token has access to it. See `docs/MCP.md` for the argument reference.
   display only and are never joined or used as shared entry upstreams.
 - Saving a route checks hostname collisions with other gateway routes and with
   hostnames already declared through Traefik/Caddy labels, and checks port
-  collisions against the local port inventory.
+  collisions against the local port inventory. Gateway route hostnames are explicit
+  (wildcards are rejected); uniqueness uses the same single-label wildcard overlap as
+  ingress warnings, so a route `foo.example.com` collides with a compose label
+  `*.example.com` but not with `example.com` or `a.b.example.com`.
 - Public hostname routes (role `local`/`entry`, plus hostname custom upstreams)
   appear in the Ops ingress inventory with source `gateway`, route id and role/kind
   context, and participate in ingress conflict warnings and move/drain previews.
   Backend routes are internal and stay out of the public ingress inventory; disabled
   routes keep their reserved hostnames as stopped/declared entries. A hostname
   declared both by compose labels and by a gateway route of the same stack shows one
-  row per source and never conflicts with itself; duplicates across stacks or nodes
-  are reported like compose ingress.
+  row per source and never conflicts with itself; overlaps across stacks or nodes
+  (including exact subdomains against a single-label `*.example.com` label, or identical
+  wildcard labels) are reported like compose ingress.
 
 ## TLS
 

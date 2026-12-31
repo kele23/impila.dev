@@ -312,6 +312,58 @@ describe("variable-driven and mixed port remaps", () => {
         ).toThrow(/compose variable 'PORT'.*locked in the server process environment/);
     });
 
+    it("writes variable-driven host ports literally in literalHostPorts mode for old peers", () => {
+        const shortResult = applyPortRemap(composeWithShort("${PORT}:80"), remap, {
+            envText: "PORT=8080\n",
+            processEnvironment: {},
+            lockEnvironment: { PORT: "8080" },
+            literalHostPorts: true,
+        });
+        expect(shortResult.compose).toBe(composeWithShort("9090:80"));
+        expect(shortResult.env).toBe("PORT=9090\n");
+        expect(shortResult.envChanged).toBe(true);
+
+        const withBindIp = applyPortRemap(composeWithShort("127.0.0.1:${PORT}:80"), remap, {
+            envText: "PORT=8080\n",
+            processEnvironment: {},
+            literalHostPorts: true,
+        });
+        expect(withBindIp.compose).toBe(composeWithShort("127.0.0.1:9090:80"));
+
+        const longResult = applyPortRemap(composeWithLongPublished('"${PORT}"'), remap, {
+            envText: "PORT=8080\n",
+            processEnvironment: {},
+            literalHostPorts: true,
+        });
+        expect(longResult.compose).toContain("9090");
+        expect(longResult.compose).not.toContain("PORT");
+        expect(longResult.compose).not.toContain("8080");
+        expect(longResult.env).toBe("PORT=9090\n");
+
+        const mixed = ["services:", "  web:", "    ports:", '      - "8080:80"', '      - "${PORT}:81"', ""].join("\n");
+        const mixedResult = applyPortRemap(mixed, remap, {
+            envText: "PORT=8080\n",
+            processEnvironment: {},
+            literalHostPorts: true,
+        });
+        expect(mixedResult.compose.match(/9090/g)).toHaveLength(2);
+        expect(mixedResult.compose).not.toContain("PORT");
+        expect(mixedResult.compose).not.toContain("8080");
+        expect(mixedResult.env).toBe("PORT=9090\n");
+
+        // Other safety rules still apply in literal mode.
+        const shared = ["services:", "  web:", "    environment:", '      - "X=${PORT}"', "    ports:", '      - "${PORT}:80"', ""].join(
+            "\n",
+        );
+        expect(() =>
+            applyPortRemap(shared, remap, {
+                envText: "PORT=8080\n",
+                processEnvironment: {},
+                literalHostPorts: true,
+            }),
+        ).toThrow(/also referenced outside/);
+    });
+
     it("rejects compound and unsupported variable host-port expressions", () => {
         for (const mapping of ["${A}-${B}:80", "${A}0:80", "${A:+x}:80", "${A?err}:80", "${A}${B}:80"]) {
             expect(() =>

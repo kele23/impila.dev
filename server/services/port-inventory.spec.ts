@@ -4,7 +4,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { findIngressConflicts, type PortBinding, type PortInventoryEntry } from "../../common/ports";
 import { RUNNING, UNKNOWN } from "../../common/util-common";
-import type { PeerRow } from "../db/repositories";
+import { Database } from "../db/database";
+import { PortInventoryCacheRepository, type PeerRow } from "../db/repositories";
 import type { Runtime } from "../runtime";
 import { runCommand } from "./commands";
 import { collectHostListeners } from "./host-listeners";
@@ -16,6 +17,8 @@ import {
     getLocalPortInventory,
     getNodePortInventory,
     getOpsPorts,
+    PORT_INVENTORY_PERSIST_MAX_NODES,
+    PORT_INVENTORY_PERSIST_TTL_MS,
     previewMoveStackPorts,
     validatePortRemap,
 } from "./port-inventory";
@@ -104,6 +107,7 @@ function makeHarness(
         peers?: PeerRow[];
         statuses?: Record<string, string>;
         gatewayRoutes?: unknown[];
+        portInventoryCache?: PortInventoryCacheRepository;
     } = {},
 ) {
     const stacksDir = options.stacksDir ?? "/virtual/stacks";
@@ -141,6 +145,7 @@ function makeHarness(
         gatewayRoutes: {
             list: () => options.gatewayRoutes ?? [],
         },
+        portInventoryCache: options.portInventoryCache,
         authz: {
             requireStackAccess: vi.fn(),
             getStackTags: vi.fn(() => ["media"]),
@@ -1825,6 +1830,61 @@ describe("previewMoveStackPorts ingress conflicts", () => {
         ]);
     });
 
+    it("reports single-label wildcard ingress overlaps in the move preview", async () => {
+        const harness = makeHarness({
+            peers: [
+                peerRow("peer-src", "Src", undefined, ["port-inventory-v1"]),
+                peerRow("peer-dst", "Dst", undefined, ["port-inventory-v1"]),
+            ],
+            statuses: { "peer-src": "online", "peer-dst": "online" },
+        });
+        harness.setPeerHandler(async (nodeId, event) => {
+            if (event !== "nodePorts") {
+                return { ok: false, msg: "unexpected event" };
+            }
+            if (nodeId === "peer-src") {
+                return {
+                    ok: true,
+                    ports: {
+                        nodeId: "peer-src",
+                        entries: [],
+                        warnings: [],
+                        ingress: [{ stackName: "web", service: "app", host: "*.example.com", source: "traefik", running: true }],
+                    },
+                };
+            }
+            return {
+                ok: true,
+                ports: {
+                    nodeId: "peer-dst",
+                    entries: [],
+                    warnings: [],
+                    ingress: [
+                        { stackName: "other", service: "api", host: "api.example.com", source: "caddy", running: false },
+                        { stackName: "apex", service: "apex", host: "example.com", source: "traefik", running: true },
+                        { stackName: "deep", service: "deep", host: "a.b.example.com", source: "traefik", running: true },
+                    ],
+                },
+            };
+        });
+        const preview = await previewMoveStackPorts(harness.typed, 7, {
+            stackName: "web",
+            source: "peer-src",
+            target: "peer-dst",
+        });
+        expect(preview.supported).toBe(true);
+        expect(preview.ingressConflicts).toEqual([
+            {
+                stackName: "web",
+                service: "app",
+                host: "*.example.com",
+                source: "traefik",
+                conflicts: [{ stackName: "other", service: "api", host: "api.example.com", running: false, nodeId: "peer-dst" }],
+                nodeId: "peer-src",
+            },
+        ]);
+    });
+
     it("includes gateway route hostnames in ingress conflicts and ignores backend routes", async () => {
         const harness = makeHarness({
             peers: [
@@ -2171,5 +2231,247 @@ describe("previewMoveStackPorts live-only source bindings", () => {
         expect(preview.conflicts[1].conflicts).toEqual([
             { stackName: "live-target", service: "app", hostPort: "1234", hostIp: null, running: true },
         ]);
+    });
+});
+
+function openInventoryRepo(): { dir: string; db: Database; repo: PortInventoryCacheRepository } {
+    const dir = makeTempDir();
+    const db = new Database(dir);
+    db.open();
+    return { dir, db, repo: new PortInventoryCacheRepository(db) };
+}
+
+function reopenInventoryRepo(dir: string): { db: Database; repo: PortInventoryCacheRepository } {
+    const db = new Database(dir);
+    db.open();
+    return { db, repo: new PortInventoryCacheRepository(db) };
+}
+
+describe("persistent last-known port inventory cache", () => {
+    it("persists sanitized snapshots across restarts and serves stale data for an offline peer", async () => {
+        const { dir, db, repo } = openInventoryRepo();
+        const web = makeStack("web", "/virtual/stacks/web", RUNNING);
+        runCommandMock.mockImplementation(async (_file, args, options) => {
+            if (args[0] === "ps") {
+                return psResult([]);
+            }
+            if (options?.cwd === web.path) {
+                return composeResult({ services: { app: { ports: ["8080:80"] } } });
+            }
+            return failedResult();
+        });
+        const first = makeHarness({
+            stacks: [web],
+            peers: [peerRow("peer-a", "Peer A", undefined, ["port-inventory-v1"])],
+            statuses: { "peer-a": "online" },
+            portInventoryCache: repo,
+        });
+        first.setPeerHandler(async () => ({
+            ok: true,
+            ports: {
+                nodeId: "peer-a",
+                entries: [
+                    {
+                        ...inventoryEntry("busy", "8080", true),
+                        secret: "top-secret",
+                        hostPath: "/srv/private/stack/compose.yaml",
+                    },
+                ],
+                warnings: [{ stackName: "busy", message: "Could not read /srv/private/stack/compose.yaml" }],
+                ingress: [{ stackName: "busy", service: "web", host: "App.Example.com.", source: "traefik", running: true }],
+            },
+        }));
+        const live = await getOpsPorts(first.typed);
+        expect(live[1]).toMatchObject({ nodeId: "peer-a", status: "online" });
+        expect(live[1].stale).toBeUndefined();
+
+        const localRow = repo.get("node-a");
+        expect(localRow?.entries).toContain("8080");
+        const stored = repo.get("peer-a");
+        expect(stored).toBeTruthy();
+        expect(stored?.name).toBe("Peer A");
+        expect(stored?.entries).not.toContain("top-secret");
+        expect(stored?.entries).not.toContain("/srv/private");
+        expect(stored?.warnings).not.toContain("/srv/private");
+        expect(stored?.warnings).toContain("[path]");
+        expect(stored?.ingress).toContain("app.example.com");
+        expect(Number.isFinite(Date.parse(stored?.captured_at ?? ""))).toBe(true);
+        db.close();
+
+        // New process (fresh Database handle and empty in-memory cache): offline peer still lists last-known data.
+        const reopened = reopenInventoryRepo(dir);
+        try {
+            const second = makeHarness({
+                peers: [peerRow("peer-a", "Peer A", undefined, ["port-inventory-v1"])],
+                statuses: {},
+                portInventoryCache: reopened.repo,
+            });
+            const nodes = await getOpsPorts(second.typed);
+            const peer = nodes.find((node) => node.nodeId === "peer-a");
+            expect(peer?.status).toBe("offline");
+            expect(peer?.stale).toBe(true);
+            expect(peer?.entries.map((entry) => entry.hostPort)).toEqual(["8080"]);
+            expect(peer?.ingress.map((entry) => entry.host)).toEqual(["app.example.com"]);
+            expect(peer?.warnings).toEqual([{ stackName: "busy", message: "Could not read [path]" }]);
+            expect(Number.isFinite(Date.parse(peer?.capturedAt ?? ""))).toBe(true);
+            expect(peer?.ageMs).toBeGreaterThanOrEqual(0);
+        } finally {
+            reopened.db.close();
+        }
+    });
+
+    it("keeps fresh reads authoritative and never uses stale data for conflict checks", async () => {
+        const { db, repo } = openInventoryRepo();
+        try {
+            const first = makeHarness({
+                peers: [peerRow("peer-a", "Peer A", undefined, ["port-inventory-v1"])],
+                statuses: { "peer-a": "online" },
+                portInventoryCache: repo,
+            });
+            let reply: Record<string, unknown> = {
+                ok: true,
+                ports: { nodeId: "peer-a", entries: [inventoryEntry("busy", "8080", true)], warnings: [], ingress: [] },
+            };
+            first.setPeerHandler(async () => reply);
+            await getOpsPorts(first.typed);
+            expect(repo.get("peer-a")?.entries).toContain("8080");
+
+            // Offline: conflict paths see an empty offline inventory, Ops read-only listing sees stale data.
+            first.statuses.set("peer-a", "offline");
+            vi.useFakeTimers();
+            try {
+                vi.setSystemTime(Date.now() + 6_000);
+                const offline = await getNodePortInventory(first.typed, "peer-a");
+                expect(offline).toEqual({ status: "offline", entries: [], warnings: [], ingress: [] });
+                const offlineFresh = await getNodePortInventory(first.typed, "peer-a", { fresh: true });
+                expect(offlineFresh.status).toBe("offline");
+                expect(offlineFresh.entries).toEqual([]);
+                const opsOffline = await getOpsPorts(first.typed);
+                const staleNode = opsOffline.find((node) => node.nodeId === "peer-a");
+                expect(staleNode?.stale).toBe(true);
+                expect(staleNode?.entries.map((entry) => entry.hostPort)).toEqual(["8080"]);
+
+                // A move preview does not authorize conflicts from the stale cache.
+                const previewOffline = await previewMoveStackPorts(first.typed, 7, {
+                    stackName: "web",
+                    source: "",
+                    target: "peer-a",
+                });
+                expect(previewOffline).toMatchObject({ supported: false, conflicts: [], ingressConflicts: [] });
+            } finally {
+                vi.useRealTimers();
+            }
+
+            // Capability advertised but inventory unreadable: fail closed for conflicts, stale for Ops only.
+            first.statuses.set("peer-a", "online");
+            reply = { ok: false, msg: "Node call timed out" };
+            await expect(previewMoveStackPorts(first.typed, 7, { stackName: "web", source: "", target: "peer-a" })).rejects.toThrow(
+                /Unable to read the port inventory of the target node/,
+            );
+            const unreachable = await getNodePortInventory(first.typed, "peer-a", { fresh: true });
+            expect(unreachable).toEqual({ status: "unreachable", entries: [], warnings: [], ingress: [] });
+            const opsUnreachable = await getOpsPorts(first.typed);
+            const staleUnreachable = opsUnreachable.find((node) => node.nodeId === "peer-a");
+            expect(staleUnreachable?.status).toBe("unreachable");
+            expect(staleUnreachable?.stale).toBe(true);
+            expect(staleUnreachable?.entries).toHaveLength(1);
+
+            // A fresh online read in a new process wins over the persisted last-known snapshot.
+            const next = makeHarness({
+                peers: [peerRow("peer-a", "Peer A", undefined, ["port-inventory-v1"])],
+                statuses: { "peer-a": "online" },
+                portInventoryCache: repo,
+            });
+            next.setPeerHandler(async () => ({
+                ok: true,
+                ports: { nodeId: "peer-a", entries: [inventoryEntry("busy", "9090", true)], warnings: [], ingress: [] },
+            }));
+            const freshNodes = await getOpsPorts(next.typed);
+            const freshPeer = freshNodes.find((node) => node.nodeId === "peer-a");
+            expect(freshPeer?.stale).toBeUndefined();
+            expect(freshPeer?.entries.map((entry) => entry.hostPort)).toEqual(["9090"]);
+            expect(repo.get("peer-a")?.entries).toContain("9090");
+        } finally {
+            db.close();
+        }
+    });
+
+    it("expires, prunes and skips corrupt persisted rows", async () => {
+        const { db, repo } = openInventoryRepo();
+        try {
+            const first = makeHarness({
+                peers: [
+                    peerRow("peer-old", "Old", undefined, ["port-inventory-v1"]),
+                    peerRow("peer-expired", "Expired", undefined, ["port-inventory-v1"]),
+                    peerRow("peer-corrupt", "Corrupt", undefined, ["port-inventory-v1"]),
+                ],
+                statuses: { "peer-old": "online", "peer-expired": "online", "peer-corrupt": "online" },
+                portInventoryCache: repo,
+            });
+            first.setPeerHandler(async (nodeId) => ({
+                ok: true,
+                ports: { nodeId, entries: [inventoryEntry("busy", "8080", true)], warnings: [], ingress: [] },
+            }));
+            await getOpsPorts(first.typed);
+
+            const expired = new Date(Date.now() - PORT_INVENTORY_PERSIST_TTL_MS - 1000).toISOString();
+            db.run("UPDATE port_inventory_cache SET captured_at = ? WHERE node_id = ?", [expired, "peer-old"]);
+            db.run("UPDATE port_inventory_cache SET entries = ? WHERE node_id = ?", ["not json", "peer-corrupt"]);
+
+            const second = makeHarness({
+                peers: [
+                    peerRow("peer-old", "Old", undefined, ["port-inventory-v1"]),
+                    peerRow("peer-expired", "Expired", undefined, ["port-inventory-v1"]),
+                    peerRow("peer-corrupt", "Corrupt", undefined, ["port-inventory-v1"]),
+                ],
+                portInventoryCache: repo,
+            });
+            const nodes = await getOpsPorts(second.typed);
+            const expiredNode = nodes.find((node) => node.nodeId === "peer-old");
+            const corruptNode = nodes.find((node) => node.nodeId === "peer-corrupt");
+            const freshNode = nodes.find((node) => node.nodeId === "peer-expired");
+            expect(expiredNode?.stale).toBeUndefined();
+            expect(expiredNode?.entries).toEqual([]);
+            expect(corruptNode?.stale).toBeUndefined();
+            expect(corruptNode?.entries).toEqual([]);
+            expect(freshNode?.stale).toBe(true);
+            expect(repo.get("peer-old")).toBeUndefined();
+            expect(repo.get("peer-corrupt")).toBeUndefined();
+            expect(repo.get("peer-expired")).toBeTruthy();
+            expect(repo.count()).toBeLessThanOrEqual(PORT_INVENTORY_PERSIST_MAX_NODES);
+        } finally {
+            db.close();
+        }
+    });
+
+    it("recomputes local inventory after a restart instead of serving the persisted copy", async () => {
+        const { dir, db, repo } = openInventoryRepo();
+        const web = makeStack("web", "/virtual/stacks/web", RUNNING);
+        let port = "8080";
+        runCommandMock.mockImplementation(async (_file, args, options) => {
+            if (args[0] === "ps") {
+                return psResult([]);
+            }
+            if (options?.cwd === web.path) {
+                return composeResult({ services: { app: { ports: [port + ":80"] } } });
+            }
+            return failedResult();
+        });
+        const first = makeHarness({ stacks: [web], portInventoryCache: repo });
+        const live = await getLocalPortInventory(first.typed);
+        expect(live.entries.map((entry) => entry.hostPort)).toEqual(["8080"]);
+        expect(repo.get("node-a")?.entries).toContain("8080");
+        db.close();
+
+        port = "9090";
+        const reopened = reopenInventoryRepo(dir);
+        try {
+            const second = makeHarness({ stacks: [web], portInventoryCache: reopened.repo });
+            const fresh = await getLocalPortInventory(second.typed);
+            expect(fresh.entries.map((entry) => entry.hostPort)).toEqual(["9090"]);
+            expect(reopened.repo.get("node-a")?.entries).toContain("9090");
+        } finally {
+            reopened.db.close();
+        }
     });
 });

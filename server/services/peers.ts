@@ -11,6 +11,8 @@ export type PeerStatus = "online" | "connecting" | "offline";
 export const PEER_CAPABILITY_MOVE_V2 = "move-v2";
 /** Capability advertised by peers that expose a host port inventory. */
 export const PEER_CAPABILITY_PORT_INVENTORY = "port-inventory-v1";
+/** Capability advertised by peers that apply the optional import port-remap transfer argument. */
+export const PEER_CAPABILITY_PORT_REMAP_TRANSFER = "port-remap-transfer-v1";
 /** Capability advertised by peers that run the managed gateway RPC surface. */
 export const PEER_CAPABILITY_GATEWAY = "gateway-v1";
 /** Capability advertised by peers that expose the gateway data plane over QUIC. */
@@ -26,6 +28,7 @@ export const PEER_CAPABILITIES: string[] = [
     "snapshot-store",
     PEER_CAPABILITY_MOVE_V2,
     PEER_CAPABILITY_PORT_INVENTORY,
+    PEER_CAPABILITY_PORT_REMAP_TRANSFER,
     PEER_CAPABILITY_GATEWAY,
     PEER_CAPABILITY_GATEWAY_DATA,
     PEER_CAPABILITY_GATEWAY_DATA_WS,
@@ -186,6 +189,19 @@ export function peerSupportsPortInventory(runtime: Runtime, nodeId: string): boo
             return false;
         }
         return parseStoredPeerCapabilities(row.capabilities).includes(PEER_CAPABILITY_PORT_INVENTORY);
+    } catch {
+        return false;
+    }
+}
+
+/** True when a paired node advertised support for the legacy import port-remap transfer. */
+export function peerSupportsPortRemapTransfer(runtime: Runtime, nodeId: string): boolean {
+    try {
+        const row = runtime.peers.get(nodeId);
+        if (!row) {
+            return false;
+        }
+        return parseStoredPeerCapabilities(row.capabilities).includes(PEER_CAPABILITY_PORT_REMAP_TRANSFER);
     } catch {
         return false;
     }
