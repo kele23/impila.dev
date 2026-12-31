@@ -285,6 +285,17 @@ export class Terminal {
         delete this.sinkList[sinkId];
     }
 
+    /** Number of connected clients currently attached to this PTY. */
+    public get connectedClientCount(): number {
+        let count = 0;
+        for (const sink of Object.values(this.sinkList ?? {})) {
+            if (sink.isConnected()) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
     public get ptyProcess() {
         return this._ptyProcess;
     }

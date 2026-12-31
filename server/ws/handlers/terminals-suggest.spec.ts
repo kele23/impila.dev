@@ -223,16 +223,23 @@ describe("terminalSuggest access control and console", () => {
         expect(allowed.suggest.mock.calls[0][0]).toMatchObject({ user: undefined, endpoint: "node-a" });
     });
 
-    it("requires matching terminal context and stack Manage for non-admin users", async () => {
+    it("requires matching terminal context and stack Manage for non-admin container users, then falls back", async () => {
         const allowed = makeContext({
             userID: 2,
             role: "user",
             terminal: makeInteractive(),
             allowedStack: true,
         });
-        await call(allowed.ctx, ["exec-1", "dc ps ", 6]);
+        expect(await call(allowed.ctx, ["exec-1", "dc ps ", 6])).toMatchObject({
+            ok: true,
+            suggestions: [],
+            start: 6,
+            end: 6,
+            fallback: true,
+            source: "none",
+        });
         expect(allowed.requireStackAccess).toHaveBeenCalledWith(2, "", "demo", "manage");
-        expect(allowed.suggest).toHaveBeenCalledOnce();
+        expect(allowed.suggest).not.toHaveBeenCalled();
 
         const mismatch = makeContext({
             userID: 2,
@@ -301,26 +308,74 @@ describe("terminalSuggest access control and console", () => {
         expect(denied.suggest).not.toHaveBeenCalled();
     });
 
-    it("lets admins and peer sessions query stack terminals without a registered context", async () => {
+    it("lets admins and peer sessions query the host console without a registered context", async () => {
         const admin = makeContext({
             userID: 1,
             role: "admin",
-            terminal: makeInteractive(),
+            terminal: makeMain(),
             terminalContext: null,
         });
-        await call(admin.ctx, ["exec-1", "dc ps ", 6]);
+        await call(admin.ctx, ["console", "dc ps ", 6]);
         expect(admin.suggest).toHaveBeenCalledOnce();
 
-        const peer = makeContext({ peerAuthorized: true, terminal: makeInteractive(), terminalContext: null });
-        await call(peer.ctx, ["exec-1", "dc ps ", 6]);
+        const peer = makeContext({ peerAuthorized: true, terminal: makeMain(), terminalContext: null });
+        await call(peer.ctx, ["console", "dc ps ", 6]);
         expect(peer.suggest).toHaveBeenCalledOnce();
         expect(peer.suggest.mock.calls[0][0]).toMatchObject({ user: undefined });
     });
 
-    it("treats interactive terminals as input-capable regardless of acceptsInput", async () => {
-        const { ctx, suggest } = makeContext({ userID: 1, role: "admin", terminal: makeInteractive(false), terminalContext: null });
-        expect(await call(ctx, ["exec-1", "dc ps ", 6])).toMatchObject({ ok: true, fallback: false });
-        expect(suggest).toHaveBeenCalledOnce();
+    it("treats the MainTerminal as input-capable and falls back for container interactive terminals", async () => {
+        const main = makeContext({ userID: 1, role: "admin", terminal: makeMain(), terminalContext: null });
+        expect(await call(main.ctx, ["console", "dc ps ", 6])).toMatchObject({ ok: true, fallback: false });
+        expect(main.suggest).toHaveBeenCalledOnce();
+
+        const container = makeContext({
+            userID: 1,
+            role: "admin",
+            terminal: makeInteractive(false),
+            terminalContext: null,
+        });
+        expect(await call(container.ctx, ["exec-1", "dc ps ", 6])).toEqual({
+            ok: true,
+            suggestions: [],
+            start: 6,
+            end: 6,
+            fallback: true,
+            source: "none",
+        });
+        expect(container.suggest).not.toHaveBeenCalled();
+    });
+
+    it("falls back when more than one client is connected to the terminal", async () => {
+        const terminal = makeMain();
+        Object.defineProperty(terminal, "sinkList", {
+            value: {
+                a: { isConnected: () => true },
+                b: { isConnected: () => true },
+            },
+            configurable: true,
+        });
+        const shared = makeContext({ userID: 1, role: "admin", terminal, terminalContext: null });
+        expect(await call(shared.ctx, ["console", "dc ps ", 6])).toEqual({
+            ok: true,
+            suggestions: [],
+            start: 6,
+            end: 6,
+            fallback: true,
+            source: "none",
+        });
+        expect(shared.suggest).not.toHaveBeenCalled();
+
+        Object.defineProperty(terminal, "sinkList", {
+            value: {
+                a: { isConnected: () => true },
+                b: { isConnected: () => false },
+            },
+            configurable: true,
+        });
+        const solo = makeContext({ userID: 1, role: "admin", terminal, terminalContext: null });
+        expect(await call(solo.ctx, ["console", "dc ps ", 6])).toMatchObject({ ok: true, fallback: false });
+        expect(solo.suggest).toHaveBeenCalledOnce();
     });
 });
 
@@ -339,39 +394,39 @@ describe("terminalSuggest bounds, rate limiting and privacy", () => {
     it("rate-limits bursts per session without breaking the next window", async () => {
         vi.useFakeTimers();
         vi.setSystemTime(new Date("2026-01-01T00:00:00Z"));
-        const { ctx, suggest } = makeContext({ userID: 1, role: "admin", terminal: makeInteractive(), terminalContext: null });
+        const { ctx, suggest } = makeContext({ userID: 1, role: "admin", terminal: makeMain(), terminalContext: null });
         for (let index = 0; index < 40; index += 1) {
-            await call(ctx, ["exec-1", "dc ps ", 6]);
+            await call(ctx, ["console", "dc ps ", 6]);
         }
         expect(suggest).toHaveBeenCalledTimes(40);
-        expect(await call(ctx, ["exec-1", "dc ps ", 6])).toMatchObject({ ok: true, fallback: true, suggestions: [] });
+        expect(await call(ctx, ["console", "dc ps ", 6])).toMatchObject({ ok: true, fallback: true, suggestions: [] });
         expect(suggest).toHaveBeenCalledTimes(40);
         vi.advanceTimersByTime(1001);
-        expect(await call(ctx, ["exec-1", "dc ps ", 6])).toMatchObject({ ok: true, fallback: false });
+        expect(await call(ctx, ["console", "dc ps ", 6])).toMatchObject({ ok: true, fallback: false });
         expect(suggest).toHaveBeenCalledTimes(41);
     });
 
     it("returns a fallback when the suggestion service is unavailable or throws", async () => {
-        const missing = makeContext({ userID: 1, role: "admin", terminal: makeInteractive(), terminalContext: null });
+        const missing = makeContext({ userID: 1, role: "admin", terminal: makeMain(), terminalContext: null });
         (missing.runtime as { terminalSuggest?: unknown }).terminalSuggest = undefined;
-        expect(await call(missing.ctx, ["exec-1", "dc ps ", 6])).toMatchObject({ ok: true, fallback: true, suggestions: [] });
+        expect(await call(missing.ctx, ["console", "dc ps ", 6])).toMatchObject({ ok: true, fallback: true, suggestions: [] });
 
         const failing = makeContext({
             userID: 1,
             role: "admin",
-            terminal: makeInteractive(),
+            terminal: makeMain(),
             terminalContext: null,
             suggest: async () => {
                 throw new Error("suggest failed");
             },
         });
-        expect(await call(failing.ctx, ["exec-1", "dc ps ", 6])).toMatchObject({ ok: false, msg: "suggest failed" });
+        expect(await call(failing.ctx, ["console", "dc ps ", 6])).toMatchObject({ ok: false, msg: "suggest failed" });
     });
 
     it("does not log the submitted command line", async () => {
         const spies = [vi.spyOn(log, "debug"), vi.spyOn(log, "info"), vi.spyOn(log, "warn"), vi.spyOn(log, "error")];
-        const { ctx } = makeContext({ userID: 1, role: "admin", terminal: makeInteractive(), terminalContext: null });
-        await call(ctx, ["exec-1", "dc up PASSWORD=super-secret", 26]);
+        const { ctx } = makeContext({ userID: 1, role: "admin", terminal: makeMain(), terminalContext: null });
+        await call(ctx, ["console", "dc up PASSWORD=super-secret", 26]);
         for (const spy of spies) {
             for (const callArgs of spy.mock.calls) {
                 expect(callArgs.join(" ")).not.toContain("super-secret");

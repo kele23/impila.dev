@@ -1,10 +1,14 @@
 import type { BaseRes } from "../../lib/types";
 
-export type TerminalMode = "logs" | "interactive";
-export type TerminalState = "idle" | "joining" | "ready" | "ended" | "error";
+export type TerminalMode = "logs" | "interactive" | "console";
+export type TerminalState = "idle" | "joining" | "ready" | "ended" | "error" | "disabled";
 
 export interface TerminalJoinRes extends BaseRes {
     buffer?: string;
+}
+
+export interface ConsoleCheckRes extends BaseRes {
+    reason?: "ok" | "env-disabled" | "settings-disabled" | string;
 }
 
 export interface SearchPayload {

@@ -86,13 +86,16 @@ describe("terminalSuggest dispatch wiring", () => {
         expect(requiredPeerScope("terminalSuggest")).toBe("admin");
     });
 
-    it("lets a non-admin user with stack access use top-level and agent-wrapped queries", async () => {
+    it("falls back for non-admin container terminal queries through top-level and agent paths", async () => {
         const terminal = makeInteractive();
         const top = makeSession(2, "user", terminal, { endpoint: "", stackName: "demo" });
         send(top.session, { t: "call", id: 1, event: "terminalSuggest", args: ["exec-1", "dc ps ", 6] });
         await flush();
-        expect(top.suggest).toHaveBeenCalledOnce();
-        expect(top.session.acks[0]).toMatchObject({ id: 1, args: [{ ok: true, fallback: false }] });
+        expect(top.suggest).not.toHaveBeenCalled();
+        expect(top.session.acks[0]).toMatchObject({
+            id: 1,
+            args: [{ ok: true, suggestions: [], start: 6, end: 6, fallback: true, source: "none" }],
+        });
 
         const agent = makeSession(2, "user", terminal, { endpoint: "", stackName: "demo" });
         send(agent.session, {
@@ -103,8 +106,32 @@ describe("terminalSuggest dispatch wiring", () => {
             args: ["exec-1", "dc ps ", 6],
         });
         await flush();
+        expect(agent.suggest).not.toHaveBeenCalled();
+        expect(agent.session.acks[0]).toMatchObject({
+            id: 2,
+            args: [{ ok: true, suggestions: [], start: 6, end: 6, fallback: true, source: "none" }],
+        });
+    });
+
+    it("lets an admin query the host MainTerminal through top-level and agent paths", async () => {
+        const terminal = Object.create(MainTerminal.prototype) as MainTerminal;
+        const top = makeSession(1, "admin", terminal, undefined);
+        send(top.session, { t: "call", id: 4, event: "terminalSuggest", args: ["console", "dc ps ", 6] });
+        await flush();
+        expect(top.suggest).toHaveBeenCalledOnce();
+        expect(top.session.acks[0]).toMatchObject({ id: 4, args: [{ ok: true, fallback: false }] });
+
+        const agent = makeSession(1, "admin", terminal, undefined);
+        send(agent.session, {
+            t: "callAgent",
+            id: 5,
+            endpoint: "",
+            event: "terminalSuggest",
+            args: ["console", "dc ps ", 6],
+        });
+        await flush();
         expect(agent.suggest).toHaveBeenCalledOnce();
-        expect(agent.session.acks[0]).toMatchObject({ id: 2, args: [{ ok: true, fallback: false }] });
+        expect(agent.session.acks[0]).toMatchObject({ id: 5, args: [{ ok: true, fallback: false }] });
     });
 
     it("returns a uniform fallback for a non-admin MainTerminal query through the agent path", async () => {
