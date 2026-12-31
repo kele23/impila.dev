@@ -583,6 +583,7 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("deployStack")).toBe("write");
         expect(requiredPeerScope("downStack")).toBe("admin");
         expect(requiredPeerScope("terminalInput")).toBe("admin");
+        expect(requiredPeerScope("terminalSuggest")).toBe("admin");
         expect(requiredPeerScope("listStackDir")).toBe("read");
         expect(requiredPeerScope("readStackFile")).toBe("read");
         expect(requiredPeerScope("writeStackFile")).toBe("write");
@@ -632,7 +633,7 @@ describe("peer event scopes", () => {
         expect(requiredPeerScope("constructor")).toBeUndefined();
         expect(requiredPeerScope("__proto__")).toBeUndefined();
         expect(PEER_DEFAULT_SCOPES).toEqual(["read", "write", "admin"]);
-        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(83);
+        expect(Object.keys(PEER_EVENT_SCOPES)).toHaveLength(84);
     });
 
     it("covers every stack, file, snapshot, terminal and inventory handler with a scope", () => {

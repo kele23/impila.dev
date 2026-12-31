@@ -47,6 +47,7 @@ import { ConsoleAuditService } from "./services/console-audit";
 import { FileService } from "./services/files";
 import { StackService } from "./services/stacks";
 import { TerminalService } from "./services/terminals";
+import { TerminalSuggestService } from "./services/terminal-suggest";
 import { NodeIdentityService } from "./services/node-identity";
 import { PairingError, PairingService } from "./services/pairing";
 import { parsePairingLink, pairingLinkFingerprint, type ParsedPairingLink } from "./services/pairing-link";
@@ -159,6 +160,7 @@ export class Runtime {
     readonly mcpAudit: McpAuditService;
     readonly terminalService: TerminalService;
     readonly stackService: StackService;
+    readonly terminalSuggest: TerminalSuggestService;
     readonly fileService: FileService;
     readonly nodeIdentity: NodeIdentityService;
     readonly peers: PeerService;
@@ -247,6 +249,7 @@ export class Runtime {
         this.mcpAudit = new McpAuditService(this.mcpAuditRepo);
         this.terminalService = new TerminalService(config.stacksDir, config.enableConsole);
         this.stackService = new StackService(config.stacksDir, this.terminalService, this.settings);
+        this.terminalSuggest = new TerminalSuggestService(this);
         this.fileService = new FileService(config.stacksDir, this.stackService);
         this.nodeIdentity = new NodeIdentityService(this.nodeIdentityRepo);
         this.peers = new PeerService(this.peerRepo);

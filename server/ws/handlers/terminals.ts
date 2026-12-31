@@ -1,8 +1,10 @@
 import { callbackError, checkLogin, ValidationError } from "../../util";
 import type { RpcHandler } from "../context";
 import { InteractiveTerminal, MainTerminal, Terminal } from "../../services/terminals";
+import { TerminalSuggestService } from "../../services/terminal-suggest";
 import { log } from "../../log";
 import type { Runtime } from "../../runtime";
+import { emptyTerminalSuggestResponse, TERMINAL_SUGGEST_MAX_LINE_LENGTH } from "../../../common/terminal-suggest";
 
 interface ConsoleState {
     enabled: boolean;
@@ -232,6 +234,140 @@ const terminalResize: RpcHandler = async (ctx, args) => {
     }
 };
 
+const TERMINAL_SUGGEST_RATE_LIMIT = 40;
+const TERMINAL_SUGGEST_RATE_WINDOW_MS = 1000;
+const terminalSuggestRateLimits = new WeakMap<object, { windowStart: number; count: number }>();
+const terminalSuggestServices = new WeakMap<object, TerminalSuggestService>();
+
+function resolveTerminalSuggestService(runtime: Runtime): TerminalSuggestService | undefined {
+    const existing = runtime.terminalSuggest;
+    if (existing && typeof existing.suggest === "function") {
+        return existing;
+    }
+    const config = runtime.config as { stacksDir?: unknown } | undefined;
+    const authz = runtime.authz as { canViewStack?: unknown } | undefined;
+    if (!config || typeof config.stacksDir !== "string" || !authz || typeof authz.canViewStack !== "function") {
+        return undefined;
+    }
+    let service = terminalSuggestServices.get(runtime);
+    if (!service) {
+        service = new TerminalSuggestService(runtime);
+        terminalSuggestServices.set(runtime, service);
+    }
+    return service;
+}
+
+function allowTerminalSuggest(session: object, now = Date.now()): boolean {
+    const state = terminalSuggestRateLimits.get(session);
+    if (!state || now - state.windowStart >= TERMINAL_SUGGEST_RATE_WINDOW_MS) {
+        terminalSuggestRateLimits.set(session, { windowStart: now, count: 1 });
+        return true;
+    }
+    if (state.count >= TERMINAL_SUGGEST_RATE_LIMIT) {
+        return false;
+    }
+    state.count += 1;
+    return true;
+}
+
+/**
+ * Read-only completion query for the host console and container shells.
+ * Authorization mirrors terminalInput (admin for the MainTerminal, stack
+ * Manage for stack-scoped terminals); console enablement is re-checked on
+ * every query. Nothing about the line is logged.
+ */
+const terminalSuggest: RpcHandler = async (ctx, args, reply) => {
+    try {
+        checkLogin(ctx.session);
+        const [terminalName, line, cursor] = args;
+        if (typeof terminalName !== "string" || terminalName.length === 0) {
+            throw new ValidationError("Terminal name must be a string.");
+        }
+        if (typeof line !== "string") {
+            throw new ValidationError("Line must be a string.");
+        }
+        if (typeof cursor !== "number" || !Number.isFinite(cursor)) {
+            throw new ValidationError("Cursor must be a number.");
+        }
+        const clampedCursor = Math.max(0, Math.min(line.length, Math.trunc(cursor)));
+        const fallback = () => reply(emptyTerminalSuggestResponse(clampedCursor));
+
+        const terminal = ctx.runtime.terminalService.getTerminal(terminalName);
+        if (!terminal) {
+            fallback();
+            return;
+        }
+
+        const isMain = terminal instanceof MainTerminal;
+        const userId = ctx.session.userID;
+        if (userId) {
+            const user = ctx.runtime.authz.requireUser(userId);
+            if (isMain) {
+                try {
+                    ctx.runtime.authz.requireAdmin(userId);
+                } catch {
+                    // Missing and unauthorized terminals share the same fallback
+                    // response so terminal names cannot be probed for existence.
+                    fallback();
+                    return;
+                }
+            } else if (user.role !== "admin") {
+                const endpoint = ctx.session.endpoint ?? "";
+                const terminalContext = ctx.runtime.getTerminalStack(terminalName);
+                if (!terminalContext || terminalContext.endpoint !== endpoint) {
+                    fallback();
+                    return;
+                }
+                try {
+                    ctx.runtime.authz.requireStackAccess(user.id, endpoint, terminalContext.stackName, "manage");
+                } catch {
+                    fallback();
+                    return;
+                }
+            }
+        }
+
+        if (!(terminal instanceof InteractiveTerminal || terminal.acceptsInput)) {
+            fallback();
+            return;
+        }
+
+        if (isMain) {
+            const state = await consoleState(ctx.runtime);
+            if (!state.enabled) {
+                throw new ValidationError("Console is not enabled.");
+            }
+        }
+
+        if (!(terminal instanceof InteractiveTerminal)) {
+            fallback();
+            return;
+        }
+        if (line.length > TERMINAL_SUGGEST_MAX_LINE_LENGTH || !allowTerminalSuggest(ctx.session)) {
+            fallback();
+            return;
+        }
+
+        const suggestService = resolveTerminalSuggestService(ctx.runtime);
+        if (!suggestService) {
+            fallback();
+            return;
+        }
+        const user = userId ? ctx.runtime.authz.findActiveUser(userId) : undefined;
+        const result = await suggestService.suggest({
+            terminal,
+            terminalName,
+            line,
+            cursor: clampedCursor,
+            endpoint: ctx.session.endpoint ?? "",
+            user,
+        });
+        reply(result);
+    } catch (e) {
+        callbackError(e, reply);
+    }
+};
+
 export const terminalHandlers: Record<string, RpcHandler> = {
     terminalInput,
     mainTerminal,
@@ -240,4 +376,5 @@ export const terminalHandlers: Record<string, RpcHandler> = {
     terminalJoin,
     leaveCombinedTerminal,
     terminalResize,
+    terminalSuggest,
 };
