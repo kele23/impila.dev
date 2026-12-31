@@ -24,7 +24,7 @@
 - [x] Verify: pty probe asserts docker completion inside image (`scripts/console-smoke.ts` → termOk/promptOk/completionOk all true on `dockge-fork:test`).
 - [x] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F). Status: approved 2026-09-05 ("il terminale è molto buono ora"); plan-terminal.md deleted per policy.
 
-## Sprint 2 — Dockge-aware completion (P2) — backend done, frontend pending
+## Sprint 2 — Dockge-aware completion (P2) — complete
 
 Original plan: `../plans/p2-dockge-completion.md` (untracked, predates Nitro v3); design refreshed for the native WS RPC architecture.
 
@@ -34,7 +34,8 @@ Original plan: `../plans/p2-dockge-completion.md` (untracked, predates Nitro v3)
 - [x] Docker passthrough (`server/services/docker-completion.ts`): Cobra protocol `docker __complete <args...>` (Docker CLI dispatches the compose plugin), argv array without a shell, 350ms timeout, 16K UTF-16 code-unit stdout buffer cap (`runCommand` `maxBuffer`), 40-suggestion/value/description caps, positive cache and a narrowed negative feature cache (15s TTL; only a missing Docker binary or an actual missing `__complete` protocol response disables it, query-level stderr errors never disable it globally). Timeout SIGKILLs only the direct docker child; a CLI-plugin grandchild may briefly outlive it while output is discarded and bounded. Only the admin host console gets host Docker completions.
 - [x] Access: handler re-checks login, terminal existence/input capability, MainTerminal console kill-switch, admin vs. stack Manage context, and returns the same fallback for missing and unauthorized terminals (no existence/message oracle); dispatch exposes both top-level (self-service) and agent-wrapped events, with the agent rule delegating terminal ACLs to the handler while keeping instance access; peer scope admin; no step-up entry; per-session burst limit; command lines never logged.
 - [x] Tests: tokenizer/context/ranking, engine suggestion sets, cwd/stack/symlink containment and Windows-safe helpers, compose caching/invalid files, ACL non-leakage, uniform missing/unauthorized fallback, mid-line cursor-at-token-start ranges, handler auth/console/validation/rate limit, Docker parser/runner fakes (success, timeout, error, caps, narrowed feature detection) and dispatch wiring. Fake runner only (no Docker on this host).
-- [ ] Frontend (stacked PR): bind Tab to an inline xterm popup fed by `terminalSuggest`, keep shell completion as the fallback, add the `completion.*` i18n namespace; Docker-completion UI still follows.
+- [x] Frontend (stacked PR `feat/p2-suggest-ui`): pure UTF-16 input-line tracker (`src/app/lib/terminal-input-line.ts`: printable text/surrogate pairs, backspace/delete, Ctrl+C/U/W/K, Ctrl+A/E and cursor keys, plain/bracketed/multi-line paste, reset on Enter/double-CR and Ctrl+C, conservative invalidation on history recall/arrow-up-down, Tab, Shift+Tab, unknown escapes and control keys) and completion controller (`src/app/lib/terminal-completion.ts`: stale/closed request rejection, wrap-around selection navigation, replacement planning with arrow moves + backspaces by code point, safe-value validation, trailing space only for completed non-path tokens at end of line, no newline/execution bytes, popup anchoring/flipping/clamping). `TerminalConsole.vue` intercepts unmodified Tab when the tracked line is valid, queries `terminalSuggest` over the terminal's endpoint/name, renders an accessible `role="listbox"`/`role="option"` overlay anchored to the xterm cursor cell inside the terminal container, handles Up/Down, Shift+Tab, Tab/Enter/click, Esc and typing dismissal before xterm, and forwards exactly one real Tab on fallback/error/empty/timeout. `completion.*` keys added to `src/lang/en.json` (list label, loading status, hint, kind labels).
+- [x] Frontend verification: 33 pure specs (`terminal-input-line.spec.ts`, `terminal-completion.spec.ts`); temporary Playwright/Chromium harness mounting `TerminalConsole` with a mocked socket verified popup anchoring, keyboard navigation, Enter/click acceptance, fallback Tab forwarding and conservative invalidation, stale-response ignore, Ctrl+C dismissal and bounds on desktop dark and mobile light; full `pnpm test` (154 files / 1764 passed, 1 skipped), `pnpm lint`, `pnpm fmt:check`, `pnpm check-ts` and `pnpm build` green.
 
 ## Console permissions (owner-requested, ahead of P2/P3) ✅
 
@@ -1101,7 +1102,7 @@ Branch `feat/gateway-e2e`.
 - [ ] Gateway phase 3 remaining limits: sticky sessions, static TLS for backend/entry
       routes, autoscaling and gateway hostnames in Ops ingress inventory (balancer-aware
       drain/move, opt-in placement and automatic placement are implemented).
-- [ ] P2 Dockge-aware completion frontend: terminal Tab popup fed by the landed `terminalSuggest` backend (stacks/services/compose subcommands) plus the `completion.*` i18n namespace; backend is complete.
+- [x] P2 Dockge-aware completion frontend: terminal Tab popup fed by the landed `terminalSuggest` backend (stacks/services/compose subcommands), conservative input-line tracking with native Tab fallback, inline anchored popup and the `completion.*` i18n namespace (PR `feat/p2-suggest-ui`).
 - [ ] P5 browser smoke: Playwright setup→login→create stack→edit YAML→deploy remains
       open; needs a Docker-capable host plus an in-repo UI mock/dev harness (no deploy is
       faked). Vue component tests would also need jsdom/`@vue/test-utils`.

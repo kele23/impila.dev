@@ -58,7 +58,7 @@ impila ships a [Model Context Protocol](https://modelcontextprotocol.io/) server
 
 - Create, edit, start, stop, restart, update and delete stacks from the UI.
 - Interactive Monaco editor for `compose.yaml` with schema completion, diagnostics and formatting.
-- Interactive web terminal and real-time logs for every stack; the console keeps native shell Tab completion (`bash-completion`, `docker` and the `dc` alias) and the backend for Dockge-aware Tab suggestions (stack names, the current stack's services, compose subcommands) is in place, with the Tab popup UI landing in a follow-up change.
+- Interactive web terminal and real-time logs for every stack; pressing Tab shows Dockge-aware suggestions (stacks, the current stack's services, compose subcommands and flags) in an inline popup — Tab/Enter or click accepts, Up/Down wraps navigation, Shift+Tab cycles back and Esc closes — and any fallback, error or empty result forwards Tab to the native shell completion (`bash-completion`, `docker` and the `dc` alias). Line tracking is conservative: history recall (Up/Down), native completion, Shift+Tab or unknown control sequences disable the popup until the next fresh prompt (Enter or Ctrl+C), so shell completion keeps working. Host-only stack paths, `cd` hints and Docker object completions stay on the admin host console; container shells get compose/stack-scoped suggestions.
 - Convert `docker run ...` commands into a `compose.yaml`.
 - File-based layout: impila does not hide your compose files, they stay on your disk under the stacks directory and work with plain `docker compose` commands too.
 - Scan the stacks folder to adopt existing stacks; progress for pull/up/down and terminal output are streamed in real time.

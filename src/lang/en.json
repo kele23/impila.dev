@@ -2719,5 +2719,19 @@
             "loadFailed": "Could not load sessions.",
             "revokeFailed": "Could not revoke the session."
         }
+    },
+    "completion": {
+        "listLabel": "Command completion suggestions",
+        "loading": "Loading completion suggestions…",
+        "hint": "Use Up and Down to navigate, Tab or Enter to accept, Escape to close",
+        "kind": {
+            "command": "command",
+            "subcommand": "subcommand",
+            "flag": "flag",
+            "stack": "stack",
+            "service": "service",
+            "path": "path",
+            "value": "value"
+        }
     }
 }
