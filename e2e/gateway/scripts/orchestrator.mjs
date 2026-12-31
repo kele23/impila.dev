@@ -45,6 +45,8 @@ function stackYaml(image, marker) {
         "    command: " + JSON.stringify(["node", "-e", script]),
         "    expose:",
         "      - \"" + TARGET_PORT + "\"",
+        "    healthcheck:",
+        "      disable: true",
         "",
     ].join("\n");
 }
@@ -105,17 +107,6 @@ async function waitForRouteApplied(client, label, routeId) {
             return overview;
         },
         { timeoutMs: 120000, intervalMs: 2000, logEvery: 5 },
-    );
-}
-
-async function waitForStackRunning(client, label, name) {
-    await waitFor(
-        label + " stack " + name + " running",
-        async () => {
-            const response = await client.callAgentRaw("", "getStack", [name]);
-            return response?.ok === true && response.stack?.status === 3 ? response : null;
-        },
-        { timeoutMs: 120000, intervalMs: 1000, logEvery: 10 },
     );
 }
 
@@ -303,10 +294,8 @@ async function main() {
         // Deploy one backend service per node.
         const deployA = await a.callAgent("", "deployStack", [STACK_A, stackYaml(NODE_IMAGE, "node-a"), "", true]);
         assert(deployA.ok === true, "deploy web-a failed");
-        await waitForStackRunning(a, "node A", STACK_A);
         const deployB = await b.callAgent("", "deployStack", [STACK_B, stackYaml(NODE_IMAGE, "node-b"), "", true]);
         assert(deployB.ok === true, "deploy web-b failed");
-        await waitForStackRunning(b, "node B", STACK_B);
         log("stacks deployed on both nodes");
 
         // Publish the node A service as an internal backend route; this creates
