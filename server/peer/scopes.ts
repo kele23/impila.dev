@@ -56,6 +56,7 @@ export const PEER_EVENT_SCOPES: Record<string, ApiScope> = {
     terminalJoin: "admin",
     leaveCombinedTerminal: "admin",
     terminalResize: "admin",
+    terminalSuggest: "admin",
     // Inventory exposes host paths and system details, so it requires admin.
     nodeInventory: "admin",
     // Host port bindings include stack and service names, so they require admin.

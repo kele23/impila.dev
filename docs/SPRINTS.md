@@ -22,8 +22,15 @@
 - [x] Verify: pty probe asserts docker completion inside image (`scripts/console-smoke.ts` → termOk/promptOk/completionOk all true on `dockge-fork:test`).
 - [x] Verify: manual console smoke by owner on the isolated instance at http://127.0.0.1:5051 (Tab, ↑↓, Ctrl-R, Ctrl+F). Status: approved 2026-09-05 ("il terminale è molto buono ora"); plan-terminal.md deleted per policy.
 
-## Sprint 2 — Dockge-aware completion (P2)
-Steps in `../plans/p2-dockge-completion.md` (untracked). Deferred by owner: P3 first.
+## Sprint 2 — Dockge-aware completion (P2) — backend done, frontend pending
+Original plan: `../plans/p2-dockge-completion.md` (untracked, predates Nitro v3); design refreshed for the native WS RPC architecture.
+- [x] Backend PR (branch `feat/p2-suggest-backend`): `terminalSuggest` top-level/agent-wrapped read-only RPC with input validation and clamping (line ≤ 4096 UTF-16 code units, cursor clamped), bounded/ranked/deduped structured suggestions with replacement `start`/`end`, and a `fallback` flag so the client forwards Tab to the shell when there is nothing to insert.
+- [x] Shared pure engine (`common/terminal-suggest.ts`): shell tokenizer/context analyzer (quotes, escapes, pipes/operators, env assignments, mid-line cursor, UTF-16 offsets), compose/docker subcommand + flag catalogs, service completion for compose subcommands, `cd` stack directory hints and `-f/--file` compose file hints; deterministic prefix ranking, dedupe and a 50-item cap.
+- [x] Server context (`server/services/terminal-suggest.ts`): live MainTerminal cwd via `/proc/<pid>/cwd` on Linux (workingDirectory fallback elsewhere), realpath-contained cwd→stack resolution, safe explicit `-f` file resolution, compose service extraction with mtime/size cache and invalid-YAML fallback, ACL filtering per stack, associated stack for container shells (no host path/Docker hints there).
+- [x] Docker passthrough (`server/services/docker-completion.ts`): Cobra protocol `docker __complete <args...>` (Docker CLI dispatches the compose plugin), argv array without a shell, 350ms timeout, 16 KB stdout cap, 40-suggestion/value/description caps, positive cache and negative feature detection (missing Docker/unsupported command stop respawns); only the admin host console gets host Docker completions.
+- [x] Access: handler re-checks login, terminal existence/input capability, MainTerminal console kill-switch, admin vs. stack Manage context; dispatch rules for both top-level (self-service) and agent-wrapped events; peer scope admin; no step-up entry; per-session burst limit; command lines never logged.
+- [x] Tests: tokenizer/context/ranking, engine suggestion sets, cwd/stack/symlink containment and Windows-safe helpers, compose caching/invalid files, ACL non-leakage, handler auth/console/validation/rate limit, Docker parser/runner fakes (success, timeout, error, caps, feature detection) and dispatch wiring. Fake runner only (no Docker on this host).
+- [ ] Frontend (stacked PR): bind Tab to an inline xterm popup fed by `terminalSuggest`, keep shell completion as the fallback, add the `completion.*` i18n namespace; Docker-completion UI still follows.
 
 ## Console permissions (owner-requested, ahead of P2/P3) ✅
 - Runtime kill-switch + audit trail + settings panel; E2E 11/11 PASS (`scripts/e2e-console-permissions.ts`).
@@ -1042,8 +1049,7 @@ Branch `feat/gateway-e2e`.
 - [ ] Gateway phase 3 remaining limits: sticky sessions, static TLS for backend/entry
       routes, autoscaling and gateway hostnames in Ops ingress inventory (balancer-aware
       drain/move, opt-in placement and automatic placement are implemented).
-- [ ] P2 Dockge-aware completion (terminal Tab suggestions for stacks/services/compose
-      subcommands) not started.
+- [ ] P2 Dockge-aware completion frontend: terminal Tab popup fed by the landed `terminalSuggest` backend (stacks/services/compose subcommands) plus the `completion.*` i18n namespace; backend is complete.
 - [ ] P5 browser smoke: Playwright setup→login→create stack→edit YAML→deploy remains
       open; needs a Docker-capable host plus an in-repo UI mock/dev harness (no deploy is
       faked). Vue component tests would also need jsdom/`@vue/test-utils`.

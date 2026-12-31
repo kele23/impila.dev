@@ -41,6 +41,8 @@ export const topHandlers: Record<string, RpcHandler> = {
     ...stackMoveHandlers,
     ...opsHandlers,
     ...gatewayHandlers,
+    // Read-only terminal completion: login required, terminal ACLs enforced in the handler.
+    terminalSuggest: terminalHandlers.terminalSuggest,
 };
 
 /** Agent-wrapped C->S events (old socket.emit("agent", endpoint, event, ...args)). */
@@ -103,6 +105,8 @@ const SELF_SERVICE_TOP_EVENTS = new Set([
     "getGatewayStatus",
     "saveGatewayRoute",
     "deleteGatewayRoute",
+    // Terminal completion enforces MainTerminal console/admin and stack Manage rules in the handler.
+    "terminalSuggest",
 ]);
 
 type StackAccessMode = "view" | "manage";
@@ -140,6 +144,8 @@ const AGENT_RULES: Record<string, AgentRule> = {
     terminalInput: { kind: "terminal", mode: "manage" },
     terminalJoin: { kind: "terminal", mode: "view" },
     terminalResize: { kind: "terminal", mode: "manage" },
+    // Same access as terminalInput: interactive shells only, Manage on the stack terminal.
+    terminalSuggest: { kind: "terminal", mode: "manage" },
     leaveCombinedTerminal: { kind: "stack", stackArg: 0, mode: "view" },
     listStackDir: { kind: "stack", stackArg: 0, mode: "view" },
     readStackFile: { kind: "stack", stackArg: 0, mode: "view" },
