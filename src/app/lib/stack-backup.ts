@@ -404,7 +404,11 @@ export function isValidRestoreStackName(name: string): boolean {
 /** Default retention policy for a new schedule. */
 export const DEFAULT_SCHEDULE_RETENTION = SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS;
 
-/** Local time of day in 24-hour HH:MM form (same rule as the backend schedule input). */
+/**
+ * Compatibility export of the shared HH:MM pattern; no current consumer.
+ * Prefer `validateScheduleDraft` for form validation; the server trims legacy
+ * persisted times before validating them.
+ */
 export const SCHEDULE_AT_TIME_RE = SNAPSHOT_AT_TIME_RE;
 
 export interface BackupTimezoneEntry {

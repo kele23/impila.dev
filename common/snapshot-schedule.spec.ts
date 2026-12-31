@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+    SNAPSHOT_AT_TIME_RE,
     SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS,
     SNAPSHOT_SCHEDULE_RETENTION_MAX,
     isValidSnapshotAtTime,
@@ -19,6 +20,8 @@ describe("snapshot schedule validation", () => {
     });
 
     it("accepts exact 24-hour HH:MM times only", () => {
+        expect(SNAPSHOT_AT_TIME_RE.test("02:00")).toBe(true);
+        expect(SNAPSHOT_AT_TIME_RE.test("02:00\n")).toBe(false);
         for (const value of ["00:00", "02:05", "23:59"]) {
             expect(isValidSnapshotAtTime(value)).toBe(true);
         }

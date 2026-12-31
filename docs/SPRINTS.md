@@ -412,8 +412,9 @@ Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hard
       rejected/new accepted), resetAllSessions wrong-password denial + secret/av rotation and
       token swap, login throttling, and the reset-sessions CLI rotating the stored secret
       and bumping auth_version.
-- [ ] Follow-ups: universal step-up for sensitive admin RPCs, per-session JWT denylist/
-      logout endpoint, audit attribution on the shared host console.
+- [ ] Follow-ups: audit attribution on the shared host console remains best-effort (see
+      docs/HARDENING.md); universal admin step-up and the per-session JWT denylist/logout
+      endpoint were implemented later (see docs/HARDENING.md).
 
 ## Cross-node stack move (2026-12-27)
 

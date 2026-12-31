@@ -161,17 +161,20 @@ function validateFrequency(value: unknown): SnapshotScheduleFrequency {
 }
 
 function parseAtTime(value: unknown): { hour: number; minute: number } {
-    if (!isValidSnapshotAtTime(value)) {
+    // Older builds accepted a trailing newline through the "$" anchor; trim
+    // legacy persisted values before validating or computing the next run.
+    const normalized = typeof value === "string" ? value.trim() : value;
+    if (!isValidSnapshotAtTime(normalized)) {
         throw new SnapshotError("Schedule time must use HH:MM (24-hour)");
     }
-    const hour = Number(value.slice(0, 2));
-    const minute = Number(value.slice(3, 5));
+    const hour = Number(normalized.slice(0, 2));
+    const minute = Number(normalized.slice(3, 5));
     return { hour, minute };
 }
 
 function validateAtTime(value: unknown): string {
     parseAtTime(value);
-    return value as string;
+    return typeof value === "string" ? value.trim() : "";
 }
 
 function validateWeekday(value: unknown): number {
@@ -375,7 +378,7 @@ function toSchedule(row: SnapshotScheduleRow): SnapshotSchedule {
         stackName: row.stack_name,
         target: row.target,
         frequency: row.frequency as SnapshotScheduleFrequency,
-        atTime: row.at_time,
+        atTime: row.at_time.trim(),
         weekday: row.weekday,
         timezone: row.timezone,
         enabled: row.enabled === 1,

@@ -126,6 +126,19 @@ describe("SnapshotScheduler", () => {
         expect(ctx.snapshotRuns.listByStack("demo")).toHaveLength(1);
     });
 
+    it("runs a legacy schedule whose persisted atTime has trailing whitespace", async () => {
+        const ctx = makeContext();
+        ctx.snapshotSchedules.upsert({ ...scheduleRowBase, stackName: "legacy", atTime: "03:30\n" });
+        vi.mocked(createStackSnapshot).mockResolvedValue(summary("20260102-033005-abcd", "legacy"));
+        vi.mocked(listStackSnapshots).mockResolvedValue([]);
+
+        await ctx.scheduler.tick(ctx.dueAt);
+
+        expect(createStackSnapshot).toHaveBeenCalledTimes(1);
+        expect(ctx.snapshotRuns.listByStack("legacy")).toHaveLength(1);
+        expect(ctx.snapshotSchedules.get("legacy")?.next_run_at).toBe("2026-01-03T03:30:00.000Z");
+    });
+
     it("skips disabled and future schedules", async () => {
         const ctx = makeContext();
         ctx.snapshotSchedules.upsert({ ...scheduleRowBase, stackName: "disabled", enabled: false });

@@ -6,8 +6,8 @@
 
 export type SnapshotScheduleFrequency = "daily" | "weekly";
 
-/** Local wall-clock time in 24-hour HH:MM form. */
-export const SNAPSHOT_AT_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/** Local wall-clock time in 24-hour HH:MM form (exactly five characters). */
+export const SNAPSHOT_AT_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d(?![\s\S])$/;
 
 export const SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS = {
     keepLast: 7,
@@ -68,8 +68,7 @@ export function isValidSnapshotScheduleFrequency(value: unknown): value is Snaps
 }
 
 export function isValidSnapshotAtTime(value: unknown): value is string {
-    // The regexp alone accepts a trailing newline because of the "$" anchor.
-    return typeof value === "string" && value.length === 5 && SNAPSHOT_AT_TIME_RE.test(value);
+    return typeof value === "string" && SNAPSHOT_AT_TIME_RE.test(value);
 }
 
 export function isValidSnapshotWeekday(value: unknown): value is number {
