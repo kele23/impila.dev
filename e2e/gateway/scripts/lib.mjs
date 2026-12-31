@@ -73,6 +73,8 @@ export class RpcClient {
         this.nextId = 1;
         this.pending = new Map();
         this.ws = null;
+        this.password = null;
+        this.stepUpToken = null;
     }
 
     async connect() {
@@ -138,11 +140,52 @@ export class RpcClient {
     }
 
     callRaw(eventName, args = [], timeoutMs = 180000) {
-        return this.callFrame({ t: "call", event: eventName, args }, eventName, timeoutMs);
+        return this.invokeFrame({ t: "call", event: eventName, args }, eventName, timeoutMs);
     }
 
     callAgentRaw(endpoint, eventName, args = [], timeoutMs = 180000) {
-        return this.callFrame({ t: "callAgent", endpoint, event: eventName, args }, eventName, timeoutMs);
+        return this.invokeFrame({ t: "callAgent", endpoint, event: eventName, args }, eventName, timeoutMs);
+    }
+
+    isStepUpRequired(response) {
+        return (
+            response?.stepUpRequired === true ||
+            response?.code === "STEP_UP_REQUIRED" ||
+            response?.msg === "stepUp.required"
+        );
+    }
+
+    /** Complete a password step-up for this WebSocket session and cache the grant. */
+    async ensureStepUp() {
+        if (!this.password) {
+            throw new Error(`${this.name}: a password is required to complete step-up`);
+        }
+        const response = await this.callFrame(
+            { t: "call", event: "completePasswordStepUp", args: [{ password: this.password }] },
+            "completePasswordStepUp",
+            30000,
+        );
+        if (!response || response.ok !== true || typeof response.stepUpToken !== "string") {
+            throw new Error(`${this.name}: completePasswordStepUp failed: ${describe(response)}`);
+        }
+        this.stepUpToken = response.stepUpToken;
+        return this.stepUpToken;
+    }
+
+    /** Send one frame, retrying once with a fresh grant when step-up is required. */
+    async invokeFrame(frame, eventName, timeoutMs) {
+        const send = () =>
+            this.callFrame(
+                this.stepUpToken ? { ...frame, stepUpGrant: this.stepUpToken } : frame,
+                eventName,
+                timeoutMs,
+            );
+        let response = await send();
+        if (this.isStepUpRequired(response)) {
+            await this.ensureStepUp();
+            response = await send();
+        }
+        return response;
     }
 
     async call(eventName, args = [], timeoutMs = 180000) {
@@ -183,6 +226,7 @@ export async function prepareNode(client, password) {
     if (!login || login.ok !== true) {
         throw new Error(`${client.name}: login failed: ${describe(login)}`);
     }
+    client.password = password;
     await waitFor(
         `${client.name} admin session`,
         async () => {

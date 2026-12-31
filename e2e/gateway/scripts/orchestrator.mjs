@@ -56,6 +56,8 @@ async function pebbleGet(path, port, ca) {
         path,
         servername: "pebble",
         ca,
+        // Pebble rejects ACME requests without a User-Agent (RFC 8555 requires one).
+        headers: { "user-agent": "impila-gateway-e2e/1" },
         timeoutMs: 10000,
     });
 }
@@ -229,9 +231,19 @@ async function main() {
         "pebble ACME directory",
         async () => {
             const response = await pebbleGet("/dir", PEBBLE_ACME_PORT, caPem);
-            return response.statusCode === 200 ? response : null;
+            if (response.statusCode !== 200) {
+                throw new Error(
+                    "unexpected status " +
+                        response.statusCode +
+                        " body=" +
+                        JSON.stringify(response.body.slice(0, 200)) +
+                        " headers=" +
+                        describe(response.headers),
+                );
+            }
+            return response;
         },
-        { timeoutMs: 120000, intervalMs: 1000, logEvery: 10 },
+        { timeoutMs: 60000, intervalMs: 1000, logEvery: 5 },
     );
     const rootsResponse = await pebbleGet("/roots/0", PEBBLE_MGMT_PORT, caPem);
     assert(rootsResponse.statusCode === 200, "pebble /roots/0 returned " + rootsResponse.statusCode);

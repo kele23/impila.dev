@@ -32,9 +32,15 @@ collect_logs() {
     local logs_dir="$E2E_TMP/logs"
     mkdir -p "$logs_dir"
     "${compose[@]}" ps -a >"$logs_dir/compose-ps.txt" 2>&1 || true
+    docker network inspect impila-gateway-e2e_e2e >"$logs_dir/network.json" 2>&1 || true
     local svc
     for svc in dind-a dind-b node-a node-b pebble; do
         "${compose[@]}" logs --no-color "$svc" >"$logs_dir/$svc.log" 2>&1 || true
+        local svc_id
+        svc_id="$(compose_container_id "$svc")"
+        if [ -n "$svc_id" ]; then
+            docker inspect "$svc_id" >"$logs_dir/inspect-$svc.json" 2>&1 || true
+        fi
     done
     for svc in dind-a dind-b; do
         local id
