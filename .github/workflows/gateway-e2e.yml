@@ -30,7 +30,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
-      E2E_TMP: ${{ runner.temp }}/impila-gateway-e2e
       E2E_BUILD: "0"
       E2E_NODE_IMAGE: impila-e2e-node:local
       E2E_GATEWAY_IMAGE: ghcr.io/kele23/impila-gateway:e2e
@@ -66,10 +65,14 @@ jobs:
           cache-to: type=gha,mode=max,scope=impila-gateway-e2e-image
 
       - name: Run gateway e2e harness
+        env:
+          E2E_TMP: ${{ runner.temp }}/impila-gateway-e2e
         run: ./e2e/gateway/scripts/run.sh
 
       - name: Print failure logs
         if: failure()
+        env:
+          E2E_TMP: ${{ runner.temp }}/impila-gateway-e2e
         run: |
           if [ -d "$E2E_TMP/logs" ]; then
             for file in "$E2E_TMP"/logs/*.log; do
