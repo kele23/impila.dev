@@ -1133,9 +1133,13 @@ describe("inventory normalization and grouping", () => {
             ageMs: 120000,
         });
         expect(stale).toMatchObject({ nodeId: "peer-old", stale: true, capturedAt, ageMs: 120000 });
-        expect(portInventoryAgeMs(stale as OpsPortsNode, Date.parse(capturedAt) + 90000)).toBe(90000);
+        // Server age wins over a client clock-computed difference from capturedAt.
+        expect(portInventoryAgeMs(stale as OpsPortsNode, Date.parse(capturedAt) + 90000)).toBe(120000);
         expect(portInventoryAgeMs({ ageMs: 5000 })).toBe(5000);
         expect(portInventoryAgeMs({ capturedAt: "not a date", ageMs: 5000 })).toBe(5000);
+        // Falls back to capturedAt only when the server age is absent or malformed.
+        expect(portInventoryAgeMs({ capturedAt }, Date.parse(capturedAt) + 90000)).toBe(90000);
+        expect(portInventoryAgeMs({ capturedAt, ageMs: -1 }, Date.parse(capturedAt) + 90000)).toBe(90000);
         expect(portInventoryAgeMs({})).toBeUndefined();
         const live = normalizeOpsPortsNode({ nodeId: "peer-new", status: "online", entries: [], warnings: [] });
         expect(live?.stale).toBeUndefined();

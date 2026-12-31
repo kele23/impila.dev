@@ -491,21 +491,24 @@ export function normalizeOpsPortsNodes(raw: unknown): OpsPortsNode[] {
     return nodes;
 }
 
-/** Tolerate missing fields in a getOpsPorts response; never throws. */
-/** Age of a stale last-known inventory node: prefers the capture timestamp and falls back to the server age. */
+/**
+ * Age of a stale last-known inventory node: prefers the server-computed ageMs so
+ * client clock skew cannot misreport the age, falling back to capturedAt.
+ */
 export function portInventoryAgeMs(node: Pick<OpsPortsNode, "ageMs" | "capturedAt">, now = Date.now()): number | undefined {
+    if (typeof node.ageMs === "number" && Number.isFinite(node.ageMs) && node.ageMs >= 0) {
+        return node.ageMs;
+    }
     if (typeof node.capturedAt === "string" && node.capturedAt.trim().length > 0) {
         const parsed = Date.parse(node.capturedAt);
         if (Number.isFinite(parsed)) {
             return Math.max(0, now - parsed);
         }
     }
-    if (typeof node.ageMs === "number" && Number.isFinite(node.ageMs) && node.ageMs >= 0) {
-        return node.ageMs;
-    }
     return undefined;
 }
 
+/** Tolerate missing fields in a getOpsPorts response; never throws. */
 export function normalizeOpsPortsResult(raw: unknown): OpsPortsRes {
     const record = recordOrNull(raw);
     if (!record) {
