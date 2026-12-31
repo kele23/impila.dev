@@ -6,6 +6,8 @@ import type { UserRow } from "../db/repositories";
 import { DockerCompletionService } from "./docker-completion";
 import {
     isContainedRealPath,
+    isMainTerminalAtPrompt,
+    isShellForegroundProcessGroup,
     parseComposeServiceNames,
     relativeIsContained,
     resolveComposeFilePath,
@@ -103,6 +105,7 @@ function makeService(
     const service = new TerminalSuggestService(runtime.runtime, {
         platform: "linux",
         readLink: async () => path.join(stacksDir, "alpha"),
+        readProcStat: async () => statFor(1234, 1234),
         dockerCompletion: docker.service,
         ...serviceOptions,
     });
@@ -123,6 +126,10 @@ async function run(
         endpoint: "",
         user: options.user,
     });
+}
+
+function statFor(pgrp: number, tpgid: number, comm = "bash"): string {
+    return `${pgrp} (${comm}) S 1 ${pgrp} ${pgrp} 34816 ${tpgid} 0 -1 0 0 0`;
 }
 
 function user(role: "admin" | "user" = "user"): UserRow {
@@ -333,19 +340,16 @@ describe("host console context", () => {
 });
 
 describe("container shells and ACL handling", () => {
-    it("uses the associated stack for container shells and skips host path and docker completion", async () => {
+    it("falls back for container shells so Tab stays with the native shell", async () => {
         const docker = makeDocker();
         const { service } = makeService({ terminalStacks: { "exec-1": "beta" } }, { docker });
         const terminal = makeInteractive(stacksDir);
-        const services = await run(service, terminal, "dc ps ", { terminalName: "exec-1", user: user("user") });
-        expect(services.suggestions.map((item) => item.value)).toEqual(["api"]);
-        expect(docker.complete).not.toHaveBeenCalled();
-        const cd = await run(service, terminal, "cd ", { terminalName: "exec-1", user: user("user") });
-        expect(cd).toMatchObject({ fallback: true, suggestions: [] });
-        const file = await run(service, terminal, "dc -f ", { terminalName: "exec-1", user: user("user") });
-        expect(file).toMatchObject({ fallback: true, suggestions: [] });
-        const subcommands = await run(service, terminal, "dc ", { terminalName: "exec-1", user: user("user") });
-        expect(subcommands.suggestions.map((item) => item.value)).toContain("up");
+        for (const line of ["dc ps ", "dc ", "cd ", "dc -f "]) {
+            const result = await run(service, terminal, line, { terminalName: "exec-1", user: user("user") });
+            expect(result, line).toMatchObject({ ok: true, fallback: true, suggestions: [], source: "none" });
+            expect(result.start).toBe(line.length);
+            expect(result.end).toBe(line.length);
+        }
         expect(docker.complete).not.toHaveBeenCalled();
     });
 
@@ -368,7 +372,8 @@ describe("container shells and ACL handling", () => {
         expect(denied).toMatchObject({ fallback: true, suggestions: [] });
         expect(JSON.stringify(denied)).not.toContain("api");
         const commands = await run(service, terminal, "dc ", { terminalName: "exec-1", user: user("user") });
-        expect(commands.suggestions.map((item) => item.value)).not.toContain("api");
+        expect(commands).toMatchObject({ fallback: true, suggestions: [] });
+        expect(JSON.stringify(commands)).not.toContain("api");
     });
 
     it("does not filter when there is no user (authenticated peer tunnel)", async () => {
@@ -383,7 +388,86 @@ describe("container shells and ACL handling", () => {
             fallback: true,
             suggestions: [],
         });
-        expect(await run(service, makeInteractive(stacksDir), "dc ps ", { user: user("admin") })).toMatchObject({ fallback: false });
+        expect(await run(service, makeInteractive(stacksDir), "dc ps ", { user: user("admin") })).toMatchObject({
+            fallback: true,
+            suggestions: [],
+        });
+        expect(await run(service, makeMain(stacksDir, 1), "dc ps ", { user: user("admin") })).toMatchObject({
+            fallback: false,
+        });
+    });
+});
+
+describe("host shell prompt detection", () => {
+    it("parses pgrp and tpgid after the command name", () => {
+        expect(isShellForegroundProcessGroup(statFor(1234, 1234))).toBe(true);
+        expect(isShellForegroundProcessGroup(statFor(1234, 1234, "bash (job)"))).toBe(true);
+        expect(isShellForegroundProcessGroup(statFor(1234, 5678))).toBe(false);
+        expect(isShellForegroundProcessGroup("")).toBe(false);
+        expect(isShellForegroundProcessGroup("1234 (bash) S 1 1234")).toBe(false);
+        expect(isShellForegroundProcessGroup("1234 (bash) S 1 0 0 0 0")).toBe(false);
+        expect(isShellForegroundProcessGroup("1234 (bash) S 1 abc 1234 0 1234")).toBe(false);
+    });
+
+    it("checks /proc/<pid>/stat on Linux and falls back elsewhere", async () => {
+        const paths: string[] = [];
+        const term = makeMain(stacksDir, 4242);
+        const readProcStat = async (target: string) => {
+            paths.push(target);
+            return statFor(4242, 4242);
+        };
+        expect(await isMainTerminalAtPrompt(term, { platform: "linux", readProcStat })).toBe(true);
+        expect(paths).toEqual(["/proc/4242/stat"]);
+        expect(await isMainTerminalAtPrompt(term, { platform: "linux", readProcStat: async () => statFor(4242, 9999) })).toBe(false);
+        expect(
+            await isMainTerminalAtPrompt(term, {
+                platform: "win32",
+                readProcStat: async () => statFor(4242, 4242),
+            }),
+        ).toBe(false);
+        expect(
+            await isMainTerminalAtPrompt(term, {
+                platform: "linux",
+                readProcStat: async () => {
+                    throw new Error("gone");
+                },
+            }),
+        ).toBe(false);
+        expect(
+            await isMainTerminalAtPrompt(makeMain(stacksDir), {
+                platform: "linux",
+                readProcStat: async () => statFor(1, 1),
+            }),
+        ).toBe(false);
+    });
+
+    it("falls back when a foreground program owns the host shell PTY", async () => {
+        const docker = makeDocker({ supported: true, truncated: false, suggestions: [{ value: "x" }] });
+        const { service } = makeService({}, { docker, readProcStat: async () => statFor(1234, 5678) });
+        const term = makeMain(stacksDir, 1234);
+        expect(await run(service, term, "dc ps ")).toMatchObject({
+            ok: true,
+            fallback: true,
+            suggestions: [],
+            source: "none",
+            start: 6,
+            end: 6,
+        });
+        expect(await run(service, term, "dc ")).toMatchObject({ fallback: true, suggestions: [] });
+        expect(docker.complete).not.toHaveBeenCalled();
+    });
+
+    it("falls back for incomplete multi-line shell input", async () => {
+        const { service } = makeService();
+        const term = makeMain(stacksDir, 1);
+        for (const line of ['dc "ps', "dc ps \\", "cat <<EOF", "echo hi |"]) {
+            expect(await run(service, term, line), JSON.stringify(line)).toMatchObject({
+                ok: true,
+                fallback: true,
+                suggestions: [],
+            });
+        }
+        expect((await run(service, term, "dc ps ")).suggestions.map((item) => item.value)).toEqual(["db", "web"]);
     });
 });
 

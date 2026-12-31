@@ -339,7 +339,16 @@ const terminalSuggest: RpcHandler = async (ctx, args, reply) => {
             }
         }
 
-        if (!(terminal instanceof InteractiveTerminal)) {
+        // Completion is limited to the host console shell for now: container and
+        // combined terminals keep native shell Tab completion.
+        if (!isMain) {
+            fallback();
+            return;
+        }
+
+        // Another client could type into the same shell line; stay safe and let
+        // the shell handle Tab until the terminal is no longer shared.
+        if (terminal.connectedClientCount > 1) {
             fallback();
             return;
         }

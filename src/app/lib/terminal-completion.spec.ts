@@ -10,6 +10,7 @@ import {
     moveCompletionSelection,
     planSuggestionAccept,
     positionCompletionPopup,
+    resolveCompletionKey,
     resolveCompletionResponse,
     shouldAppendCompletionSpace,
     type CompletionPopup,
@@ -20,8 +21,8 @@ const logs: TerminalSuggestion = { value: "logs", label: "logs", kind: "subcomma
 const ps: TerminalSuggestion = { value: "ps", label: "ps", kind: "subcommand" };
 const web: TerminalSuggestion = { value: "web", label: "web", kind: "service", description: "Web service" };
 
-function lineState(line: string, cursor = line.length, valid = true, revision = 1): TerminalInputLine {
-    return { line, cursor, valid, revision };
+function lineState(line: string, cursor = line.length, valid = true, revision = 1, continuation = false): TerminalInputLine {
+    return { line, cursor, valid, revision, pending: "", continuation };
 }
 
 function snapshotOf(state: TerminalInputLine): { line: string; cursor: number; revision: number } {
@@ -57,6 +58,18 @@ function makePopup(overrides: Partial<CompletionPopup> = {}): CompletionPopup {
     };
 }
 
+function key(keyName: string, overrides: Record<string, unknown> = {}) {
+    return {
+        key: keyName,
+        repeat: false,
+        shiftKey: false,
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        ...overrides,
+    };
+}
+
 describe("completion response resolution", () => {
     it("shows suggestions and keeps the backend range", () => {
         const state = lineState("dc lo", 5);
@@ -83,7 +96,9 @@ describe("completion response resolution", () => {
         expect(resolveCompletionResponse(request, response, lineState("dc lox", 6))).toEqual({ kind: "ignore" });
         expect(resolveCompletionResponse(request, response, lineState("dc lo", 5, true, 2))).toEqual({ kind: "ignore" });
         expect(resolveCompletionResponse(request, response, lineState("dc lo", 5, false))).toEqual({ kind: "ignore" });
+        expect(resolveCompletionResponse(request, response, lineState("dc lo", 5, true, 1, true))).toEqual({ kind: "ignore" });
         expect(isCompletionStale(request, lineState("dc lo", 5, true, 2))).toBe(true);
+        expect(isCompletionStale(request, lineState("dc lo", 5, true, 1, true))).toBe(true);
         expect(isCompletionStale(request, state)).toBe(false);
     });
 
@@ -152,6 +167,71 @@ describe("completion selection navigation", () => {
         expect(clampCompletionSelection(-2, 3)).toBe(0);
         expect(clampCompletionSelection(9, 3)).toBe(2);
         expect(clampCompletionSelection(1, 0)).toBe(0);
+    });
+});
+
+describe("completion key and repeat resolution", () => {
+    const baseContext = {
+        popupOpen: false,
+        pending: false,
+        suppressed: false,
+        canComplete: true,
+        lineValid: true,
+        lineContinuation: false,
+    };
+    it("maps popup navigation keys and leaves typing to the terminal", () => {
+        const popup = { ...baseContext, popupOpen: true };
+        expect(resolveCompletionKey(key("Tab"), popup)).toEqual({ kind: "accept" });
+        expect(resolveCompletionKey(key("Enter"), popup)).toEqual({ kind: "accept" });
+        expect(resolveCompletionKey(key("Tab", { shiftKey: true }), popup)).toEqual({ kind: "select", delta: -1 });
+        expect(resolveCompletionKey(key("ArrowDown"), popup)).toEqual({ kind: "select", delta: 1 });
+        expect(resolveCompletionKey(key("ArrowUp"), popup)).toEqual({ kind: "select", delta: -1 });
+        expect(resolveCompletionKey(key("Escape"), popup)).toEqual({ kind: "close" });
+        expect(resolveCompletionKey(key("a"), popup)).toEqual({ kind: "pass", dismissPopup: true });
+        expect(resolveCompletionKey(key("Tab", { ctrlKey: true }), popup)).toEqual({ kind: "pass", dismissPopup: true });
+    });
+
+    it("ignores repeat keydowns while the popup is open", () => {
+        const popup = { ...baseContext, popupOpen: true };
+        for (const keyName of ["Tab", "Enter", "ArrowDown", "ArrowUp", "Escape"]) {
+            expect(resolveCompletionKey(key(keyName, { repeat: true }), popup), keyName).toEqual({ kind: "consume" });
+        }
+    });
+
+    it("consumes held keys after a completion key was handled", () => {
+        const suppressed = { ...baseContext, suppressed: true };
+        expect(resolveCompletionKey(key("Tab", { repeat: true }), suppressed)).toEqual({ kind: "consume" });
+        expect(resolveCompletionKey(key("Enter", { repeat: true }), suppressed)).toEqual({ kind: "consume" });
+        expect(resolveCompletionKey(key("Tab"), suppressed)).toEqual({ kind: "consume" });
+    });
+
+    it("queries Tab only for a valid non-continuation line", () => {
+        expect(resolveCompletionKey(key("Tab"), baseContext)).toEqual({ kind: "query" });
+        expect(resolveCompletionKey(key("Tab"), { ...baseContext, lineValid: false })).toEqual({ kind: "fallback-tab" });
+        expect(resolveCompletionKey(key("Tab"), { ...baseContext, lineContinuation: true })).toEqual({
+            kind: "fallback-tab",
+        });
+        expect(resolveCompletionKey(key("Tab"), { ...baseContext, canComplete: false })).toEqual({
+            kind: "pass",
+            dismissPopup: false,
+        });
+        expect(resolveCompletionKey(key("Tab", { shiftKey: true }), baseContext)).toEqual({
+            kind: "pass",
+            dismissPopup: false,
+        });
+    });
+
+    it("closes a pending request on Escape and keeps ordinary shell repeats", () => {
+        expect(resolveCompletionKey(key("Escape"), { ...baseContext, pending: true })).toEqual({ kind: "close" });
+        expect(resolveCompletionKey(key("Escape"), baseContext)).toEqual({ kind: "pass", dismissPopup: false });
+        expect(resolveCompletionKey(key("ArrowUp", { repeat: true }), baseContext)).toEqual({
+            kind: "pass",
+            dismissPopup: false,
+        });
+        expect(resolveCompletionKey(key("Enter", { repeat: true }), baseContext)).toEqual({
+            kind: "pass",
+            dismissPopup: false,
+        });
     });
 });
 
@@ -226,6 +306,7 @@ describe("suggestion replacement", () => {
         expect(planSuggestionAccept(popup, 0, lineState("dc lox", 6))).toBeNull();
         expect(planSuggestionAccept(popup, 0, lineState("dc lo", 4))).toBeNull();
         expect(planSuggestionAccept(popup, 0, lineState("dc lo", 5, false))).toBeNull();
+        expect(planSuggestionAccept(popup, 0, lineState("dc lo", 5, true, 1, true))).toBeNull();
         expect(planSuggestionAccept(popup, 1, state)).toBeNull();
         expect(planSuggestionAccept(makePopup({ start: 4, end: 3 }), 0, state)).toBeNull();
         expect(planSuggestionAccept(makePopup({ end: 99 }), 0, state)).toBeNull();

@@ -14,7 +14,14 @@ function typeInput(state: TerminalInputLine, ...chunks: string[]): TerminalInput
 
 describe("terminal input line tracker", () => {
     it("starts empty, valid and at revision zero", () => {
-        expect(createTerminalInputLine()).toEqual({ line: "", cursor: 0, valid: true, revision: 0 });
+        expect(createTerminalInputLine()).toEqual({
+            line: "",
+            cursor: 0,
+            valid: true,
+            revision: 0,
+            pending: "",
+            continuation: false,
+        });
     });
 
     it("inserts printable text and advances the UTF-16 cursor", () => {
@@ -45,7 +52,7 @@ describe("terminal input line tracker", () => {
     it("handles backspace and Delete key by code point", () => {
         let state = typeInput(createTerminalInputLine(), "abc");
         state = typeInput(state, "\x7f");
-        expect(state).toEqual({ line: "ab", cursor: 2, valid: true, revision: 2 });
+        expect(state).toMatchObject({ line: "ab", cursor: 2, valid: true, revision: 2, continuation: false });
         state = typeInput(state, "\x08");
         expect(state.line).toBe("a");
         state = typeInput(state, "\x7f");
@@ -112,7 +119,7 @@ describe("terminal input line tracker", () => {
 
     it("resets on Enter (including CRLF) and Ctrl+C", () => {
         let state = typeInput(createTerminalInputLine(), "echo hi", "\r");
-        expect(state).toEqual({ line: "", cursor: 0, valid: true, revision: 2 });
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, revision: 2, pending: "", continuation: false });
 
         state = typeInput(createTerminalInputLine(), "echo hi", "\r\n");
         expect(state.line).toBe("");
@@ -201,7 +208,66 @@ describe("terminal input line tracker", () => {
         expect(once.revision).toBe(1);
         const invalid = applyTerminalInput(once, "\x1b[A");
         expect(invalid.revision).toBe(2);
-        expect(invalidateTerminalInputLine(once)).toEqual({ line: "a", cursor: 1, valid: false, revision: 2 });
+        expect(invalidateTerminalInputLine(once)).toEqual({
+            line: "a",
+            cursor: 1,
+            valid: false,
+            revision: 2,
+            pending: "",
+            continuation: false,
+        });
+    });
+
+    it("disables completion while the current line is syntactically incomplete", () => {
+        let state = typeInput(createTerminalInputLine(), 'echo "hi');
+        expect(state.valid).toBe(true);
+        expect(state.continuation).toBe(true);
+        state = typeInput(state, ' there"');
+        expect(state.continuation).toBe(false);
+        expect(state.valid).toBe(true);
+
+        state = typeInput(createTerminalInputLine(), "echo hi\\");
+        expect(state.continuation).toBe(true);
+        state = typeInput(state, "x");
+        expect(state.continuation).toBe(false);
+    });
+
+    it("keeps unclosed quotes and heredocs in a multi-line buffer across Enter", () => {
+        let state = typeInput(createTerminalInputLine(), 'echo "hi', "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: true, pending: 'echo "hi\n' });
+        state = typeInput(state, 'there"', "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: false, pending: "" });
+
+        state = typeInput(createTerminalInputLine(), "echo hi\\", "\r");
+        expect(state.continuation).toBe(true);
+        expect(state.pending).toBe("echo hi\\\n");
+        state = typeInput(state, "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: false, pending: "" });
+
+        state = typeInput(createTerminalInputLine(), "cat <<EOF", "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: true, pending: "cat <<EOF\n" });
+        state = typeInput(state, "hello", "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: true });
+        expect(state.pending).toBe("cat <<EOF\nhello\n");
+        state = typeInput(state, "EOFX", "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: true });
+        state = typeInput(state, "EOF", "\r");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: false, pending: "" });
+    });
+
+    it("recovers from continuation with Ctrl+C and stays conservative when invalid", () => {
+        let state = typeInput(createTerminalInputLine(), "cat <<EOF", "\r");
+        expect(state.continuation).toBe(true);
+        state = applyTerminalInput(state, "\x1b[A");
+        expect(state.valid).toBe(false);
+        expect(state.continuation).toBe(true);
+        state = applyTerminalInput(state, "\r");
+        expect(state.valid).toBe(false);
+        expect(state.continuation).toBe(true);
+        state = applyTerminalInput(state, "\x03");
+        expect(state).toMatchObject({ line: "", cursor: 0, valid: true, continuation: false, pending: "" });
+        state = typeInput(state, "dc");
+        expect(state).toMatchObject({ line: "dc", cursor: 2, valid: true, continuation: false });
     });
 
     it("detects UTF-16 boundaries and counts code points", () => {

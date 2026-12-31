@@ -4,10 +4,10 @@
         <div
             v-if="completionPopup"
             ref="completionRef"
+            :id="completionListId"
             class="term-completion"
             role="listbox"
             :aria-label="t('completion.listLabel')"
-            :aria-activedescendant="activeCompletionOptionId"
             :title="t('completion.hint')"
             :style="completionStyle"
             @mousedown.prevent
@@ -31,7 +31,7 @@
             </div>
         </div>
         <div class="term-completion-live" role="status" aria-live="polite">
-            {{ completionLoading ? t("completion.loading") : "" }}
+            {{ completionAnnouncement }}
         </div>
         <div v-if="state === 'idle' || state === 'joining'" class="term-overlay term-overlay-connecting" role="status">
             <BaseSpinner size="sm" />
@@ -78,10 +78,12 @@ import {
     moveCompletionSelection,
     planSuggestionAccept,
     positionCompletionPopup,
+    resolveCompletionKey,
     resolveCompletionResponse,
     type CompletionPopup,
     type CompletionRequest,
 } from "../../lib/terminal-completion";
+import { applyTerminalOutput, createTerminalOutputState, type TerminalOutputState } from "../../lib/terminal-output-modes";
 import "./terminal.css";
 
 const props = withDefaults(
@@ -151,6 +153,10 @@ let completionRequestSeq = 0;
 let activeCompletionRequest: CompletionRequest | null = null;
 const completionInstanceId = useId();
 const completionOptionPrefix = `term-completion-${completionInstanceId}`;
+const completionListId = `${completionOptionPrefix}-list`;
+const suppressedRepeatKeys = new Set<string>();
+let outputState: TerminalOutputState = createTerminalOutputState();
+let terminalJoinedOnce = false;
 
 const sessionKey = computed(() =>
     JSON.stringify([props.name, props.endpoint, props.mode, props.stackName, props.serviceName, props.shell]),
@@ -169,12 +175,21 @@ const statusText = computed(() => {
     return t("terminalView.status.ended");
 });
 
-const activeCompletionOptionId = computed(() => {
+const completionAnnouncement = computed(() => {
     const popup = completionPopup.value;
-    if (!popup || popup.suggestions.length === 0) {
-        return undefined;
+    if (!popup) {
+        return completionLoading.value ? t("completion.loading") : "";
     }
-    return completionOptionId(popup.selectedIndex);
+    const suggestion = popup.suggestions[popup.selectedIndex];
+    if (!suggestion) {
+        return "";
+    }
+    return t("completion.selected", {
+        label: suggestion.label || suggestion.value,
+        kind: completionKindLabel(suggestion.kind),
+        position: popup.selectedIndex + 1,
+        count: popup.suggestions.length,
+    });
 });
 
 function completionOptionId(index: number): string {
@@ -186,12 +201,57 @@ function completionKindLabel(kind: TerminalSuggestionKind): string {
 }
 
 function canComplete(): boolean {
-    return props.mode === "interactive" && active && connection.connected && state.value === "ready" && !!terminal;
+    return (
+        props.mode === "interactive" &&
+        active &&
+        connection.connected &&
+        state.value === "ready" &&
+        !!terminal &&
+        !outputState.alternateScreen
+    );
+}
+
+function syncCompletionAria(): void {
+    const textarea = terminal?.textarea;
+    if (!textarea) {
+        return;
+    }
+    const popup = completionPopup.value;
+    if (!popup) {
+        textarea.removeAttribute("aria-controls");
+        textarea.removeAttribute("aria-owns");
+        textarea.removeAttribute("aria-activedescendant");
+        return;
+    }
+    textarea.setAttribute("aria-controls", completionListId);
+    textarea.setAttribute("aria-owns", completionListId);
+    if (popup.suggestions[popup.selectedIndex]) {
+        textarea.setAttribute("aria-activedescendant", completionOptionId(popup.selectedIndex));
+    } else {
+        textarea.removeAttribute("aria-activedescendant");
+    }
+}
+
+function absorbTerminalOutput(data: string): void {
+    const wasAlternate = outputState.alternateScreen;
+    outputState = applyTerminalOutput(outputState, data);
+    if (outputState.alternateScreen !== wasAlternate) {
+        lineTracker = invalidateTerminalInputLine(lineTracker);
+    }
+}
+
+function handleHostKeyUp(event: KeyboardEvent): void {
+    suppressedRepeatKeys.delete(event.key);
+}
+
+function clearSuppressedRepeatKeys(): void {
+    suppressedRepeatKeys.clear();
 }
 
 function dismissCompletion(): void {
     if (completionPopup.value) {
         completionPopup.value = null;
+        syncCompletionAria();
     }
 }
 
@@ -199,6 +259,7 @@ function cancelCompletion(): void {
     activeCompletionRequest = null;
     completionLoading.value = false;
     completionPopup.value = null;
+    syncCompletionAria();
 }
 
 function scrollCompletionOption(): void {
@@ -226,6 +287,7 @@ function moveCompletionSelectionBy(delta: number): void {
         return;
     }
     popup.selectedIndex = moveCompletionSelection(popup.selectedIndex, delta, popup.suggestions.length);
+    syncCompletionAria();
     void nextTick(() => {
         scrollCompletionOption();
     });
@@ -237,6 +299,7 @@ function hoverCompletion(index: number): void {
         return;
     }
     popup.selectedIndex = clampCompletionSelection(index, popup.suggestions.length);
+    syncCompletionAria();
 }
 
 function positionCompletionPopupDom(): void {
@@ -314,6 +377,7 @@ async function requestCompletion(): Promise<void> {
         return;
     }
     completionPopup.value = resolution.popup;
+    syncCompletionAria();
     completionStyle.value = { left: "0px", top: "0px", visibility: "hidden" };
     void nextTick(() => {
         if (completionPopup.value?.requestId === resolution.popup.requestId) {
@@ -346,59 +410,55 @@ function acceptCompletion(index: number): void {
 }
 
 function handleCompletionKeyDown(event: KeyboardEvent): boolean | null {
-    const noModifiers = !event.ctrlKey && !event.metaKey && !event.altKey;
-    const popup = completionPopup.value;
-    if (popup) {
-        if (event.key === "Escape") {
-            event.preventDefault();
-            cancelCompletion();
-            return false;
-        }
-        if (event.key === "Tab" && event.shiftKey && noModifiers) {
-            event.preventDefault();
-            moveCompletionSelectionBy(-1);
-            return false;
-        }
-        if (event.key === "Tab" && noModifiers) {
-            event.preventDefault();
-            acceptCompletion(popup.selectedIndex);
-            return false;
-        }
-        if (event.key === "Enter" && noModifiers) {
-            event.preventDefault();
-            acceptCompletion(popup.selectedIndex);
-            return false;
-        }
-        if (event.key === "ArrowDown" && noModifiers) {
-            event.preventDefault();
-            moveCompletionSelectionBy(1);
-            return false;
-        }
-        if (event.key === "ArrowUp" && noModifiers) {
-            event.preventDefault();
-            moveCompletionSelectionBy(-1);
-            return false;
-        }
-        // Typing or another navigation key dismisses the popup; xterm handles it.
-        cancelCompletion();
+    if (props.mode !== "interactive") {
         return null;
     }
-    if (activeCompletionRequest && event.key === "Escape") {
-        event.preventDefault();
-        cancelCompletion();
-        return false;
-    }
-    if (event.key === "Tab" && noModifiers && !event.shiftKey) {
-        if (props.mode !== "interactive" || !canComplete()) {
+    const action = resolveCompletionKey(event, {
+        popupOpen: completionPopup.value !== null,
+        pending: activeCompletionRequest !== null,
+        suppressed: suppressedRepeatKeys.has(event.key),
+        canComplete: canComplete(),
+        lineValid: lineTracker.valid,
+        lineContinuation: lineTracker.continuation,
+    });
+    switch (action.kind) {
+        case "pass":
+            if (action.dismissPopup) {
+                cancelCompletion();
+            }
             return null;
-        }
-        event.preventDefault();
-        if (!lineTracker.valid) {
-            forwardTab();
+        case "consume":
+            event.preventDefault();
+            return false;
+        case "close":
+            event.preventDefault();
+            suppressedRepeatKeys.add(event.key);
+            cancelCompletion();
+            return false;
+        case "accept": {
+            event.preventDefault();
+            suppressedRepeatKeys.add(event.key);
+            const popup = completionPopup.value;
+            if (popup) {
+                acceptCompletion(popup.selectedIndex);
+            }
             return false;
         }
-        void requestCompletion();
-        return false;
+        case "select":
+            event.preventDefault();
+            suppressedRepeatKeys.add(event.key);
+            moveCompletionSelectionBy(action.delta);
+            return false;
+        case "query":
+            event.preventDefault();
+            suppressedRepeatKeys.add(event.key);
+            void requestCompletion();
+            return false;
+        case "fallback-tab":
+            event.preventDefault();
+            suppressedRepeatKeys.add(event.key);
+            forwardTab();
+            return false;
     }
     return null;
 }
@@ -492,8 +552,8 @@ function fitAndResize(force = false): void {
     if (rect.width < 2 || rect.height < 2) {
         return;
     }
-    if (completionPopup.value) {
-        dismissCompletion();
+    if (completionPopup.value || activeCompletionRequest) {
+        cancelCompletion();
     }
     try {
         fitAddon?.fit();
@@ -531,7 +591,9 @@ function sendInput(data: string): boolean {
     if (!active || !connection.connected || !data) {
         return false;
     }
-    lineTracker = applyTerminalInput(lineTracker, data);
+    if (!outputState.alternateScreen) {
+        lineTracker = applyTerminalInput(lineTracker, data);
+    }
     cancelCompletion();
     return sendRawInput(data);
 }
@@ -586,6 +648,10 @@ async function pasteFromClipboard(): Promise<void> {
 }
 
 function onKeyDown(event: KeyboardEvent): boolean {
+    if (event.type === "keyup") {
+        suppressedRepeatKeys.delete(event.key);
+        return true;
+    }
     if (event.type !== "keydown") {
         return true;
     }
@@ -630,7 +696,8 @@ function handleWrite(...args: unknown[]): void {
     if (typeof data !== "string" || data.length === 0) {
         return;
     }
-    dismissCompletion();
+    absorbTerminalOutput(data);
+    cancelCompletion();
     writeOutput(data);
 }
 
@@ -744,11 +811,19 @@ async function startSession(): Promise<void> {
         }
 
         terminal.reset();
+        outputState = createTerminalOutputState();
+        lineTracker = createTerminalInputLine();
         active = true;
         const buffer = typeof joined.buffer === "string" ? joined.buffer : "";
+        const hadPriorContent = buffer.length > 0 || terminalJoinedOnce;
         if (buffer) {
+            absorbTerminalOutput(buffer);
             writeOutput(buffer);
         }
+        if (hadPriorContent) {
+            lineTracker = invalidateTerminalInputLine(lineTracker);
+        }
+        terminalJoinedOnce = true;
         lastRows = -1;
         lastCols = -1;
         fitAndResize(true);
@@ -780,6 +855,7 @@ function restartSession(): void {
     searchOpen.value = false;
     searchAddon?.clearDecorations();
     terminal?.reset();
+    terminalJoinedOnce = false;
     lastRows = -1;
     lastCols = -1;
     void startSession();
@@ -938,7 +1014,7 @@ function createTerminal(): void {
     );
     disposables.push(
         instance.onScroll((viewportY) => {
-            dismissCompletion();
+            cancelCompletion();
             if (props.follow && viewportY < instance.buffer.active.baseY) {
                 emit("followOff");
             }
@@ -947,6 +1023,7 @@ function createTerminal(): void {
 
     contextMenuTarget = host;
     host.addEventListener("contextmenu", handleContextMenu);
+    host.addEventListener("keyup", handleHostKeyUp);
 
     resizeObserver = new ResizeObserver(() => {
         if (resizeFrame !== null) {
@@ -967,6 +1044,7 @@ function createTerminal(): void {
 onMounted(() => {
     mounted = true;
     createTerminal();
+    window.addEventListener("blur", clearSuppressedRepeatKeys);
     offWrite = onAgentEvent("terminalWrite", handleWrite);
     offExit = onAgentEvent("terminalExit", handleExit);
     offConnect = onEvent("connect", handleConnect);
@@ -980,6 +1058,8 @@ onBeforeUnmount(() => {
     sessionSeq++;
     active = false;
     cancelCompletion();
+    clearSuppressedRepeatKeys();
+    window.removeEventListener("blur", clearSuppressedRepeatKeys);
     if (connectTimer !== null) {
         window.clearTimeout(connectTimer);
         connectTimer = null;
@@ -1000,6 +1080,7 @@ onBeforeUnmount(() => {
     resizeObserver?.disconnect();
     resizeObserver = null;
     contextMenuTarget?.removeEventListener("contextmenu", handleContextMenu);
+    contextMenuTarget?.removeEventListener("keyup", handleHostKeyUp);
     contextMenuTarget = null;
     for (const disposable of disposables) {
         disposable.dispose();

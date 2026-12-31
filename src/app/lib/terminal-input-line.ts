@@ -9,6 +9,10 @@
  * backend `terminalSuggest` contract.
  */
 
+import { isShellContinuation } from "../../../common/terminal-continuation";
+
+const MAX_PENDING_INPUT_LENGTH = 64 * 1024;
+
 export interface TerminalInputLine {
     /** Current input line. */
     line: string;
@@ -18,6 +22,10 @@ export interface TerminalInputLine {
     valid: boolean;
     /** Incremented by every applied input event; discards stale RPC replies. */
     revision: number;
+    /** Previous lines of a continued multi-line command (PS2 / heredoc body). */
+    pending: string;
+    /** True when completion must wait for the next fresh prompt (continuation or incomplete syntax). */
+    continuation: boolean;
 }
 
 const BRACKETED_PASTE_START = "\x1b[200~";
@@ -25,12 +33,12 @@ const BRACKETED_PASTE_END = "\x1b[201~";
 const CONTROL_PATTERN = /[\u0000-\u001f\u007f]/;
 
 export function createTerminalInputLine(): TerminalInputLine {
-    return { line: "", cursor: 0, valid: true, revision: 0 };
+    return { line: "", cursor: 0, valid: true, revision: 0, pending: "", continuation: false };
 }
 
 /** Mark the line unusable until the next fresh prompt without guessing its contents. */
 export function invalidateTerminalInputLine(state: TerminalInputLine): TerminalInputLine {
-    return { line: state.line, cursor: state.cursor, valid: false, revision: state.revision + 1 };
+    return { ...state, valid: false, revision: state.revision + 1 };
 }
 
 function previousCodePointIndex(text: string, index: number): number {
@@ -95,11 +103,15 @@ export function applyTerminalInput(state: TerminalInputLine, data: string): Term
     let line = state.line;
     let cursor = state.cursor;
     let valid = state.valid;
+    let pending = state.pending;
+    let continuation = state.continuation;
 
     const reset = (): void => {
         line = "";
         cursor = 0;
         valid = true;
+        pending = "";
+        continuation = false;
     };
     const insert = (text: string): void => {
         if (!valid || text.length === 0) {
@@ -239,12 +251,47 @@ export function applyTerminalInput(state: TerminalInputLine, data: string): Term
             if (data.charAt(index + 1) === "\n") {
                 index += 1;
             }
-            reset();
+            if (valid) {
+                const candidate = pending + line;
+                if (isShellContinuation(candidate)) {
+                    pending = candidate + "\n";
+                    line = "";
+                    cursor = 0;
+                    continuation = true;
+                    if (pending.length > MAX_PENDING_INPUT_LENGTH) {
+                        pending = "";
+                        valid = false;
+                        continuation = true;
+                    }
+                } else {
+                    reset();
+                }
+            } else if (!continuation && pending.length === 0) {
+                // Unknown edit on a normal prompt: Enter submits and returns to a fresh prompt.
+                reset();
+            }
             index += 1;
             continue;
         }
         if (character === "\n") {
-            reset();
+            if (valid) {
+                const candidate = pending + line;
+                if (isShellContinuation(candidate)) {
+                    pending = candidate + "\n";
+                    line = "";
+                    cursor = 0;
+                    continuation = true;
+                    if (pending.length > MAX_PENDING_INPUT_LENGTH) {
+                        pending = "";
+                        valid = false;
+                        continuation = true;
+                    }
+                } else {
+                    reset();
+                }
+            } else if (!continuation && pending.length === 0) {
+                reset();
+            }
             index += 1;
             continue;
         }
@@ -298,5 +345,8 @@ export function applyTerminalInput(state: TerminalInputLine, data: string): Term
         index += 1;
     }
 
-    return { line, cursor, valid, revision: state.revision + 1 };
+    continuation = valid
+        ? pending.length > 0 || isShellContinuation(line)
+        : pending.length > 0 || continuation || isShellContinuation(line);
+    return { line, cursor, valid, revision: state.revision + 1, pending, continuation };
 }

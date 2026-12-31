@@ -14,9 +14,10 @@ import {
     type TerminalSuggestResponse,
 } from "../../common/terminal-suggest";
 import { acceptedComposeFileNames } from "../../common/util-common";
+import { isShellContinuation } from "../../common/terminal-continuation";
 import type { UserRow } from "../db/repositories";
 import { DockerCompletionOptions, DockerCompletionService } from "./docker-completion";
-import { InteractiveTerminal, MainTerminal, type Terminal } from "./terminals";
+import { MainTerminal, type Terminal } from "./terminals";
 
 export const DEFAULT_STACK_CACHE_TTL_MS = 2000;
 export const DEFAULT_COMPOSE_CACHE_TTL_MS = 5000;
@@ -47,6 +48,7 @@ export interface TerminalSuggestServiceOptions {
     docker?: DockerCompletionOptions;
     platform?: NodeJS.Platform;
     readLink?: (path: string) => Promise<string>;
+    readProcStat?: (path: string) => Promise<string>;
     now?: () => number;
     stackCacheTtlMs?: number;
     composeCacheTtlMs?: number;
@@ -304,6 +306,56 @@ export async function resolveMainTerminalCwd(
     return terminal.workingDirectory;
 }
 
+/**
+ * Parse the pgrp (field 5) and tpgid (field 8) of /proc/<pid>/stat. The
+ * command name (field 2) may contain spaces and parentheses, so fields are
+ * read after the last ")".
+ */
+export function isShellForegroundProcessGroup(stat: string): boolean {
+    const close = stat.lastIndexOf(")");
+    if (close === -1) {
+        return false;
+    }
+    const fields = stat
+        .slice(close + 2)
+        .trim()
+        .split(/\s+/);
+    if (fields.length < 6) {
+        return false;
+    }
+    const pgrp = Number(fields[2]);
+    const tpgid = Number(fields[5]);
+    return Number.isInteger(pgrp) && Number.isInteger(tpgid) && pgrp > 0 && tpgid === pgrp;
+}
+
+export interface MainTerminalPromptOptions {
+    platform?: NodeJS.Platform;
+    readProcStat?: (path: string) => Promise<string>;
+}
+
+/**
+ * True only when the host shell's own process group is the foreground group
+ * of its PTY, i.e. no foreground program (python, cat, vim, ...) owns the
+ * terminal. Non-Linux platforms and unreadable /proc fall back to false.
+ */
+export async function isMainTerminalAtPrompt(terminal: MainTerminalCwdSource, options: MainTerminalPromptOptions = {}): Promise<boolean> {
+    const platform = options.platform ?? process.platform;
+    if (platform !== "linux") {
+        return false;
+    }
+    const pid = terminal.ptyProcess?.pid;
+    if (typeof pid !== "number" || !Number.isInteger(pid) || pid <= 0) {
+        return false;
+    }
+    try {
+        const readProcStat = options.readProcStat ?? ((target: string) => fs.readFile(target, "utf8"));
+        const stat = await readProcStat("/proc/" + pid + "/stat");
+        return isShellForegroundProcessGroup(stat);
+    } catch {
+        return false;
+    }
+}
+
 function classifyDockerValue(value: string, context: TerminalContext): TerminalSuggestionKind {
     if (value.startsWith("-")) {
         return "flag";
@@ -332,6 +384,7 @@ export class TerminalSuggestService {
     private readonly dockerCompletion: DockerCompletionService;
     private readonly platform: NodeJS.Platform;
     private readonly readLink: (target: string) => Promise<string>;
+    private readonly readProcStat?: (path: string) => Promise<string>;
     private readonly now: () => number;
     private readonly stackCacheTtlMs: number;
     private readonly composeCacheTtlMs: number;
@@ -344,6 +397,7 @@ export class TerminalSuggestService {
     ) {
         this.platform = options.platform ?? process.platform;
         this.readLink = options.readLink ?? ((target: string) => fs.readlink(target));
+        this.readProcStat = options.readProcStat;
         this.now = options.now ?? (() => Date.now());
         this.stackCacheTtlMs = options.stackCacheTtlMs ?? DEFAULT_STACK_CACHE_TTL_MS;
         this.composeCacheTtlMs = options.composeCacheTtlMs ?? DEFAULT_COMPOSE_CACHE_TTL_MS;
@@ -359,7 +413,12 @@ export class TerminalSuggestService {
         if (input.line.length > TERMINAL_SUGGEST_MAX_LINE_LENGTH) {
             return emptyTerminalSuggestResponse(cursor);
         }
-        if (!(input.terminal instanceof InteractiveTerminal)) {
+        // Completion is restricted to the host console shell for now. Container
+        // and combined terminals forward Tab to their native shell completion.
+        if (!(input.terminal instanceof MainTerminal)) {
+            return emptyTerminalSuggestResponse(cursor);
+        }
+        if (!(await isMainTerminalAtPrompt(input.terminal, { platform: this.platform, readProcStat: this.readProcStat }))) {
             return emptyTerminalSuggestResponse(cursor);
         }
 
@@ -367,6 +426,9 @@ export class TerminalSuggestService {
         const analysis = analyzeTerminalLine(input.line, cursor);
         const context = analysis.context;
         const fallback = (): TerminalSuggestResponse => emptyTerminalSuggestResponse(context.start, context.end);
+        if (isShellContinuation(input.line)) {
+            return emptyTerminalSuggestResponse(cursor);
+        }
         if (context.kind === "none") {
             return fallback();
         }

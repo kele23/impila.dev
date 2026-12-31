@@ -78,6 +78,7 @@ export function isCurrentCompletionRequest(active: CompletionRequest | null, req
 export function isCompletionStale(request: CompletionRequest, current: TerminalInputLine): boolean {
     return (
         !current.valid ||
+        current.continuation ||
         request.snapshot.revision !== current.revision ||
         request.snapshot.line !== current.line ||
         request.snapshot.cursor !== current.cursor
@@ -142,6 +143,84 @@ export function clampCompletionSelection(index: number, count: number): number {
     }
     const value = Number.isFinite(index) ? Math.trunc(index) : 0;
     return Math.max(0, Math.min(count - 1, value));
+}
+
+export interface CompletionKeyEvent {
+    key: string;
+    repeat?: boolean;
+    shiftKey?: boolean;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+}
+
+export interface CompletionKeyContext {
+    popupOpen: boolean;
+    pending: boolean;
+    /** True while a completion-sensitive key is held down after being handled. */
+    suppressed: boolean;
+    canComplete: boolean;
+    lineValid: boolean;
+    lineContinuation: boolean;
+}
+
+export type CompletionKeyAction =
+    | { kind: "pass"; dismissPopup: boolean }
+    | { kind: "consume" }
+    | { kind: "close" }
+    | { kind: "accept" }
+    | { kind: "select"; delta: number }
+    | { kind: "query" }
+    | { kind: "fallback-tab" };
+
+/**
+ * Decide how a keydown should be handled before xterm sees it. Repeat
+ * keydowns are ignored while the popup is open and after a completion key was
+ * handled, so holding Tab cannot immediately accept a freshly opened popup and
+ * holding Enter after an acceptance cannot submit the line.
+ */
+export function resolveCompletionKey(event: CompletionKeyEvent, context: CompletionKeyContext): CompletionKeyAction {
+    const noModifiers = !event.ctrlKey && !event.metaKey && !event.altKey;
+    if (context.suppressed) {
+        return { kind: "consume" };
+    }
+    if (context.popupOpen) {
+        if (event.repeat) {
+            return { kind: "consume" };
+        }
+        if (event.key === "Escape") {
+            return { kind: "close" };
+        }
+        if (event.key === "Tab" && event.shiftKey && noModifiers) {
+            return { kind: "select", delta: -1 };
+        }
+        if (event.key === "Tab" && noModifiers) {
+            return { kind: "accept" };
+        }
+        if (event.key === "Enter" && noModifiers) {
+            return { kind: "accept" };
+        }
+        if (event.key === "ArrowDown" && noModifiers) {
+            return { kind: "select", delta: 1 };
+        }
+        if (event.key === "ArrowUp" && noModifiers) {
+            return { kind: "select", delta: -1 };
+        }
+        return { kind: "pass", dismissPopup: true };
+    }
+    if (event.key === "Escape" && context.pending) {
+        return { kind: "close" };
+    }
+    if (event.key === "Tab" && noModifiers && !event.shiftKey) {
+        if (!context.canComplete) {
+            return { kind: "pass", dismissPopup: false };
+        }
+        if (!context.lineValid || context.lineContinuation) {
+            return { kind: "fallback-tab" };
+        }
+        return { kind: "query" };
+    }
+    return { kind: "pass", dismissPopup: false };
 }
 
 /** A completed token at the end of the line gets a trailing space, except paths. */

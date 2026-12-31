@@ -2723,6 +2723,7 @@
     "completion": {
         "listLabel": "Command completion suggestions",
         "loading": "Loading completion suggestions…",
+        "selected": "{label}, {kind}, {position} of {count}",
         "hint": "Use Up and Down to navigate, Tab or Enter to accept, Escape to close",
         "kind": {
             "command": "command",
