@@ -19,11 +19,20 @@ import {
 import { createStackSnapshot, deleteStackSnapshot, listStackSnapshots, type SnapshotActor } from "./snapshots";
 import { notifyBackupFailed } from "./ops-alerts";
 import type { TerminalSink } from "./terminals";
+import {
+    SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS,
+    SNAPSHOT_SCHEDULE_RETENTION_MAX,
+    isValidSnapshotAtTime,
+    isValidSnapshotRetention,
+    isValidSnapshotScheduleFrequency,
+    isValidSnapshotTimezone,
+    isValidSnapshotWeekday,
+    type SnapshotScheduleRetentionKey,
+} from "../../common/snapshot-schedule";
 
 const DEFAULT_RUN_LIMIT = 20;
 const MAX_RUN_LIMIT = 100;
 const MAX_RETENTION_DELETIONS = 50;
-const AT_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const DAY_MS = 86_400_000;
 const formatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -138,55 +147,46 @@ function resolveLocalWallTime(timezone: string, year: number, month: number, day
 }
 
 function validateTimezone(value: unknown): string {
-    if (
-        typeof value !== "string" ||
-        value.length === 0 ||
-        value.length > 100 ||
-        value.trim() !== value ||
-        value.startsWith("+") ||
-        value.startsWith("-")
-    ) {
-        throw new SnapshotError("Invalid timezone");
-    }
-    try {
-        localDateFormatter(value);
-    } catch {
+    if (!isValidSnapshotTimezone(value)) {
         throw new SnapshotError("Invalid timezone");
     }
     return value;
 }
 
 function validateFrequency(value: unknown): SnapshotScheduleFrequency {
-    if (value !== "daily" && value !== "weekly") {
+    if (!isValidSnapshotScheduleFrequency(value)) {
         throw new SnapshotError("Schedule frequency must be daily or weekly");
     }
     return value;
 }
 
 function parseAtTime(value: unknown): { hour: number; minute: number } {
-    if (typeof value !== "string" || !AT_TIME_RE.test(value)) {
+    // Older builds accepted a trailing newline through the "$" anchor; trim
+    // legacy persisted values before validating or computing the next run.
+    const normalized = typeof value === "string" ? value.trim() : value;
+    if (!isValidSnapshotAtTime(normalized)) {
         throw new SnapshotError("Schedule time must use HH:MM (24-hour)");
     }
-    const hour = Number(value.slice(0, 2));
-    const minute = Number(value.slice(3, 5));
+    const hour = Number(normalized.slice(0, 2));
+    const minute = Number(normalized.slice(3, 5));
     return { hour, minute };
 }
 
 function validateAtTime(value: unknown): string {
     parseAtTime(value);
-    return value as string;
+    return typeof value === "string" ? value.trim() : "";
 }
 
 function validateWeekday(value: unknown): number {
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 6) {
+    if (!isValidSnapshotWeekday(value)) {
         throw new SnapshotError("weekday must be an integer between 0 and 6 for weekly schedules");
     }
     return value;
 }
 
-function validateRetentionBound(name: string, value: unknown, max: number): number {
-    if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > max) {
-        throw new SnapshotError(name + " must be an integer between 0 and " + max);
+function validateRetentionBound(name: SnapshotScheduleRetentionKey, value: unknown): number {
+    if (!isValidSnapshotRetention(name, value)) {
+        throw new SnapshotError(name + " must be an integer between 0 and " + SNAPSHOT_SCHEDULE_RETENTION_MAX[name]);
     }
     return value;
 }
@@ -229,10 +229,20 @@ function validateScheduleInput(raw: unknown): ValidatedScheduleFields {
         }
         enabled = input.enabled;
     }
-    const keepLast = input.keepLast === undefined ? 7 : validateRetentionBound("keepLast", input.keepLast, 100);
-    const keepDaily = input.keepDaily === undefined ? 0 : validateRetentionBound("keepDaily", input.keepDaily, 366);
-    const keepWeekly = input.keepWeekly === undefined ? 0 : validateRetentionBound("keepWeekly", input.keepWeekly, 104);
-    const keepMonthly = input.keepMonthly === undefined ? 0 : validateRetentionBound("keepMonthly", input.keepMonthly, 120);
+    const keepLast =
+        input.keepLast === undefined ? SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS.keepLast : validateRetentionBound("keepLast", input.keepLast);
+    const keepDaily =
+        input.keepDaily === undefined
+            ? SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS.keepDaily
+            : validateRetentionBound("keepDaily", input.keepDaily);
+    const keepWeekly =
+        input.keepWeekly === undefined
+            ? SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS.keepWeekly
+            : validateRetentionBound("keepWeekly", input.keepWeekly);
+    const keepMonthly =
+        input.keepMonthly === undefined
+            ? SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS.keepMonthly
+            : validateRetentionBound("keepMonthly", input.keepMonthly);
     return { target, frequency, atTime, weekday, timezone, enabled, keepLast, keepDaily, keepWeekly, keepMonthly };
 }
 
@@ -368,7 +378,7 @@ function toSchedule(row: SnapshotScheduleRow): SnapshotSchedule {
         stackName: row.stack_name,
         target: row.target,
         frequency: row.frequency as SnapshotScheduleFrequency,
-        atTime: row.at_time,
+        atTime: row.at_time.trim(),
         weekday: row.weekday,
         timezone: row.timezone,
         enabled: row.enabled === 1,

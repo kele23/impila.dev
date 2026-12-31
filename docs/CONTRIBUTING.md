@@ -93,6 +93,25 @@ pnpm start
 Project layout: `src/` Vue client, `server/` Nitro backend, `common/` shared code,
 `public/` static assets, `scripts/` helpers, `docs/` documentation.
 
+## Tests and checks
+
+CI runs the same commands on `ubuntu-latest` and `windows-latest`
+(`.github/workflows/ci.yml`) with Node 24 and pnpm 11:
+
+```bash
+pnpm test        # Vitest node environment: common/, server/, src/app/lib/, src/compose/, host stats
+pnpm lint        # oxlint
+pnpm fmt:check   # oxfmt
+pnpm check-ts    # tsc + vue-tsc
+pnpm build
+```
+
+Run a focused spec while iterating with
+`pnpm exec vitest run server/services/snapshot-jobs.spec.ts`. The browser UI has no
+jsdom/component-test setup and no in-repo Playwright smoke harness yet; a full
+setup→login→create stack→edit YAML→deploy smoke needs a Docker-capable host and a
+deterministic UI mock/dev harness (see the P5 follow-up in `docs/SPRINTS.md`).
+
 ## Go gateway module (Docker)
 
 The managed gateway module lives in `gateway/` and is written in Go. Go does not

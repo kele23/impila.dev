@@ -1,5 +1,20 @@
 import { agentAck } from "./socket";
 import type { BaseRes, SelectOption } from "./types";
+import {
+    SNAPSHOT_AT_TIME_RE,
+    SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS,
+    isValidSnapshotAtTime,
+    isValidSnapshotRetention,
+    isValidSnapshotScheduleFrequency,
+    isValidSnapshotTimezone,
+    isValidSnapshotWeekday,
+    type SnapshotSchedule,
+    type SnapshotScheduleFrequency,
+    type SnapshotScheduleInput,
+    type SnapshotScheduleRetentionKey,
+} from "../../../common/snapshot-schedule";
+
+export type { SnapshotSchedule, SnapshotScheduleFrequency, SnapshotScheduleInput } from "../../../common/snapshot-schedule";
 
 /** Browser RPC events served by the node that owns the stack (mirrors server/services/snapshot-types.ts). */
 const SNAPSHOT_EVENTS = {
@@ -75,43 +90,8 @@ export interface RestoreStackSnapshotRes extends BaseRes {
 
 export interface DeleteStackSnapshotRes extends BaseRes {}
 
-export type SnapshotScheduleFrequency = "daily" | "weekly";
 export type SnapshotRunTrigger = "manual" | "schedule";
 export type SnapshotRunStatus = "running" | "success" | "failed";
-
-/** Automatic backup schedule for one stack (mirrors server/services/snapshot-types.ts). */
-export interface SnapshotSchedule {
-    stackName: string;
-    /** "local" or a paired node id. */
-    target: string;
-    frequency: SnapshotScheduleFrequency;
-    /** Local time in HH:MM. */
-    atTime: string;
-    /** 0 = Sunday .. 6 = Saturday; null for daily schedules. */
-    weekday: number | null;
-    timezone: string;
-    enabled: boolean;
-    keepLast: number;
-    keepDaily: number;
-    keepWeekly: number;
-    keepMonthly: number;
-    nextRunAt: string | null;
-    createdAt: string;
-    updatedAt: string;
-}
-
-export interface SnapshotScheduleInput {
-    target?: string;
-    frequency: SnapshotScheduleFrequency;
-    atTime: string;
-    weekday?: number | null;
-    timezone: string;
-    enabled?: boolean;
-    keepLast?: number;
-    keepDaily?: number;
-    keepWeekly?: number;
-    keepMonthly?: number;
-}
 
 /** One recorded snapshot job (manual or scheduled). */
 export interface SnapshotRun {
@@ -422,15 +402,14 @@ export function isValidRestoreStackName(name: string): boolean {
 }
 
 /** Default retention policy for a new schedule. */
-export const DEFAULT_SCHEDULE_RETENTION = {
-    keepLast: 7,
-    keepDaily: 0,
-    keepWeekly: 0,
-    keepMonthly: 0,
-} as const;
+export const DEFAULT_SCHEDULE_RETENTION = SNAPSHOT_SCHEDULE_RETENTION_DEFAULTS;
 
-/** Local time of day in 24-hour HH:MM form (same rule as the backend schedule input). */
-export const SCHEDULE_AT_TIME_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/**
+ * Compatibility export of the shared HH:MM pattern; no current consumer.
+ * Prefer `validateScheduleDraft` for form validation; the server trims legacy
+ * persisted times before validating them.
+ */
+export const SCHEDULE_AT_TIME_RE = SNAPSHOT_AT_TIME_RE;
 
 export interface BackupTimezoneEntry {
     tzCode: string;
@@ -450,17 +429,9 @@ export function defaultBackupTimezone(): string {
     return "UTC";
 }
 
-/** True when Intl accepts the IANA time zone name. */
+/** True when the shared rule accepts the IANA time zone name. */
 export function isValidBackupTimezone(timezone: string): boolean {
-    if (!timezone || typeof timezone !== "string") {
-        return false;
-    }
-    try {
-        new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
-        return true;
-    } catch {
-        return false;
-    }
+    return isValidSnapshotTimezone(timezone);
 }
 
 /** Initial form values when the stack has no schedule yet. */
@@ -561,29 +532,26 @@ export function validateScheduleDraft(draft: ScheduleDraft): string | null {
     if (!draft.target || !draft.target.trim()) {
         return "stacks.backup.schedule.errors.target";
     }
-    if (draft.frequency !== "daily" && draft.frequency !== "weekly") {
+    if (!isValidSnapshotScheduleFrequency(draft.frequency)) {
         return "stacks.backup.schedule.errors.frequency";
     }
-    if (!SCHEDULE_AT_TIME_RE.test(draft.atTime)) {
+    if (!isValidSnapshotAtTime(draft.atTime)) {
         return "stacks.backup.schedule.errors.time";
     }
-    if (
-        draft.frequency === "weekly" &&
-        !(typeof draft.weekday === "number" && Number.isInteger(draft.weekday) && draft.weekday >= 0 && draft.weekday <= 6)
-    ) {
+    if (draft.frequency === "weekly" && !isValidSnapshotWeekday(draft.weekday)) {
         return "stacks.backup.schedule.errors.weekday";
     }
-    if (!draft.timezone || !isValidBackupTimezone(draft.timezone)) {
+    if (!draft.timezone || !isValidSnapshotTimezone(draft.timezone)) {
         return "stacks.backup.schedule.errors.timezone";
     }
-    const bounds: Array<[number, number]> = [
-        [draft.keepLast, 100],
-        [draft.keepDaily, 366],
-        [draft.keepWeekly, 104],
-        [draft.keepMonthly, 120],
+    const bounds: Array<[SnapshotScheduleRetentionKey, number]> = [
+        ["keepLast", draft.keepLast],
+        ["keepDaily", draft.keepDaily],
+        ["keepWeekly", draft.keepWeekly],
+        ["keepMonthly", draft.keepMonthly],
     ];
-    for (const [value, max] of bounds) {
-        if (!Number.isInteger(value) || value < 0 || value > max) {
+    for (const [key, value] of bounds) {
+        if (!isValidSnapshotRetention(key, value)) {
             return "stacks.backup.schedule.errors.retention";
         }
     }

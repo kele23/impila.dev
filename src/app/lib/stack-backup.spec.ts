@@ -202,6 +202,9 @@ describe("backup schedule helpers", () => {
         expect(validateScheduleDraft({ ...valid, weekday: null })).toBe("stacks.backup.schedule.errors.weekday");
         expect(validateScheduleDraft({ ...valid, weekday: 7 })).toBe("stacks.backup.schedule.errors.weekday");
         expect(validateScheduleDraft({ ...valid, timezone: "Not/AZone" })).toBe("stacks.backup.schedule.errors.timezone");
+        expect(validateScheduleDraft({ ...valid, timezone: "+01:00" })).toBe("stacks.backup.schedule.errors.timezone");
+        expect(validateScheduleDraft({ ...valid, timezone: "-05:00" })).toBe("stacks.backup.schedule.errors.timezone");
+        expect(validateScheduleDraft({ ...valid, atTime: "02:00\n" })).toBe("stacks.backup.schedule.errors.time");
         expect(validateScheduleDraft({ ...valid, keepDaily: -1 })).toBe("stacks.backup.schedule.errors.retention");
         expect(validateScheduleDraft({ ...valid, keepLast: 1.5 })).toBe("stacks.backup.schedule.errors.retention");
         expect(validateScheduleDraft({ ...valid, keepLast: 101 })).toBe("stacks.backup.schedule.errors.retention");
@@ -210,6 +213,8 @@ describe("backup schedule helpers", () => {
         expect(validateScheduleDraft({ ...valid, target: "  " })).toBe("stacks.backup.schedule.errors.target");
         expect(validateScheduleDraft({ ...valid, frequency: "daily", weekday: null })).toBeNull();
         expect(isValidBackupTimezone("Europe/Rome")).toBe(true);
+        expect(isValidBackupTimezone("+01:00")).toBe(false);
+        expect(isValidBackupTimezone(" UTC")).toBe(false);
         expect(isValidBackupTimezone("Europe/Nowhere")).toBe(false);
     });
 

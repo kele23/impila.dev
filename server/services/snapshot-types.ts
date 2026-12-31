@@ -88,44 +88,9 @@ export interface SnapshotTargetInfo {
     location?: string;
 }
 
-export type SnapshotScheduleFrequency = "daily" | "weekly";
+export type { SnapshotSchedule, SnapshotScheduleFrequency, SnapshotScheduleInput } from "../../common/snapshot-schedule";
 export type SnapshotRunTrigger = "manual" | "schedule";
 export type SnapshotRunStatus = "running" | "success" | "failed";
-
-export interface SnapshotSchedule {
-    stackName: string;
-    /** "local" or a paired node id. */
-    target: string;
-    frequency: SnapshotScheduleFrequency;
-    /** Local wall-clock time in the schedule timezone, "HH:MM". */
-    atTime: string;
-    /** 0 = Sunday .. 6 = Saturday for weekly schedules; null for daily schedules. */
-    weekday: number | null;
-    /** IANA timezone identifier. */
-    timezone: string;
-    enabled: boolean;
-    keepLast: number;
-    keepDaily: number;
-    keepWeekly: number;
-    keepMonthly: number;
-    /** ISO UTC instant of the next scheduled run, or null when unknown. */
-    nextRunAt: string | null;
-    createdAt: string;
-    updatedAt: string;
-}
-
-export interface SnapshotScheduleInput {
-    target?: string;
-    frequency: SnapshotScheduleFrequency;
-    atTime: string;
-    weekday?: number | null;
-    timezone: string;
-    enabled?: boolean;
-    keepLast?: number;
-    keepDaily?: number;
-    keepWeekly?: number;
-    keepMonthly?: number;
-}
 
 export interface SnapshotRun {
     id: number;

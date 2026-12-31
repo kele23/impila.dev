@@ -412,8 +412,9 @@ Branch `feat/security-hardening` (worktree `.agents/worktrees/feat/security-hard
       rejected/new accepted), resetAllSessions wrong-password denial + secret/av rotation and
       token swap, login throttling, and the reset-sessions CLI rotating the stored secret
       and bumping auth_version.
-- [ ] Follow-ups: universal step-up for sensitive admin RPCs, per-session JWT denylist/
-      logout endpoint, audit attribution on the shared host console.
+- [ ] Follow-ups: audit attribution on the shared host console remains best-effort (see
+      docs/HARDENING.md); universal admin step-up and the per-session JWT denylist/logout
+      endpoint were implemented later (see docs/HARDENING.md).
 
 ## Cross-node stack move (2026-12-27)
 
@@ -937,19 +938,46 @@ Branch `feat/auto-placement`.
 - [x] Docs updated (GATEWAY, BACKUP, PLAN, SPRINTS, MCP, README, PORTS); host has no
       Docker/Go so live two-node automatic placement is fakes-only.
 
-## Open follow-ups (as of 2026-12-30)
+## P5 testing and quality follow-up (2026-12-31)
 
-- [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
-      `server/services/rootless-bootstrap.spec.ts`, `snapshot-store.spec.ts` and
-      `users.spec.ts` (EPERM/permission cleanup errors); `ubuntu-latest` and the gateway
-      job pass.
+Branch `feat/p5-coverage`.
+- [x] Audit of the tracked P5 plan against the current tree: Vitest node environment and
+      143 spec files already existed; `stack.ts` was replaced by composition services
+      tested through the compose fixture corpus; completion matching is covered in
+      `src/compose/schema.spec.ts`; terminal naming helpers in `common/util-common.ts`
+      had no direct specs. CI is already green on `ubuntu-latest`, `windows-latest` and
+      the gateway job on current `main`, so the stale Windows cleanup follow-up was removed.
+- [x] Playwright smoke (setup→login→create stack→edit YAML→deploy) evaluated and left
+      open: the host has no Docker and the repo has no UI mock/dev harness, and a deploy
+      is not faked without Docker. Kept as an explicit follow-up with the required
+      environment; no new browser dependency was added.
+- [x] Component-level tests not started: the repo has no jsdom/`@vue/test-utils`
+      setup and adding it was not justified for this slice.
+- [x] Shared snapshot schedule contract and validation extracted to
+      `common/snapshot-schedule.ts` (types, retention bounds/defaults, time, weekday and
+      strict timezone rules) and consumed by both `server/services/snapshot-jobs.ts` and
+      `src/app/lib/stack-backup.ts`.
+- [x] Regression fix: the browser form accepted offset timezones such as `+01:00` and
+      `-05:00` (and overlong values) that the server rejects; shared validation now
+      rejects them on both sides. `HH:MM` validation also rejects trailing newlines.
+- [x] Tests: `common/snapshot-schedule.spec.ts` (frequency, time, weekday, retention and
+      timezone boundaries), `common/util-common.spec.ts` (terminal name helpers and
+      `parseDockerPort`), and client regression assertions in
+      `src/app/lib/stack-backup.spec.ts`; server schedule validation specs unchanged.
+- [x] Docs updated (PLAN, SPRINTS, CONTRIBUTING).
+- [x] Verified: targeted specs, `pnpm test` (145 files / 1629 passed, 1 skipped),
+      `pnpm lint` (0/0), `pnpm fmt:check`, `pnpm check-ts`, `pnpm build`.
+
+## Open follow-ups (as of 2026-12-31)
+
 - [ ] Gateway phase 3 remaining limits: sticky sessions, static TLS for backend/entry
       routes, autoscaling and gateway hostnames in Ops ingress inventory (balancer-aware
       drain/move, opt-in placement and automatic placement are implemented).
 - [ ] P2 Dockge-aware completion (terminal Tab suggestions for stacks/services/compose
-      subcommands) not started; P5 coverage pending.
+      subcommands) not started.
+- [ ] P5 browser smoke: Playwright setup→login→create stack→edit YAML→deploy remains
+      open; needs a Docker-capable host plus an in-repo UI mock/dev harness (no deploy is
+      faked). Vue component tests would also need jsdom/`@vue/test-utils`.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
 - [x] Ops: scheduled automatic placement (see the Ops automatic placement thresholds section).
-- [ ] Security: universal admin step-up and per-session denylist; open medium risk in
-      docs/HARDENING.md.
 - [ ] Rebranding: outlined wordmark.
