@@ -223,7 +223,6 @@ export class Runtime {
 
         this.settings = new SettingsService(this.settingRepo);
         this.auth = new AuthService(this.userRepo, this.authSessionRepo, config.sessionTtlHours * 60 * 60);
-        this.auth.pruneSessions();
         this.authz = new AuthzService(this.userRepo, this.tagRepo, this.userTagGrantRepo, this.userInstanceRepo, this.stackTagRepo);
         this.accessControl = new AccessControlService(
             this.userRepo,
@@ -348,6 +347,9 @@ export class Runtime {
             throw error;
         }
         log.info("server", "Connected to the database");
+
+        // Session pruning touches SQLite, so it must run after the database is open.
+        this.auth.pruneSessions();
 
         this.ensureJwtSecret();
 
