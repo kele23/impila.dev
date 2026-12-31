@@ -214,8 +214,8 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       `apple-mobile-web-app-title`, unchanged `#theme-color` store hook; `main.ts` sets
       `impila - <host>`.
 - [x] In-app brand: `BrandMark` (Offset Panes geometry from the kit, ink + accent via tokens,
-      unique mask ids), new `BrandLockup` (lowercase wordmark: system sans, 500 `impil` + 700
-      `a`, -0.035em), TopBar, Login/Setup; boot screen keeps the mark alone.
+      unique mask ids), new `BrandLockup` (lowercase wordmark: outlined 500 `impil` + 700
+      `a`, -0.035em, from Liberation Sans), TopBar, Login/Setup; boot screen keeps the mark alone.
 - [x] i18n: brand copy updated in `src/lang/en.json` (auth, appShell, agent, console,
       update, stack notice); brand string values in all 32 other locale files replaced with
       `impila` (keys/namespaces unchanged).
@@ -232,8 +232,7 @@ Branch `feat/rebranding-impila` (stacked on the Nitro migration); owner-locked i
       shell, stacks, actions, editor, logs/terminal, mobile 390/360) and 40/40 on the real Nitro
       production server (setup/login, real file API + mtime conflict, host PTY, restart);
       screenshots in /tmp/verify-impila/shots (not committed).
-- [ ] Follow-ups (owner): outlined wordmark before
-      launch (lockups use live text); register `impila.dev`/`impila.app` (RDAP free at decision
+- [ ] Follow-ups (owner): register `impila.dev`/`impila.app` (RDAP free at decision
       time); refreshed UI screenshots; version-check
       endpoint still upstream (dockge.kuma.pet); favicon.ico carries PNG entries only.
 
@@ -980,4 +979,4 @@ Branch `feat/p5-coverage`.
       faked). Vue component tests would also need jsdom/`@vue/test-utils`.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
 - [x] Ops: scheduled automatic placement (see the Ops automatic placement thresholds section).
-- [ ] Rebranding: outlined wordmark.
+- [x] Rebranding: outlined wordmark (kit lockups, brand sheet, app `BrandWordmark`, site `Wordmark`; no live text or web font).

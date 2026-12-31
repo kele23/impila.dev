@@ -1,16 +1,18 @@
 <template>
     <span class="brand-lockup" :style="lockupStyle">
         <BrandMark :size="size" />
-        <span class="brand-wordmark" :style="wordmarkStyle"><span>impil</span><span class="wordmark-end">a</span></span>
+        <BrandWordmark class="brand-wordmark" :style="wordmarkStyle" />
     </span>
 </template>
 
 <script setup lang="ts">
 import { computed } from "vue";
 import BrandMark from "./BrandMark.vue";
+import BrandWordmark from "./BrandWordmark.vue";
 
 // Mark and wordmark proportions follow the kit lockup: wordmark is 36/38 of the
-// mark size and the gap is 10/38 of it. The wordmark is always lowercase.
+// mark size and the gap is 10/38 of it. The wordmark is outlined vector paths
+// (lowercase impil 500 + a 700, tracking -0.035em) with no font dependency.
 const props = withDefaults(defineProps<{ size?: number }>(), {
     size: 22,
 });
@@ -33,15 +35,6 @@ const wordmarkStyle = computed(() => ({
 }
 
 .brand-wordmark {
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Liberation Sans", Arial, sans-serif;
-    font-weight: 500;
-    letter-spacing: -0.035em;
-    line-height: 1;
     color: var(--ink);
-    white-space: nowrap;
-}
-
-.wordmark-end {
-    font-weight: 700;
 }
 </style>

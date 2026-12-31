@@ -74,9 +74,9 @@ field background, accent focus ring), `BaseField`, `BaseTabs` (2px accent underl
 center), `BaseSpinner`, `BaseEmptyState`, `ThemeSwitch`, `Icon` (inline SVG from `icons.ts`),
 `BrandMark` (Offset Panes: three 27 × 14 panes stepping 6 × 10 on a 48-unit grid, 2.4-unit cut
 gaps, ink panes + accent front pane, theme-aware through `--ink`/`--accent`, unique mask ids
-per instance) and `BrandLockup` (mark + lowercase `impila` wordmark in the system sans:
-`impil` 500, `a` 700, tracking -0.035em, wordmark 0.95× the mark size, gap 0.27×). Mark-only
-is used below a 20px wordmark (boot screen). Buttons/badges/fields/rows use 4px radii; tables/panels
+per instance), `BrandWordmark` (outlined lowercase `impila` paths; no live text, no font
+dependency) and `BrandLockup` (mark + wordmark: `impil` 500, `a` 700, tracking -0.035em,
+wordmark 0.95× the mark size, gap 0.27×). Mark-only is used below a 20px wordmark (boot screen). Buttons/badges/fields/rows use 4px radii; tables/panels
 use 6px. Section labels use `.label` / `.section-label`; machine values use `.mono`.
 
 Interaction: destructive actions use `confirm()` (promise-based) with a disabled/loading state;
@@ -101,8 +101,10 @@ preflight is imported in the app entry only.
 
 - **Mark:** Offset Panes — 48-unit grid, three 27 × 14 panes stepping 6 × 10, 2.4-unit cut
   gaps. The front pane is always accent; it is never rotated, skewed or recomposed.
-- **Wordmark:** lowercase system sans stack (no web font), `impil` weight 500 + `a` weight 700,
-  letter-spacing -0.035em. Use the mark alone below a 20px wordmark.
+- **Wordmark:** lowercase `impila`, outlined vector paths with no live text and no web font
+  (`impil` 500 + `a` 700, tracking -0.035em). The kit's outlines come from Liberation Sans
+  Regular/Bold; app (`BrandWordmark`) and site (`Wordmark`) inline the same paths.
+  Use the mark alone below a 20px wordmark.
 - **Colour:** mark ink = `--ink`, front pane = `--accent` (dark `#4cc2ff`, light `#0a7ea4`),
   so the mark follows the theme without separate assets.
 - **Icons:** accent tile is the default favicon/PWA/app icon — `#4cc2ff` field with the mark
@@ -111,6 +113,6 @@ preflight is imported in the app entry only.
   (16/24/32/48), `favicon-32.png`, `apple-touch-icon.png` (180),
   `icon-192x192.png`/`icon-512x512.png`, and the impila `manifest.json`
   (`theme_color`/`background_color` #0b0f14).
-- **Site:** https://impila.dev. Open items: outline the wordmark before public release.
+- **Site:** https://impila.dev. The wordmark is outlined in the kit, app and site.
   Environment variables use the `IMPILA_*` prefix. Compatibility identifiers kept:
   `data/dockge.db`, `x-dockge` YAML key and `isManagedByDockge` API field.

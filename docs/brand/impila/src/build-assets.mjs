@@ -1,8 +1,10 @@
 import { writeFileSync } from 'node:fs';
-import { markSvg, lockupSvg, appIconSvg, nextUid, ICON_SCALE, INLINE, MONO, mark, WORDMARK_PARTS, WM_WIDTH_36, FONT_STACK } from './kit.mjs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { markSvg, lockupSvg, appIconSvg, ICON_SCALE, INLINE, MONO, WM_WIDTH_36 } from './kit.mjs';
 import { PALETTES } from '../../src/marks.mjs';
 
-const ROOT = '/tmp/rebranding/impila';
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const write = (name, content) => writeFileSync(`${ROOT}/svg/${name}`, content.endsWith('\n') ? content : content + '\n');
 const addTitle = (svg, title) => svg.replace(/>/, `><title>${title}</title>`);
 

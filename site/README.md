@@ -96,4 +96,4 @@ No application secrets or runtime environment variables are required. The custom
 - Shared API contract: `shared/demo.ts`.
 - Brand tokens and shared chrome: `src/styles/global.css`; demo console styles: `src/styles/demo.css`.
 
-Brand rules stay as documented in `docs/brand/impila/README.md`: lowercase `impila`, Offset Panes mark, Direction A Console palette and JetBrains Mono for machine text.
+Brand rules stay as documented in `docs/brand/impila/README.md`: lowercase `impila`, Offset Panes mark, the outlined `impila` wordmark (`src/components/Wordmark.vue`), Direction A Console palette and JetBrains Mono for machine text.

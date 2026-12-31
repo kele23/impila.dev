@@ -7,6 +7,7 @@ import DemoIcon from "./DemoIcon.vue";
 import McpPanel from "./McpPanel.vue";
 import NodesPanel from "./NodesPanel.vue";
 import StacksPanel from "./StacksPanel.vue";
+import Wordmark from "../Wordmark.vue";
 
 type Tab = "dashboard" | "stacks" | "nodes" | "mcp";
 type ToastTone = "ok" | "info" | "err";
@@ -165,7 +166,7 @@ onBeforeUnmount(() => {
       <div class="console-top__left">
         <a class="brand console-brand" href="/" aria-label="impila home">
           <img src="/brand/mark.svg" width="22" height="22" alt="" />
-          <span class="brand__word">impil<span class="brand__a">a</span></span>
+          <Wordmark class="brand__word" />
         </a>
         <span class="console-crumbs" aria-current="page">{{ crumbLabel }}</span>
       </div>
