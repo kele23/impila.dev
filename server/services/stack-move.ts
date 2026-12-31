@@ -66,7 +66,7 @@ interface MoveContext {
     stackName: string;
     source: string;
     target: string;
-    userId: number;
+    userId: number | null;
 }
 
 interface SourceEntry {
@@ -926,7 +926,7 @@ async function moveStackV2(
     runtime: Runtime,
     sink: TerminalSink,
     ctx: MoveContext,
-    userId: number,
+    userId: number | null,
     tags: string[],
     keepSource: boolean,
     portRemap: readonly PortRemapEntry[],
@@ -1084,7 +1084,7 @@ async function moveStackV2(
 export async function moveStack(
     runtime: Runtime,
     sink: TerminalSink,
-    userId: number,
+    userId: number | null,
     input: MoveStackInput,
     options: MoveStackOptions = {},
 ): Promise<MoveStackResult> {
@@ -1158,9 +1158,11 @@ export async function moveStack(
     let gatewayPlan: GatewayMovePlan | null = null;
     let gatewayAlerted = false;
     try {
-        runtime.authz.requireStackAccess(userId, source, stackName, "manage");
         const tags = runtime.authz.getStackTags(source, stackName);
-        runtime.authz.requireStackCreate(userId, target, tags);
+        if (userId !== null) {
+            runtime.authz.requireStackAccess(userId, source, stackName, "manage");
+            runtime.authz.requireStackCreate(userId, target, tags);
+        }
 
         await verifySource(ctx, runtime);
         await verifyTargetEmpty(ctx, runtime);

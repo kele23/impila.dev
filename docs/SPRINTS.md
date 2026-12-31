@@ -578,7 +578,7 @@ stacked on `feat/port-inventory` (phase 1, `bdbad4f`). Design: `docs/PORTS.md`.
       remap/edit/remove/re-check, light/dark, mobile 390x844, no console errors), plus two
       independent read-only diff reviews whose high/medium findings were fixed with
       regression tests.
-- [ ] Follow-ups: automatic placement/port allocation, wildcard host overlap detection,
+- [ ] Follow-ups: automatic port allocation (gateway automatic placement thresholds are implemented), wildcard host overlap detection,
       proxy configuration management, longer-lived/persistent inventory cache, live
       discovery of ports bound outside impila/compose, variable-remap compatibility with
       old legacy peers that ignore the extra import argument.
@@ -895,21 +895,62 @@ Branch `feat/auto-sleep`.
       scheduler and config save, pre-stop operation/terminal re-check and collision skip,
       legacy policy writes preserving autoSleep, client config and policy helpers.
 
+## Ops automatic placement thresholds (2026-12-30)
+
+Branch `feat/auto-placement`.
+- [x] Opt-in `placement.auto` Ops config (`enabled: false`, `intervalMinutes` 5..1440
+      default 15, `cooldownMinutes` 5..10080 default 60, `maxMovesPerRun` 1..10 default 1),
+      strict validation/round-trip via WS `getOpsConfig`/`setOpsConfig` and MCP
+      `ops_config_get`/`ops_config_set`; cooldown state reset on disable/config change.
+- [x] Scheduler tick with its own in-flight guard and config-driven interval; sampling only
+      while placement and automatic placement are enabled, disabled ticks only clear tracked
+      cooldowns; manual run via step-up-protected `runOpsTask` task `placement-auto` and
+      MCP `ops_run_task`.
+- [x] Trigger from local Ops inventory admission thresholds (CPU/memory/disk/stacks/running
+      stacks with incoming-stack projection); local source only, config per node; fail closed
+      on missing/malformed inventory, missing live guard facts, old/unscoped peers, no
+      candidate, invalid settings.
+- [x] Only marked managed local stacks; guard/thresholds/capabilities/scopes/conflicts from
+      the existing engine; skip held stack or placement locks, compose operations, terminals
+      and cooldown; recompute plan under the placement lock and re-check trigger, fresh
+      `placement.auto` (enabled and unchanged interval/cooldown/max moves) plus
+      destination improvement before the existing gateway-aware execute internals
+      (rollback/audit/alerts preserved).
+- [x] Destination improvement check compares source pressure with destination pressure
+      before and after adding the incoming stack (prevents ping-pong); at most
+      `maxMovesPerRun` executions, 10 executable plans (non-executable stacks do not
+      consume the budget; the pass rotates its starting stack) and a 60 s budget checked
+      between stack evaluations.
+- [x] Ops `placement` runs mark `trigger: "automatic"`; `placement-failed`/
+      `placement-refused` alerts (bounded, no secrets, existing dedupe) also carry the
+      trigger; successful moves record the run only, and nothing is recorded or alerted
+      when nothing is over threshold or no safe move exists.
+- [x] Ops Placement tab Automatic rebalancing controls (enable, interval, cooldown, max
+      moves), run-now with confirmation, last automatic run status, automatic history badge,
+      en.json keys; manual preview/execute unchanged.
+- [x] Tests: trigger metrics over/under, opt-in/guard/missing live facts, candidate choice
+      and pressure improvement/no ping-pong, cooldown/interval/max moves/evaluation cap,
+      locks/operations/terminals, missing/incomplete inventory and old/unscoped peers,
+      failure rollback audit/alert/cooldown, recomputed refusal, disabled reset, scheduler
+      cadence/in-flight/disabled ticks, config validation/round-trip/reset, client
+      form/normalization/history-summary/i18n.
+- [x] Docs updated (GATEWAY, BACKUP, PLAN, SPRINTS, MCP, README, PORTS); host has no
+      Docker/Go so live two-node automatic placement is fakes-only.
+
 ## Open follow-ups (as of 2026-12-30)
 
 - [ ] CI: `Node.js CI - impila` fails on `windows-latest` in
       `server/services/rootless-bootstrap.spec.ts`, `snapshot-store.spec.ts` and
       `users.spec.ts` (EPERM/permission cleanup errors); `ubuntu-latest` and the gateway
       job pass.
-- [ ] Gateway phase 3: balancer-aware drain/move (retract/zero weight, wait for
-      in-flight requests, health gate on destination) and opt-in placement; sticky
-      sessions, static TLS for backend/entry routes, autoscaling and gateway hostnames
-      in Ops ingress inventory remain open limits.
+- [ ] Gateway phase 3 remaining limits: sticky sessions, static TLS for backend/entry
+      routes, autoscaling and gateway hostnames in Ops ingress inventory (balancer-aware
+      drain/move, opt-in placement and automatic placement are implemented).
 - [ ] P2 Dockge-aware completion (terminal Tab suggestions for stacks/services/compose
       subcommands) not started; P3 optional step 5 (richer fixtures); P5 coverage
       pending.
 - [x] MCP settings tools: `settings_get` (read) and `settings_update` (admin) with redaction, allowlist, audit details and local-only peer gating.
-- [ ] Ops: scheduled automatic placement (placement thresholds and auto-sleep are implemented).
+- [x] Ops: scheduled automatic placement (see the Ops automatic placement thresholds section).
 - [ ] Security: universal admin step-up and per-session denylist; open medium risk in
       docs/HARDENING.md.
 - [ ] Rebranding: outlined wordmark.

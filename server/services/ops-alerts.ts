@@ -873,6 +873,7 @@ export interface PlacementIssueAlertInput {
     reasons?: string[];
     rollback?: string | null;
     auditRunId?: number | null;
+    trigger?: "manual" | "automatic";
 }
 
 /**
@@ -883,6 +884,7 @@ export interface PlacementIssueAlertInput {
 export async function notifyPlacementIssue(runtime: Runtime, input: PlacementIssueAlertInput): Promise<void> {
     try {
         const kind = input.status === "refused" ? "placement-refused" : "placement-failed";
+        const label = input.trigger === "automatic" ? "Automatic placement" : "Placement";
         const reasons = Array.isArray(input.reasons)
             ? input.reasons.filter((reason): reason is string => typeof reason === "string" && reason.length > 0)
             : [];
@@ -890,14 +892,15 @@ export async function notifyPlacementIssue(runtime: Runtime, input: PlacementIss
         const parts: string[] = [];
         if (input.status === "refused") {
             parts.push(
-                "Placement refused for stack " +
+                label +
+                    " refused for stack " +
                     input.stackName +
                     (reasons.length > 0 ? " (" + reasons.join(", ") + ")" : "") +
                     ": " +
                     input.message,
             );
         } else {
-            parts.push("Placement failed for stack " + input.stackName + (targetLabel ? " on " + targetLabel : "") + ": " + input.message);
+            parts.push(label + " failed for stack " + input.stackName + (targetLabel ? " on " + targetLabel : "") + ": " + input.message);
             if (input.rollback) {
                 parts.push("Rollback: " + input.rollback + ".");
             }
@@ -912,6 +915,7 @@ export async function notifyPlacementIssue(runtime: Runtime, input: PlacementIss
                 payload: {
                     stackName: input.stackName,
                     outcome: input.status,
+                    trigger: input.trigger ?? null,
                     target: input.target ?? null,
                     reasons,
                     rollback: input.rollback ?? null,

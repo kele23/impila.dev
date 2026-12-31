@@ -8,6 +8,7 @@ import type { Runtime } from "../runtime";
 import { AlertChannelService, alertChannelKeyFilePath } from "./alert-channel-store";
 import { SettingsService } from "./settings";
 import { defaultOpsConfig, getOpsConfig, getOpsConfigPublic, setOpsConfig } from "./ops-config";
+import { autoPlacementStateFor } from "./ops-auto-placement-state";
 import { autoSleepStatesFor } from "./ops-auto-sleep-state";
 import type { OpsConfigPublic } from "./ops-types";
 
@@ -93,6 +94,7 @@ function fullInput(): OpsConfigPublic & { alerts: { webhook: { secret?: string }
             minDiskFreePercent: 20,
             maxStacks: 30,
             maxRunningStacks: 12,
+            auto: { enabled: true, intervalMinutes: 30, cooldownMinutes: 120, maxMovesPerRun: 2 },
         },
         autoSleep: { enabled: true, idleMinutes: 120 },
     };
@@ -146,6 +148,27 @@ describe("ops config", () => {
         });
         await setOpsConfig(runtime, { autoSleep: { enabled: false } });
         expect(autoSleepStatesFor(runtime).size).toBe(0);
+    });
+
+    it("clears tracked auto-placement cooldowns on disable or placement config change", async () => {
+        const { runtime } = makeRuntime();
+        await setOpsConfig(runtime, {
+            placement: {
+                enabled: true,
+                auto: { enabled: true, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
+            },
+        });
+        autoPlacementStateFor(runtime).lastMoves.set("app", 123);
+        await setOpsConfig(runtime, { alerts: { cooldownMinutes: 30 } });
+        expect(autoPlacementStateFor(runtime).lastMoves.get("app")).toBe(123);
+        await setOpsConfig(runtime, { placement: { auto: { intervalMinutes: 30 } } });
+        expect(autoPlacementStateFor(runtime).lastMoves.size).toBe(0);
+        autoPlacementStateFor(runtime).lastMoves.set("app", 456);
+        await setOpsConfig(runtime, { placement: { auto: { enabled: false } } });
+        expect(autoPlacementStateFor(runtime).lastMoves.size).toBe(0);
+        autoPlacementStateFor(runtime).lastMoves.set("app", 789);
+        await setOpsConfig(runtime, { placement: { enabled: false } });
+        expect(autoPlacementStateFor(runtime).lastMoves.size).toBe(0);
     });
 
     it("preserves a stored autoSleep opt-in when a policy payload omits the field", async () => {
@@ -213,6 +236,7 @@ describe("ops config", () => {
                 minDiskFreePercent: 15,
                 maxStacks: 50,
                 maxRunningStacks: 25,
+                auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
             },
             autoSleep: { enabled: false, idleMinutes: 60 },
         });
@@ -257,6 +281,7 @@ describe("ops config", () => {
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         });
         expect(config.autoSleep).toEqual({ enabled: false, idleMinutes: 60 });
     });
@@ -278,7 +303,11 @@ describe("ops config", () => {
                 logRotation: { enabled: "yes", maxSize: "giant", maxFiles: 0 },
                 updates: { checkIntervalMinutes: 0, verifyDelaySeconds: -1, healCooldownMinutes: "x" },
                 selfUpdate: { enabled: "yes", autoApply: 1, checkIntervalMinutes: 0 },
-                placement: { maxStacks: 2_000_000, maxRunningStacks: 2_000_000 },
+                placement: {
+                    maxStacks: 2_000_000,
+                    maxRunningStacks: 2_000_000,
+                    auto: { enabled: "yes", intervalMinutes: 0, cooldownMinutes: -1, maxMovesPerRun: 99 },
+                },
                 autoSleep: { enabled: "yes", idleMinutes: 2 },
             },
             "ops",
@@ -293,12 +322,24 @@ describe("ops config", () => {
         expect(config.selfUpdate).toEqual({ enabled: false, autoApply: false, preBackup: true, checkIntervalMinutes: 1440 });
         expect(config.placement.maxStacks).toBe(50);
         expect(config.placement.maxRunningStacks).toBe(25);
+        expect(config.placement.auto).toEqual({ enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 });
         expect(config.autoSleep).toEqual({ enabled: false, idleMinutes: 60 });
 
         await settings.set("ops", { placement: { maxStacks: 1_000_000, maxRunningStacks: 1_000_000 } }, "ops");
         const capped = await getOpsConfig(runtime);
         expect(capped.placement.maxStacks).toBe(1_000_000);
         expect(capped.placement.maxRunningStacks).toBe(1_000_000);
+        await settings.set(
+            "ops",
+            { placement: { auto: { enabled: true, intervalMinutes: 1_440, cooldownMinutes: 10_080, maxMovesPerRun: 10 } } },
+            "ops",
+        );
+        expect((await getOpsConfig(runtime)).placement.auto).toEqual({
+            enabled: true,
+            intervalMinutes: 1_440,
+            cooldownMinutes: 10_080,
+            maxMovesPerRun: 10,
+        });
     });
 
     it("saves validated config, masks the secret and preserves or clears it explicitly", async () => {
@@ -665,6 +706,16 @@ describe("ops config", () => {
             { input: { placement: { maxStacks: 2.5 } }, error: /must be an integer/ },
             { input: { placement: { maxRunningStacks: -1 } }, error: /at least 0/ },
             { input: { placement: { extra: true } }, error: /Unknown placement field/ },
+            { input: { placement: { auto: "bad" } }, error: /placement\.auto must be an object/ },
+            { input: { placement: { auto: { enabled: "yes" } } }, error: /placement\.auto\.enabled must be a boolean/ },
+            { input: { placement: { auto: { intervalMinutes: 4 } } }, error: /at least 5/ },
+            { input: { placement: { auto: { intervalMinutes: 1_441 } } }, error: /at most 1440/ },
+            { input: { placement: { auto: { intervalMinutes: 30.5 } } }, error: /must be an integer/ },
+            { input: { placement: { auto: { cooldownMinutes: 4 } } }, error: /at least 5/ },
+            { input: { placement: { auto: { cooldownMinutes: 10_081 } } }, error: /at most 10080/ },
+            { input: { placement: { auto: { maxMovesPerRun: 0 } } }, error: /at least 1/ },
+            { input: { placement: { auto: { maxMovesPerRun: 11 } } }, error: /at most 10/ },
+            { input: { placement: { auto: { extra: true } } }, error: /Unknown placement\.auto field/ },
             { input: { autoSleep: "bad" }, error: /autoSleep must be an object/ },
             { input: { autoSleep: { enabled: "yes" } }, error: /autoSleep\.enabled must be a boolean/ },
             { input: { autoSleep: { idleMinutes: 4 } }, error: /at least 5/ },

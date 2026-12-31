@@ -63,7 +63,8 @@ import {
 import type { TerminalSink } from "./terminals";
 
 export interface SnapshotActor {
-    userId: number;
+    /** Null identifies a system actor (for example automatic placement). */
+    userId: number | null;
     endpoint: string;
 }
 

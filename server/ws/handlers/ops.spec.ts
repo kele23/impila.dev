@@ -23,6 +23,9 @@ const portsMocks = vi.hoisted(() => ({
 const policyMocks = vi.hoisted(() => ({
     runOpsPolicyTick: vi.fn(),
 }));
+const autoPlacementMocks = vi.hoisted(() => ({
+    runOpsAutoPlacement: vi.fn(),
+}));
 const hygieneMocks = vi.hoisted(() => ({
     runOpsHygiene: vi.fn(),
 }));
@@ -59,6 +62,7 @@ vi.mock("../../services/ops-runs", () => runMocks);
 vi.mock("../../services/ops-inventory", () => inventoryMocks);
 vi.mock("../../services/port-inventory", () => portsMocks);
 vi.mock("../../services/ops-policies", () => policyMocks);
+vi.mock("../../services/ops-auto-placement", () => autoPlacementMocks);
 vi.mock("../../services/ops-hygiene", () => hygieneMocks);
 vi.mock("../../services/ops-log-rotation", () => logRotationMocks);
 vi.mock("../../services/gateway-placement-run", () => placementMocks);
@@ -261,6 +265,12 @@ describe("ops WS handlers", () => {
 
         expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "prune" }])).toEqual([{ ok: true, task: "prune", run }]);
         expect(hygieneMocks.runOpsHygiene).toHaveBeenCalledWith(ctx.runtime, expect.any(Date), { manual: true });
+
+        autoPlacementMocks.runOpsAutoPlacement.mockResolvedValue({});
+        expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "placement-auto" }])).toEqual([
+            { ok: true, task: "placement-auto", run: null },
+        ]);
+        expect(autoPlacementMocks.runOpsAutoPlacement).toHaveBeenCalledWith(ctx.runtime, expect.any(Date));
     });
 
     it("reports log rotation status and runs the manual apply task", async () => {
@@ -277,7 +287,7 @@ describe("ops WS handlers", () => {
     it("rejects unknown tasks, missing options and reports task errors", async () => {
         const ctx = makeContext();
         expect(await call(opsHandlers.runOpsTask, ctx, [{ task: "restart-all" }])).toEqual([
-            { ok: false, msg: "Task must be update-check, prune or log-rotation" },
+            { ok: false, msg: "Task must be update-check, prune, log-rotation or placement-auto" },
         ]);
         expect(await call(opsHandlers.runOpsTask, ctx, [])).toEqual([{ ok: false, msg: "Task options must be an object" }]);
         expect(policyMocks.runOpsPolicyTick).not.toHaveBeenCalled();

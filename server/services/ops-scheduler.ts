@@ -3,6 +3,7 @@ import type { Runtime } from "../runtime";
 import { OPS_AUTO_SLEEP_SAMPLE_INTERVAL_MS } from "../../common/ops-auto-sleep";
 import { runOpsAlertEvaluation } from "./ops-alerts";
 import { runOpsAutoSleep } from "./ops-auto-sleep";
+import { runOpsAutoPlacement } from "./ops-auto-placement";
 import { getOpsConfig } from "./ops-config";
 import { runOpsHygiene } from "./ops-hygiene";
 import { syncLogRotationOverrides } from "./ops-log-rotation-sync";
@@ -21,9 +22,11 @@ function messageOf(error: unknown): string {
  * Periodic ops scheduler: evaluates alerts every 5 minutes (immediately on the
  * first tick), runs update/heal policies and resource hygiene on their own
  * intervals, syncs log rotation overrides and samples idle stacks for auto-sleep
- * (a disabled auto-sleep gate only clears tracked idle state). Each subsystem
+ * (a disabled auto-sleep gate only clears tracked idle state), and evaluates
+ * automatic placement at its configured interval (a disabled gate only clears
+ * tracked cooldown state). Each subsystem
  * has an independent in-flight guard so a long policy run never delays alert
- * evaluation, hygiene or auto-sleep. Manual runs are invoked directly by the
+ * evaluation, hygiene, auto-sleep or automatic placement. Manual runs are invoked directly by the
  * WS/MCP handlers and bypass these timers.
  */
 export class OpsScheduler {
@@ -35,6 +38,7 @@ export class OpsScheduler {
     private selfUpdateInFlight = false;
     private logRotationInFlight = false;
     private autoSleepInFlight = false;
+    private autoPlacementInFlight = false;
     // Timestamp 0 means "due on the first tick".
     private lastAlertsAt = 0;
     private lastPolicyAt = 0;
@@ -42,6 +46,7 @@ export class OpsScheduler {
     private lastSelfUpdateAt = 0;
     private lastLogRotationAt = 0;
     private lastAutoSleepAt = 0;
+    private lastAutoPlacementAt = 0;
 
     constructor(private runtime: Runtime) {}
 
@@ -56,6 +61,7 @@ export class OpsScheduler {
         this.lastSelfUpdateAt = 0;
         this.lastLogRotationAt = 0;
         this.lastAutoSleepAt = 0;
+        this.lastAutoPlacementAt = 0;
         this.interval = setInterval(() => {
             void this.tick().catch((error) => {
                 log.error("ops-scheduler", error);
@@ -138,6 +144,17 @@ export class OpsScheduler {
                 this.autoSleepInFlight = true;
                 pending.push(this.runAutoSleep(now));
             }
+            const autoPlacementEnabled = config.placement?.enabled === true && config.placement?.auto?.enabled === true;
+            if (
+                !this.autoPlacementInFlight &&
+                (autoPlacementEnabled
+                    ? this.lastAutoPlacementAt === 0 || nowMs - this.lastAutoPlacementAt >= config.placement.auto.intervalMinutes * 60_000
+                    : true)
+            ) {
+                this.lastAutoPlacementAt = autoPlacementEnabled ? nowMs : 0;
+                this.autoPlacementInFlight = true;
+                pending.push(this.runAutoPlacement(now));
+            }
         }
         await Promise.all(pending);
     }
@@ -199,6 +216,16 @@ export class OpsScheduler {
             log.error("ops-scheduler", "Auto-sleep tick failed: " + messageOf(error));
         } finally {
             this.autoSleepInFlight = false;
+        }
+    }
+
+    private async runAutoPlacement(now: Date): Promise<void> {
+        try {
+            await runOpsAutoPlacement(this.runtime, now);
+        } catch (error) {
+            log.error("ops-scheduler", "Auto-placement tick failed: " + messageOf(error));
+        } finally {
+            this.autoPlacementInFlight = false;
         }
     }
 }

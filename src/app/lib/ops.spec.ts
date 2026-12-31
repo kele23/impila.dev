@@ -88,6 +88,7 @@ function publicConfig(overrides: Partial<OpsConfigPublic> = {}): OpsConfigPublic
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         },
         autoSleep: {
             enabled: false,
@@ -176,6 +177,8 @@ describe("ops RPC wrappers", () => {
         expect(emitTopAck).not.toHaveBeenCalled();
 
         const input = opsConfigToInput(config);
+        expect(input.placement.auto).toEqual(config.placement.auto);
+        expect(input.placement.auto).not.toBe(config.placement.auto);
         agentAck.mockResolvedValueOnce({ ok: true, config });
         await expect(setOpsConfig(input, "node-b")).resolves.toEqual({ ok: true, config });
         expect(agentAck).toHaveBeenLastCalledWith("node-b", "setOpsConfig", input);
@@ -392,6 +395,14 @@ describe("ops RPC wrappers", () => {
             run: opsRun({ kind: "log-rotation" }),
         });
         expect(emitTopAck).toHaveBeenLastCalledWith("runOpsTask", { task: "log-rotation" });
+
+        emitTopAck.mockResolvedValueOnce({ ok: true, task: "placement-auto", run: null });
+        await expect(runOpsTask({ task: "placement-auto" })).resolves.toEqual({
+            ok: true,
+            task: "placement-auto",
+            run: null,
+        });
+        expect(emitTopAck).toHaveBeenLastCalledWith("runOpsTask", { task: "placement-auto" });
     });
 
     it("normalizes log rotation status reports and falls back on malformed payloads", async () => {

@@ -382,11 +382,39 @@ function candidatePressure(
     memoryUsedPercent: number,
     freeDiskPercent: number,
 ): number {
-    const cpu = Math.max(0, cpuLoadPerCore);
-    const memory = Math.max(0, memoryUsedPercent) / 100;
-    const disk = Math.max(0, 100 - freeDiskPercent) / 100;
-    const stacks = inventory.stacks / Math.max(1, settings.maxStacks);
-    const running = inventory.runningStacks / Math.max(1, settings.maxRunningStacks);
+    return pressureFromMetrics(
+        {
+            cpuLoadPerCore,
+            memoryUsedPercent,
+            diskFreePercent: freeDiskPercent,
+            stacks: inventory.stacks,
+            runningStacks: inventory.runningStacks,
+        },
+        settings,
+    );
+}
+
+export interface GatewayPlacementPressureMetrics {
+    cpuLoadPerCore: number;
+    memoryUsedPercent: number;
+    diskFreePercent: number;
+    stacks: number;
+    runningStacks: number;
+}
+
+export interface GatewayPlacementNodePressure extends GatewayPlacementPressureMetrics {
+    pressure: number;
+    thresholds: GatewayPlacementThresholdFact[];
+    /** Threshold facts that fail admission for an incoming stack on this node. */
+    breachedThresholds: GatewayPlacementThresholdFact[];
+}
+
+function pressureFromMetrics(metrics: GatewayPlacementPressureMetrics, settings: OpsPlacementConfig): number {
+    const cpu = Math.max(0, metrics.cpuLoadPerCore);
+    const memory = Math.max(0, metrics.memoryUsedPercent) / 100;
+    const disk = Math.max(0, 100 - metrics.diskFreePercent) / 100;
+    const stacks = metrics.stacks / Math.max(1, settings.maxStacks);
+    const running = metrics.runningStacks / Math.max(1, settings.maxRunningStacks);
     const score =
         PLACEMENT_PRESSURE_WEIGHTS.cpu * cpu +
         PLACEMENT_PRESSURE_WEIGHTS.memory * memory +
@@ -394,6 +422,45 @@ function candidatePressure(
         PLACEMENT_PRESSURE_WEIGHTS.stacks * stacks +
         PLACEMENT_PRESSURE_WEIGHTS.runningStacks * running;
     return round6(score);
+}
+
+/** Deterministic weighted pressure for arbitrary node metrics; lower is better. */
+export function computeGatewayPlacementPressure(metrics: GatewayPlacementPressureMetrics, settings: OpsPlacementConfig): number {
+    return pressureFromMetrics(metrics, settings);
+}
+
+/**
+ * Evaluate a node's admission thresholds and weighted pressure from Ops
+ * inventory. Returns null when inventory facts are missing or malformed so
+ * callers fail closed instead of treating missing facts as zero load.
+ */
+export function evaluateGatewayPlacementNodePressure(
+    inventory: OpsInventoryNode,
+    settings: OpsPlacementConfig,
+): GatewayPlacementNodePressure | null {
+    if (missingInventoryFields(inventory).length > 0) {
+        return null;
+    }
+    const computed = computeThresholds(inventory, settings);
+    return {
+        cpuLoadPerCore: round6(computed.cpuLoadPerCore),
+        memoryUsedPercent: round2(computed.memoryUsedPercent),
+        diskFreePercent: round2(computed.freeDiskPercent),
+        stacks: inventory.stacks,
+        runningStacks: inventory.runningStacks,
+        pressure: pressureFromMetrics(
+            {
+                cpuLoadPerCore: computed.cpuLoadPerCore,
+                memoryUsedPercent: computed.memoryUsedPercent,
+                diskFreePercent: computed.freeDiskPercent,
+                stacks: inventory.stacks,
+                runningStacks: inventory.runningStacks,
+            },
+            settings,
+        ),
+        thresholds: computed.facts,
+        breachedThresholds: computed.facts.filter((fact) => !fact.passed),
+    };
 }
 
 function emptyFacts(candidate: GatewayPlacementCandidateInput): GatewayPlacementCandidateFacts {

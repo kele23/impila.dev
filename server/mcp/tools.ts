@@ -36,6 +36,7 @@ import { runOpsPolicyTick } from "../services/ops-policies";
 import { runOpsHygiene } from "../services/ops-hygiene";
 import { getOpsLogRotationStatus, runOpsLogRotation } from "../services/ops-log-rotation";
 import { executeGatewayPlacement, GatewayPlacementError, previewGatewayPlacement } from "../services/gateway-placement-run";
+import { runOpsAutoPlacement } from "../services/ops-auto-placement";
 import { applyGeneralSettings, getMcpGeneralSettings } from "../services/general-settings";
 import type { McpAuditEntry } from "../services/mcp-audit";
 
@@ -327,9 +328,9 @@ const pathSchema = z.string().min(1);
 const opsLimitSchema = z.number().int().min(1).max(200).optional().describe("Maximum number of entries to return (default 50, max 200).");
 const opsKindSchema = z.string().trim().min(1).max(64).optional().describe("Optional entry kind filter.");
 const opsTaskSchema = z
-    .enum(["update-check", "prune", "log-rotation"])
+    .enum(["update-check", "prune", "log-rotation", "placement-auto"])
     .describe(
-        'Task to run: "update-check" evaluates stack update/heal policies; "prune" runs resource hygiene; "log-rotation" applies container log rotation to managed stacks (recreating only non-compliant running stacks).',
+        'Task to run: "update-check" evaluates stack update/heal policies; "prune" runs resource hygiene; "log-rotation" applies container log rotation to managed stacks (recreating only non-compliant running stacks); "placement-auto" runs one automatic gateway placement pass when placement and placement.auto are enabled.',
     );
 const selfUpdateActionSchema = z
     .enum(["check", "apply"])
@@ -1164,7 +1165,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_get",
         scope: "admin",
         description:
-            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, container log rotation (disabled by default), update, self-update, gateway placement threshold settings and auto-sleep settings (disabled by default; per-stack policies opt in with autoSleep).",
+            "Get the ops configuration: alert webhook, Telegram and email/SMTP channel settings (secrets are write-only and reported masked as secretSet/botTokenSet/passwordSet), alert thresholds, per-stack policies, hygiene, container log rotation (disabled by default), update, self-update, gateway placement threshold and automatic placement settings (disabled by default) and auto-sleep settings (disabled by default; per-stack policies opt in with autoSleep).",
         inputSchema: {},
         annotations: READ,
         run: async (runtime) => {
@@ -1176,7 +1177,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_config_set",
         scope: "admin",
         description:
-            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies (including the autoSleep opt-in), hygiene, container log rotation (enabled false by default, maxSize 1m..100g, maxFiles 1..50), update, self-update, gateway placement threshold settings (placement.enabled defaults to false) and auto-sleep (autoSleep.enabled false by default, idleMinutes 5..10080). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
+            "Update the ops configuration (strictly validated; omitted sections or fields keep their current value): alerts webhook, Telegram and email/SMTP channels and thresholds, per-stack policies (including the autoSleep opt-in), hygiene, container log rotation (enabled false by default, maxSize 1m..100g, maxFiles 1..50), update, self-update, gateway placement threshold and automatic placement settings (placement.enabled and placement.auto.enabled default to false; auto intervalMinutes 5..1440, cooldownMinutes 5..10080, maxMovesPerRun 1..10) and auto-sleep (autoSleep.enabled false by default, idleMinutes 5..10080). Omit webhook.secret, telegram.botToken or email.password to keep the stored secret, set it to an empty string to clear it; secrets are never returned and are stored encrypted at rest. The read-only webhook.secretSet, telegram.botTokenSet and email.passwordSet flags from ops_config_get are accepted and ignored, so the fetched public config object can be sent back for round-tripping.",
         inputSchema: {
             config: z
                 .record(z.string(), z.unknown())
@@ -1251,7 +1252,7 @@ export const MCP_TOOLS: McpToolDefinition[] = [
         name: "ops_run_task",
         scope: "admin",
         description:
-            'Run an ops task on this node now: "update-check" evaluates per-stack update/heal policies (returns run: null), "prune" runs resource hygiene, "log-rotation" applies container log rotation (recreating only non-compliant running stacks) and returns the recorded ops run.',
+            'Run an ops task on this node now: "update-check" evaluates per-stack update/heal policies (returns run: null), "prune" runs resource hygiene, "log-rotation" applies container log rotation (recreating only non-compliant running stacks) and returns the recorded ops run, "placement-auto" runs one automatic gateway placement pass when placement and placement.auto are enabled (returns run: null; each moved/refused/failed stack is recorded as a placement run).',
         inputSchema: { task: opsTaskSchema },
         annotations: WRITE,
         run: async (runtime, _principal, args) => {
@@ -1268,7 +1269,11 @@ export const MCP_TOOLS: McpToolDefinition[] = [
                 const run = await runOpsLogRotation(runtime, now, { manual: true });
                 return { ok: true, task: "log-rotation", run };
             }
-            throw new McpToolError("validation", "Task must be update-check, prune or log-rotation");
+            if (args.task === "placement-auto") {
+                await runOpsAutoPlacement(runtime, now);
+                return { ok: true, task: "placement-auto", run: null };
+            }
+            throw new McpToolError("validation", "Task must be update-check, prune, log-rotation or placement-auto");
         },
     },
     {

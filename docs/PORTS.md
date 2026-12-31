@@ -660,7 +660,7 @@ source is restarted best-effort when the target copy/start fails after the sourc
    warnings and UI/Nodes-page navigation; 5 s in-memory inventory cache with `fresh` reads
    and optional `nodePorts` fresh argument; MCP/API payload additions while keeping
    `port-inventory-v1` unchanged; tests and docs.
-3. **Remaining follow-ups**: scheduled automatic placement/port allocation (phase 3c adds
+3. **Remaining follow-ups**: automatic port allocation (gateway automatic placement thresholds are implemented on feat/auto-placement; phase 3c adds
    opt-in placement with conflict-aware candidate exclusion), wildcard host overlap
    detection, proxy configuration management (editing proxy routes/labels rather than
    reporting them), a longer-lived or persistent inventory cache, and live discovery of

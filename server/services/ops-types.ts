@@ -111,6 +111,23 @@ export interface OpsAutoSleepConfig {
  * - Running stacks: running compose stacks (gateway target hosts), counting the
  *   incoming stack conservatively.
  */
+/**
+ * Automatic placement/rebalancing policy. Disabled by default; it only acts
+ * while placement.enabled is also true. When the local node exceeds the
+ * placement thresholds, eligible opted-in local stacks may be moved to a
+ * better-ranked eligible peer at most maxMovesPerRun times per pass, with a
+ * per-stack cooldown.
+ */
+export interface OpsPlacementAutoConfig {
+    enabled: boolean;
+    /** How often the scheduler evaluates automatic placement. */
+    intervalMinutes: number;
+    /** Minimum time between automatic moves of the same stack. */
+    cooldownMinutes: number;
+    /** Maximum placement executions in one automatic pass. */
+    maxMovesPerRun: number;
+}
+
 export interface OpsPlacementConfig {
     enabled: boolean;
     maxCpuLoadPerCore: number;
@@ -118,6 +135,7 @@ export interface OpsPlacementConfig {
     minDiskFreePercent: number;
     maxStacks: number;
     maxRunningStacks: number;
+    auto: OpsPlacementAutoConfig;
 }
 
 export interface OpsConfig {

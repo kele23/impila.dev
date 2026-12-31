@@ -108,6 +108,105 @@
                     </div>
                 </fieldset>
 
+                <fieldset class="op-fieldset" :disabled="busy">
+                    <legend class="op-legend">{{ t("ops.placement.autoTitle") }}</legend>
+                    <label class="op-check">
+                        <input v-model="form.autoEnabled" type="checkbox" :disabled="busy" data-cy="ops-placement-auto-enabled" />
+                        <span class="op-check-text">
+                            <span class="op-check-label">{{ t("ops.placement.autoEnabled") }}</span>
+                            <span class="op-check-hint">{{ t("ops.placement.autoEnabledHint") }}</span>
+                        </span>
+                    </label>
+                    <div class="op-grid">
+                        <BaseField
+                            id="ops-placement-auto-interval"
+                            :label="t('ops.placement.autoIntervalMinutes')"
+                            :hint="t('ops.placement.autoIntervalMinutesHint')"
+                            :error="fieldError('autoIntervalMinutes')"
+                        >
+                            <BaseInput
+                                id="ops-placement-auto-interval"
+                                v-model="form.autoIntervalMinutes"
+                                inputmode="numeric"
+                                :disabled="busy"
+                                :invalid="Boolean(fieldError('autoIntervalMinutes'))"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-placement-auto-interval"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-placement-auto-cooldown"
+                            :label="t('ops.placement.autoCooldownMinutes')"
+                            :hint="t('ops.placement.autoCooldownMinutesHint')"
+                            :error="fieldError('autoCooldownMinutes')"
+                        >
+                            <BaseInput
+                                id="ops-placement-auto-cooldown"
+                                v-model="form.autoCooldownMinutes"
+                                inputmode="numeric"
+                                :disabled="busy"
+                                :invalid="Boolean(fieldError('autoCooldownMinutes'))"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-placement-auto-cooldown"
+                            />
+                        </BaseField>
+                        <BaseField
+                            id="ops-placement-auto-max-moves"
+                            :label="t('ops.placement.autoMaxMovesPerRun')"
+                            :hint="t('ops.placement.autoMaxMovesPerRunHint')"
+                            :error="fieldError('autoMaxMovesPerRun')"
+                        >
+                            <BaseInput
+                                id="ops-placement-auto-max-moves"
+                                v-model="form.autoMaxMovesPerRun"
+                                inputmode="numeric"
+                                :disabled="busy"
+                                :invalid="Boolean(fieldError('autoMaxMovesPerRun'))"
+                                autocomplete="off"
+                                spellcheck="false"
+                                data-cy="ops-placement-auto-max-moves"
+                            />
+                        </BaseField>
+                    </div>
+                    <p class="op-note" data-cy="ops-placement-auto-trigger-note">{{ t("ops.placement.autoTriggerNote") }}</p>
+                    <p class="op-note">{{ t("ops.placement.autoOptInNote") }}</p>
+                    <p class="op-note">{{ t("ops.placement.autoSafetyNote") }}</p>
+                    <p class="op-note">{{ t("ops.placement.autoImpactNote") }}</p>
+                    <p v-if="autoError" class="op-error" role="alert" data-cy="ops-placement-auto-error">
+                        <Icon name="alert" :size="14" />
+                        <span class="op-error-text">{{ autoError }}</span>
+                    </p>
+                    <div v-if="localSelected && lastAutoRun" class="op-state" data-cy="ops-placement-auto-last">
+                        <BaseBadge :tone="runStatusTone(lastAutoRun.run.status)" dot>
+                            {{ runStatusLabel(lastAutoRun.run.status) }}
+                        </BaseBadge>
+                        <span>
+                            {{
+                                t("ops.placement.autoLastRun", {
+                                    status: runStatusLabel(lastAutoRun.run.status),
+                                    time: timeLabel(lastAutoRun.run.startedAt),
+                                })
+                            }}
+                        </span>
+                    </div>
+                    <div v-if="localSelected" class="op-execute-row">
+                        <BaseButton
+                            size="sm"
+                            variant="secondary"
+                            icon="rotate"
+                            :loading="autoRunning"
+                            :disabled="busy"
+                            data-cy="ops-placement-auto-run"
+                            @click="runAutoPass"
+                        >
+                            {{ autoRunning ? t("ops.placement.autoRunning") : t("ops.placement.autoRun") }}
+                        </BaseButton>
+                        <span class="op-actions-hint">{{ t("ops.placement.autoRunHint") }}</span>
+                    </div>
+                </fieldset>
+
                 <div class="op-limits" role="note" data-cy="ops-placement-limits">
                     <Icon name="alert" :size="14" />
                     <div class="op-limits-text">
@@ -264,6 +363,7 @@
                 >
                     <div class="op-history-head">
                         <BaseBadge :tone="runStatusTone(row.run.status)" dot>{{ runStatusLabel(row.run.status) }}</BaseBadge>
+                        <BaseBadge v-if="row.summary.automatic" tone="accent">{{ t("ops.placement.historyAutomatic") }}</BaseBadge>
                         <span class="op-history-stack mono">{{ row.run.stackName || "—" }}</span>
                         <span class="op-history-time">{{ timeLabel(row.run.startedAt) }}</span>
                         <span v-if="row.run.durationMs !== null" class="op-history-meta">
@@ -334,7 +434,7 @@ import type {
     PlacementFormValues,
     PlacementRefusalReason,
 } from "../../lib/gateway-placement";
-import { OPS_LIST_DEFAULT_LIMIT, listOpsRuns, opsConfigToInput, setOpsConfig } from "../../lib/ops";
+import { OPS_LIST_DEFAULT_LIMIT, listOpsRuns, opsConfigToInput, runOpsTask, setOpsConfig } from "../../lib/ops";
 import type { OpsConfigPublic, OpsRun } from "../../lib/ops";
 import { connection } from "../../lib/socket";
 import type { SelectOption } from "../../lib/types";
@@ -361,10 +461,14 @@ const form = ref<PlacementFormValues>(placementConfigToForm(props.config.placeme
 const showErrors = ref(false);
 const saving = ref(false);
 const executing = ref(false);
+const autoRunning = ref(false);
 const saveError = ref("");
+const autoError = ref("");
 
 const validation = computed(() => validatePlacementForm(form.value));
-const busy = computed(() => placementFormBusy({ disabled: props.disabled, saving: saving.value, executing: executing.value }));
+const busy = computed(
+    () => placementFormBusy({ disabled: props.disabled, saving: saving.value, executing: executing.value }) || autoRunning.value,
+);
 
 watch(
     () => props.config,
@@ -372,6 +476,7 @@ watch(
         form.value = placementConfigToForm(config.placement);
         showErrors.value = false;
         saveError.value = "";
+        autoError.value = "";
     },
     { immediate: true },
 );
@@ -421,6 +526,7 @@ async function save(): Promise<void> {
         return;
     }
     showErrors.value = false;
+    autoError.value = "";
     clearPlan();
     emit("saved", res.config);
     toastSuccess(t("ops.placement.saved"));
@@ -553,6 +659,32 @@ const runsLoading = ref(false);
 const runsError = ref("");
 
 const historyRows = computed(() => runs.value.map((run) => ({ run, summary: placementRunDetailSummary(run.detail) })));
+const lastAutoRun = computed(() => historyRows.value.find((row) => row.summary.automatic) ?? null);
+
+async function runAutoPass(): Promise<void> {
+    if (busy.value || autoRunning.value || props.disabled) {
+        return;
+    }
+    const confirmed = await confirm({
+        title: t("ops.placement.autoRunConfirmTitle"),
+        message: t("ops.placement.autoRunConfirmMessage"),
+        confirmLabel: t("ops.placement.autoRunConfirmButton"),
+    });
+    if (!confirmed) {
+        return;
+    }
+    autoRunning.value = true;
+    autoError.value = "";
+    const res = await runOpsTask({ task: "placement-auto" }, props.endpoint);
+    autoRunning.value = false;
+    if (!res.ok) {
+        autoError.value = errorText(res, "ops.placement.errors.autoRun");
+        return;
+    }
+    toastSuccess(t("ops.placement.autoRunSucceeded"));
+    void loadHistory();
+    void loadStacks();
+}
 
 async function loadHistory(): Promise<void> {
     if (props.disabled || !localSelected.value) {

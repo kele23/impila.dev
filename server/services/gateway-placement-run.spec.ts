@@ -46,6 +46,7 @@ const SETTINGS: OpsPlacementConfig = {
     minDiskFreePercent: 15,
     maxStacks: 50,
     maxRunningStacks: 25,
+    auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
 };
 const ALL_CAPABILITIES = ["move-v2", "port-inventory-v1", "gateway-v1", "gateway-data-v1", "gateway-data-ws-v1", "gateway-move-v1"];
 

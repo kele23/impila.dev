@@ -2,6 +2,7 @@ import { agentAck, emitTopAck } from "./socket";
 import { withStepUpAwareTimeout } from "./step-up-timeout";
 import type { BaseRes } from "./types";
 import { OPS_AUTO_SLEEP_DEFAULT_IDLE_MINUTES } from "../../../common/ops-auto-sleep";
+import { OPS_PLACEMENT_AUTO_DEFAULTS } from "../../../common/ops-placement-auto";
 
 /** Standard ceiling for ops settings, event, run and inventory requests. */
 export const OPS_REQUEST_TIMEOUT_MS = 30 * 1000;
@@ -105,6 +106,13 @@ export interface OpsSelfUpdateConfig {
 }
 
 /** Admission thresholds for opt-in gateway placement (mirrors server/services/ops-types.ts). */
+export interface OpsPlacementAutoConfig {
+    enabled: boolean;
+    intervalMinutes: number;
+    cooldownMinutes: number;
+    maxMovesPerRun: number;
+}
+
 export interface OpsPlacementConfig {
     enabled: boolean;
     maxCpuLoadPerCore: number;
@@ -112,6 +120,7 @@ export interface OpsPlacementConfig {
     minDiskFreePercent: number;
     maxStacks: number;
     maxRunningStacks: number;
+    auto: OpsPlacementAutoConfig;
 }
 
 /** Auto-sleep settings; disabled by default and only stop opted-in stacks. */
@@ -133,6 +142,7 @@ export const OPS_PLACEMENT_DEFAULTS: OpsPlacementConfig = {
     minDiskFreePercent: 15,
     maxStacks: 50,
     maxRunningStacks: 25,
+    auto: { ...OPS_PLACEMENT_AUTO_DEFAULTS },
 };
 
 export interface OpsConfig {
@@ -386,7 +396,7 @@ export interface TestAlertChannelRes extends BaseRes {
     results?: OpsAlertTestResult[];
 }
 
-export type OpsTask = "update-check" | "prune" | "log-rotation";
+export type OpsTask = "update-check" | "prune" | "log-rotation" | "placement-auto";
 
 export interface OpsTaskInput {
     task: OpsTask;
@@ -512,7 +522,7 @@ export function opsConfigToInput(config: OpsConfigPublic): OpsConfigInput {
         logRotation: { ...config.logRotation },
         updates: { ...config.updates },
         selfUpdate: { ...config.selfUpdate },
-        placement: { ...config.placement },
+        placement: { ...config.placement, auto: { ...config.placement.auto } },
         autoSleep: { ...config.autoSleep },
     };
 }
@@ -615,7 +625,10 @@ export async function runOpsTask(input: OpsTaskInput, endpoint = ""): Promise<Op
     if (!res.ok) {
         return res;
     }
-    const task: OpsTask = res.task === "prune" || res.task === "update-check" || res.task === "log-rotation" ? res.task : input.task;
+    const task: OpsTask =
+        res.task === "prune" || res.task === "update-check" || res.task === "log-rotation" || res.task === "placement-auto"
+            ? res.task
+            : input.task;
     return { ...res, task, run: res.run ?? null };
 }
 

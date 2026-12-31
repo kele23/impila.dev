@@ -8,12 +8,14 @@ const configMocks = vi.hoisted(() => ({ getOpsConfig: vi.fn() }));
 const policyMocks = vi.hoisted(() => ({ runOpsPolicyTick: vi.fn() }));
 const hygieneMocks = vi.hoisted(() => ({ runOpsHygiene: vi.fn() }));
 const autoSleepMocks = vi.hoisted(() => ({ runOpsAutoSleep: vi.fn() }));
+const autoPlacementMocks = vi.hoisted(() => ({ runOpsAutoPlacement: vi.fn() }));
 
 vi.mock("./ops-alerts", () => alertMocks);
 vi.mock("./ops-config", () => configMocks);
 vi.mock("./ops-policies", () => policyMocks);
 vi.mock("./ops-hygiene", () => hygieneMocks);
 vi.mock("./ops-auto-sleep", () => autoSleepMocks);
+vi.mock("./ops-auto-placement", () => autoPlacementMocks);
 
 const runtime = {} as unknown as Runtime;
 
@@ -80,6 +82,7 @@ function makeConfig(
             minDiskFreePercent: 15,
             maxStacks: 50,
             maxRunningStacks: 25,
+            auto: { enabled: false, intervalMinutes: 15, cooldownMinutes: 60, maxMovesPerRun: 1 },
         },
         autoSleep: {
             enabled: overrides.autoSleepEnabled ?? false,
@@ -107,6 +110,7 @@ beforeEach(() => {
     policyMocks.runOpsPolicyTick.mockResolvedValue(undefined);
     hygieneMocks.runOpsHygiene.mockResolvedValue(null);
     autoSleepMocks.runOpsAutoSleep.mockResolvedValue(undefined);
+    autoPlacementMocks.runOpsAutoPlacement.mockResolvedValue({});
     configMocks.getOpsConfig.mockResolvedValue(makeConfig());
 });
 

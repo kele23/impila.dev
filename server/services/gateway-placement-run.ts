@@ -127,6 +127,20 @@ export interface GatewayPlacementExecutionResult {
     auditRunId: number | null;
 }
 
+/** A computed placement plan plus the local inventory facts it was planned from. */
+export interface GatewayPlacementPlanningFacts {
+    plan: GatewayPlacementPlan;
+    localInventory: OpsInventoryNode | null;
+}
+
+export type GatewayPlacementTrigger = "manual" | "automatic";
+
+export interface GatewayPlacementExecuteInternalOptions {
+    trigger?: GatewayPlacementTrigger;
+    /** Extra fail-closed check applied to the recomputed plan right before moving. */
+    approve?: (facts: GatewayPlacementPlanningFacts) => boolean;
+}
+
 interface PeerCallOutcome {
     reply: Record<string, unknown> | null;
     error: string | null;
@@ -314,7 +328,7 @@ function localNodeIdentity(runtime: Runtime): { nodeId: string; name: string } {
 
 async function collectCandidateFacts(
     runtime: Runtime,
-    userId: number,
+    userId: number | null,
     peer: PeerRow,
     stackName: string,
     tags: string[],
@@ -356,11 +370,13 @@ async function collectCandidateFacts(
     }
     let canCreateStack = true;
     let permissionError: string | null = null;
-    try {
-        runtime.authz.requireStackCreate(userId, nodeId, tags);
-    } catch (error) {
-        canCreateStack = false;
-        permissionError = safeMessage(error);
+    if (userId !== null) {
+        try {
+            runtime.authz.requireStackCreate(userId, nodeId, tags);
+        } catch (error) {
+            canCreateStack = false;
+            permissionError = safeMessage(error);
+        }
     }
     let targetHasStack: boolean | null = null;
     let targetCheckError: string | null = null;
@@ -435,7 +451,11 @@ async function collectCandidateFacts(
     };
 }
 
-async function buildGatewayPlacementPlan(runtime: Runtime, userId: number, stackName: string): Promise<GatewayPlacementPlan> {
+async function buildGatewayPlacementPlan(
+    runtime: Runtime,
+    userId: number | null,
+    stackName: string,
+): Promise<GatewayPlacementPlanningFacts> {
     let config;
     try {
         config = await getOpsConfig(runtime);
@@ -569,7 +589,7 @@ async function buildGatewayPlacementPlan(runtime: Runtime, userId: number, stack
             );
         }),
     );
-    return planGatewayPlacement({
+    const plan = planGatewayPlacement({
         stackName,
         settings,
         source: {
@@ -586,6 +606,7 @@ async function buildGatewayPlacementPlan(runtime: Runtime, userId: number, stack
         candidates: candidateInputs,
         warnings,
     });
+    return { plan, localInventory };
 }
 
 function refusalMessage(plan: GatewayPlacementPlan): string {
@@ -755,7 +776,7 @@ export async function previewGatewayPlacement(
     runtime.authz.requireUser(userId);
     runtime.authz.requireAdmin(userId);
     runtime.authz.requireStackAccess(userId, "", stackName, "manage");
-    const plan = await buildGatewayPlacementPlan(runtime, userId, stackName);
+    const { plan } = await buildGatewayPlacementPlan(runtime, userId, stackName);
     log.debug(
         "gateway-placement",
         `Preview for stack ${stackName}: executable=${plan.executable} selected=${plan.selected?.nodeId ?? "none"} refusals=${plan.refusalReasons.map((reason) => reason.code).join(",")}`,
@@ -763,17 +784,26 @@ export async function previewGatewayPlacement(
     return plan;
 }
 
-/** Execute a placement through the gateway-aware move flow, recording an Ops audit run. */
-export async function executeGatewayPlacement(
+/**
+ * Recompute a placement plan for the internal automatic pass. Automatic runs
+ * have no browser session: the admin who enabled automatic placement
+ * authorizes the pass, so destination create-permission checks are skipped,
+ * while every capacity, capability, scope, target and gateway fact is still
+ * enforced fail-closed by the planner.
+ */
+export async function planGatewayPlacementForSystem(runtime: Runtime, stackName: string): Promise<GatewayPlacementPlanningFacts> {
+    const name = parseStackName({ stackName });
+    return buildGatewayPlacementPlan(runtime, null, name);
+}
+
+async function executeGatewayPlacementCore(
     runtime: Runtime,
     sink: TerminalSink,
-    userId: number,
-    input: GatewayPlacementInput,
-): Promise<GatewayPlacementExecutionResult> {
-    const stackName = parseStackName(input);
-    runtime.authz.requireUser(userId);
-    runtime.authz.requireAdmin(userId);
-    runtime.authz.requireStackAccess(userId, "", stackName, "manage");
+    userId: number | null,
+    stackName: string,
+    options: GatewayPlacementExecuteInternalOptions,
+): Promise<GatewayPlacementExecutionResult | null> {
+    const trigger: GatewayPlacementTrigger = options.trigger ?? "manual";
     let releaseLock: () => void;
     try {
         releaseLock = acquireStackLocks(["placement:" + stackName]);
@@ -782,14 +812,15 @@ export async function executeGatewayPlacement(
     }
     const startedAt = new Date().toISOString();
     try {
-        const plan = await buildGatewayPlacementPlan(runtime, userId, stackName);
+        const built = await buildGatewayPlacementPlan(runtime, userId, stackName);
+        const plan = built.plan;
         if (!plan.executable || !plan.selected) {
             const finishedAt = new Date().toISOString();
             const message = refusalMessage(plan);
             const run = recordPlacementRun(runtime, {
                 stackName,
                 status: "refused",
-                detail: auditPayload(plan, { outcome: "refused" }),
+                detail: auditPayload(plan, { outcome: "refused", trigger }),
                 startedAt,
                 finishedAt,
             });
@@ -800,6 +831,7 @@ export async function executeGatewayPlacement(
                 message,
                 reasons: plan.refusalReasons.map((reason) => reason.code),
                 auditRunId: run?.id ?? null,
+                trigger,
             });
             throw new GatewayPlacementError("placement-refused", message, {
                 stackName,
@@ -807,6 +839,10 @@ export async function executeGatewayPlacement(
                 plan,
                 auditRunId: run?.id ?? null,
             });
+        }
+        if (options.approve && !options.approve(built)) {
+            log.debug("gateway-placement", `Skipped ${trigger} placement for stack ${stackName}: safety check failed`);
+            return null;
         }
         const target = plan.selected;
         let move: MoveStackResult;
@@ -826,6 +862,7 @@ export async function executeGatewayPlacement(
                 status: "failed",
                 detail: auditPayload(plan, {
                     outcome: "failed",
+                    trigger,
                     target,
                     error: message,
                     rollback: rollbackSummary(message),
@@ -841,6 +878,7 @@ export async function executeGatewayPlacement(
                 target,
                 rollback: rollbackSummary(message),
                 auditRunId: run?.id ?? null,
+                trigger,
             });
             throw new GatewayPlacementError("placement-failed", message, {
                 stackName,
@@ -857,6 +895,7 @@ export async function executeGatewayPlacement(
             status: "success",
             detail: auditPayload(plan, {
                 outcome: "success",
+                trigger,
                 target,
                 move: { mode: move.mode ?? "legacy", source: move.source, target: move.target },
             }),
@@ -878,6 +917,44 @@ export async function executeGatewayPlacement(
     } finally {
         releaseLock();
     }
+}
+
+/**
+ * Execute a placement for the internal automatic pass. Uses the same
+ * per-stack placement lock, plan recomputation, audit run and rollback/alert
+ * path as the manual execute; returns null when the recomputed plan no longer
+ * passes the automatic safety check (for example the node recovered or the
+ * destination no longer improves headroom).
+ */
+export async function executeGatewayPlacementForSystem(
+    runtime: Runtime,
+    sink: TerminalSink,
+    stackName: string,
+    options: { approve?: (facts: GatewayPlacementPlanningFacts) => boolean } = {},
+): Promise<GatewayPlacementExecutionResult | null> {
+    const name = parseStackName({ stackName });
+    return executeGatewayPlacementCore(runtime, sink, null, name, {
+        trigger: "automatic",
+        approve: options.approve,
+    });
+}
+
+/** Execute a placement through the gateway-aware move flow, recording an Ops audit run. */
+export async function executeGatewayPlacement(
+    runtime: Runtime,
+    sink: TerminalSink,
+    userId: number,
+    input: GatewayPlacementInput,
+): Promise<GatewayPlacementExecutionResult> {
+    const stackName = parseStackName(input);
+    runtime.authz.requireUser(userId);
+    runtime.authz.requireAdmin(userId);
+    runtime.authz.requireStackAccess(userId, "", stackName, "manage");
+    const result = await executeGatewayPlacementCore(runtime, sink, userId, stackName, { trigger: "manual" });
+    if (!result) {
+        throw new GatewayPlacementError("placement-failed", `Placement for stack '${stackName}' was skipped.`);
+    }
+    return result;
 }
 
 function rollbackSummary(message: string): string {
