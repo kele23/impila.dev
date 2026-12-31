@@ -2,7 +2,7 @@ const { chromium } = require('playwright');
 const { pathToFileURL } = require('node:url');
 const fs = require('node:fs');
 const path = require('node:path');
-const ROOT = '/tmp/rebranding/impila';
+const ROOT = path.resolve(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(ROOT, 'svg', f), 'utf8').replace(/<\?xml[^>]*\?>/, '');
 const row = (theme) => `<div class='panel ${theme}'>` +
   `<figure><img src='../svg/mark-${theme}.svg' width='52' height='52' alt=''><figcaption>mark-${theme}</figcaption></figure>` +
@@ -22,6 +22,7 @@ figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:6px}fi
 .inlines{display:grid;grid-template-columns:1fr 1fr;gap:10px}.host{flex-direction:column;align-items:flex-start;gap:8px;min-height:130px}
 .tag{font:500 9px 'Liberation Mono',monospace;letter-spacing:.1em;text-transform:uppercase;opacity:.7}.slot{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 </style></head><body><h2>impila SVG assets — standalone dark / light</h2><div class='row'>${row('dark')}${row('light')}</div><h2>inline SVGs — colors from host (color + --mark-accent)</h2><div class='inlines'>${inlineHost('dark')}${inlineHost('light')}</div><h2>one-color SVGs — currentColor</h2><div class='inlines'>${monoHost('dark')}${monoHost('light')}</div></body></html>`;
+fs.mkdirSync(path.join(ROOT, 'renders'), { recursive: true });
 fs.writeFileSync(path.join(ROOT, 'renders', 'svg-qa.html'), html);
 (async () => {
   const browser = await chromium.launch();
@@ -41,18 +42,18 @@ fs.writeFileSync(path.join(ROOT, 'renders', 'svg-qa.html'), html);
       const el = document.importNode(doc.documentElement, true);
       el.setAttribute('style', 'position:absolute;left:-9999px;top:0;visibility:hidden');
       document.body.appendChild(el);
-      const vb = el.viewBox.baseVal; const bbox = el.getBBox(); const t = el.querySelector('text');
-      let text = null; if (t) { const b = t.getBBox(); text = { x: +b.x.toFixed(1), right: +(b.x + b.width).toFixed(1), bottom: +(b.y + b.height).toFixed(1) }; }
+      const vb = el.viewBox.baseVal; const bbox = el.getBBox(); const liveText = el.querySelectorAll('text,tspan').length;
+      let text = null; if (liveText > 0) { const t = el.querySelector('text'); if (t) { const b = t.getBBox(); text = { x: +b.x.toFixed(1), right: +(b.x + b.width).toFixed(1), bottom: +(b.y + b.height).toFixed(1) }; } }
       el.remove();
-      return { f, vb: { w: vb.width, h: vb.height }, bbox: { x: +bbox.x.toFixed(1), y: +bbox.y.toFixed(1), right: +(bbox.x + bbox.width).toFixed(1), bottom: +(bbox.y + bbox.height).toFixed(1) }, text };
+      return { f, vb: { w: vb.width, h: vb.height }, bbox: { x: +bbox.x.toFixed(1), y: +bbox.y.toFixed(1), right: +(bbox.x + bbox.width).toFixed(1), bottom: +(bbox.y + bbox.height).toFixed(1) }, liveText, text };
     }, { content, f });
     checks.push(res);
   }
   const outOfBounds = checks.filter((c) => c.error || c.bbox.x < -0.5 || c.bbox.y < -0.5 || c.bbox.right > c.vb.w + 0.5 || c.bbox.bottom > c.vb.h + 0.5);
-  const textOut = checks.filter((c) => c.text && (c.text.right > c.vb.w - 1 || c.text.bottom > c.vb.h + 1));
+  const liveText = checks.filter((c) => c.liveText > 0);
   console.log('files', files.length, 'parse/bbox problems', JSON.stringify(outOfBounds, null, 1));
-  console.log('text bounds', checks.filter((c) => c.text).map((c) => `${c.f}: textRight ${c.text.right} / vb ${c.vb.w}`).join(' | '));
-  console.log('text problems', JSON.stringify(textOut, null, 1));
+  console.log('live text files', JSON.stringify(liveText.map((c) => c.f)));
   await page.screenshot({ path: path.join(ROOT, 'renders', 'svg-qa.png'), fullPage: true });
   await browser.close();
+  if (imgs.some((i) => !i.ok) || outOfBounds.length > 0 || liveText.length > 0) process.exitCode = 1;
 })().catch((e) => { console.error(e); process.exit(1); });

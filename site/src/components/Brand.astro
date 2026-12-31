@@ -1,8 +1,10 @@
 ---
+import Wordmark from "./Wordmark.vue";
+
 interface Props { href?: string; compact?: boolean; }
 const { href = "/", compact = false } = Astro.props;
 ---
 <a class="brand" href={href} aria-label="impila home">
   <img src="/brand/mark.svg" width="30" height="30" alt="" />
-  {!compact && <span class="brand__word">impil<span class="brand__a">a</span></span>}
+  {!compact && <Wordmark class="brand__word" />}
 </a>

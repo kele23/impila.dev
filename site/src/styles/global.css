@@ -186,12 +186,7 @@ button {
 .brand__word {
   color: var(--ink);
   font-size: 27px;
-  font-weight: 500;
   line-height: 1;
-  letter-spacing: -0.04em;
-}
-.brand__a {
-  font-weight: 700;
 }
 
 /* Shared buttons */

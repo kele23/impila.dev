@@ -1,7 +1,8 @@
 const { chromium } = require('playwright');
 const fs = require('node:fs');
 const path = require('node:path');
-const ROOT = '/tmp/rebranding/impila';
+const ROOT = path.resolve(__dirname, '..');
+fs.mkdirSync(path.join(ROOT, 'favicon'), { recursive: true });
 const jobs = [
   { src: 'app-icon-accent.svg', out: 'favicon-16.png', size: 16 },
   { src: 'app-icon-accent.svg', out: 'favicon-24.png', size: 24 },

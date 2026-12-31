@@ -1,8 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { mark, markSvg, wordmarkHtml, appIconSvg, INLINE, MONO, nextUid } from './kit.mjs';
 
-const ROOT = '/tmp/rebranding/impila';
-const baseCss = readFileSync(`${ROOT}/../src/proposal.css`, 'utf8');
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const baseCss = readFileSync(`${ROOT}/src/sheet-base.css`, 'utf8');
 const sheetCss = readFileSync(`${ROOT}/src/brand-sheet.css`, 'utf8');
 
 const metaFor = (theme) => theme === 'dark'
@@ -76,7 +78,7 @@ ${sheetCss}
         <div class='eyebrow'><span class='accent'>Final identity kit</span> — impila × Offset Panes</div>
         <h1 class='bs-hero-lockup'>${markSvg(184, { colors: INLINE })}<span class='bs-hero-word'>${wordmarkHtml()}</span></h1>
         <div class='bs-hero-domain'><span class='bs-domain'>impila.dev</span><span class='sep'></span><span class='bs-domain-note'>self-hosted Docker Compose stack manager</span></div>
-        <p class='bs-lede'>Named for the Italian imperative <strong>&ldquo;stack it&rdquo;</strong>. The approved Offset Panes mark stays untouched; the lowercase wordmark is set in the Console system sans, with one accent carrying through icon, favicon and lockup.</p>
+        <p class='bs-lede'>Named for the Italian imperative <strong>&ldquo;stack it&rdquo;</strong>. The approved Offset Panes mark stays untouched; the lowercase wordmark is outlined from Liberation Sans, with one accent carrying through icon, favicon and lockup.</p>
       </div>
       <aside class='bs-hero-card' aria-label='Recommended app icon'>
         <div class='bs-hero-tile'>${appIconSvg('accent', { size: 196, label: 'impila app icon, accent tile' })}</div>
@@ -92,7 +94,7 @@ ${sheetCss}
         <div class='section-label'><span class='num'>01</span><span class='rule'></span><span>Mark &amp; lockups</span></div>
         <div class='section-main'>
           <h2>One mark. One wordmark.</h2>
-          <p class='section-intro'>Offset Panes carries over unchanged: 48-unit grid, three panes, accent front pane. The lockups set <strong>impila</strong> in the Console system sans — impil at 500, a at 700, tracking -0.035em — with a stacked version for square placements.</p>
+          <p class='section-intro'>Offset Panes carries over unchanged: 48-unit grid, three panes, accent front pane. The lockups set <strong>impila</strong> in outlined Liberation Sans — impil 500, a 700, tracking -0.035em — with a stacked version for square placements.</p>
         </div>
       </div>
       <div class='boards'>
@@ -175,12 +177,12 @@ ${sheetCss}
               <div class='bs-type-half dark on-dark'>${wordmarkHtml()}</div>
               <div class='bs-type-half light on-light'>${wordmarkHtml()}</div>
             </div>
-            <div class='bs-type-spec'>impil 500 · a 700 · tracking -0.035em · system sans</div>
+            <div class='bs-type-spec'>impil 500 · a 700 · tracking -0.035em · Liberation Sans</div>
           </div>
           <div class='bs-type-notes'>
-            <h3>Set in the Console system sans. Outline before launch.</h3>
-            <p><strong>Weight &amp; tracking</strong> — impila keeps the naming sheet’s root/ending contrast: impil in 500, a in 700, tracking -0.035em. The 176 px hero opens to -0.04em for display.</p>
-            <p><strong>Production</strong> — the supplied SVG lockups contain live text, so widths vary by OS. Before shipping, convert the wordmark to outlined paths in the chosen system font (or brief a type designer to refine it). The system sans is strong enough to launch; custom lettering is optional.</p>
+            <h3>Outlined from Liberation Sans. Lockups ship as paths.</h3>
+            <p><strong>Weight &amp; tracking</strong> — impila keeps the naming sheet’s root/ending contrast: impil in 500 (Liberation Sans Regular as the 500 fallback), a in 700 (Liberation Sans Bold), tracking -0.035em. The supplied lockups and the app/site wordmark use the same outlined paths.</p>
+            <p><strong>Production</strong> — the supplied SVG lockups are outlined (no live text, no font dependency), so widths are identical on every OS. Regenerate with <code>node docs/brand/impila/src/outline-wordmark.mjs</code> and <code>node docs/brand/impila/src/build-assets.mjs</code>; custom lettering is optional.</p>
           </div>
         </div>
       </div>
