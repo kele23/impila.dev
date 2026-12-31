@@ -240,16 +240,17 @@ export async function prepareNode(client, password) {
 function request({ mod, options, timeoutMs }) {
     return new Promise((resolve, reject) => {
         const req = mod(options, (res) => {
+            // Capture the peer certificate while the response socket is still attached.
+            let certificate = null;
+            try {
+                const socket = res.socket ?? req.socket;
+                certificate = typeof socket?.getPeerCertificate === "function" ? socket.getPeerCertificate(true) : null;
+            } catch {
+                certificate = null;
+            }
             const chunks = [];
             res.on("data", (chunk) => chunks.push(chunk));
             res.on("end", () => {
-                const socket = res.socket;
-                let certificate = null;
-                try {
-                    certificate = typeof socket?.getPeerCertificate === "function" ? socket.getPeerCertificate(true) : null;
-                } catch {
-                    certificate = null;
-                }
                 resolve({
                     statusCode: res.statusCode ?? 0,
                     headers: res.headers,
